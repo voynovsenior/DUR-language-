@@ -10,3 +10,5 @@ pub fn compile(source: &str) -> Result<ast::Program, diagnostic::Error> {
     check::check(&program)?;
     Ok(program)
 }
+
+pub mod bytecode;

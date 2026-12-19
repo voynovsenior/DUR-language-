@@ -3,18 +3,17 @@ use std::{
     env,
     error::Error,
     ffi::{OsStr, OsString},
-    fs::{self, DirBuilder, File},
-    io::{self, Read, Write},
+    fs::{self, DirBuilder},
+    io::{self, Write},
     path::{Path, PathBuf},
     process::{self, Command},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const LIMIT: u64 = 65_536;
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const VERSION: &str = "DUR Next 0.3.0-alpha.1";
-const USAGE: &str = "usage: dur-next --version | check FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build FILE.dur OUTPUT | run FILE.dur";
+const VERSION: &str = "DUR Next 1.3.0-alpha.1";
+const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build FILE.dur OUTPUT | run FILE.dur";
 
 struct Stage(PathBuf);
 
@@ -49,19 +48,6 @@ impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-fn read_source(path: &OsStr) -> Result<String, Box<dyn Error>> {
-    let source_file = File::open(path)?;
-    if !source_file.metadata()?.is_file() {
-        return Err("expected a regular source file".into());
-    }
-    let mut bytes = vec![];
-    source_file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err("source is larger than 65,536 bytes".into());
-    }
-    Ok(String::from_utf8(bytes)?)
 }
 
 fn compile(stage: &Stage, generated: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -114,7 +100,7 @@ fn project_files(root: &Path, generated: &str) -> io::Result<()> {
 }
 
 fn export(source: &OsStr, dest: &OsStr) -> Result<(), Box<dyn Error>> {
-    let generated = durc::next::emit_rust(&read_source(source)?)?;
+    let generated = durc::next::emit_rust_file(Path::new(source))?;
     let path = Path::new(dest);
     fs::create_dir(path).map_err(|e| format!("export requires a new directory: {e}"))?;
     project_files(path, &generated)?;
@@ -164,7 +150,7 @@ fn build(source: &OsStr, output: &OsStr) -> Result<(), Box<dyn Error>> {
     if fs::symlink_metadata(path).is_ok() {
         return Err("output already exists (not overwritten)".into());
     }
-    let generated = durc::next::emit_rust(&read_source(source)?)?;
+    let generated = durc::next::emit_rust_file(Path::new(source))?;
     let parent = path
         .parent()
         .filter(|x| !x.as_os_str().is_empty())
@@ -184,7 +170,7 @@ fn build(source: &OsStr, output: &OsStr) -> Result<(), Box<dyn Error>> {
 }
 
 fn execute(source: &OsStr) -> Result<(), Box<dyn Error>> {
-    let generated = durc::next::emit_rust(&read_source(source)?)?;
+    let generated = durc::next::emit_rust_file(Path::new(source))?;
     let stage = Stage::new(&env::temp_dir())?;
     let executable = compile(&stage, &generated)?;
     let status = Command::new(executable).status()?;
@@ -199,11 +185,18 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [cmd] if cmd == "--version" => println!("{VERSION}"),
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
         [cmd, file] if cmd == "check" => {
-            durc::next::check(&read_source(file)?)?;
+            durc::next::check_file(Path::new(file))?;
             println!("OK");
         }
+        [cmd, file] if cmd == "check-json" => {
+            let (report, good) = durc::next::check_json_file(Path::new(file));
+            println!("{report}");
+            if !good {
+                process::exit(1);
+            }
+        }
         [cmd, file] if cmd == "emit-rust" => {
-            io::stdout().write_all(durc::next::emit_rust(&read_source(file)?)?.as_bytes())?;
+            io::stdout().write_all(durc::next::emit_rust_file(Path::new(file))?.as_bytes())?;
         }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
         [cmd, file, output] if cmd == "build" => build(file, output)?,

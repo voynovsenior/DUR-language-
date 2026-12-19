@@ -1,0 +1,492 @@
+//! Project-local imports. This is flat whole-project linking, not a package
+//! manager or the draft's private-by-default module system. Compile from a
+//! trusted, stable directory; portable std path checks are not an OS sandbox.
+use super::{ast::Program, parse};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+const MAX_FILES: usize = 64;
+const MAX_DEPTH: usize = 16; // Including the entry file.
+const FILE_BYTES: usize = 65_536;
+const PROJECT_BYTES: usize = 1_048_576;
+const MAX_IMPORTS: usize = 128; // Per source file.
+const MAX_PARTS: usize = 16;
+const MAX_COMPONENT: usize = 64;
+
+struct Header<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+fn name_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+fn name_cont(b: u8) -> bool {
+    name_start(b) || b.is_ascii_digit()
+}
+
+impl<'a> Header<'a> {
+    fn rest(&self) -> &[u8] {
+        &self.src.as_bytes()[self.pos..]
+    }
+    fn trivia(&mut self) -> Result<(), String> {
+        loop {
+            let at = self.pos;
+            if self.rest().first().is_some_and(u8::is_ascii_whitespace) {
+                self.pos += 1;
+            } else if self.rest().starts_with(b"//") {
+                self.pos += self
+                    .rest()
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .unwrap_or(self.rest().len());
+            } else if self.rest().starts_with(b"/*") {
+                self.pos += 2;
+                let n = self
+                    .rest()
+                    .windows(2)
+                    .position(|w| w == b"*/")
+                    .ok_or_else(|| format!("byte {at}: unterminated block comment"))?;
+                self.pos += n + 2;
+            } else {
+                return Ok(());
+            }
+        }
+    }
+    fn keyword(&mut self, word: &[u8]) -> bool {
+        if self.rest().starts_with(word)
+            && !self.rest().get(word.len()).is_some_and(|&b| name_cont(b))
+        {
+            self.pos += word.len();
+            true
+        } else {
+            false
+        }
+    }
+    fn path(&mut self) -> Result<String, String> {
+        let mut parts = Vec::new();
+        loop {
+            self.trivia()?;
+            let at = self.pos;
+            if !self.rest().first().is_some_and(|&b| name_start(b)) {
+                return Err(format!(
+                    "byte {at}: expected an ASCII module path component"
+                ));
+            }
+            self.pos += 1;
+            while self.rest().first().is_some_and(|&b| name_cont(b)) {
+                self.pos += 1;
+            }
+            if self.pos - at > MAX_COMPONENT || parts.len() >= MAX_PARTS {
+                return Err(format!("byte {at}: module path too long"));
+            }
+            let part = &self.src[at..self.pos];
+            // Windows resolves these names as devices even with an extension.
+            let upper = part.to_ascii_uppercase();
+            let device = matches!(upper.as_str(), "CON" | "NUL" | "AUX" | "PRN")
+                || ["COM", "LPT"].iter().any(|prefix| {
+                    upper
+                        .strip_prefix(prefix)
+                        .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
+                });
+            if device {
+                return Err(format!("byte {at}: device name not allowed in module path"));
+            }
+            parts.push(part);
+            self.trivia()?;
+            match self.rest().first() {
+                Some(b'.') => self.pos += 1,
+                Some(b';') => {
+                    self.pos += 1;
+                    return Ok(parts.join("."));
+                }
+                _ => {
+                    return Err(format!(
+                        "byte {}: expected '.' or ';' in module header",
+                        self.pos
+                    ))
+                }
+            }
+        }
+    }
+}
+
+struct Source {
+    body: String,
+    imports: Vec<(usize, String)>,
+}
+fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
+    let mut h = Header { src: &src, pos: 0 };
+    let mut imports = Vec::new();
+    let mut declared = false;
+    let mut end = 0;
+    loop {
+        h.trivia()?;
+        let at = h.pos;
+        if h.keyword(b"module") {
+            if declared || !imports.is_empty() {
+                return Err(format!(
+                    "byte {at}: module declaration must appear once, before imports"
+                ));
+            }
+            let name = h.path()?;
+            if let Some(expected) = expected {
+                if expected != name {
+                    return Err(format!(
+                        "byte {at}: module '{name}' does not match import '{expected}'"
+                    ));
+                }
+            }
+            declared = true;
+        } else if h.keyword(b"import") {
+            if imports.len() >= MAX_IMPORTS {
+                return Err(format!("byte {at}: import limit ({MAX_IMPORTS} per file)"));
+            }
+            imports.push((at, h.path()?));
+        } else {
+            break;
+        }
+        end = h.pos;
+    }
+    let body = if end > 0 {
+        // Preserve original byte offsets and CRLF even for non-ASCII comments.
+        let mut bytes = src.into_bytes();
+        for b in &mut bytes[..end] {
+            if !matches!(*b, b'\r' | b'\n') {
+                *b = b' ';
+            }
+        }
+        String::from_utf8(bytes).map_err(|_| "invalid header encoding".to_string())?
+    } else {
+        src
+    };
+    Ok(Source { body, imports })
+}
+
+fn redirect(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Reject reparse points, including directory junctions.
+        m.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        m.file_type().is_symlink()
+    }
+}
+
+struct Project {
+    root: PathBuf,
+    active: Vec<PathBuf>, // Relative paths; also ordered cycle diagnostics.
+    heights: BTreeMap<PathBuf, usize>, // Number of files on longest suffix.
+    files: usize,
+    bytes: usize,
+    program: Program,
+}
+impl Project {
+    fn resolve(&self, rel: &Path) -> Result<PathBuf, String> {
+        let mut path = self.root.clone();
+        let mut parts = rel.components().peekable();
+        while let Some(part) = parts.next() {
+            let Component::Normal(name) = part else {
+                return Err("invalid relative source path".into());
+            };
+            path.push(name);
+            let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if redirect(&meta) {
+                return Err("symlinks and reparse points are not module sources".into());
+            }
+            if parts.peek().is_some() && !meta.is_dir() {
+                return Err("expected directory in module path".into());
+            }
+            if parts.peek().is_none() && !meta.is_file() {
+                return Err("expected a regular source file".into());
+            }
+        }
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        if !path.starts_with(&self.root) {
+            return Err("source escapes project root".into());
+        }
+        Ok(path)
+    }
+    fn visit(&mut self, rel: &Path, expected: Option<&str>) -> Result<usize, String> {
+        let here = rel.display();
+        let depth = self.active.len();
+        if let Some(&height) = self.heights.get(rel) {
+            if depth + height > MAX_DEPTH {
+                return Err(format!("{here}: import depth limit ({MAX_DEPTH})"));
+            }
+            return Ok(height);
+        }
+        if let Some(i) = self.active.iter().position(|p| p == rel) {
+            let chain = self.active[i..]
+                .iter()
+                .map(|p| p.display().to_string())
+                .chain(std::iter::once(here.to_string()))
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            return Err(format!("import cycle: {chain}"));
+        }
+        if depth >= MAX_DEPTH {
+            return Err(format!("{here}: import depth limit ({MAX_DEPTH})"));
+        }
+        if self.files >= MAX_FILES {
+            return Err(format!("{here}: project file limit ({MAX_FILES})"));
+        }
+        let path = self.resolve(rel).map_err(|e| format!("{here}: {e}"))?;
+        let file = fs::File::open(&path).map_err(|e| format!("{here}: {e}"))?;
+        let metadata = file.metadata().map_err(|e| format!("{here}: {e}"))?;
+        if !metadata.is_file() {
+            return Err(format!("{here}: expected a regular source file"));
+        }
+        let limit = FILE_BYTES.min(PROJECT_BYTES - self.bytes);
+        let too_large =
+            || format!("{here}: source byte limit ({FILE_BYTES}/file, {PROJECT_BYTES}/project)");
+        if metadata.len() > limit as u64 {
+            return Err(too_large());
+        }
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{here}: {e}"))?;
+        if bytes.len() > limit {
+            return Err(too_large());
+        }
+        self.bytes += bytes.len();
+        self.files += 1;
+        let src = String::from_utf8(bytes).map_err(|e| {
+            format!(
+                "{here}: byte {}: invalid UTF-8",
+                e.utf8_error().valid_up_to()
+            )
+        })?;
+        let parsed = source(src, expected).map_err(|e| format!("{here}: {e}"))?;
+        let mut program = parse::parse(&parsed.body).map_err(|e| format!("{here}: {e}"))?;
+        self.active.push(rel.to_owned());
+        let mut height = 1;
+        for (byte, import) in parsed.imports {
+            let mut child: PathBuf = import.split('.').collect();
+            child.set_extension("dur");
+            let h = self
+                .visit(&child, Some(&import))
+                .map_err(|e| format!("{here}: byte {byte}: import {import}: {e}"))?;
+            height = height.max(1 + h);
+        }
+        self.active.pop();
+        self.program.structs.append(&mut program.structs);
+        self.program.functions.append(&mut program.functions);
+        self.heights.insert(rel.to_owned(), height);
+        Ok(height)
+    }
+}
+
+/// Parse each source at its original offsets and link declarations, in import
+/// order, before invoking the existing whole-program semantic checker.
+pub(super) fn load(entry: &Path) -> Result<Program, String> {
+    let name = entry
+        .file_name()
+        .ok_or_else(|| format!("{}: expected source filename", entry.display()))?;
+    let parent = entry
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let root = parent
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", parent.display()))?;
+    let mut project = Project {
+        root,
+        active: Vec::new(),
+        heights: BTreeMap::new(),
+        files: 0,
+        bytes: 0,
+        program: Program {
+            structs: Vec::new(),
+            functions: Vec::new(),
+        },
+    };
+    project.visit(Path::new(name), None)?;
+    Ok(project.program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            loop {
+                let p = std::env::temp_dir().join(format!(
+                    "dur-module-test-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                match fs::create_dir(&p) {
+                    Ok(()) => return Self(p),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                    Err(e) => panic!("cannot create test directory: {e}"),
+                }
+            }
+        }
+        fn put(&self, name: &str, data: impl AsRef<[u8]>) {
+            let path = self.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, data).unwrap();
+        }
+        fn project(&self) -> Result<Program, String> {
+            load(&self.0.join("main.dur"))
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn imports_link_flat_and_share_dependencies_once() {
+        let f = Fixture::new();
+        f.put("main.dur", "/* Δ */\r\n module app; // step\n import left; import right; int main() { return a() + b(); }");
+        f.put(
+            "left.dur",
+            "import lib /* gap */ . shared ; int a() { return amount(); }",
+        );
+        f.put(
+            "right.dur",
+            "module right; import lib.shared; int b() { return amount(); }",
+        );
+        f.put(
+            "lib/shared.dur",
+            "module lib.shared; int amount() { return 7; }",
+        );
+        let p = f.project().unwrap();
+        assert_eq!(
+            p.functions
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>(),
+            ["amount", "a", "b", "main"]
+        );
+        super::super::check::check(&p).unwrap();
+    }
+    #[test]
+    fn rejects_cycle_and_preserves_import_source() {
+        let f = Fixture::new();
+        f.put("main.dur", "import a;");
+        f.put("a.dur", "import sub.b;");
+        f.put("sub/b.dur", "import a;");
+        let error = f.project().unwrap_err().replace('\\', "/");
+        assert!(
+            error.contains("import cycle: a.dur -> sub/b.dur -> a.dur"),
+            "{error}"
+        );
+        assert!(error.contains("main.dur: byte 0: import a:"), "{error}");
+    }
+    #[test]
+    fn malformed_imports_identifiers_and_mismatches_are_diagnostics() {
+        let f = Fixture::new();
+        for src in [
+            "import ../outside;",
+            "import x/y;",
+            "import x.*;",
+            "import NUL;",
+            "import x; module app;",
+            "module a; module b;",
+            "int main() { return 0; } import foo;",
+        ] {
+            f.put("main.dur", src);
+            assert!(f.project().is_err(), "{src}");
+        }
+        f.put("main.dur", "import dependency;");
+        let error = f.project().unwrap_err();
+        assert!(error.contains("dependency.dur"), "{error}");
+        f.put("dependency.dur", "module different;");
+        assert!(f.project().unwrap_err().contains("does not match import"));
+        f.put("dependency.dur", b"\xff");
+        assert!(f
+            .project()
+            .unwrap_err()
+            .contains("dependency.dur: byte 0: invalid UTF-8"));
+    }
+    #[test]
+    fn diagnostics_keep_original_byte_offsets_after_unicode_header() {
+        let f = Fixture::new();
+        let text = "// π\r\n module main; int main() { return @; }";
+        f.put("main.dur", text);
+        let error = f.project().unwrap_err();
+        assert!(
+            error.contains(&format!("main.dur: byte {}:", text.find('@').unwrap())),
+            "{error}"
+        );
+    }
+    #[test]
+    fn duplicate_globals_are_reported_by_the_checker() {
+        let f = Fixture::new();
+        f.put("main.dur", "import other; int main() { return 0; }");
+        f.put("other.dur", "int main() { return 1; }");
+        let p = f.project().unwrap();
+        assert!(super::super::check::check(&p)
+            .unwrap_err()
+            .contains("duplicate"));
+    }
+    #[test]
+    fn bounds_bytes_files_imports_and_depth_even_when_a_suffix_is_cached() {
+        let f = Fixture::new();
+        f.put("main.dur", vec![b' '; FILE_BYTES + 1]);
+        assert!(f.project().unwrap_err().contains("source byte limit"));
+        f.put("main.dur", "import x;".repeat(MAX_IMPORTS + 1));
+        assert!(f.project().unwrap_err().contains("import limit"));
+        let mut deps = String::new();
+        for i in 0..MAX_FILES {
+            deps.push_str(&format!("import m{i};"));
+            f.put(&format!("m{i}.dur"), "");
+        }
+        f.put("main.dur", deps);
+        assert!(f.project().unwrap_err().contains("project file limit"));
+        let mut imports = String::new();
+        for i in 0..(PROJECT_BYTES / FILE_BYTES) {
+            imports.push_str(&format!("import s{i};"));
+            f.put(&format!("s{i}.dur"), vec![b' '; FILE_BYTES]);
+        }
+        f.put("main.dur", imports);
+        assert!(f.project().unwrap_err().contains("source byte limit"));
+        for i in 1..MAX_DEPTH {
+            f.put(
+                &format!("d{i}.dur"),
+                if i + 1 == MAX_DEPTH {
+                    String::new()
+                } else {
+                    format!("import d{};", i + 1)
+                },
+            );
+        }
+        // main -> d1 -> ... -> d15 fits; adding an intermediate file does not.
+        f.put("main.dur", "import d1;");
+        f.project().unwrap();
+        f.put("main.dur", "import d1; import wrap;");
+        f.put("wrap.dur", "import d1;");
+        assert!(f.project().unwrap_err().contains("import depth limit"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_sources_and_directories_outside_root() {
+        use std::os::unix::fs::symlink;
+        let f = Fixture::new();
+        let other = Fixture::new();
+        other.put("target.dur", "int secret() { return 1; }");
+        symlink(other.0.join("target.dur"), f.0.join("outside.dur")).unwrap();
+        f.put("main.dur", "import outside;");
+        assert!(f.project().unwrap_err().contains("symlinks"));
+        symlink(&other.0, f.0.join("away")).unwrap();
+        f.put("main.dur", "import away.target;");
+        assert!(f.project().unwrap_err().contains("symlinks"));
+        assert!(load(&f.0.join("outside.dur"))
+            .unwrap_err()
+            .contains("symlinks"));
+    }
+}

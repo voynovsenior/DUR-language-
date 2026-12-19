@@ -4,10 +4,11 @@ const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 10_000;
 const MAX_DEPTH: usize = 64;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Token<'a> {
     Name(&'a str),
     Int(i64),
+    Float(f64),
     Text(&'a str),
     Sym(&'a str),
     Eof,
@@ -38,6 +39,7 @@ fn reserved(name: &str) -> bool {
             | "int64"
             | "bool"
             | "Bytes"
+            | "IntVec"
             | "Json"
             | "true"
             | "false"
@@ -123,6 +125,61 @@ fn text_literal(raw: &str, at: usize) -> Result<String, String> {
     Ok(out)
 }
 
+// A numeric token starts with an ASCII digit. Only the exponent may
+// contain a sign: unary minus remains an expression operator.
+fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
+    let bytes = source.as_bytes();
+    let mut end = start + 1;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    let fraction = bytes.get(end) == Some(&b'.');
+    if fraction {
+        end += 1;
+        if !bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            return Err(error(end, "expected decimal digit after '.'"));
+        }
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+    }
+    let exponent = matches!(bytes.get(end), Some(b'e' | b'E'));
+    if exponent {
+        end += 1;
+        if matches!(bytes.get(end), Some(b'+' | b'-')) {
+            end += 1;
+        }
+        if !bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            return Err(error(end, "expected decimal digit in exponent"));
+        }
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+    }
+    if bytes.get(end).is_some_and(|b| start_name(*b)) {
+        return Err(error(
+            end,
+            "numeric suffixes, bases and separators are not supported",
+        ));
+    }
+    let raw = &source[start..end];
+    let token = if fraction || exponent {
+        let value: f64 = raw
+            .parse()
+            .map_err(|_| error(start, "invalid float64 literal"))?;
+        if !value.is_finite() {
+            return Err(error(start, "float64 literal is out of finite range"));
+        }
+        Token::Float(value)
+    } else {
+        Token::Int(
+            raw.parse()
+                .map_err(|_| error(start, "integer literal out of int64 range"))?,
+        )
+    };
+    Ok((token, end))
+}
+
 fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
     if source.len() > MAX_SOURCE {
         return Err(error(0, "source limit (65536 bytes)"));
@@ -167,20 +224,9 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
             }
             Token::Name(&source[start..pos])
         } else if head.is_ascii_digit() {
-            pos += 1;
-            while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
-                pos += 1;
-            }
-            if bytes.get(pos).is_some_and(|b| start_name(*b)) {
-                return Err(error(
-                    start,
-                    "only decimal integers without suffixes or separators are supported",
-                ));
-            }
-            let value = source[start..pos]
-                .parse()
-                .map_err(|_| error(start, "integer literal out of int64 range"))?;
-            Token::Int(value)
+            let (token, end) = number(source, start)?;
+            pos = end;
+            token
         } else if head == b'"' {
             pos += 1;
             let payload = pos;
@@ -326,8 +372,12 @@ impl<'a> Parser<'a> {
     fn ty(&mut self) -> Result<Type, String> {
         let element = if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
             Type::Int
+        } else if self.accept(Token::Name("float64")) {
+            Type::Float
         } else if self.accept(Token::Name("bool")) {
             Type::Bool
+        } else if self.accept(Token::Name("IntVec")) {
+            Type::IntVec
         } else if self.accept(Token::Name("Bytes")) {
             Type::Bytes
         } else if self.accept(Token::Name("string")) {
@@ -540,6 +590,7 @@ impl<'a> Parser<'a> {
         let start = self.take();
         let mut left = match start.token {
             Token::Int(value) => Measured::leaf(Expr::Int(value)),
+            Token::Float(value) => Measured::leaf(Expr::Float(value)),
             Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte)?)),
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
@@ -752,6 +803,56 @@ mod tests {
         assert!(
             matches!(unary.as_ref(), Expr::Unary(Unary::Neg, inner) if matches!(inner.as_ref(), Expr::Field(..)))
         );
+    }
+
+    #[test]
+    fn float64_literals_and_integer_literals_remain_distinct() {
+        let p = parse("float64 sample(float64[2] x) { return -1.2 + 1e3 * 1.2e-3; }").unwrap();
+        let f = &p.functions[0];
+        assert_eq!(f.ret, Type::Float);
+        assert_eq!(f.params[0].0, Type::Array(Box::new(Type::Float), 2));
+        let Stmt::Return(Expr::Binary(Binary::Add, lhs, rhs)) = &f.body[0] else {
+            panic!()
+        };
+        assert!(
+            matches!(lhs.as_ref(), Expr::Unary(Unary::Neg, f) if matches!(f.as_ref(), Expr::Float(v) if *v == 1.2))
+        );
+        assert!(matches!(rhs.as_ref(), Expr::Binary(Binary::Mul, l, r) if
+            matches!(l.as_ref(), Expr::Float(v) if *v == 1000.0) &&
+            matches!(r.as_ref(), Expr::Float(v) if *v == 0.0012)));
+        for (src, bits) in [
+            ("0.0", 0.0_f64.to_bits()),
+            ("5E+1", 50.0_f64.to_bits()),
+            ("4.9406564584124654e-324", 1),
+            ("1.7976931348623157e308", f64::MAX.to_bits()),
+        ] {
+            assert!(
+                matches!(lex(src).unwrap()[0].token, Token::Float(v) if v.to_bits() == bits),
+                "{src}"
+            );
+        }
+        assert!(matches!(
+            lex("9223372036854775807").unwrap()[0].token,
+            Token::Int(i64::MAX)
+        ));
+    }
+
+    #[test]
+    fn rejects_unsupported_float_spellings_and_overflow() {
+        for s in [
+            ".5", "1.", "1.e2", "1e", "1e+", "1e-", "1.0e2e3", "1e2f", "1.0_5", "1e1_2", "0x1.1",
+            "1..2", "0.5.2", "1e309", "1.8e308", "1e２", "１.0",
+        ] {
+            let msg = parse(&format!("float64 f() {{ return {s}; }}")).expect_err(s);
+            assert!(msg.starts_with("byte "), "{s}: {msg}");
+        }
+        // Names never denote special numeric values; resolving an unbound name
+        // belongs to the checker, so previously valid bindings remain legal.
+        for name in ["NaN", "Inf", "Infinity"] {
+            assert!(matches!(lex(name).unwrap()[0].token, Token::Name(n) if n == name));
+            parse(&format!("int f(int {name}) {{ return {name}; }}")).unwrap();
+        }
+        assert!(parse("float64[1.0] f() { return [1.0]; }").is_err());
     }
 
     #[test]

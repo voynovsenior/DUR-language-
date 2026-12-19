@@ -29,6 +29,8 @@ fn field(name: &str) -> String {
 fn ty(value: &Type) -> String {
     match value {
         Type::Int => "i64".into(),
+        Type::Float => "f64".into(),
+        Type::IntVec => "dur_host::collections::IntVec".into(),
         Type::Bool => "bool".into(),
         Type::Bytes => "dur_host::Bytes".into(),
         Type::Text => "dur_host::Text".into(),
@@ -42,6 +44,13 @@ fn expr(out: &mut String, value: &Expr) {
     match value {
         Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
         Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
+        // Embed the binary64 representation decided by the front end, not
+        // source text or a new decimal spelling. This preserves signed zero
+        // and subnormals, and never permits a non-finite value into DUR.
+        Expr::Float(value) if value.is_finite() => {
+            write!(out, "f64::from_bits(0x{:016x}u64)", value.to_bits()).unwrap()
+        }
+        Expr::Float(_) => out.push_str("dur_trap(\"non-finite float literal\")"),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
         Expr::Text(s) => write!(out, "dur_host::text_literal({s:?})").unwrap(),
         Expr::Name(name) => out.push_str(&local(name)),
@@ -335,17 +344,54 @@ fn dur_trap(message: &str) -> ! {
     std::process::exit(1)
 }
 
-fn dur_neg(a: i64) -> i64 { a.checked_neg().unwrap_or_else(|| dur_trap("negation overflow")) }
-fn dur_add(a: i64, b: i64) -> i64 { a.checked_add(b).unwrap_or_else(|| dur_trap("addition overflow")) }
-fn dur_sub(a: i64, b: i64) -> i64 { a.checked_sub(b).unwrap_or_else(|| dur_trap("subtraction overflow")) }
-fn dur_mul(a: i64, b: i64) -> i64 { a.checked_mul(b).unwrap_or_else(|| dur_trap("multiplication overflow")) }
-fn dur_div(a: i64, b: i64) -> i64 {
-    if b == 0 { dur_trap("division by zero"); }
-    a.checked_div(b).unwrap_or_else(|| dur_trap("division overflow"))
+// The front end requires both operands to have the same type; the generic
+// signature preserves that rule in Rust as well. Rust call operands are
+// evaluated once, left to right, before any arithmetic or zero checks.
+trait DurNumber: Copy {
+    fn is_zero(self) -> bool;
+    fn neg(self) -> Option<Self>;
+    fn add(self, b: Self) -> Option<Self>;
+    fn sub(self, b: Self) -> Option<Self>;
+    fn mul(self, b: Self) -> Option<Self>;
+    fn div(self, b: Self) -> Option<Self>;
+    fn rem(self, b: Self) -> Option<Self>;
 }
-fn dur_rem(a: i64, b: i64) -> i64 {
-    if b == 0 { dur_trap("remainder by zero"); }
-    a.checked_rem(b).unwrap_or_else(|| dur_trap("remainder overflow"))
+
+impl DurNumber for i64 {
+    fn is_zero(self) -> bool { self == 0 }
+    fn neg(self) -> Option<Self> { self.checked_neg() }
+    fn add(self, b: Self) -> Option<Self> { self.checked_add(b) }
+    fn sub(self, b: Self) -> Option<Self> { self.checked_sub(b) }
+    fn mul(self, b: Self) -> Option<Self> { self.checked_mul(b) }
+    fn div(self, b: Self) -> Option<Self> { self.checked_div(b) }
+    fn rem(self, b: Self) -> Option<Self> { self.checked_rem(b) }
+}
+
+// All Float inputs are finite (literal and host ingress validated); underflow
+// to signed zero is valid, as are subnormals. Non-finite results are traps.
+fn dur_finite(value: f64) -> Option<f64> { value.is_finite().then_some(value) }
+
+impl DurNumber for f64 {
+    fn is_zero(self) -> bool { self == 0.0 } // includes negative zero
+    fn neg(self) -> Option<Self> { dur_finite(-self) }
+    fn add(self, b: Self) -> Option<Self> { dur_finite(self + b) }
+    fn sub(self, b: Self) -> Option<Self> { dur_finite(self - b) }
+    fn mul(self, b: Self) -> Option<Self> { dur_finite(self * b) }
+    fn div(self, b: Self) -> Option<Self> { dur_finite(self / b) }
+    fn rem(self, b: Self) -> Option<Self> { dur_finite(self % b) }
+}
+
+fn dur_neg<T: DurNumber>(a: T) -> T { a.neg().unwrap_or_else(|| dur_trap("negation overflow")) }
+fn dur_add<T: DurNumber>(a: T, b: T) -> T { a.add(b).unwrap_or_else(|| dur_trap("addition overflow")) }
+fn dur_sub<T: DurNumber>(a: T, b: T) -> T { a.sub(b).unwrap_or_else(|| dur_trap("subtraction overflow")) }
+fn dur_mul<T: DurNumber>(a: T, b: T) -> T { a.mul(b).unwrap_or_else(|| dur_trap("multiplication overflow")) }
+fn dur_div<T: DurNumber>(a: T, b: T) -> T {
+    if b.is_zero() { dur_trap("division by zero"); }
+    a.div(b).unwrap_or_else(|| dur_trap("division overflow"))
+}
+fn dur_rem<T: DurNumber>(a: T, b: T) -> T {
+    if b.is_zero() { dur_trap("remainder by zero"); }
+    a.rem(b).unwrap_or_else(|| dur_trap("remainder overflow"))
 }
 
 "#;
@@ -387,6 +433,8 @@ pub fn emit(program: &Program) -> String {
         out.push_str(include_str!("../../runtime/host/src/core.rs"));
         out.push_str("\npub mod cap_io {\n");
         out.push_str(include_str!("../../runtime/host/src/io.rs"));
+        out.push_str("\n}\npub mod collections {\n");
+        out.push_str(include_str!("../../runtime/host/src/collections.rs"));
         out.push_str("\n}\n}\n");
     }
     out

@@ -1,5 +1,5 @@
 use super::ast::Type;
-use Type::{Bool, Bytes, Int, Json, Text};
+use Type::{Bool, Bytes, Float, Int, IntVec, Json, Text};
 
 pub struct Builtin {
     pub rust: &'static str,
@@ -9,6 +9,19 @@ pub struct Builtin {
 
 pub fn resolve(name: &str) -> Option<Builtin> {
     let (rust, args, out): (&'static str, &'static [Type], Type) = match name {
+        "vec_new" => ("dur_host::collections::vec_new", &[], IntVec),
+        "vec_len" => ("dur_host::collections::vec_len", &[IntVec], Int),
+        "vec_get" => ("dur_host::collections::vec_get", &[IntVec, Int], Int),
+        "vec_push" => ("dur_host::collections::vec_push", &[IntVec, Int], IntVec),
+        "vec_set" => (
+            "dur_host::collections::vec_set",
+            &[IntVec, Int, Int],
+            IntVec,
+        ),
+        "i64_to_be" => ("dur_host::collections::i64_to_be", &[Int], Bytes),
+        "i64_from_be" => ("dur_host::collections::i64_from_be", &[Bytes], Int),
+        "int_to_float" => ("dur_host::collections::int_to_float", &[Int], Float),
+        "float_to_int" => ("dur_host::collections::float_to_int", &[Float], Int),
         "bytes_len" => ("dur_host::bytes_len", &[Bytes], Int),
         "bytes_get" => ("dur_host::bytes_get", &[Bytes, Int], Int),
         "bytes_slice" => ("dur_host::bytes_slice", &[Bytes, Int, Int], Bytes),

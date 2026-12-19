@@ -1,0 +1,13 @@
+module lib13.math;
+
+// Arithmetic mean of a non-empty snapshot. No implicit int/float conversions.
+float64 sample_mean(IntVec readings) {
+    int count = vec_len(readings);
+    mut float64 total = 0.0;
+    mut int i = 0;
+    while (i < count) {
+        total = total + int_to_float(vec_get(readings, i));
+        i += 1;
+    }
+    return total / int_to_float(count);
+}

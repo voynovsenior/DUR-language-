@@ -1,0 +1,9 @@
+module lib13.samples;
+
+// Each operation returns a new vector. Callers may retain older snapshots.
+IntVec captured_readings() {
+    IntVec start = vec_new();
+    IntVec first = vec_push(start, 10);
+    IntVec second = vec_push(first, 14);
+    return vec_push(second, 30);
+}

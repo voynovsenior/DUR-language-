@@ -1,6 +1,8 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
+    Float,
+    IntVec,
     Bool,
     Bytes,
     Text,
@@ -61,6 +63,7 @@ pub enum Stmt {
 #[derive(Debug)]
 pub enum Expr {
     Int(i64),
+    Float(f64),
     Bool(bool),
     Text(String),
     Name(String),

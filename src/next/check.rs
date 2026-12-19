@@ -1,7 +1,7 @@
 use super::{ast::*, builtins};
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Bytes Json import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Bytes Json IntVec import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -31,13 +31,32 @@ struct Checker<'a> {
     frame_cells: usize,
 }
 
+fn numeric(t: &Type) -> bool {
+    matches!(t, Type::Int | Type::Float)
+}
+
 fn scalar(t: &Type) -> bool {
-    matches!(t, Type::Int | Type::Bool)
+    numeric(t) || *t == Type::Bool
+}
+
+fn require_numeric(t: &Type, at: &str) -> Result<(), String> {
+    if !numeric(t) {
+        return Err(format!(
+            "type mismatch in {at}: expected int or float64, found {t:?}"
+        ));
+    }
+    Ok(())
 }
 
 fn leaf_cells(ty: &Type) -> Option<usize> {
     match ty {
-        Type::Int | Type::Bool | Type::Bytes | Type::Text | Type::Json => Some(1),
+        Type::Int
+        | Type::Float
+        | Type::Bool
+        | Type::Bytes
+        | Type::Text
+        | Type::Json
+        | Type::IntVec => Some(1),
         Type::Array(inner, n) if scalar(inner) && (1..=64).contains(n) => Some(*n),
         _ => None,
     }
@@ -75,7 +94,7 @@ impl<'a> Checker<'a> {
                     .sum::<usize>()
                     .max(1))
             }
-            _ => Err("arrays need 1..=64 int or bool elements".into()),
+            _ => Err("arrays need 1..=64 int, float64 or bool elements".into()),
         }
     }
 
@@ -114,6 +133,8 @@ impl<'a> Checker<'a> {
         use Binary::*;
         Ok(match exp {
             Expr::Int(_) => Type::Int,
+            Expr::Float(value) if value.is_finite() => Type::Float,
+            Expr::Float(_) => return Err("float64 literal must be finite".into()),
             Expr::Bool(_) => Type::Bool,
             Expr::Text(_) => Type::Text,
             Expr::Name(n) => self.lookup(n)?.ty.clone(),
@@ -123,7 +144,7 @@ impl<'a> Checker<'a> {
                 }
                 let first = self.expr(&values[0])?;
                 if !scalar(&first) {
-                    return Err("array elements must be int or bool".into());
+                    return Err("array elements must be int, float64 or bool".into());
                 }
                 for v in &values[1..] {
                     require(&self.expr(v)?, &first, "array element")?;
@@ -138,26 +159,33 @@ impl<'a> Checker<'a> {
                 *item
             }
             Expr::Unary(op, value) => {
-                let t = match op {
-                    Unary::Neg => Type::Int,
-                    Unary::Not => Type::Bool,
-                };
-                require(&self.expr(value)?, &t, "unary operator")?;
+                let t = self.expr(value)?;
+                match op {
+                    Unary::Neg => require_numeric(&t, "unary minus")?,
+                    Unary::Not => require(&t, &Type::Bool, "logical negation")?,
+                }
                 t
             }
             Expr::Binary(op, a, b) => {
                 let left = self.expr(a)?;
                 let right = self.expr(b)?;
-                let (t, out) = match op {
-                    Add | Sub | Mul | Div | Rem => (Type::Int, Type::Int),
-                    Lt | Le | Gt | Ge => (Type::Int, Type::Bool),
-                    And | Or => (Type::Bool, Type::Bool),
-                    Eq | Ne if scalar(&left) => (left.clone(), Type::Bool),
+                require(&right, &left, "binary operator right operand")?;
+                match op {
+                    Add | Sub | Mul | Div | Rem => {
+                        require_numeric(&left, "arithmetic")?;
+                        left
+                    }
+                    Lt | Le | Gt | Ge => {
+                        require_numeric(&left, "comparison")?;
+                        Type::Bool
+                    }
+                    And | Or => {
+                        require(&left, &Type::Bool, "logical operator")?;
+                        Type::Bool
+                    }
+                    Eq | Ne if scalar(&left) => Type::Bool,
                     Eq | Ne => return Err("equality is only supported for scalar values".into()),
-                };
-                require(&left, &t, "binary operator left operand")?;
-                require(&right, &t, "binary operator right operand")?;
-                out
+                }
             }
             Expr::Call(name, args) => {
                 if name == "main" {
@@ -269,7 +297,7 @@ impl<'a> Checker<'a> {
                         return Err(format!("assignment to immutable binding: {name}"));
                     }
                     if *op != AssignOp::Set {
-                        require(&var.ty, &Type::Int, "compound assignment")?;
+                        require_numeric(&var.ty, "compound assignment")?;
                     }
                     require(
                         &self.expr(value)?,
@@ -293,7 +321,7 @@ impl<'a> Checker<'a> {
                     };
                     require(&self.expr(index)?, &Type::Int, "array index")?;
                     if *op != AssignOp::Set {
-                        require(item, &Type::Int, "compound assignment")?;
+                        require_numeric(item, "compound assignment")?;
                     }
                     require(&self.expr(value)?, item, "array assignment")?;
                     false
@@ -349,7 +377,7 @@ pub fn check(p: &Program) -> Result<(), String> {
             name_ok(f, false)?;
             cells += leaf_cells(t).ok_or_else(|| {
                 format!(
-                    "structure field {}.{f} must be scalar or a scalar array",
+                    "structure field {}.{f} must be scalar, a runtime handle or a scalar array",
                     s.name
                 )
             })?;
@@ -398,4 +426,165 @@ pub fn check(p: &Program) -> Result<(), String> {
         .map_err(|msg: String| format!("{}: {msg}", f.name))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checker() -> Checker<'static> {
+        Checker {
+            structs: BTreeMap::new(),
+            funcs: BTreeMap::new(),
+            scopes: vec![BTreeMap::new()],
+            loops: 0,
+            frame_cells: 0,
+        }
+    }
+
+    fn name(n: &str) -> Expr {
+        Expr::Name(n.into())
+    }
+
+    #[test]
+    fn arithmetic_and_comparisons_require_identical_numeric_operands() {
+        use Binary::*;
+        let mut c = checker();
+        let types = [
+            ("i", Type::Int),
+            ("f", Type::Float),
+            ("b", Type::Bool),
+            ("v", Type::IntVec),
+            ("s", Type::Text),
+            ("a", Type::Array(Box::new(Type::Float), 2)),
+        ];
+        for (n, t) in &types {
+            c.define(n, t, false).unwrap();
+        }
+        for (x, xt) in &types {
+            for (y, yt) in &types {
+                for op in [Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Eq, Ne, And, Or] {
+                    let result = c.expr(&Expr::Binary(op, Box::new(name(x)), Box::new(name(y))));
+                    let expected = match op {
+                        _ if xt != yt => None,
+                        Add | Sub | Mul | Div | Rem if matches!(xt, Type::Int | Type::Float) => {
+                            Some(xt.clone())
+                        }
+                        Lt | Le | Gt | Ge if matches!(xt, Type::Int | Type::Float) => {
+                            Some(Type::Bool)
+                        }
+                        Eq | Ne if matches!(xt, Type::Bool | Type::Int | Type::Float) => {
+                            Some(Type::Bool)
+                        }
+                        And | Or if *xt == Type::Bool => Some(Type::Bool),
+                        _ => None,
+                    };
+                    assert_eq!(result.ok(), expected, "{xt:?} {op:?} {yt:?}");
+                }
+            }
+        }
+        for (n, t) in &types {
+            assert_eq!(
+                c.expr(&Expr::Unary(Unary::Not, Box::new(name(n)))).ok(),
+                (*t == Type::Bool).then_some(Type::Bool)
+            );
+            assert_eq!(
+                c.expr(&Expr::Unary(Unary::Neg, Box::new(name(n)))).ok(),
+                matches!(t, Type::Float | Type::Int).then(|| t.clone())
+            );
+        }
+    }
+
+    #[test]
+    fn nonfinite_literals_are_rejected_even_for_ast_callers() {
+        let c = checker();
+        for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(c.expr(&Expr::Float(n)).is_err());
+        }
+        for n in [0.0, -0.0, f64::MAX, f64::MIN_POSITIVE] {
+            assert_eq!(c.expr(&Expr::Float(n)).unwrap(), Type::Float);
+        }
+    }
+
+    #[test]
+    fn float_arrays_keep_size_index_and_element_type_checks() {
+        let mut c = checker();
+        let array = Type::Array(Box::new(Type::Float), 2);
+        assert_eq!(c.cells(&array).unwrap(), 2);
+        assert_eq!(
+            c.expr(&Expr::Array(vec![Expr::Float(0.0), Expr::Float(-1.0)]))
+                .unwrap(),
+            array
+        );
+        assert!(c
+            .expr(&Expr::Array(vec![Expr::Float(1.0), Expr::Int(1)]))
+            .is_err());
+        assert!(c.cells(&Type::Array(Box::new(Type::Float), 65)).is_err());
+        assert_eq!(c.cells(&Type::IntVec).unwrap(), 1);
+        assert!(c.cells(&Type::Array(Box::new(Type::IntVec), 2)).is_err());
+        assert!(c.define("IntVec", &Type::Int, false).is_err());
+        c.define("a", &array, true).unwrap();
+        assert_eq!(
+            c.expr(&Expr::Index(Box::new(name("a")), Box::new(Expr::Int(0))))
+                .unwrap(),
+            Type::Float
+        );
+        assert!(c
+            .expr(&Expr::Index(
+                Box::new(name("a")),
+                Box::new(Expr::Float(0.0))
+            ))
+            .is_err());
+    }
+
+    #[test]
+    fn compound_assignments_preserve_float_type_and_mutability() {
+        fn assignments(op: AssignOp, value: fn() -> Expr) -> Vec<Stmt> {
+            vec![
+                Stmt::Assign {
+                    name: "x".into(),
+                    op,
+                    value: value(),
+                },
+                Stmt::AssignIndex {
+                    name: "a".into(),
+                    op,
+                    index: Expr::Int(0),
+                    value: value(),
+                },
+            ]
+        }
+        for op in [
+            AssignOp::Add,
+            AssignOp::Sub,
+            AssignOp::Mul,
+            AssignOp::Div,
+            AssignOp::Rem,
+        ] {
+            for (mutable, make, accept) in [
+                (true, (|| Expr::Float(1.0)) as fn() -> Expr, true),
+                (true, || Expr::Int(1), false),
+                (false, || Expr::Float(1.0), false),
+            ] {
+                for stmt in assignments(op, make) {
+                    let stmts = [stmt];
+                    let mut c = Checker {
+                        structs: BTreeMap::new(),
+                        funcs: BTreeMap::new(),
+                        scopes: vec![BTreeMap::new()],
+                        loops: 0,
+                        frame_cells: 0,
+                    };
+                    c.define("x", &Type::Float, mutable).unwrap();
+                    c.define("a", &Type::Array(Box::new(Type::Float), 1), mutable)
+                        .unwrap();
+                    assert_eq!(
+                        c.body(&stmts, &Type::Int).is_ok(),
+                        accept,
+                        "{op:?} {mutable} {stmts:?}"
+                    );
+                }
+            }
+        }
+    }
 }

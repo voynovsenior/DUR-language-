@@ -1,11 +1,11 @@
-name: DUR Next Build 3 native release
+name: DUR Next 1.3 native preview release
 on:
   push:
-    branches: [release/dur-next-v0.3.0-alpha.1]
+    branches: [release/dur-next-v1.3.0-alpha.1]
 permissions:
   contents: read
 concurrency:
-  group: dur-next-v0.3.0-alpha.1
+  group: dur-next-v1.3.0-alpha.1
   cancel-in-progress: false
 
 jobs:
@@ -28,7 +28,7 @@ jobs:
             variant: Linux-x64
             binary: target/release/dur-next
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -58,14 +58,14 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dur-next-checked-${{ matrix.variant }}
-          path: dist-next/DUR-Next-0.3.0-alpha.1-${{ matrix.variant }}.zip
+          path: dist-next/DUR-Next-1.3.0-alpha.1-${{ matrix.variant }}.zip
           if-no-files-found: error
           retention-days: 7
 
   release:
     name: Publish four verified native archives
     needs: package
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/dur-next-v0.3.0-alpha.1'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/dur-next-v1.3.0-alpha.1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -80,11 +80,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: dur-next-v0.3.0-alpha.1
+          TAG: dur-next-v1.3.0-alpha.1
         run: |
           set -euo pipefail
           cd assets
-          archives=(DUR-Next-0.3.0-alpha.1-{macOS-arm64,macOS-x64,Windows-x64,Linux-x64}.zip)
+          archives=(DUR-Next-1.3.0-alpha.1-{macOS-arm64,macOS-x64,Windows-x64,Linux-x64}.zip)
+          shopt -s nullglob dotglob
+          files=(*)
+          test "${#files[@]}" -eq "${#archives[@]}"
           for archive in "${archives[@]}"; do
             test -s "$archive"
             unzip -tq "$archive" >/dev/null
@@ -92,13 +95,15 @@ jobs:
           sha256sum "${archives[@]}" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
           cat > "${RUNNER_TEMP}/notes.md" <<'NOTES'
-          **DUR Next Build 3 (0.3.0 Alpha 1)**: нативный CLI с байтовыми буферами, UTF-8, JSON, SHA-256, проверкой Ed25519, файловым хранилищем и TCP-клиентом для одного явно разрешённого адреса.
+          **DUR Next 1.3.0 Alpha 1**: предварительная версия компилятора. Новый учебный проект показывает относительные импорты нескольких файлов, Float64 и целочисленные векторы. Сохранены примеры Build 3 для байтов, JSON, проверки подписей, файлового хранилища и TCP.
 
-          Выберите ZIP в **Assets**: macOS-arm64 для Apple Silicon (в том числе M5), macOS-x64 для Intel, Windows-x64 или Linux-x64. Для проверки архива есть SHA256SUMS.txt. Распакуйте ZIP и откройте START-HERE.md. Для сборки программ установите Rust и Cargo; первый запуск с новой библиотекой обычно загружает зафиксированные зависимости. Для автономной сборки их надо предварительно кэшировать.
+          В **Assets** выберите ZIP для своей системы: macOS-arm64 (Apple Silicon, в том числе M5), macOS-x64 (Intel), Windows-x64 или Linux-x64. Сверьте его с SHA256SUMS.txt, распакуйте целиком и откройте START-HERE.md. Для компиляции программ нужен установленный Rust с Cargo и системным компоновщиком. Зависимости примеров с библиотекой среды выполнения нужно один раз загрузить или заранее кэшировать.
 
-          В каждом ZIP есть учебные примеры и smoke.py: он запускает настоящий CLI, собирает программу из DUR и сверяет данные на диске и ответ локального TCP-сервера. Не требует аккаунта или внешнего сервера. Это альфа, не блокчейн-платформа и не аудит безопасности. У TCP нет TLS; криптография не предоставляет генерацию ключей или подпись. macOS CLI не нотарифицирован Apple, Windows CLI не подписан сертификатом издателя.
+          В каждом ZIP есть учебное руководство DUR-1.3-RU.md, многофайловый project13.dur, каталог lib13/ и два проверочных сценария Python 3 (smoke.py, smoke13.py). Они запускают CLI и собранные им программы на том же типе системы.
+
+          Это альфа, не законченная реализация всей спецификации, не готовая блокчейн-платформа и не аудит безопасности. TCP работает без TLS; криптобиблиотека проверяет подписи, но не подписывает данные и не генерирует ключи. macOS CLI не нотарифицирован Apple; Windows CLI не подписан сертификатом издателя.
           NOTES
           gh release create "$TAG" "${archives[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "DUR Next Build 3 · 0.3.0 Alpha 1" --notes-file "${RUNNER_TEMP}/notes.md"
+            --title "DUR Next · 1.3.0 Alpha 1" --notes-file "${RUNNER_TEMP}/notes.md"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease

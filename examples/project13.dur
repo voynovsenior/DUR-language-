@@ -1,0 +1,18 @@
+// A small calibration pipeline. Build or run this entry with lib13/ next to it.
+import lib13.samples;
+import lib13.math;
+
+int main() {
+    IntVec original = captured_readings();
+    IntVec corrected = vec_set(original, 1, 20);
+    if (vec_get(original, 1) != 14 || vec_get(corrected, 1) != 20) { return -1; }
+    if (sample_mean(original) != 18.0) { return -2; }
+    float64 mean = sample_mean(corrected);
+    if (mean != 20.0) { return -3; }
+
+    // Fixed units for transfer: -(20 * 1.25 * 100) = -2500 centi-units.
+    int offset = float_to_int(-(mean * 1.25 * 1e2));
+    Bytes wire = i64_to_be(offset);
+    if (!text_eq(bytes_to_hex(wire), "fffffffffffff63c")) { return -4; }
+    return i64_from_be(wire);
+}

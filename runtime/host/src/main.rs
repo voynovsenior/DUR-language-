@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 // The dur-next CLI replaces this file in a private build directory.
 #[allow(dead_code)]
+mod collections;
+#[allow(dead_code)]
 mod core;
 #[allow(dead_code)]
 mod io;

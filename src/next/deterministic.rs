@@ -67,6 +67,7 @@ impl Profile<'_> {
             Type::Float | Type::Float32 | Type::Char | Type::UInt | Type::Narrow(_) | Type::Wide(_) | Type::Uint256 | Type::CastError => self.native,
             Type::Void | Type::Never => self.native && context == "return type",
             Type::Named(name) => self.native && (self.record)(name),
+            Type::Tuple(items) if self.native => super::scalar_ir::admits_flat_tuple(items),
             Type::Array(item, len) if self.native => {
                 (1..=64).contains(len)
                     && matches!(**item, Type::Int | Type::UInt | Type::Narrow(_) | Type::Wide(_) | Type::Uint256 | Type::Bool | Type::Float | Type::Float32 | Type::Char)
@@ -145,6 +146,13 @@ impl Profile<'_> {
                 self.expression(value)
             }
             Expr::CodePoint(value) if self.native => self.expression(value),
+            Expr::Tuple(items) if self.native => {
+                for item in items {
+                    self.expression(item)?;
+                }
+                Ok(())
+            }
+            Expr::TupleIndex(value, _) if self.native => self.expression(value),
             Expr::Array(items) if self.native => {
                 for item in items {
                     self.expression(item)?;

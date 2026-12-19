@@ -89,7 +89,23 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
         )
         .into(),
         Ty::Array(atom, len) => format!("[{}; {len}]", ty(Ty::from_atom(atom), records)).into(),
+        Ty::Tuple(shape) => tuple(
+            shape
+                .members()
+                .iter()
+                .map(|&item| ty(Ty::from_atom(item), records)),
+        )
+        .into(),
     }
+}
+
+fn tuple<'a>(items: impl Iterator<Item = Cow<'a, str>>) -> String {
+    let mut rendered = String::from("(");
+    for item in items {
+        write!(rendered, "{item},").unwrap();
+    }
+    rendered.push(')');
+    rendered
 }
 
 fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
@@ -113,6 +129,13 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
         Ty::Sum(SumShape::Result(ok, _)) => format!(
             "::std::result::Result::Ok({})",
             default_value(Ty::from_atom(ok), records)
+        )
+        .into(),
+        Ty::Tuple(shape) => tuple(
+            shape
+                .members()
+                .iter()
+                .map(|&item| default_value(Ty::from_atom(item), records)),
         )
         .into(),
         Ty::Array(atom, len) => {
@@ -232,13 +255,28 @@ pub(super) fn emit_function(
                     format_args!("f64::from_bits(0x{bits:016x}u64)"),
                 ),
                 Op::UInt(value) => push(out, &mut stack, i, format_args!("{value}u64")),
-                Op::Narrow(kind, value) => push(out, &mut stack, i, format_args!("{value}{}", kind.rust_type())),
-                Op::Wide(kind, bits) => push(out, &mut stack, i, format_args!("{}", kind.format_value(bits))),
+                Op::Narrow(kind, value) => push(
+                    out,
+                    &mut stack,
+                    i,
+                    format_args!("{value}{}", kind.rust_type()),
+                ),
+                Op::Wide(kind, bits) => push(
+                    out,
+                    &mut stack,
+                    i,
+                    format_args!("{}", kind.format_value(bits)),
+                ),
                 Op::Float32(bits) => push(
-                    out, &mut stack, i, format_args!("f32::from_bits(0x{bits:08x}u32)"),
+                    out,
+                    &mut stack,
+                    i,
+                    format_args!("f32::from_bits(0x{bits:08x}u32)"),
                 ),
                 Op::Uint256(hi, lo) => push(
-                    out, &mut stack, i,
+                    out,
+                    &mut stack,
+                    i,
                     format_args!("dur_host::numeric::U256::from_words({hi}u128, {lo}u128)"),
                 ),
                 Op::Read(slot) => push(out, &mut stack, i, format_args!("dur_slot_{slot}")),
@@ -287,6 +325,14 @@ pub(super) fn emit_function(
                 Op::MakeArray(len) => {
                     let items = stack.split_off(stack.len() - len).join(", ");
                     push(out, &mut stack, i, format_args!("[{items}]"));
+                }
+                Op::MakeTuple(len) => {
+                    let items = stack.split_off(stack.len() - len).join(", ");
+                    push(out, &mut stack, i, format_args!("({items},)"));
+                }
+                Op::TupleIndex(index) => {
+                    let base = pop(&mut stack);
+                    push(out, &mut stack, i, format_args!("{base}.{index}"));
                 }
                 Op::MakeSum(sum, case) => {
                     let kind = ty(Ty::Sum(sum), records);

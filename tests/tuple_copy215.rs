@@ -85,3 +85,71 @@ fn tuple_arity_member_type_and_bounds_are_not_approximated() {
         assert!(error.contains(message), "{error:?} lacked {message:?}");
     }
 }
+
+#[test]
+fn flat_tuple_control_flow_and_signatures_choose_verified_native_lowering() {
+    let source = r#"
+        int combine(Tuple<int> one,Tuple<bool,int,char> triple){
+            if(triple.0&&triple.2=='z'){return one.0+triple.1;}
+            return 0;
+        }
+        Tuple<bool,int,char> choose(bool yes){
+            if(yes){return (true,2,'z');}
+            return (false,0,'n');
+        }
+        int main(){Tuple<int> a=(40,);return combine(a,choose(true));}
+    "#;
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let fallback = dir.0.join("ast.dur");
+    fs::write(&main, source).unwrap();
+    let forced = source.replace(
+        "int main(){",
+        "struct Guard{bool flag;Option<Option<int>> ast_only;} int main(){if(!(Guard{flag:true,ast_only:Option<Option<int>>::None}).flag){return 0;}",
+    );
+    fs::write(&fallback, forced).unwrap();
+    let invoke = |command: &str, path: &std::path::Path| {
+        let result = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .arg(command)
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        String::from_utf8(result.stdout)
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
+    for (path, expected_verified) in [(&main, true), (&fallback, false)] {
+        let emitted = invoke("emit-rust", path);
+        let entry = emitted
+            .split_once("fn dur_fn_6d61696e(")
+            .expect("generated source includes entry")
+            .1;
+        let entry = entry.split("\n}").next().unwrap();
+        assert_eq!(
+            entry.contains("enum DurBlock"),
+            expected_verified,
+            "{entry}"
+        );
+        assert_eq!(invoke("run", path), "42\n");
+    }
+}
+
+#[test]
+fn aggregate_tuple_temporaries_keep_valid_ordinary_ast_fallback() {
+    let source = "int main(){return ((40,true),2).0.0+((1,false),2).1;}";
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    fs::write(&main, source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .arg("run")
+        .arg(&main)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
+}

@@ -2,8 +2,9 @@
 //! Deterministic admission checks the entire program; general emission also
 //! verifies compatible individual bodies after normal frontend validation.
 use super::ast::{
-    break_targets_current_loop, AssignOp, Binary, Expr, Function, MatchArm, NarrowInt, Program, Stmt,
-    StructDef, Type, Unary, WideInt, MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
+    break_targets_current_loop, AssignOp, Binary, Expr, Function, MatchArm, NarrowInt, Program,
+    Stmt, StructDef, Type, Unary, WideInt, MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
+    MAX_TUPLE_ITEMS,
 };
 use super::builtins::Wrapping;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -32,6 +33,7 @@ enum Ty {
     Float,
     Float32,
     Array(Atom, usize),
+    Tuple(TupleShape),
     Record(Id),
     Sum(SumShape),
     CheckedIndex(ArrayPlace, bool), // Exact place; true after a compound capture.
@@ -50,6 +52,30 @@ enum Atom {
     Char,
     Float,
     Float32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TupleShape {
+    items: [Atom; MAX_TUPLE_ITEMS],
+    len: usize,
+}
+
+impl TupleShape {
+    fn new<I: ExactSizeIterator<Item = Option<Atom>>>(members: I) -> Option<Self> {
+        let len = members.len();
+        if !(1..=MAX_TUPLE_ITEMS).contains(&len) {
+            return None;
+        }
+        let mut items = [Atom::Int; MAX_TUPLE_ITEMS];
+        for (slot, member) in items.iter_mut().zip(members) {
+            *slot = member?;
+        }
+        Some(Self { items, len })
+    }
+
+    fn members(&self) -> &[Atom] {
+        &self.items[..self.len]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +168,12 @@ impl SumShape {
 pub(super) fn admits_scalar_sum(kind: &Type) -> bool {
     SumShape::from_type(kind).is_some()
 }
+
+pub(super) fn admits_flat_tuple(members: &[Type]) -> bool {
+    TupleShape::new(members.iter().map(Atom::from_type)).is_some()
+}
+
+const TUPLE_AST_ONLY: &str = "IR tuple needs scalar members";
 
 const MAX_ARRAY_LEN: usize = 64;
 const MAX_AGGREGATE_CELLS: usize = 512;
@@ -332,6 +364,9 @@ impl Ty {
                 let atom = Atom::from_type(item)?;
                 (atom != Atom::CastError).then_some(Self::Array(atom, *len))
             }
+            Type::Tuple(items) if mode == Mode::Native => {
+                TupleShape::new(items.iter().map(Atom::from_type)).map(Self::Tuple)
+            }
             kind if mode == Mode::Native => SumShape::from_type(kind).map(Self::Sum),
             _ => None,
         }
@@ -371,6 +406,7 @@ impl Ty {
     fn aggregate_cells(self, records: &RecordTable<'_>) -> usize {
         match self {
             Self::Array(_, len) => len,
+            Self::Tuple(tuple) => tuple.len,
             Self::Record(id) => records.layouts[id].cells,
             Self::Sum(_) => 2,
             _ => 0,
@@ -384,6 +420,12 @@ impl Ty {
             }
             Self::CapturedField(_) => {
                 Err("captured IR field cannot appear in a slot or signature".into())
+            }
+            Self::Tuple(_) if mode == Mode::Deterministic => Err(format!(
+                "tuple {context} are not allowed in deterministic IR"
+            )),
+            Self::Tuple(tuple) if !(1..=MAX_TUPLE_ITEMS).contains(&tuple.len) => {
+                Err("invalid IR tuple width".into())
             }
             Self::Sum(_) if mode == Mode::Deterministic => Err(format!(
                 "tagged sum {context} are not allowed in deterministic IR"
@@ -434,7 +476,16 @@ impl Ty {
     }
 
     fn numeric(self) -> bool {
-        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Wide(_) | Self::Uint256 | Self::Float | Self::Float32)
+        matches!(
+            self,
+            Self::Int
+                | Self::UInt
+                | Self::Narrow(_)
+                | Self::Wide(_)
+                | Self::Uint256
+                | Self::Float
+                | Self::Float32
+        )
     }
 }
 
@@ -453,7 +504,7 @@ enum Op {
     CodePoint,
     Cast(Atom),
     CastError,
-    Float(u64), // Exact IEEE binary64 bits, verified finite before emission.
+    Float(u64),   // Exact IEEE binary64 bits, verified finite before emission.
     Float32(u32), // Exact IEEE binary32 bits.
     Read(Id),
     Write(Id),
@@ -461,6 +512,8 @@ enum Op {
     Binary(Binary),
     Wrapping(Wrapping),
     MakeArray(usize),
+    MakeTuple(usize),
+    TupleIndex(usize),
     MakeSum(SumShape, Case),
     MakeRecord(Id, Box<[usize]>), // Layout and literal field indices in source order.
     Field(Id),                    // Global field ID, checked against operand layout.
@@ -723,6 +776,9 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
             }
             Ok(_) => {} // A wider aggregate-copy frame keeps the checked AST.
             Err(VerifyError::WorkLimit) => break,
+            // The checked AST admits nested and standard-wrapper tuples; they
+            // are not representable in this intentionally flat IR.
+            Err(VerifyError::TupleNeedsAst) => {}
             Err(error) => {
                 return Err(format!(
                     "scalar control flow: {}: {}",
@@ -759,7 +815,7 @@ impl VerifiedFunction {
                 .sum::<usize>();
             for op in &block.ops {
                 cells += match *op {
-                    Op::MakeArray(len) => len,
+                    Op::MakeArray(len) | Op::MakeTuple(len) => len,
                     Op::MakeSum(sum, _) => Ty::Sum(sum).aggregate_cells(records),
                     Op::MakeRecord(id, _) => records.layouts[id].cells,
                     Op::Read(id) => self.graph.locals[id].aggregate_cells(records),
@@ -1117,6 +1173,11 @@ impl Builder<'_> {
                     .ok_or("IR array literal requires a scalar item")?;
                 Ok(Ty::Array(atom, items.len()))
             }
+            // This helper recovers aggregate types for special operations.
+            // A projection through an ordinary tuple may need checked-AST
+            // aggregate semantics. Straight scalar tuple expressions use the
+            // independently verified operand stack, not this helper.
+            Expr::Tuple(_) | Expr::TupleIndex(..) => Err(TUPLE_AST_ONLY.into()),
             Expr::ArrayGet(array, _) => {
                 let Ty::Array(atom, _) = self.tagged_expr_type(array)? else {
                     return Err("IR array_get requires a scalar array".into());
@@ -1239,6 +1300,16 @@ impl Builder<'_> {
                     i = self.expr(i, item)?;
                 }
                 Op::MakeArray(items.len())
+            }
+            Expr::Tuple(items) => {
+                for item in items {
+                    i = self.expr(i, item)?;
+                }
+                Op::MakeTuple(items.len())
+            }
+            Expr::TupleIndex(base, index) => {
+                i = self.expr(i, base)?;
+                Op::TupleIndex(*index)
             }
             Expr::Try(value) => {
                 let Ty::Sum(sum) = self.tagged_expr_type(value)? else {
@@ -1388,6 +1459,7 @@ impl VerifyBudget {
 #[derive(Debug)]
 enum VerifyError {
     WorkLimit,
+    TupleNeedsAst,
     Invalid(String),
 }
 
@@ -1395,6 +1467,7 @@ impl VerifyError {
     fn diagnostic(self) -> String {
         match self {
             Self::WorkLimit => format!("scalar verification work limit ({MAX_VERIFY_WORK})"),
+            Self::TupleNeedsAst => TUPLE_AST_ONLY.into(),
             Self::Invalid(message) => message,
         }
     }
@@ -1402,7 +1475,11 @@ impl VerifyError {
 
 impl From<String> for VerifyError {
     fn from(message: String) -> Self {
-        Self::Invalid(message)
+        if message == TUPLE_AST_ONLY {
+            Self::TupleNeedsAst
+        } else {
+            Self::Invalid(message)
+        }
     }
 }
 
@@ -1662,8 +1739,12 @@ fn verify(
                 Op::Unary(u) => {
                     let ty = match u {
                         Unary::Neg => match numeric_operand(&stack)? {
-                            Ty::UInt | Ty::Wide(WideInt::U128) | Ty::Uint256 => return Err("unsigned IR negation is not allowed".into()),
-                            Ty::Narrow(kind) if kind.unsigned() => return Err("unsigned IR negation is not allowed".into()),
+                            Ty::UInt | Ty::Wide(WideInt::U128) | Ty::Uint256 => {
+                                return Err("unsigned IR negation is not allowed".into())
+                            }
+                            Ty::Narrow(kind) if kind.unsigned() => {
+                                return Err("unsigned IR negation is not allowed".into())
+                            }
                             ty => ty,
                         },
                         Unary::Not => Ty::Bool,
@@ -1719,6 +1800,32 @@ fn verify(
                         pop(&mut stack, item)?;
                     }
                     stack.push(Ty::Array(atom, len));
+                }
+                Op::MakeTuple(len) => {
+                    if !(1..=MAX_TUPLE_ITEMS).contains(&len) {
+                        return Err("invalid IR tuple width".into());
+                    }
+                    budget.charge(len)?;
+                    let first = stack
+                        .len()
+                        .checked_sub(len)
+                        .ok_or("missing IR tuple elements")?;
+                    let shape = TupleShape::new(stack[first..].iter().copied().map(Ty::atom))
+                        .ok_or(VerifyError::TupleNeedsAst)?;
+                    Ty::Tuple(shape).check_mode(mode, "constructors", records)?;
+                    stack.truncate(first);
+                    stack.push(Ty::Tuple(shape));
+                }
+                Op::TupleIndex(index) => {
+                    let Some(Ty::Tuple(shape)) = stack.pop() else {
+                        return Err("IR positional projection requires a tuple".into());
+                    };
+                    let member = shape
+                        .members()
+                        .get(index)
+                        .copied()
+                        .ok_or("IR tuple projection out of bounds")?;
+                    stack.push(Ty::from_atom(member));
                 }
                 Op::MakeSum(sum, case) => {
                     Ty::Sum(sum).check_mode(mode, "constructors", records)?;
@@ -2355,6 +2462,53 @@ mod tests {
         )
         .unwrap_err();
         assert!(message.contains("Float calls"), "{message:?}");
+    }
+
+    #[test]
+    fn tuple_verifier_rejects_bad_arity_shape_projection_and_mode() {
+        let run = |mode, ops| {
+            verify(
+                &Graph {
+                    record_writes: RecordWrites::default(),
+                    locals: vec![],
+                    blocks: vec![block(ops, Exit::Return)],
+                },
+                &Signature {
+                    params: vec![],
+                    ret: Ty::Int,
+                },
+                &[],
+                &RecordTable::default(),
+                mode,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map_err(VerifyError::diagnostic)
+        };
+        use Op::{Bool, Int, MakeArray, MakeTuple, TupleIndex};
+        let valid = vec![Bool(true), Int(42), MakeTuple(2), TupleIndex(1)];
+        assert!(run(Mode::Native, valid.clone()).is_ok());
+        assert!(run(Mode::Deterministic, valid).is_err());
+        for (ops, fragment) in [
+            (vec![MakeTuple(0)], "invalid IR tuple width"),
+            (
+                vec![MakeTuple(MAX_TUPLE_ITEMS + 1)],
+                "invalid IR tuple width",
+            ),
+            (vec![Int(1), MakeTuple(2)], "missing IR tuple elements"),
+            (
+                vec![Int(1), MakeArray(1), MakeTuple(1)],
+                "needs scalar members",
+            ),
+            (vec![Int(1), MakeTuple(1), TupleIndex(1)], "out of bounds"),
+            (vec![Int(1), TupleIndex(0)], "requires a tuple"),
+            (
+                vec![Int(1), Bool(true), MakeTuple(2), TupleIndex(1)],
+                "expected Int",
+            ),
+        ] {
+            let error = run(Mode::Native, ops).unwrap_err();
+            assert!(error.contains(fragment), "{error:?} lacked {fragment:?}");
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ use durc::next::{check, check_deterministic};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const PURE: &str = r#"
@@ -93,8 +94,13 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("dur-deterministic-{}-{nonce}", std::process::id()));
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        // System clocks can return the same timestamp for parallel tests.
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "dur-deterministic-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
         fs::create_dir(&path).unwrap();
         Self(path)
     }

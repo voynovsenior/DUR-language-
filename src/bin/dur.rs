@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[path = "support/ledger214.rs"]
+mod ledger214;
 use durc::bytecode::{self, MAX_BYTECODE_BYTES};
 use std::{
     env, fs,
@@ -16,10 +18,43 @@ fn read(path: &str, limit: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>>
     Ok(bytes)
 }
 
+fn fuel_budget(text: &str) -> Result<u64, Box<dyn std::error::Error>> {
+    if text.is_empty() || !text.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("fuel must be a nonnegative decimal integer".into());
+    }
+    let fuel = text.parse::<u64>().map_err(|_| "execution fuel limit")?;
+    if fuel > bytecode::DUR2_MAX_FUEL {
+        return Err("execution fuel limit".into());
+    }
+    Ok(fuel)
+}
+
+fn run_dur2(input: &str, fuel: u64) -> Result<(), Box<dyn std::error::Error>> {
+    use bytecode::{Dur2Result, DUR2_PROFILE_ID};
+    let program = bytecode::verify_dur2(&read(input, MAX_BYTECODE_BYTES)?)?;
+    let outcome = program.execute_metered(fuel)?;
+    let used = outcome.fuel_used;
+    match outcome.result {
+        Dur2Result::Returned(value) => println!(
+            r#"{{"profile":"{DUR2_PROFILE_ID}","outcome":"returned","value":{value},"fuel_used":{used}}}"#
+        ),
+        Dur2Result::Trapped { code, pc, offset } => {
+            let code = code.code();
+            println!(
+                r#"{{"profile":"{DUR2_PROFILE_ID}","outcome":"trapped","trap":{code},"pc":{pc},"offset":{offset},"fuel_used":{used}}}"#
+            );
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
         [cmd] if cmd == "--version" => println!("DUR {}", env!("CARGO_PKG_VERSION")),
+        [cmd, state, batch, output] if cmd == "ledger-replay" => {
+            ledger214::replay(state, batch, output)?;
+        }
         [cmd, input] if cmd == "check" => {
             durc::compile(std::str::from_utf8(&read(input, 65_536)?)?)?;
             println!("OK");
@@ -54,19 +89,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", bytecode::execute(&read(input, MAX_BYTECODE_BYTES)?)?);
         }
         [cmd, input, flag, bound] if cmd == "run" && flag == "--fuel" => {
-            if bound.is_empty() || !bound.bytes().all(|c| c.is_ascii_digit()) {
-                return Err("fuel must be a nonnegative decimal integer".into());
-            }
-            let fuel = bound.parse::<usize>().map_err(|_| "execution fuel limit")?;
-            if fuel > bytecode::MAX_EXECUTION_FUEL {
-                return Err("execution fuel limit".into());
-            }
+            let fuel = fuel_budget(bound)? as usize;
             let program = bytecode::verify(&read(input, MAX_BYTECODE_BYTES)?)?;
             println!("{}", program.execute_with_fuel(fuel)?);
         }
+        [cmd, input] if cmd == "run-dur2-v1" => run_dur2(input, bytecode::DUR2_DEFAULT_FUEL)?,
+        [cmd, input, flag, bound] if cmd == "run-dur2-v1" && flag == "--fuel" => {
+            run_dur2(input, fuel_budget(bound)?)?;
+        }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur --version"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version"
                     .into(),
             )
         }

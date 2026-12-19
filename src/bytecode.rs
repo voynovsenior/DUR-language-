@@ -12,7 +12,83 @@ pub use loop_flow::build_loop;
 const MAGIC: &[u8; 4] = b"DUR0";
 pub const MAX_BYTECODE_BYTES: usize = 100_000;
 pub const MAX_INSTRUCTIONS: usize = 10_000;
-pub const MAX_EXECUTION_FUEL: usize = loop_flow::MAX_FUEL;
+pub const DUR2_PROFILE_ID: &str = "dur2-integer-v1";
+pub const DUR2_DEFAULT_FUEL: u64 = 10_000;
+pub const DUR2_MAX_FUEL: u64 = 1_000_000;
+pub const MAX_EXECUTION_FUEL: usize = DUR2_MAX_FUEL as usize;
+
+/// Numeric traps in the frozen `dur2-integer-v1` profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Dur2Trap {
+    FuelExhausted = 1,
+    IntegerOverflow = 2,
+    DivisionByZero = 3,
+}
+
+impl Dur2Trap {
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dur2Result {
+    Returned(i64),
+    Trapped {
+        code: Dur2Trap,
+        pc: u32,
+        offset: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dur2Outcome {
+    pub fuel_used: u64,
+    pub result: Dur2Result,
+}
+
+/// An inadmissible fuel request, rejected without executing instructions.
+/// Verification errors are also outside the metered runtime outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dur2FuelLimit;
+
+impl std::fmt::Display for Dur2FuelLimit {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("execution fuel limit")
+    }
+}
+impl std::error::Error for Dur2FuelLimit {}
+
+/// A verified program in the frozen DUR2 integer profile. It is not a
+/// general DUR-language or native executable, and owns no host capabilities.
+#[derive(Debug)]
+pub struct VerifiedDur2 {
+    program: loop_flow::Program,
+}
+
+impl VerifiedDur2 {
+    pub fn instruction_count(&self) -> usize {
+        self.program.len()
+    }
+
+    /// Execute with fresh registers and local slots. A valid trap is an
+    /// outcome, not a rejection of the wire or of the fuel request.
+    pub fn execute_metered(&self, fuel: u64) -> Result<Dur2Outcome, Dur2FuelLimit> {
+        loop_flow::execute_metered(&self.program, fuel)
+    }
+}
+
+/// Verify only DUR2 under `dur2-integer-v1`. DUR0/DUR1 and invalid
+/// bytes fail before an execution outcome can be produced.
+pub fn verify_dur2(code: &[u8]) -> Result<VerifiedDur2, Error> {
+    if code.len() > MAX_BYTECODE_BYTES || !code.starts_with(loop_flow::MAGIC) {
+        return Err(Error::new(0, "invalid DUR2 bytecode header or size"));
+    }
+    Ok(VerifiedDur2 {
+        program: loop_flow::verify(code)?,
+    })
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Register(usize);
@@ -169,7 +245,7 @@ impl Operation {
 enum VerifiedCode {
     Legacy(Vec<Instruction>),
     Flow(Vec<flow::Instruction>),
-    Loop(loop_flow::Program),
+    Loop(VerifiedDur2),
 }
 
 /// A fully checked bytecode program. The private instructions cannot be
@@ -184,13 +260,17 @@ impl VerifiedProgram {
         match &self.code {
             VerifiedCode::Legacy(code) => code.len(),
             VerifiedCode::Flow(code) => code.len(),
-            VerifiedCode::Loop(code) => code.len(),
+            VerifiedCode::Loop(code) => code.instruction_count(),
         }
     }
 
     /// Run with the default budget. No code has access to host capabilities.
     pub fn execute(&self) -> Result<i64, Error> {
-        self.execute_with_fuel(MAX_INSTRUCTIONS)
+        let fuel = match &self.code {
+            VerifiedCode::Loop(_) => DUR2_DEFAULT_FUEL as usize,
+            _ => MAX_INSTRUCTIONS,
+        };
+        self.execute_with_fuel(fuel)
     }
 
     /// Charge one fuel unit per executed instruction, even if it traps.
@@ -198,7 +278,7 @@ impl VerifiedProgram {
     pub fn execute_with_fuel(&self, fuel: usize) -> Result<i64, Error> {
         match &self.code {
             VerifiedCode::Flow(code) => flow::execute(code, fuel),
-            VerifiedCode::Loop(code) => loop_flow::execute(code, fuel),
+            VerifiedCode::Loop(code) => loop_flow::execute(&code.program, fuel),
             VerifiedCode::Legacy(code) => {
                 let mut values = Vec::with_capacity(code.len());
                 for (pc, Instruction { offset, operation }) in code.iter().enumerate() {
@@ -267,7 +347,7 @@ fn read<const N: usize>(code: &[u8], pos: &mut usize) -> Result<[u8; N], Error> 
 pub fn verify(code: &[u8]) -> Result<VerifiedProgram, Error> {
     if code.len() <= MAX_BYTECODE_BYTES && code.starts_with(loop_flow::MAGIC) {
         return Ok(VerifiedProgram {
-            code: VerifiedCode::Loop(loop_flow::verify(code)?),
+            code: VerifiedCode::Loop(verify_dur2(code)?),
         });
     }
     if code.len() <= MAX_BYTECODE_BYTES && code.starts_with(flow::MAGIC) {

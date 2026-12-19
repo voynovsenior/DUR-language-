@@ -1,5 +1,8 @@
 //! DUR2 portable integer control flow, including metered backward edges.
-use super::{read, Binary, Error, Operation, Register, MAX_BYTECODE_BYTES, MAX_INSTRUCTIONS};
+use super::{
+    read, Binary, Dur2FuelLimit, Dur2Outcome, Dur2Result, Dur2Trap, Error, Operation, Register,
+    DUR2_MAX_FUEL, MAX_BYTECODE_BYTES, MAX_INSTRUCTIONS,
+};
 use crate::{
     ast::{Expr, ExprId, Node},
     check::RESERVED,
@@ -9,7 +12,6 @@ use crate::{
 use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const MAGIC: &[u8; 4] = b"DUR2";
-pub(super) const MAX_FUEL: usize = 1_000_000;
 const MAX_SLOTS: usize = 256;
 const MAX_VERIFY_WORK: usize = 20_000_000;
 const BITS: usize = u64::BITS as usize;
@@ -467,20 +469,55 @@ fn verify_graph(program: &Program) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn execute(program: &Program, mut fuel: usize) -> Result<i64, Error> {
-    if fuel > MAX_FUEL {
-        return Err(Error::new(0, "execution fuel limit"));
+fn evaluate(operation: Operation, values: &[i64]) -> Result<i64, Dur2Trap> {
+    match operation {
+        Operation::Int(value) => Ok(value),
+        Operation::Copy(source) => Ok(source.load(values)),
+        Operation::Negate(source) => source
+            .load(values)
+            .checked_neg()
+            .ok_or(Dur2Trap::IntegerOverflow),
+        Operation::Binary(operator, lhs, rhs) => {
+            let lhs = lhs.load(values);
+            let rhs = rhs.load(values);
+            if matches!(operator, Binary::Div | Binary::Rem) && rhs == 0 {
+                return Err(Dur2Trap::DivisionByZero);
+            }
+            operator.execute(lhs, rhs).ok_or(Dur2Trap::IntegerOverflow)
+        }
+    }
+}
+
+pub(super) fn execute_metered(program: &Program, fuel: u64) -> Result<Dur2Outcome, Dur2FuelLimit> {
+    if fuel > DUR2_MAX_FUEL {
+        return Err(Dur2FuelLimit);
     }
     let mut values = vec![0; program.len()];
     let mut locals = vec![0; program.slots];
     let mut pc = 0;
-    while let Some(Instruction { offset, step }) = program.instructions.get(pc) {
-        fuel = fuel
-            .checked_sub(1)
-            .ok_or(Error::new(*offset, "fuel exhausted"))?;
-        match *step {
+    let mut fuel_used = 0;
+    loop {
+        // Private verified programs begin at 0 and never fall off the end;
+        // every structural successor and operand is checked before running.
+        let Instruction { offset, step } = program.instructions[pc];
+        let trap = |code, fuel_used| Dur2Outcome {
+            result: Dur2Result::Trapped {
+                code,
+                pc: pc as u32,
+                offset: offset as u32,
+            },
+            fuel_used,
+        };
+        if fuel_used == fuel {
+            return Ok(trap(Dur2Trap::FuelExhausted, fuel_used));
+        }
+        fuel_used += 1;
+        match step {
             Step::Value(value) => {
-                values[pc] = value.evaluate(&values, *offset)?;
+                match evaluate(value, &values) {
+                    Ok(value) => values[pc] = value,
+                    Err(code) => return Ok(trap(code, fuel_used)),
+                }
                 pc += 1;
             }
             Step::Load(slot) => {
@@ -499,8 +536,38 @@ pub(super) fn execute(program: &Program, mut fuel: usize) -> Result<i64, Error> 
                 };
             }
             Step::Jump(target) => pc = target,
-            Step::Return(reg) => return Ok(reg.load(&values)),
+            Step::Return(reg) => {
+                return Ok(Dur2Outcome {
+                    result: Dur2Result::Returned(reg.load(&values)),
+                    fuel_used,
+                })
+            }
         }
     }
-    Err(Error::new(0, "control flow falls off end"))
+}
+
+/// Adapt the frozen outcome to previous DUR2 callers without changing the
+/// existing error text or pass/fail behavior.
+pub(super) fn execute(program: &Program, fuel: usize) -> Result<i64, Error> {
+    let fuel = u64::try_from(fuel).map_err(|_| Error::new(0, "execution fuel limit"))?;
+    let outcome =
+        execute_metered(program, fuel).map_err(|_| Error::new(0, "execution fuel limit"))?;
+    match outcome.result {
+        Dur2Result::Returned(value) => Ok(value),
+        Dur2Result::Trapped { code, pc, offset } => {
+            let message = match code {
+                Dur2Trap::FuelExhausted => "fuel exhausted",
+                Dur2Trap::IntegerOverflow
+                    if matches!(
+                        program.instructions[pc as usize].step,
+                        Step::Value(Operation::Negate(_))
+                    ) =>
+                {
+                    "overflow"
+                }
+                Dur2Trap::IntegerOverflow | Dur2Trap::DivisionByZero => "arithmetic trap",
+            };
+            Err(Error::new(offset as usize, message))
+        }
+    }
 }

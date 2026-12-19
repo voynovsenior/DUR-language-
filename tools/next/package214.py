@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import struct
 import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -135,6 +136,30 @@ def test_extracted(folder, executable, work, vm_name=None):
         check([vm, "build-loop", folder / PORTABLE_LOOP, loop], work, sans, "")
         check([vm, "verify", loop], work, sans, "OK")
         check([vm, "run", loop], work, sans, "42")
+        checked = run([vm, "run-dur2-v1", loop, "--fuel", "239"], work, sans)
+        evidence = {"profile": "dur2-integer-v1", "outcome": "returned", "value": 42, "fuel_used": 239}
+        if checked.returncode != 0 or checked.stderr or json.loads(checked.stdout) != evidence:
+            raise ValueError(f"unexpected DUR2 metered outcome: {checked!r}")
+
+        def wire(magic, rows):
+            return magic + struct.pack("<I", len(rows)) + b"".join(
+                struct.pack("<" + "Q" * len(row), *row) for row in rows
+            )
+
+        initial, batch, out = (work / name for name in ("input.dls", "payment.dlt", "next.dls"))
+        previous = wire(b"DLS1", [(1, 42, 0), (2, 0, 0)])
+        initial.write_bytes(previous)
+        batch.write_bytes(wire(b"DLT1", [(1, 2, 0, 42)]))
+        check([vm, "ledger-replay", initial, batch, out], work, sans, "OK")
+        if initial.read_bytes() != previous or out.read_bytes() != wire(b"DLS1", [(1, 0, 1), (2, 42, 0)]):
+            raise ValueError("canonical ledger snapshot mismatch")
+        rejected_out = work / "not-committed.dls"
+        batch.write_bytes(wire(b"DLT1", [(1, 2, 0, 42), (1, 2, 1, 1)]))
+        rejected = run([vm, "ledger-replay", initial, batch, rejected_out], work, sans)
+        if (rejected.returncode != 1 or rejected.stdout or rejected.stderr.strip() != "DUR: ledger error 8 tx=1"
+                or os.path.lexists(rejected_out) or initial.read_bytes() != previous):
+            raise ValueError("ledger rollback or rejection receipt mismatch")
+
 
 
 def package(variant, binary, vm_binary=None):
@@ -166,6 +191,10 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0029-freestanding-scalar-object.md",
                    "docs/adr/0030-dur2-metered-loops.md",
                    "docs/adr/0031-checked-deterministic-native-build.md",
+                   "docs/adr/0032-dur2-integer-v1-profile.md",
+                   "docs/adr/0033-canonical-transfer-ledger.md",
+                   "docs/DUR-CONSENSUS-V1-RU.md",
+                   "docs/specification/DUR-CONSENSUS-V1-vectors.json",
                    "docs/DUR-2.1.4-CRITICAL-RU.md",
                    "docs/evidence/DUR-2.1.4-dev-input-limits.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",

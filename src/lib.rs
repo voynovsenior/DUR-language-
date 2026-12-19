@@ -14,3 +14,5 @@ pub fn compile(source: &str) -> Result<ast::Program, diagnostic::Error> {
 pub mod bytecode;
 
 pub mod next;
+
+pub mod ledger;

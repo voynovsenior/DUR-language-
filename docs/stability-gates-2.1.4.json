@@ -53,7 +53,7 @@
     {
       "id": "compiler.deterministic-vm",
       "status": "blocked",
-      "reason": "DUR0, forward-only DUR1 and metered integer DUR2 have bounded validation and execution. A frozen cross-architecture gas/trap contract, checked host effects and transactional state remain unverified.",
+      "reason": "The bounded integer DUR2 v1 wire, fuel and trap contract has pinned acceptance vectors. Native cross-architecture candidate evidence and a checked state/capability ABI for general contracts are still needed.",
       "evidence": []
     },
     {
@@ -101,7 +101,7 @@
     {
       "id": "ecosystem.reference-projects",
       "status": "blocked",
-      "reason": "A scalar replay example and a no-CRT Linux harness do not establish independently reproducible ledger transaction replay with rollback or a booted bare-metal kernel.",
+      "reason": "A canonical bounded transfer replay with atomic rollback and a no-CRT Linux harness are implemented. They do not prove a networked consensus ledger or a booted bare-metal kernel.",
       "evidence": []
     }
   ]

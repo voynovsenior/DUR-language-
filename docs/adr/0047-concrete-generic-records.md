@@ -5,6 +5,10 @@ with one or two unbounded type parameters. A template field is a builtin
 scalar or one of those bare type parameters. Every type parameter must occur
 in at least one field.
 
+[ADR 0128](0128-fixed-owned-fields-in-record-templates.md) additionally
+permits a direct fixed `own Bytes` field. This produces an affine ordinary
+record after specialization; the set of type arguments does not expand.
+
 ```c
 struct Pair<T, U> { T left; U right; }
 Pair<int64, bool> choose(int value) {

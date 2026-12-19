@@ -219,9 +219,9 @@ fn validate_record(def: &StructDef) -> Result<(), String> {
         if !fields.insert(field.as_str()) {
             return Err(format!("duplicate field declaration {}.{field}", def.name));
         }
-        if !admissible(ty, &params, &mut used, 0) {
+        if *ty != Type::OwnBytes && !admissible(ty, &params, &mut used, 0) {
             return Err(format!(
-                "generic record field {}.{field} requires a bounded Copy shape or a declared type parameter",
+                "generic record field {}.{field} requires a bounded Copy shape or a declared type parameter, or a direct own Bytes field",
                 def.name
             ));
         }

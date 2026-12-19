@@ -267,3 +267,112 @@ fn compiler_tracks_field_repair_of_callee_parameter_before_whole_transfer() {
     assert!(!generated.contains("#[derive(Clone, Copy)]\nstruct dur_ty_5069656365"));
     assert!(!generated.contains("#[derive(Clone, Copy)]\nstruct dur_ty_5061636b6574"));
 }
+
+const TYPED_PACKET: &str = r#"
+struct Packet<T>{ T tag; own Bytes a; own Bytes b; }
+struct Outer{ Packet<int> item; }
+Packet<int> make_packet(){
+    return Packet<int>{tag:2,a:own_bytes(bytes_from_hex("0a")),b:own_bytes(bytes_from_hex("09"))};
+}
+int read_byte(ref Bytes p){return bytes_get(borrow_bytes(p),0);}
+int total(Packet<int> p){return p.tag+read_byte(ref p.a)+read_byte(ref p.b);}
+"#;
+
+#[test]
+fn concrete_packet_partial_moves_repair_each_branch() {
+    let dir = Fixture::new();
+    let entry = dir.put(
+        "main.dur",
+        &format!(
+            r#"{TYPED_PACKET}
+        int branch(bool left){{
+            mut Outer o=Outer{{item:make_packet()}};
+            if(left){{
+                ref Bytes sibling=ref o.item.b;
+                own Bytes saved=move o.item.a;
+                if(read_byte(sibling)!=9){{return -1;}}
+                o.item.a=move saved;
+            }}else{{
+                own Bytes saved=move o.item.b;
+                if(read_byte(ref o.item.a)!=10){{return -2;}}
+                o.item.b=move saved;
+            }}
+            return total(move o.item);
+        }}
+        int main(){{return branch(true)+branch(false);}}"#
+        ),
+    );
+    let checked = dir.check(&entry);
+    assert!(checked.status.success(), "{checked:?}");
+    let (binary, build) = dir.build(&entry, "debug", true);
+    assert!(build.status.success(), "{build:?}");
+    for out in [
+        Command::new(binary).output().unwrap(),
+        Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .arg("run")
+            .arg(entry)
+            .output()
+            .unwrap(),
+    ] {
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+}
+
+#[test]
+fn concrete_packet_rejects_partial_transfers_and_overlapping_loans() {
+    let dir = Fixture::new();
+    for (body, expected) in [
+        (
+            "own Bytes x=move p.a; return read_byte(ref p.a);",
+            "DUR-O001",
+        ),
+        (
+            "if(p.tag==2){own Bytes x=move p.a;}else{p.a=move p.a;} return total(move p);",
+            "DUR-O001",
+        ),
+        (
+            "ref Bytes loan=ref p.b; own Bytes x=move p.b; return read_byte(loan);",
+            "DUR-O002",
+        ),
+        (
+            "own Bytes x=move p.a; p.b=move x; return total(move p);",
+            "DUR-O001",
+        ),
+        (
+            "Packet<int> q=p; return total(move q);",
+            "requires an explicit move",
+        ),
+        ("Packet<bool> q=move p; return 0;", "type mismatch"),
+        ("ref Packet<int> q=ref p; return 0;", "record loan"),
+    ] {
+        let entry = dir.put(
+            "main.dur",
+            &format!("{TYPED_PACKET} int main(){{mut Packet<int> p=make_packet();{body}}}"),
+        );
+        let checked = dir.check(&entry);
+        assert_eq!(checked.status.code(), Some(1), "{body}: {checked:?}");
+        assert!(
+            String::from_utf8_lossy(&checked.stdout).contains(expected),
+            "{body}: {checked:?}"
+        );
+        let (binary, build) = dir.build(&entry, "debug", false);
+        assert_eq!(build.status.code(), Some(1), "{body}: {build:?}");
+        assert!(
+            String::from_utf8_lossy(&build.stderr).contains(expected),
+            "{body}: {build:?}"
+        );
+        assert!(!binary.exists());
+    }
+    let entry = dir.put(
+        "main.dur",
+        "struct P<T>{T tag; Option<own Bytes> data;} int main(){return 0;}",
+    );
+    let checked = dir.check(&entry);
+    assert_eq!(checked.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&checked.stdout)
+            .contains("generic record field P.data requires a bounded Copy shape"),
+        "{checked:?}"
+    );
+}

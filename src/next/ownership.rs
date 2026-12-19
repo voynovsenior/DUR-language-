@@ -1,5 +1,5 @@
-//! Ownership-only CFG over resolved, typed, named byte places (ADRs 0011, 0018 and 0025).
-use super::ast::{Binary, Expr, Function, Program, Stmt, Type};
+//! Ownership-only CFG over resolved and typed named places (ADRs 0011, 0018, 0025, 0027).
+use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace, Stmt, Type};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Id = usize;
@@ -10,6 +10,7 @@ const LIMIT: &str = "DUR-O004: byte ownership analysis budget exceeded";
 enum Binding {
     Other,
     Owner(Id),
+    Scalar(Id),
     Ref(Id),
 }
 #[derive(Clone, Copy)]
@@ -37,6 +38,7 @@ enum Event {
     Nop,
     Init(Id),
     Move(Id),
+    Read(Id),
     Issue(Id),
     Use(Vec<Id>),
 }
@@ -176,12 +178,16 @@ impl<'a> Graph<'a> {
     }
     fn expr(&mut self, e: &'a Expr) -> Result<Option<Id>, String> {
         match e {
-            Expr::Name(n) => {
-                if let Binding::Ref(id) = self.lookup(n)? {
+            Expr::Name(n) => match self.lookup(n)? {
+                Binding::Ref(id) => {
                     let b = self.loans[id];
                     return self.issue(b.owner, b.exclusive, Some(id)).map(Some);
                 }
-            }
+                Binding::Scalar(place) => {
+                    self.step(Event::Read(place))?;
+                }
+                _ => {}
+            },
             Expr::Move(n) => {
                 let Binding::Owner(root) = self.lookup(n)? else {
                     return Err("DUR-O004: expected owner".into());
@@ -191,13 +197,16 @@ impl<'a> Graph<'a> {
             Expr::Borrow(n) | Expr::BorrowMut(n) => {
                 let exclusive = matches!(e, Expr::BorrowMut(_));
                 let (owner, parent) = match self.lookup(n)? {
-                    Binding::Owner(root) => (root, None),
+                    Binding::Owner(root) | Binding::Scalar(root) => (root, None),
                     Binding::Ref(id) if !exclusive || self.loans[id].exclusive => {
                         (self.loans[id].owner, Some(id))
                     }
                     _ => return Err("DUR-O004: invalid byte reborrow source".into()),
                 };
                 return self.issue(owner, exclusive, parent).map(Some);
+            }
+            Expr::Deref(name) => {
+                self.pointee_access(name, false)?;
             }
             Expr::Call(callee, args) => return self.call(callee, args),
             Expr::Array(args) | Expr::Variant(_, _, args) => self.args(args)?,
@@ -236,6 +245,19 @@ impl<'a> Graph<'a> {
         };
         Ok(None)
     }
+    fn pointee_access(&mut self, name: &str, exclusive: bool) -> Result<(), String> {
+        let Binding::Ref(parent) = self.lookup(name)? else {
+            return Err("DUR-O004: dereference requires a loan".into());
+        };
+        let loan = self.loans[parent];
+        if exclusive && !loan.exclusive {
+            return Err("DUR-O004: write requires an exclusive loan".into());
+        }
+        let access = self.issue(loan.owner, exclusive, Some(parent))?;
+        self.step(Event::Use(vec![access]))?;
+        Ok(())
+    }
+
     fn block(&mut self, ss: &'a [Stmt]) -> Result<(), String> {
         self.scopes.push(BTreeMap::new());
         for s in ss {
@@ -256,26 +278,36 @@ impl<'a> Graph<'a> {
                         self.step(Event::Init(id))?;
                         Binding::Owner(id)
                     }
-                    Type::RefBytes | Type::MutRefBytes => {
+                    Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => {
                         Binding::Ref(rhs.ok_or("DUR-O004: missing loan initializer")?)
                     }
+                    _ if ScalarPlace::from_type(ty).is_some() => Binding::Scalar(self.owner(name)),
                     _ => Binding::Other,
                 };
                 self.bind(name, b)
             }
-            Stmt::Assign { name, value, .. } => {
+            Stmt::Assign { name, value, op } => {
+                let binding = self.lookup(name)?;
+                if let (Binding::Scalar(place), false) = (binding, *op == AssignOp::Set) {
+                    self.step(Event::Read(place))?;
+                }
                 self.expr(value)?;
-                match self.lookup(name)? {
-                    Binding::Owner(id) => {
+                match binding {
+                    Binding::Owner(id) | Binding::Scalar(id) => {
                         self.step(Event::Init(id))?;
                     }
                     Binding::Ref(_) => {
                         return Err(
                             "DUR-O003: reassignment of a reference binding is unsupported".into(),
-                        )
+                        );
                     }
                     Binding::Other => {}
                 }
+            }
+            Stmt::AssignDeref { name, value } => {
+                // The place is used after the RHS (which can itself reborrow it).
+                self.expr(value)?;
+                self.pointee_access(name, true)?;
             }
             Stmt::AssignIndex { index, value, .. } => {
                 self.expr(index)?;
@@ -289,7 +321,7 @@ impl<'a> Graph<'a> {
                         || self.loans[loan].exclusive != origin.exclusive
                     {
                         return Err(format!(
-                            "DUR-O005: returned Bytes reference does not originate from borrowed parameter '{}' with the declared loan kind",
+                            "DUR-O005: returned reference does not originate from borrowed parameter '{}' with the declared loan kind",
                             origin.name
                         ));
                     }
@@ -315,7 +347,11 @@ impl<'a> Graph<'a> {
                     self.at = start.clone();
                     self.scopes.push(BTreeMap::new());
                     for binding in &arm.bindings {
-                        self.bind(binding, Binding::Other);
+                        // Payloads never carry loans. Type checking limits
+                        // access to scalar places; non-scalar payloads cannot
+                        // acquire loans to this conservatively tracked place.
+                        let place = self.owner(binding);
+                        self.bind(binding, Binding::Scalar(place));
                     }
                     for statement in &arm.body {
                         self.stmt(statement)?;
@@ -355,17 +391,19 @@ impl<'a> Graph<'a> {
                     let owner = g.owner(n);
                     Binding::Owner(owner)
                 }
-                Type::RefBytes | Type::MutRefBytes => {
+                _ if t.reference().is_some() => {
+                    let (_, exclusive) = t.reference().expect("borrowed parameter");
                     let owner = g.owner(n);
                     if origin_index == Some(index) {
                         g.returned_from = Some(ReturnOrigin {
                             owner,
                             name: n,
-                            exclusive: f.ret == Type::MutRefBytes,
+                            exclusive: f.ret.reference().is_some_and(|(_, exclusive)| exclusive),
                         });
                     }
-                    Binding::Ref(g.issue(owner, *t == Type::MutRefBytes, None)?)
+                    Binding::Ref(g.issue(owner, exclusive, None)?)
                 }
+                _ if ScalarPlace::from_type(t).is_some() => Binding::Scalar(g.owner(n)),
                 _ => Binding::Other,
             };
             g.bind(n, b)
@@ -458,6 +496,7 @@ impl<'a> Graph<'a> {
                     Some(loan),
                 ),
                 Event::Init(id) | Event::Move(id) => (id, true, None),
+                Event::Read(id) => (id, false, None),
                 _ => continue,
             };
             for id in &live[i] {
@@ -506,15 +545,38 @@ impl<'a> Graph<'a> {
     }
 }
 fn ownership_type(t: &Type) -> bool {
-    matches!(t, Type::OwnBytes | Type::RefBytes | Type::MutRefBytes)
+    *t == Type::OwnBytes || t.reference().is_some()
 }
+
+fn ownership_expr(expr: &Expr) -> bool {
+    match expr {
+        Expr::Borrow(_) | Expr::BorrowMut(_) | Expr::Move(_) | Expr::Deref(_) => true,
+        Expr::Unary(_, value) | Expr::Field(value, _) | Expr::Try(value) => ownership_expr(value),
+        Expr::Binary(_, first, second) | Expr::Index(first, second) => {
+            ownership_expr(first) || ownership_expr(second)
+        }
+        Expr::Call(_, args)
+        | Expr::Array(args)
+        | Expr::Variant(_, _, args)
+        | Expr::StdVariant(_, _, args) => args.iter().any(ownership_expr),
+        Expr::Record(_, fields) => fields.iter().any(|(_, value)| ownership_expr(value)),
+        _ => false,
+    }
+}
+
 fn needed(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
-        Stmt::Let { ty, .. } => ownership_type(ty),
-        Stmt::If { yes, no, .. } => needed(yes) || needed(no),
-        Stmt::Match { arms, .. } => arms.iter().any(|arm| needed(&arm.body)),
-        Stmt::While { body, .. } | Stmt::Block(body) => needed(body),
-        _ => false,
+        Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
+        Stmt::AssignDeref { .. } => true,
+        Stmt::Assign { value, .. } | Stmt::Return(value) => ownership_expr(value),
+        Stmt::AssignIndex { index, value, .. } => ownership_expr(index) || ownership_expr(value),
+        Stmt::If { cond, yes, no } => ownership_expr(cond) || needed(yes) || needed(no),
+        Stmt::Match { value, arms } => {
+            ownership_expr(value) || arms.iter().any(|arm| needed(&arm.body))
+        }
+        Stmt::While { cond, body } => ownership_expr(cond) || needed(body),
+        Stmt::Block(body) => needed(body),
+        Stmt::Break | Stmt::Continue => false,
     })
 }
 pub(super) fn check(p: &Program) -> Result<(), String> {
@@ -528,7 +590,7 @@ pub(super) fn check(p: &Program) -> Result<(), String> {
                     f.name.as_str(),
                     CallOrigin {
                         parameter,
-                        exclusive: f.ret == Type::MutRefBytes,
+                        exclusive: f.ret.reference().is_some_and(|(_, exclusive)| exclusive),
                     },
                 )
             })

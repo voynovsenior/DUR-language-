@@ -314,6 +314,7 @@ impl Resolver<'_> {
             | Type::OwnBytes
             | Type::RefBytes
             | Type::MutRefBytes
+            | Type::ScalarRef(..)
             | Type::Bool
             | Type::Bytes
             | Type::Text
@@ -404,7 +405,12 @@ impl Resolver<'_> {
                     self.expression(value)?;
                     self.define(name)?;
                 }
-                Stmt::Assign { value, .. } | Stmt::Return(value) => self.expression(value)?,
+                Stmt::Assign { value, .. }
+                | Stmt::AssignDeref { value, .. }
+                | Stmt::Return(value) => {
+                    self.expression(value)?;
+                }
+
                 Stmt::AssignIndex { index, value, .. } => {
                     self.expression(index)?;
                     self.expression(value)?;
@@ -446,7 +452,8 @@ impl Resolver<'_> {
             | Expr::Name(_)
             | Expr::Move(_)
             | Expr::Borrow(_)
-            | Expr::BorrowMut(_) => {}
+            | Expr::BorrowMut(_)
+            | Expr::Deref(_) => {}
             Expr::Unary(_, operand) | Expr::Try(operand) | Expr::Field(operand, _) => {
                 self.expression(operand)?
             }

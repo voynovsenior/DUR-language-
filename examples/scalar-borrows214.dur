@@ -1,0 +1,19 @@
+mut ref int relay(mut ref int source) from source {
+    return mut ref source;
+}
+ref bool view(ref bool source) from source {
+    return source;
+}
+int calculate(ref int count) { return *count + 2; }
+int main() {
+    mut int value = 40;
+    mut ref int loan = relay(mut ref value);
+    *loan = calculate(ref loan);
+
+    mut bool enabled = false;
+    mut ref bool flag = mut ref enabled;
+    *flag = !*flag;
+    ref bool shared = view(ref enabled);
+    if (*shared) { return value; }
+    return -1;
+}

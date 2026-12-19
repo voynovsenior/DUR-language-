@@ -11,7 +11,7 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Explicit source parameters bind returned shared and exclusive Bytes loans to caller loans with escape and alias checking. Arbitrary lifetimes, projected places, partial moves and general destructor order are not established.",
+      "reason": "Explicit source parameters bind returned shared and exclusive Bytes, int and bool loans to caller loans with escape and alias checking for named whole places. Arbitrary lifetimes, projected places, partial moves and general destructor order are not established.",
       "evidence": []
     },
     {

@@ -1,0 +1,16 @@
+module lib.value;
+
+pub mut ref int editor(mut ref int source, int rounds) from source {
+    mut int i = 0;
+    while (i < rounds) {
+        mut ref int child = mut ref source;
+        if (i == 1) { return child; }
+        *child = *child + 1;
+        i += 1;
+    }
+    return mut ref source;
+}
+
+pub ref bool observe(ref bool source) from source {
+    return ref source;
+}

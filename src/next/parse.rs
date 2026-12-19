@@ -425,6 +425,19 @@ impl<'a> Parser<'a> {
         Ok(ty)
     }
 
+    fn reference_type(&mut self, exclusive: bool) -> Result<Type, String> {
+        let target = if self.accept(Token::Name("Bytes")) {
+            Referent::Bytes
+        } else if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
+            Referent::Scalar(ScalarPlace::Int)
+        } else if self.accept(Token::Name("bool")) {
+            Referent::Scalar(ScalarPlace::Bool)
+        } else {
+            return Err(self.fail("expected Bytes, int or bool after ref"));
+        };
+        Ok(Type::reference_to(target, exclusive))
+    }
+
     fn ty_at(&mut self, depth: usize) -> Result<Type, String> {
         let element = if let Token::Name(name @ ("Option" | "Result")) = self.peek() {
             self.take();
@@ -433,12 +446,10 @@ impl<'a> Parser<'a> {
             self.expect(Token::Name("Bytes"), "'Bytes' after 'own'")?;
             Type::OwnBytes
         } else if self.accept(Token::Name("ref")) {
-            self.expect(Token::Name("Bytes"), "'Bytes' after 'ref'")?;
-            Type::RefBytes
+            self.reference_type(false)?
         } else if self.accept(Token::Name("mut")) {
             self.expect(Token::Name("ref"), "'ref' after 'mut' in type annotation")?;
-            self.expect(Token::Name("Bytes"), "'Bytes' after 'mut ref'")?;
-            Type::MutRefBytes
+            self.reference_type(true)?
         } else if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
             Type::Int
         } else if self.accept(Token::Name("float64")) {
@@ -827,6 +838,14 @@ impl<'a> Parser<'a> {
                 self.take();
                 return self.match_statement(depth);
             }
+            Token::Sym("*") => {
+                self.take();
+                let name = self.ownership_operand()?;
+                self.sym("=")?;
+                let value = self.expr(1, 0)?.expr;
+                self.sym(";")?;
+                return Ok(Stmt::AssignDeref { name, value });
+            }
             Token::Name("while") => {
                 self.take();
                 let cond = self.condition()?;
@@ -917,6 +936,7 @@ impl<'a> Parser<'a> {
                 Measured::leaf(Expr::BorrowMut(self.ownership_operand()?))
             }
             Token::Name(name) if !reserved(name) => self.named_expr(name, start.byte, recursion)?,
+            Token::Sym("*") => Measured::leaf(Expr::Deref(self.ownership_operand()?)),
             Token::Sym("-" | "!") => {
                 let kind = if start.token == Token::Sym("-") {
                     Unary::Neg
@@ -1298,7 +1318,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                 substitute_type(ty, concrete);
                 substitute_calls(value, concrete, tag);
             }
-            Stmt::Assign { value, .. } | Stmt::Return(value) => {
+            Stmt::Assign { value, .. } | Stmt::AssignDeref { value, .. } | Stmt::Return(value) => {
                 substitute_calls(value, concrete, tag)
             }
             Stmt::AssignIndex { index, value, .. } => {
@@ -1366,7 +1386,8 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::Name(_)
         | Expr::Move(_)
         | Expr::Borrow(_)
-        | Expr::BorrowMut(_) => {}
+        | Expr::BorrowMut(_)
+        | Expr::Deref(_) => {}
     }
 }
 
@@ -1585,7 +1606,20 @@ mod tests {
                 "{expr}"
             );
         }
-        for ty in ["own int", "ref bool", "mut ref IntVec", "mut Bytes"] {
+        let scalar = parse("int scalar(ref bool flag, mut ref int n){ *n = 2; if (*flag) { return *n; } return 0; }").unwrap();
+        assert_eq!(
+            scalar.functions[0].params[0].0,
+            Type::ScalarRef(ScalarPlace::Bool, false)
+        );
+        assert_eq!(
+            scalar.functions[0].params[1].0,
+            Type::ScalarRef(ScalarPlace::Int, true)
+        );
+        assert!(matches!(
+            scalar.functions[0].body[0],
+            Stmt::AssignDeref { .. }
+        ));
+        for ty in ["own int", "ref float64", "mut ref IntVec", "mut Bytes"] {
             assert!(parse(&format!("{ty} f() {{ return 0; }}")).is_err(), "{ty}");
         }
     }

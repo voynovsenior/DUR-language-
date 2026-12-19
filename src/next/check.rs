@@ -129,7 +129,8 @@ impl Argument {
             | Type::Named(_)
             | Type::OwnBytes
             | Type::RefBytes
-            | Type::MutRefBytes => return None,
+            | Type::MutRefBytes
+            | Type::ScalarRef(..) => return None,
         })
     }
 }
@@ -275,7 +276,7 @@ impl<'a> Checker<'a> {
         }
         match t {
             Type::Option(_) | Type::Result(..) => self.standard_payload_cells(t, 0),
-            Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => Ok(1),
+            Type::OwnBytes | Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => Ok(1),
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Named(name) => {
@@ -354,6 +355,36 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    fn borrow_type(&self, name: &str, exclusive: bool) -> Result<Type, String> {
+        let binding = self.lookup(name)?;
+        let target = if let Some((target, parent_exclusive)) = binding.ty.reference() {
+            if exclusive && !parent_exclusive {
+                return Err(match target {
+                    Referent::Bytes => format!("mutable borrow operand '{name}' must be a mutable owner or an exclusive reference to Bytes"),
+                    Referent::Scalar(_) => format!("mutable borrow operand '{name}' cannot be a shared scalar reference"),
+                });
+            }
+            target
+        } else if binding.ty == Type::OwnBytes {
+            if exclusive && !binding.mutable {
+                return Err(format!(
+                    "mutable borrow requires a mutable owned Bytes binding: {name}"
+                ));
+            }
+            Referent::Bytes
+        } else if let Some(scalar) = ScalarPlace::from_type(&binding.ty) {
+            if exclusive && !binding.mutable {
+                return Err(format!(
+                    "mutable borrow requires a mutable scalar binding: {name}"
+                ));
+            }
+            Referent::Scalar(scalar)
+        } else {
+            return Err(format!("borrow operand '{name}' must be an owned or borrowed Bytes binding, an int/bool place, or a reference to one"));
+        };
+        Ok(Type::reference_to(target, exclusive))
+    }
+
     fn expr(&self, exp: &Expr) -> Result<Type, String> {
         use Binary::*;
         Ok(match exp {
@@ -375,29 +406,15 @@ impl<'a> Checker<'a> {
                 require(&self.lookup(n)?.ty, &Type::OwnBytes, "move operand")?;
                 Type::OwnBytes
             }
-            Expr::Borrow(n) => {
-                let b = self.lookup(n)?;
-                if !matches!(b.ty, Type::OwnBytes | Type::RefBytes | Type::MutRefBytes) {
+            Expr::Borrow(name) => self.borrow_type(name, false)?,
+            Expr::BorrowMut(name) => self.borrow_type(name, true)?,
+            Expr::Deref(name) => {
+                let Type::ScalarRef(scalar, _) = self.lookup(name)?.ty else {
                     return Err(format!(
-                        "borrow operand '{n}' must be an owned or borrowed Bytes binding"
+                        "dereference requires a named scalar reference: {name}"
                     ));
-                }
-                Type::RefBytes
-            }
-            Expr::BorrowMut(n) => {
-                let b = self.lookup(n)?;
-                match b.ty {
-                    Type::OwnBytes if !b.mutable => {
-                        return Err(format!(
-                            "mutable borrow requires a mutable owned Bytes binding: {n}"
-                        ));
-                    }
-                    Type::OwnBytes | Type::MutRefBytes => {}
-                    _ => return Err(format!(
-                        "mutable borrow operand '{n}' must be a mutable owner or an exclusive reference to Bytes"
-                    )),
-                }
-                Type::MutRefBytes
+                };
+                scalar.value_type()
             }
             Expr::Array(values) => {
                 if values.is_empty() || values.len() > 64 {
@@ -734,6 +751,19 @@ impl<'a> Checker<'a> {
                     )?;
                     false
                 }
+                Stmt::AssignDeref { name, value } => {
+                    let Type::ScalarRef(scalar, true) = self.lookup(name)?.ty else {
+                        return Err(format!(
+                            "dereference assignment requires a mutable scalar reference: {name}"
+                        ));
+                    };
+                    require(
+                        &self.expr(value)?,
+                        &scalar.value_type(),
+                        "dereference assignment",
+                    )?;
+                    false
+                }
                 Stmt::AssignIndex {
                     name,
                     index,
@@ -1048,6 +1078,12 @@ pub fn check(p: &Program) -> Result<(), String> {
                     s.name
                 ));
             }
+            if matches!(t, Type::ScalarRef(..)) {
+                return Err(format!(
+                    "structure field {}.{f} cannot store scalar references",
+                    s.name
+                ));
+            }
             cells += leaf_cells(t).ok_or_else(|| {
                 format!(
                     "structure field {}.{f} must be scalar, a runtime handle or a scalar array",
@@ -1124,30 +1160,41 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err(format!("unknown marker trait: {marker}"));
                 }
             }
-            match (&f.ret, &f.return_borrow) {
-                (Type::RefBytes | Type::MutRefBytes, Some(origin)) => {
+            match (f.ret.reference(), &f.return_borrow) {
+                (Some((referent, exclusive)), Some(origin)) => {
                     let origin_type = f
                         .return_borrow_parameter()
-                        .map(|index| &f.params[index].0);
-                    if f.ret == Type::MutRefBytes {
-                        if origin_type != Some(&Type::MutRefBytes) {
-                            return Err(format!(
-                                "exclusive return lifetime origin '{origin}' must name a mut ref Bytes parameter"
-                            ));
-                        }
-                    } else if !matches!(origin_type, Some(Type::RefBytes | Type::MutRefBytes)) {
-                        return Err(format!(
-                            "return lifetime origin '{origin}' must name a borrowed Bytes parameter"
-                        ));
+                        .and_then(|index| f.params[index].0.reference());
+                    let valid = origin_type.is_some_and(|(source, mutable)| {
+                        source == referent && (!exclusive || mutable)
+                    });
+                    if !valid {
+                        let requirement = match (referent, exclusive) {
+                            (Referent::Bytes, false) => "a borrowed Bytes parameter",
+                            (Referent::Bytes, true) => "a mut ref Bytes parameter",
+                            (Referent::Scalar(ScalarPlace::Int), false) => "a borrowed int parameter",
+                            (Referent::Scalar(ScalarPlace::Int), true) => "a mut ref int parameter",
+                            (Referent::Scalar(ScalarPlace::Bool), false) => "a borrowed bool parameter",
+                            (Referent::Scalar(ScalarPlace::Bool), true) => "a mut ref bool parameter",
+                        };
+                        let kind = if referent == Referent::Bytes && exclusive {
+                            "exclusive "
+                        } else {
+                            ""
+                        };
+                        return Err(format!("{kind}return lifetime origin '{origin}' must name {requirement}"));
                     }
                 }
-                (Type::RefBytes | Type::MutRefBytes, None) => {
+                (Some((Referent::Bytes, _)), None) => {
                     return Err("returning borrowed Bytes requires 'from PARAMETER'".into());
                 }
-                (_, Some(_)) => {
-                    return Err("'from PARAMETER' requires a 'ref Bytes' or 'mut ref Bytes' result".into());
+                (Some((Referent::Scalar(_), _)), None) => {
+                    return Err("returning a scalar reference requires 'from PARAMETER'".into());
                 }
-                (_, None) => {}
+                (None, Some(_)) => {
+                    return Err("'from PARAMETER' requires a 'ref Bytes' or 'mut ref Bytes' result, or a scalar reference result".into());
+                }
+                (None, None) => {}
             }
             let ret = c.local_type(&f.ret)?;
             c.frame_cells = 0;

@@ -1,0 +1,12 @@
+module app scoped;
+import lib.value;
+
+int main() {
+    mut int number = 40;
+    mut ref int edit = lib.value.editor(mut ref number, 2);
+    *edit = *edit + 1;
+    bool enabled = true;
+    ref bool indicator = lib.value.observe(ref enabled);
+    if (*indicator) { return number; }
+    return 0;
+}

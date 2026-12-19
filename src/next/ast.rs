@@ -8,6 +8,7 @@ pub enum Type {
     OwnBytes,
     RefBytes,
     MutRefBytes,
+    ScalarRef(ScalarPlace, bool),
     Param(String),
     Bool,
     Bytes,
@@ -18,10 +19,55 @@ pub enum Type {
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarPlace {
+    Int,
+    Bool,
+}
+impl ScalarPlace {
+    pub fn from_type(ty: &Type) -> Option<Self> {
+        match ty {
+            Type::Int => Some(Self::Int),
+            Type::Bool => Some(Self::Bool),
+            _ => None,
+        }
+    }
+
+    pub fn value_type(self) -> Type {
+        match self {
+            Self::Int => Type::Int,
+            Self::Bool => Type::Bool,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Referent {
+    Bytes,
+    Scalar(ScalarPlace),
+}
+
 pub const MAX_STANDARD_TYPE_DEPTH: usize = 16;
 type StandardCases<'a> = (&'static str, [(&'static str, &'a [Type]); 2]);
 
 impl Type {
+    pub fn reference(&self) -> Option<(Referent, bool)> {
+        match self {
+            Self::RefBytes => Some((Referent::Bytes, false)),
+            Self::MutRefBytes => Some((Referent::Bytes, true)),
+            Self::ScalarRef(scalar, exclusive) => Some((Referent::Scalar(*scalar), *exclusive)),
+            _ => None,
+        }
+    }
+
+    pub fn reference_to(target: Referent, exclusive: bool) -> Self {
+        match (target, exclusive) {
+            (Referent::Bytes, false) => Self::RefBytes,
+            (Referent::Bytes, true) => Self::MutRefBytes,
+            (Referent::Scalar(scalar), exclusive) => Self::ScalarRef(scalar, exclusive),
+        }
+    }
+
     /// Built-in tag schema at this exact concrete instantiation.
     pub fn standard_cases(&self) -> Option<StandardCases<'_>> {
         use std::slice::from_ref;
@@ -106,6 +152,10 @@ pub enum Stmt {
         op: AssignOp,
         value: Expr,
     },
+    AssignDeref {
+        name: String,
+        value: Expr,
+    },
     AssignIndex {
         name: String,
         index: Expr,
@@ -140,6 +190,7 @@ pub enum Expr {
     Move(String),
     Borrow(String),
     BorrowMut(String),
+    Deref(String),
     Unary(Unary, Box<Expr>),
     Try(Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),

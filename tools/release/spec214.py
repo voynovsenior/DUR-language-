@@ -117,6 +117,47 @@ int main() {
     return bytes_get(borrow_bytes(ref first), 0) + bytes_get(borrow_bytes(ref second), 0);
 }
 """
+SCALAR_MUTABLE_VIEW = (
+    "mut ref int int_view(mut ref int source) from source { return mut ref source; } "
+    "mut ref int int_relay(mut ref int source) from source { return int_view(source); } "
+)
+SCALAR_MUTABLE_VIEW_RUNTIME = SCALAR_MUTABLE_VIEW + """
+int main() {
+    mut int value = 40;
+    mut ref int loan = int_relay(mut ref value);
+    *loan = *loan + 2;
+    return value;
+}
+"""
+SCALAR_BOOLEAN_VIEW_RUNTIME = """
+ref bool flag_view(ref bool source) from source { return ref source; }
+int main() {
+    bool flag = true;
+    ref bool shared = flag_view(ref flag);
+    mut bool enabled = false;
+    mut ref bool exclusive = mut ref enabled;
+    *exclusive = *shared;
+    if (enabled) { return 42; }
+    return 0;
+}
+"""
+BYTE_RETURN_LOOP_RUNTIME = """
+mut ref Bytes select(mut ref Bytes source, int limit) from source {
+    mut int i = 0;
+    while (i < limit) {
+        mut ref Bytes v = mut ref source;
+        if (i == 1) { return v; }
+        int n = replace_bytes(v, bytes_from_hex("2a"));
+        i += 1;
+    }
+    return mut ref source;
+}
+int main() {
+    mut own Bytes owner = own_bytes(bytes_from_hex("00"));
+    mut ref Bytes chosen = select(mut ref owner, 2);
+    return bytes_get(borrow_bytes(ref chosen), 0);
+}
+"""
 TRAIT = "trait Rank { static int rank(Self x); } "
 IMPL = "impl Rank for int { static int rank(int v) { return v + 1; } } "
 TRAIT_CHECKS = [
@@ -409,6 +450,7 @@ TEXT_SCALAR_RUNTIME = f"""int main() {{
     return 42;
 }}"""
 HOST_RUNTIME = [
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-return-from-loop-emits-native", BYTE_RETURN_LOOP_RUNTIME, "42"),
     ("OWN-MUT-RETURN-ORIGIN", "mutable-return-relay-runtime", MUTABLE_VIEW_RUNTIME, "42"),
     ("OWN-MUT-RETURN-ORIGIN", "mutable-origin-excludes-unrelated-argument-runtime", MUTABLE_UNRELATED_ARG_RUNTIME, "42"),
     ("ADT-TRY", "operand-evaluated-exactly-once", TRY_ONCE_RUNTIME,
@@ -499,6 +541,8 @@ SCOPED_CHECKS += [
      ("module 'lib.measure' is not directly imported",)),
 ]
 BORROW_RETURN_CHECKS = [
+    ("OWN-SCALAR-RETURN-ORIGIN", "scalar-return-relay-then-access", SCALAR_MUTABLE_VIEW_RUNTIME, ()),
+    ("OWN-SCALAR-RETURN-ORIGIN", "boolean-and-integer-reference-kinds-follow-payload", SCALAR_BOOLEAN_VIEW_RUNTIME, ()),
     ("OWN-MUT-RETURN-ORIGIN", "mutable-return-relay-then-access", MUTABLE_VIEW_RUNTIME, ()),
     ("OWN-MUT-RETURN-ORIGIN", "mutable-origin-excludes-unrelated-argument", MUTABLE_UNRELATED_ARG_RUNTIME, ()),
     ("OWN-RETURN-ORIGIN", "return-annotated-input", RETURN_VIEW_RUNTIME, ()),
@@ -508,6 +552,26 @@ BORROW_RETURN_CHECKS = [
        'int replaced = replace_bytes(mut ref owner, bytes_from_hex("22")); return read; }', ()),
 ]
 STAGES = [
+    ("OWN-SCALAR-RETURN-ORIGIN", "scalar-ref-cannot-escape-local",
+     "ref int bad(ref int origin) from origin { int local = 42; return ref local; } int main() { return 0; }",
+     ("dur-o005:",), "ownership"),
+    ("OWN-SCALAR-RETURN-ORIGIN", "scalar-ref-cannot-change-origin",
+     "ref bool bad(ref bool origin, ref bool other) from origin { return ref other; } int main() { return 0; }",
+     ("dur-o005:",), "ownership"),
+    ("OWN-SCALAR-RETURN-ORIGIN", "live-exclusive-scalar-forbids-source-read",
+     SCALAR_MUTABLE_VIEW + "int main() { mut int value = 40; mut ref int loan = int_relay(mut ref value); "
+     "int prior = value; return prior + *loan; }",
+     ("dur-o002:",), "ownership"),
+    ("OWN-SCALAR-RETURN-ORIGIN", "live-exclusive-scalar-forbids-source-write",
+     SCALAR_MUTABLE_VIEW + "int main() { mut int value = 40; mut ref int loan = int_relay(mut ref value); "
+     "value = 1; return *loan; }",
+     ("dur-o002:",), "ownership"),
+    ("OWN-SCALAR-RETURN-ORIGIN", "shared-deref-cannot-be-written",
+     "int main() { mut int value = 1; ref int loan = ref value; *loan = 42; return value; }",
+     ("dereference assignment requires a mutable scalar reference: loan",), "type"),
+    ("OWN-SCALAR-RETURN-ORIGIN", "scalar-ref-origin-requires-matching-type",
+     "ref bool bad(ref int origin) from origin { bool local = false; return ref local; } int main() { return 0; }",
+     ("return lifetime origin 'origin' must name a borrowed bool parameter",), "type"),
     ("OWN-MUT-RETURN-ORIGIN", "mutable-result-requires-exclusive-source",
      "mut ref Bytes wrong(ref Bytes source) from source { return source; } int main() { return 0; }",
      ("exclusive return lifetime origin 'source' must name a mut ref bytes parameter",), "type"),
@@ -573,6 +637,8 @@ def arithmetic_oracle():
 
 def runtime_cases():
     return [
+        ("OWN-SCALAR-RETURN-ORIGIN", "scalar-mutation-relay-native", SCALAR_MUTABLE_VIEW_RUNTIME, "42", None),
+        ("OWN-SCALAR-RETURN-ORIGIN", "boolean-read-and-write-native", SCALAR_BOOLEAN_VIEW_RUNTIME, "42", None),
         ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
         ("ADT-MATCH", "match-dispatch-both-variants", ENUM_OK, "42", None),
         ("ADT-OPTION-RESULT", "all-four-option-result-discriminants", OPTION_RESULT_RUNTIME, "42", None),

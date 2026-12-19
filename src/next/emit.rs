@@ -57,6 +57,7 @@ fn standard_tag(name: &str, tag: &str) -> &'static str {
 #[derive(Default)]
 struct Features {
     ownership: bool,
+    scalar_ref: bool,
     // Per-function setting, replaced before emitting each body.
     exclusive_return_origin: Option<bool>,
 }
@@ -80,6 +81,14 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
                 _ => "",
             };
             format!("{reference}{OWNERSHIP_PATH}OwnBytes")
+        }
+        Type::ScalarRef(scalar, exclusive) => {
+            features.scalar_ref = true;
+            let pointee = match scalar {
+                ScalarPlace::Int => "i64",
+                ScalarPlace::Bool => "bool",
+            };
+            format!("&{}{pointee}", if *exclusive { "mut " } else { "" })
         }
         Type::Float => "f64".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
@@ -123,12 +132,13 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             out.push_str(&local(name));
         }
         Expr::Borrow(name) => {
-            features.ownership = true;
             write!(out, "({}.dur_reborrow_shared())", local(name)).unwrap();
         }
         Expr::BorrowMut(name) => {
-            features.ownership = true;
             write!(out, "({}.dur_reborrow_mut())", local(name)).unwrap();
+        }
+        Expr::Deref(name) => {
+            write!(out, "(*{})", local(name)).unwrap();
         }
         Expr::Try(operand) => {
             out.push_str("((");
@@ -327,6 +337,11 @@ fn stmt(
             }
             out.push_str(";\n");
         }
+        Stmt::AssignDeref { name, value } => {
+            out.push_str("{ let dur_deref_value = ");
+            expr(out, value, type_params, features);
+            writeln!(out, "; *{} = dur_deref_value; }}", local(name)).unwrap();
+        }
         Stmt::AssignIndex {
             name,
             index,
@@ -472,7 +487,7 @@ fn function_body(
         // The user-visible parameter binding supplies ordinary short-lived
         // reborrows. Its hidden input retains the original referent even
         // under lexical shadowing of the language-level parameter name.
-        let access = if *kind == Type::MutRefBytes {
+        let access = if kind.reference().is_some_and(|(_, exclusive)| exclusive) {
             "&mut *"
         } else {
             ""
@@ -611,6 +626,17 @@ fn dur_rem<T: DurNumber>(a: T, b: T) -> T {
 
 "#;
 
+// The inherent OwnBytes methods remain independent. Autoderef selects the
+// impl for the scalar pointee, whether the place is a value or a reference.
+const SCALAR_BORROW: &str = r#"
+trait DurScalarBorrow {
+    fn dur_reborrow_shared(&self) -> &Self { self }
+    fn dur_reborrow_mut(&mut self) -> &mut Self { self }
+}
+impl DurScalarBorrow for i64 {}
+impl DurScalarBorrow for bool {}
+"#;
+
 fn signature_type(
     kind: &Type,
     type_params: &[String],
@@ -623,7 +649,7 @@ fn signature_type(
         // mutability. Unrelated references retain independent elision.
         let inner = rust
             .strip_prefix('&')
-            .expect("checked Bytes reference in signature");
+            .expect("checked reference in signature");
         format!("&'dur_origin {inner}")
     } else {
         rust
@@ -743,7 +769,8 @@ enum {} {{",
             )
         )
         .unwrap();
-        features.exclusive_return_origin = borrow_origin.map(|_| fun.ret == Type::MutRefBytes);
+        features.exclusive_return_origin =
+            borrow_origin.and_then(|_| fun.ret.reference().map(|(_, exclusive)| exclusive));
         function_body(
             &mut out,
             &fun.body,
@@ -759,6 +786,9 @@ enum {} {{",
         function("main")
     )
     .unwrap();
+    if features.scalar_ref {
+        out.push_str(SCALAR_BORROW);
+    }
     if features.ownership {
         out.push_str(OWNERSHIP_MARKER);
     }

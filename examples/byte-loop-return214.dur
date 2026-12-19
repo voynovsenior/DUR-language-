@@ -1,0 +1,56 @@
+// Look at the same owner across iterations; return a reborrow on only one path.
+mut ref Bytes select(mut ref Bytes source, int limit) from source {
+    mut int i = 0;
+    while (i < limit) {
+        mut ref Bytes current = mut ref source;
+        if (i == 1) { return current; }
+        int replaced = replace_bytes(current, bytes_from_hex("2a"));
+        i += 1;
+    }
+    return mut ref source;
+}
+
+mut ref Bytes bump_once(mut ref Bytes packet) from packet {
+    int value = bytes_get(borrow_bytes(ref packet), 0);
+    if (value == 41) {
+        int replaced = replace_bytes(packet, bytes_from_hex("2a"));
+    } else {
+        int repeated = replace_bytes(packet, bytes_from_hex("2b"));
+    }
+    return packet;
+}
+
+mut ref Bytes update(mut ref Bytes source, bool on) from source {
+    mut ref Bytes current = mut ref source;
+    if (on) {
+        // This local has the parameter's name, but is a different object.
+        own Bytes source = own_bytes(bytes_from_hex("63"));
+        if (bytes_len(borrow_bytes(ref source)) != 1) {
+            return current;
+        }
+        // The call must happen exactly once, even when the result is a reborrow.
+        return bump_once(current);
+    }
+    return mut ref source;
+}
+
+ref Bytes freeze(mut ref Bytes source, bool direct) from source {
+    mut ref Bytes current = mut ref source;
+    if (direct) { return ref current; }
+    int changed = replace_bytes(current, bytes_from_hex("2a"));
+    return ref source;
+}
+
+int main() {
+    mut own Bytes loop_owner = own_bytes(bytes_from_hex("00"));
+    mut ref Bytes selected = select(mut ref loop_owner, 2);
+    if (bytes_get(borrow_bytes(ref selected), 0) != 42) { return -1; }
+
+    mut own Bytes call_owner = own_bytes(bytes_from_hex("29"));
+    mut ref Bytes edited = update(mut ref call_owner, true);
+    if (bytes_get(borrow_bytes(ref edited), 0) != 42) { return -2; }
+
+    mut own Bytes return_owner = own_bytes(bytes_from_hex("29"));
+    ref Bytes frozen = freeze(mut ref return_owner, false);
+    return bytes_get(borrow_bytes(frozen), 0);
+}

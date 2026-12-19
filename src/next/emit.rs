@@ -57,7 +57,12 @@ fn standard_tag(name: &str, tag: &str) -> &'static str {
 #[derive(Default)]
 struct Features {
     ownership: bool,
+    // Per-function setting, replaced before emitting each body.
+    exclusive_return_origin: Option<bool>,
 }
+
+// Generated name cannot overlap with a DUR parameter or a shadowing local.
+const BORROW_ORIGIN_BINDING: &str = "dur_borrow_origin";
 
 // This exact line cannot be injected into emitted source by a literal or
 // identifier: strings escape newlines and names are hex-encoded.
@@ -349,9 +354,22 @@ fn stmt(
             .unwrap();
         }
         Stmt::Return(value) => {
-            out.push_str("return ");
-            expr(out, value, type_params, features);
-            out.push_str(";\n");
+            if let Some(exclusive) = features.exclusive_return_origin {
+                // In the checked whole-place subset, every returned loan
+                // refers to exactly this parameter's object. Evaluate the
+                // source expression once (including any call, effect or
+                // trap), then end its temporary reborrow before the Rust
+                // return. This avoids forcing a conditional/loop reborrow
+                // to live for the complete input lifetime in Rust.
+                out.push_str("let _ = ");
+                expr(out, value, type_params, features);
+                let access = if exclusive { "" } else { "&*" };
+                writeln!(out, "; return {access}{BORROW_ORIGIN_BINDING};").unwrap();
+            } else {
+                out.push_str("return ");
+                expr(out, value, type_params, features);
+                out.push_str(";\n");
+            }
         }
         Stmt::If { cond, yes, no } => {
             out.push_str("if ");
@@ -442,8 +460,30 @@ fn block(
     out.push('}');
 }
 
-fn function_body(out: &mut String, body: &[Stmt], type_params: &[String], features: &mut Features) {
+fn function_body(
+    out: &mut String,
+    body: &[Stmt],
+    type_params: &[String],
+    features: &mut Features,
+    origin: Option<&(Type, String)>,
+) {
     out.push_str("{\n    let _dur_depth = dur_enter();\n");
+    if let Some((kind, name)) = origin {
+        // The user-visible parameter binding supplies ordinary short-lived
+        // reborrows. Its hidden input retains the original referent even
+        // under lexical shadowing of the language-level parameter name.
+        let access = if *kind == Type::MutRefBytes {
+            "&mut *"
+        } else {
+            ""
+        };
+        writeln!(
+            out,
+            "    let {} = {access}{BORROW_ORIGIN_BINDING};",
+            local(name)
+        )
+        .unwrap();
+    }
     for statement in body {
         stmt(out, statement, 1, type_params, features);
     }
@@ -683,7 +723,11 @@ enum {} {{",
             write!(
                 out,
                 "{}: {}",
-                local(name),
+                if borrow_origin == Some(i) {
+                    BORROW_ORIGIN_BINDING.to_owned()
+                } else {
+                    local(name)
+                },
                 signature_type(kind, type_params, &mut features, borrow_origin == Some(i))
             )
             .unwrap();
@@ -699,7 +743,14 @@ enum {} {{",
             )
         )
         .unwrap();
-        function_body(&mut out, &fun.body, type_params, &mut features);
+        features.exclusive_return_origin = borrow_origin.map(|_| fun.ret == Type::MutRefBytes);
+        function_body(
+            &mut out,
+            &fun.body,
+            type_params,
+            &mut features,
+            borrow_origin.map(|i| &fun.params[i]),
+        );
         out.push_str("\n\n");
     }
     writeln!(

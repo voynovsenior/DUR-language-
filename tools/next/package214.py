@@ -20,7 +20,7 @@ REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
-EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur",
+EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur", "examples/byte-loop-return214.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 GAPS_PROJECT = "examples/gaps214"
@@ -75,6 +75,7 @@ def test_extracted(folder, executable, work, vm_name=None):
     check([cli, "check", folder / OWN], work, sans, "OK")
     check([cli, "check", folder / REBORROW], work, sans, "OK")
     check([cli, "check", folder / ENUMS], work, sans, "OK")
+    check([cli, "check", folder / "examples/byte-loop-return214.dur"], work, sans, "OK")
     check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
     check([cli, "package", "check", folder / GAPS_PROJECT], work, sans, "OK")
@@ -145,6 +146,7 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0024-standard-postfix-propagation.md",
                    "docs/adr/0025-exclusive-byte-return-loans.md",
                    "docs/adr/0026-scoped-traits.md",
+                   "docs/adr/0028-whole-place-borrow-return-lowering.md",
                    "docs/evidence/DUR-2.1.4-dev-input-limits.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",

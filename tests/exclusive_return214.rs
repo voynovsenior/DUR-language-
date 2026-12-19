@@ -139,3 +139,33 @@ int main() {
     durc::next::check(&source).unwrap();
     assert!(durc::next::emit_rust(&source).is_ok());
 }
+
+#[test]
+fn rust_backend_accepts_conditional_whole_place_returns_in_loops() {
+    let dir = Fixture::new();
+    let entry = dir.0.join("main.dur");
+    fs::write(&entry, include_str!("../examples/byte-loop-return214.dur")).unwrap();
+    let binary = env!("CARGO_BIN_EXE_dur-next");
+    let checked = Command::new(binary)
+        .arg("check-json")
+        .arg(&entry)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stdout)
+    );
+    let run = Command::new(binary)
+        .arg("run")
+        .arg(&entry)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+}

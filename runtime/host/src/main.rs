@@ -12,5 +12,7 @@ mod ownership;
 mod results;
 #[cfg(test)]
 pub(crate) use core::text_literal;
-pub(crate) use core::{make_bytes, read_bytes, read_text, trap, Bytes, Text};
+pub(crate) use core::{
+    make_bytes, read_bytes, read_text, text_scalar_at_raw, text_scalar_slice_raw, trap, Bytes, Text,
+};
 fn main() {}

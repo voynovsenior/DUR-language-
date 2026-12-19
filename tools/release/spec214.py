@@ -60,6 +60,28 @@ CHECKS += [
      + 'if (true) { own Bytes dest = move owner; owner = own_bytes(bytes_from_hex("63")); } '
      + 'ref Bytes view = ref owner; ' + USE, ()),
 ]
+BORROW_PARENT = MUT + 'mut ref Bytes parent = mut ref owner; '
+BORROW_SHARED = BORROW_PARENT + 'ref Bytes child = ref parent; '
+CHECKS += [
+    ("OWN-SHARED-REBORROW", "read-child-then-write-parent", BORROW_SHARED
+     + 'Bytes snapshot = borrow_bytes(child); return replace_bytes(parent, snapshot);', ()),
+    ("OWN-SHARED-REBORROW", "exclusive-parent-suspended", BORROW_SHARED
+     + 'int n = replace_bytes(parent, bytes_from_hex("22")); '
+     + 'return bytes_get(borrow_bytes(child), 0);', ("dur-o002:",)),
+    ("OWN-SHARED-REBORROW", "explicit-child-of-shared", BORROW_SHARED
+     + 'ref Bytes grandchild = ref child; return bytes_get(borrow_bytes(grandchild), 0);', ()),
+    ("OWN-SHARED-REBORROW", "explicit-exclusivity-not-escalated", BORROW_SHARED
+     + 'mut ref Bytes grandchild = mut ref child; return replace_bytes(grandchild, bytes_from_hex("22"));',
+     ("must be a mutable owner or an exclusive reference to bytes",)),
+    ("OWN-REBORROW", "explicit-exclusive-reborrow", BORROW_PARENT
+     + 'mut ref Bytes child = mut ref parent; int n = replace_bytes(child, bytes_from_hex("31")); '
+     + 'return replace_bytes(parent, bytes_from_hex("32"));', ()),
+]
+SHARED_SNAPSHOT_RUNTIME = (
+    "int main() { " + BORROW_SHARED
+    + 'Bytes snapshot = borrow_bytes(child); int n = replace_bytes(parent, bytes_from_hex("64")); '
+    + 'return bytes_get(snapshot, 0) + bytes_get(borrow_bytes(ref owner), 0); }'
+)
 TRAIT = "trait Rank { static int rank(Self x); } "
 IMPL = "impl Rank for int { static int rank(int v) { return v + 1; } } "
 TRAIT_CHECKS = [
@@ -84,16 +106,66 @@ TRAIT_CHECKS += [
      + "impl Rank for int { static int rank(bool x) { return 0; } } int main() { return 0; }",
      ("signature mismatch",)),
 ]
+ENUM = "enum Status { Ready, Failed(int) } "
+ENUM_PARAM = "int resolve(Status status) { match (status) { "
+ENUM_OK = ENUM + ENUM_PARAM + (
+    "Status::Ready => { return 7; }, Status::Failed(code) => { return code; } "
+    "} } int main() { return resolve(Status::Ready) + resolve(Status::Failed(35)); }"
+)
+ADT_CHECKS = [
+    ("ADT-ENUM", "enum-tagged-scalar-payload", ENUM_OK, ()),
+    ("ADT-ENUM", "constructor-wrong-type", ENUM + "int main() { Status value = Status::Failed(true); return 0; }",
+     ("type mismatch in payload of status::failed",)),
+    ("ADT-MATCH", "absent-match-arm", ENUM + ENUM_PARAM
+     + "Status::Failed(code) => { return code; } } } int main() { return 0; }",
+     ("non-exhaustive match for status: missing ready",)),
+    ("ADT-MATCH", "duplicate-match-arm", ENUM + ENUM_PARAM + (
+        "Status::Ready => { return 0; }, Status::Ready => { return 1; }, "
+        "Status::Failed(code) => { return code; } } } int main() { return 0; }"
+     ), ("duplicate match arm status::ready",)),
+    ("ADT-MATCH", "arm-from-another-enum", "enum Other { Ready } " + ENUM + ENUM_PARAM + (
+        "Other::Ready => { return 0; }, Status::Failed(code) => { return code; } "
+        "} } int main() { return 0; }"
+     ), ("wrong enum in match pattern",)),
+]
+EXPECTED_STAGES = {
+    "exclusive-parent-suspended": "ownership", "explicit-exclusivity-not-escalated": "type",
+    **{ident: "type" for _, ident, _, hints in ADT_CHECKS if hints},
+}
+# Expected scalar counts and exact UTF-8 bytes use Python's Unicode oracle,
+# independently of the DUR runtime implementation.
+TEXT_SAMPLE = "я👩‍💻"
+TEXT_SCALAR_RUNTIME = f"""int main() {{
+    string s = "{TEXT_SAMPLE}";
+    if (text_len(s) != {len(TEXT_SAMPLE.encode("utf-8"))} || text_scalar_count(s) != {len(TEXT_SAMPLE)}) {{ return 1; }}
+    if (int_result_or(try_text_scalar_at(s, 3), -1) != {ord(TEXT_SAMPLE[3])}) {{ return 2; }}
+    if (int_result_code(try_text_scalar_at(s, 4)) != 1) {{ return 3; }}
+    Bytes fallback = bytes_from_hex("ff");
+    BytesResult slice = try_text_scalar_slice_utf8(s, 1, 3);
+    if (!text_eq(bytes_to_hex(bytes_result_or(slice, fallback)), "{TEXT_SAMPLE[1:3].encode("utf-8").hex()}")) {{ return 4; }}
+    if (bytes_result_code(try_text_scalar_slice_utf8(s, -1, 3)) != 1) {{ return 5; }}
+    return 42;
+}}"""
 HOST_RUNTIME = [
+    ("LIB-UNICODE-SCALAR", "unicode-count-index-slice", TEXT_SCALAR_RUNTIME, "42"),
+    ("OWN-SHARED-REBORROW", "shared-snapshot-observable", SHARED_SNAPSHOT_RUNTIME, "142"),
     ("OWN-REBORROW", "new-value-after-chain", REBORROW_RUNTIME, "99"),
     ("OWN-LOAN-END", "snapshots-survive-move", (ROOT / "examples" / "ownership141.dur").read_text(encoding="utf-8"), "142"),
 ]
 STAGES = [
+    ("LIB-UNICODE-SCALAR", "bool-scalar-index-rejected",
+     'int main() { IntResult result = try_text_scalar_at("я", true); return 0; }',
+     ("type mismatch",), "type"),
     ("LEX-UTF", "invalid-utf8-input", b"int main() { return 0; } // bad byte \xff", ("utf-8",), "load"),
     ("TYPE-SCALAR", "bad-type-diagnostic-stage", "int main() { int x = true; return x; }", ("type mismatch",), "type"),
     ("OWN-TRANSFER", "moved-source-diagnostic-stage",
      "int main() { " + OWN + 'own Bytes next = move owner; ref Bytes view = ref owner; ' + USE + " }",
      ("dur-o001:",), "ownership"),
+    ("OWN-SHARED-REBORROW", "parent-cannot-bypass-exclusive-child",
+     "int combine(ref Bytes a, ref Bytes b) { return bytes_len(borrow_bytes(a)) + bytes_len(borrow_bytes(b)); } "
+     "int main() { " + BORROW_PARENT + "mut ref Bytes child = mut ref parent; ref Bytes view = ref child; "
+     "return combine(ref parent, view); }",
+     ("dur-o002:",), "ownership"),
 ]
 # All paths and commands come from this suite. Native fixtures are scalar-only, have no
 # capabilities or external dependencies, and are executed with explicit timeouts.
@@ -115,6 +187,7 @@ def arithmetic_oracle():
 def runtime_cases():
     return [
         ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
+        ("ADT-MATCH", "match-dispatch-both-variants", ENUM_OK, "42", None),
         ("NUM-DIV", "signed-min-divide-negative-one",
          "int main() { int min = -9223372036854775807 - 1; return min / -1; }", None, "division overflow"),
         ("NUM-CHECKED", "signed-min-negation",
@@ -150,7 +223,7 @@ def linked_rules(groups, rules_text):
     actual = [c["id"] for g in groups for c in g["cases"]]
     demand(len(old) == count == len(actual) and set(actual) == set(old),
            "historical fixture to rule mapping is incomplete or ambiguous")
-    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS + HOST_RUNTIME + runtime_cases()} | {c[0] for c in STAGES}
+    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS + ADT_CHECKS + HOST_RUNTIME + runtime_cases()} | {c[0] for c in STAGES}
     documented = re.findall(r"^### `([A-Z-]+)`$", rules_text, re.MULTILINE)
     demand(set(documented) == required and len(documented) == len(required),
            "rule document and tested rules differ; every selected rule needs one definition")
@@ -265,10 +338,11 @@ def main(argv=None):
             empty = root / "no-tools"
             empty.mkdir()
             ownership_checks = [(r, i, "int main() { " + body + " }", h) for r, i, body, h in CHECKS]
-            for rule, ident, source, hints in ownership_checks + TRAIT_CHECKS:
+            for rule, ident, source, hints in ownership_checks + TRAIT_CHECKS + ADT_CHECKS:
                 path = root / ident
                 path.mkdir()
-                rows.append(record(rule, ident, "isolated-check", lambda: isolated_checker(tool, path, env, empty, source, hints)))
+                rows.append(record(rule, ident, "isolated-check",
+                                   lambda: isolated_checker(tool, path, env, empty, source, hints, EXPECTED_STAGES.get(ident))))
             for rule, ident, source, hints, stage in STAGES:
                 path = root / ident
                 path.mkdir()

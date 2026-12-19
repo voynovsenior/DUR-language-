@@ -22,6 +22,7 @@ pub struct Program {
     pub static_methods: Vec<StaticSignature>,
     pub impls: Vec<TraitImpl>,
     pub structs: Vec<StructDef>,
+    pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,
 }
 #[derive(Debug)]
@@ -35,6 +36,22 @@ pub struct StructDef {
     pub name: String,
     pub fields: Vec<(Type, String)>,
 }
+#[derive(Debug)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<(String, Vec<Type>)>,
+}
+pub const MAX_VARIANTS: usize = 32;
+pub const MAX_PAYLOADS: usize = 8;
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub enum_name: String,
+    pub variant: String,
+    pub bindings: Vec<String>,
+    pub body: Vec<Stmt>,
+}
+
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
@@ -69,6 +86,10 @@ pub enum Stmt {
         yes: Vec<Stmt>,
         no: Vec<Stmt>,
     },
+    Match {
+        value: Expr,
+        arms: Vec<MatchArm>,
+    },
     While {
         cond: Expr,
         body: Vec<Stmt>,
@@ -91,6 +112,7 @@ pub enum Expr {
     Binary(Binary, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
     Record(String, Vec<(String, Expr)>),
+    Variant(String, String, Vec<Expr>),
     Field(Box<Expr>, String),
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),

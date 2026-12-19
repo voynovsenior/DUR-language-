@@ -1,0 +1,138 @@
+//! Conservative, opt-in integer/Boolean effect profile for checked DUR Next.
+//! Inspect every loaded function (including unused helpers and dead branches).
+//! There is no separate runtime or inferred effect annotation here.
+use super::{ast::*, builtins};
+use std::collections::BTreeSet;
+
+pub(super) fn check(program: &Program) -> Result<(), String> {
+    if !program.enums.is_empty() {
+        return Err("enum declarations are not allowed in the scalar profile".into());
+    }
+    if !program.traits.is_empty() || !program.static_methods.is_empty() || !program.impls.is_empty()
+    {
+        return Err("trait declarations and implementations are not allowed".into());
+    }
+    if !program.structs.is_empty() {
+        return Err("struct declarations are not allowed".into());
+    }
+
+    // Only ordinary functions in the linked project are allowed as call
+    // targets. Scan every body rather than following calls: this covers
+    // indirect calls, mutual recursion and unreachable code in one pass.
+    let allowed = program
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+    let profile = Profile { allowed };
+    for function in &program.functions {
+        profile
+            .function(function)
+            .map_err(|error| format!("{}: {error}", function.name))?;
+    }
+    Ok(())
+}
+
+struct Profile<'a> {
+    allowed: BTreeSet<&'a str>,
+}
+
+fn scalar(value: &Type, context: &str) -> Result<(), String> {
+    if matches!(value, Type::Int | Type::Bool) {
+        Ok(())
+    } else {
+        Err(format!("{context} must use int or bool, found {value:?}"))
+    }
+}
+
+impl Profile<'_> {
+    fn function(&self, function: &Function) -> Result<(), String> {
+        if !function.type_params.is_empty() || !function.type_bounds.is_empty() {
+            return Err("generic functions are not allowed".into());
+        }
+        scalar(&function.ret, "return type")?;
+        for (kind, _) in &function.params {
+            scalar(kind, "parameter type")?;
+        }
+        self.body(&function.body)
+    }
+
+    fn body(&self, statements: &[Stmt]) -> Result<(), String> {
+        for statement in statements {
+            match statement {
+                Stmt::Let { ty, value, .. } => {
+                    scalar(ty, "binding type")?;
+                    self.expression(value)?;
+                }
+                Stmt::Assign {
+                    op:
+                        AssignOp::Set
+                        | AssignOp::Add
+                        | AssignOp::Sub
+                        | AssignOp::Mul
+                        | AssignOp::Div
+                        | AssignOp::Rem,
+                    value,
+                    ..
+                }
+                | Stmt::Return(value) => self.expression(value)?,
+                Stmt::If { cond, yes, no } => {
+                    self.expression(cond)?;
+                    self.body(yes)?;
+                    self.body(no)?;
+                }
+                Stmt::While { cond, body } => {
+                    self.expression(cond)?;
+                    self.body(body)?;
+                }
+                Stmt::Block(body) => self.body(body)?,
+                Stmt::Break | Stmt::Continue => {}
+                _ => {
+                    return Err("unsupported statement; only scalar control flow is allowed".into())
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn expression(&self, expression: &Expr) -> Result<(), String> {
+        match expression {
+            Expr::Int(_) | Expr::Bool(_) | Expr::Name(_) => Ok(()),
+            Expr::Float(_) => Err("Float literals are not allowed".into()),
+            Expr::Unary(Unary::Neg | Unary::Not, operand) => self.expression(operand),
+            Expr::Binary(
+                Binary::Add
+                | Binary::Sub
+                | Binary::Mul
+                | Binary::Div
+                | Binary::Rem
+                | Binary::Eq
+                | Binary::Ne
+                | Binary::Lt
+                | Binary::Le
+                | Binary::Gt
+                | Binary::Ge
+                | Binary::And
+                | Binary::Or,
+                left,
+                right,
+            ) => {
+                self.expression(left)?;
+                self.expression(right)
+            }
+            Expr::Call(name, args) => {
+                if builtins::resolve(name).is_some() {
+                    return Err(format!("host/runtime call '{name}' is not allowed"));
+                }
+                if !self.allowed.contains(name.as_str()) {
+                    return Err(format!("call '{name}' is not a project function"));
+                }
+                for arg in args {
+                    self.expression(arg)?;
+                }
+                Ok(())
+            }
+            _ => Err("unsupported expression; only int and bool values are allowed".into()),
+        }
+    }
+}

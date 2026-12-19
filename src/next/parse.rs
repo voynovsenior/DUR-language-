@@ -266,6 +266,7 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
                         | b">="
                         | b"&&"
                         | b"||"
+                        | b"=>"
                         | b"+="
                         | b"-="
                         | b"*="
@@ -486,6 +487,7 @@ impl<'a> Parser<'a> {
 
     fn program(&mut self) -> Result<Program, String> {
         let mut structs = Vec::new();
+        let mut enums = Vec::new();
         let mut functions = Vec::new();
         let mut traits = Vec::new();
         let mut impls = Vec::new();
@@ -549,6 +551,8 @@ impl<'a> Parser<'a> {
                     ty,
                     methods,
                 });
+            } else if self.accept(Token::Name("enum")) {
+                enums.push(self.enumeration()?);
             } else if self.accept(Token::Name("struct")) {
                 let name = self.name()?;
                 self.sym("{")?;
@@ -591,11 +595,77 @@ impl<'a> Parser<'a> {
         }
         Ok(Program {
             structs,
+            enums,
             static_methods,
             functions,
             traits,
             impls,
         })
+    }
+
+    fn separated<T>(
+        &mut self,
+        limit: usize,
+        stop: &str,
+        label: &str,
+        trailing: bool,
+        mut parse: impl FnMut(&mut Self) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
+        let mut result = Vec::new();
+        loop {
+            if result.len() >= limit {
+                return Err(self.fail(format!("too many {label} (max {limit})")));
+            }
+            result.push(parse(self)?);
+            if self.accept(Token::Sym(stop)) {
+                break;
+            }
+            self.sym(",")?;
+            if trailing && self.accept(Token::Sym(stop)) {
+                break;
+            }
+        }
+        Ok(result)
+    }
+
+    fn enumeration(&mut self) -> Result<EnumDef, String> {
+        let name = self.name()?;
+        self.sym("{")?;
+        let variants = self.separated(MAX_VARIANTS, "}", "enum variants", true, |p| {
+            let name = p.name()?;
+            let payloads = if p.accept(Token::Sym("(")) {
+                p.separated(MAX_PAYLOADS, ")", "enum payload types", false, Self::ty)?
+            } else {
+                Vec::new()
+            };
+            Ok((name, payloads))
+        })?;
+        Ok(EnumDef { name, variants })
+    }
+
+    fn match_statement(&mut self, depth: usize) -> Result<Stmt, String> {
+        let value = self.condition()?;
+        self.sym("{")?;
+        let arms = self.separated(MAX_VARIANTS, "}", "match arms", true, |p| {
+            let enum_name = p.name()?;
+            p.sym(":")?;
+            p.sym(":")?;
+            let variant = p.name()?;
+            let bindings = if p.accept(Token::Sym("(")) {
+                p.separated(MAX_PAYLOADS, ")", "match bindings", false, Self::name)?
+            } else {
+                Vec::new()
+            };
+            p.sym("=>")?;
+            let body = p.block(depth + 1)?;
+            Ok(MatchArm {
+                enum_name,
+                variant,
+                bindings,
+                body,
+            })
+        })?;
+        Ok(Stmt::Match { value, arms })
     }
 
     fn static_signature(&mut self, allow_self: bool) -> Result<ParsedMethod, String> {
@@ -682,6 +752,10 @@ impl<'a> Parser<'a> {
             Token::Name("if") => {
                 self.take();
                 return self.if_after_keyword(depth);
+            }
+            Token::Name("match") => {
+                self.take();
+                return self.match_statement(depth);
             }
             Token::Name("while") => {
                 self.take();
@@ -861,7 +935,25 @@ impl<'a> Parser<'a> {
         let name = if self.accept(Token::Sym(":")) {
             self.sym(":")?;
             let ty = self.ty()?;
-            self.sym(":")?;
+            if !self.accept(Token::Sym(":")) {
+                let Type::Named(variant) = ty else {
+                    return Err(self.fail("expected named enum variant or qualified trait call"));
+                };
+                if self.in_default && name == "Self" {
+                    return Err(self.fail("Self cannot construct an enum in a scalar default"));
+                }
+                let mut depth = 1;
+                let args = if self.accept(Token::Sym("(")) {
+                    self.separated(MAX_PAYLOADS, ")", "enum payload arguments", false, |p| {
+                        let arg = p.expr(1, recursion + 1)?;
+                        depth = depth.max(arg.depth + 1);
+                        Ok(arg.expr)
+                    })?
+                } else {
+                    Vec::new()
+                };
+                return Measured::new(Expr::Variant(name.into(), variant, args), depth, byte);
+            }
             self.sym(":")?;
             let method = self.name()?;
             qualified = if self.in_default && matches!(&ty, Type::Named(t) if t == "Self") {
@@ -1050,6 +1142,12 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                 substitute_block(yes, concrete, tag);
                 substitute_block(no, concrete, tag);
             }
+            Stmt::Match { value, arms } => {
+                substitute_calls(value, tag);
+                for arm in arms {
+                    substitute_block(&mut arm.body, concrete, tag);
+                }
+            }
             Stmt::While { cond, body } => {
                 substitute_calls(cond, tag);
                 substitute_block(body, concrete, tag);
@@ -1080,7 +1178,7 @@ fn substitute_calls(expr: &mut Expr, tag: &str) {
                 substitute_calls(value, tag);
             }
         }
-        Expr::Array(items) => {
+        Expr::Array(items) | Expr::Variant(_, _, items) => {
             for value in items {
                 substitute_calls(value, tag);
             }

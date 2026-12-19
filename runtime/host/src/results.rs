@@ -1,5 +1,7 @@
 // Opaque inline result values. No additional runtime arena is needed.
-use super::{make_bytes, read_bytes, read_text, trap, Bytes, Text};
+use super::{
+    make_bytes, read_bytes, read_text, text_scalar_at_raw, text_scalar_slice_raw, trap, Bytes, Text,
+};
 
 pub const INVALID_INPUT: i64 = 1;
 pub const DENIED: i64 = 2;
@@ -51,6 +53,17 @@ pub fn bytes_result_code(result: BytesResult) -> i64 {
 
 pub fn bytes_result_or(result: BytesResult, fallback: Bytes) -> Bytes {
     result.0.unwrap_or(fallback)
+}
+
+pub fn try_text_scalar_at(value: Text, at: i64) -> IntResult {
+    IntResult(text_scalar_at_raw(value, at).ok_or(INVALID_INPUT))
+}
+
+pub fn try_text_scalar_slice_utf8(value: Text, start: i64, end: i64) -> BytesResult {
+    match text_scalar_slice_raw(value, start, end) {
+        Some(utf8) => bytes_succeed(make_bytes(utf8)),
+        None => bytes_fail(INVALID_INPUT),
+    }
 }
 
 pub fn try_float_to_int(value: f64) -> IntResult {
@@ -126,6 +139,39 @@ mod tests {
             assert_eq!(bytes_result_code(bad), code);
             assert_eq!(bytes_result_or(bad, fallback), fallback);
         }
+    }
+
+    #[test]
+    fn unicode_scalar_index_and_slice_distinguish_utf8_units() {
+        let value = text_literal("é🙂e\u{0301}");
+        let bytes = make_bytes(vec![42]);
+        for (i, scalar) in [0xE9, 0x1F642, 101, 0x301].into_iter().enumerate() {
+            let at = try_text_scalar_at(value, i as i64);
+            assert!(int_result_ok(at));
+            assert_eq!(int_result_or(at, -1), scalar);
+        }
+        for i in [-1, 4, i64::MAX] {
+            let at = try_text_scalar_at(value, i);
+            assert_eq!(int_result_code(at), INVALID_INPUT);
+        }
+        for (start, end, expected) in [
+            (0, 4, "é🙂e\u{0301}"),
+            (1, 3, "🙂e"),
+            (4, 4, ""),
+            (0, 0, ""),
+        ] {
+            let cut = try_text_scalar_slice_utf8(value, start, end);
+            assert!(bytes_result_ok(cut));
+            assert_eq!(read_bytes(bytes_result_or(cut, bytes)), expected.as_bytes());
+        }
+        for (start, end) in [(-1, 0), (1, -1), (2, 1), (0, 5), (5, 5), (0, i64::MAX)] {
+            let cut = try_text_scalar_slice_utf8(value, start, end);
+            assert_eq!(bytes_result_code(cut), INVALID_INPUT);
+            assert_eq!(bytes_result_or(cut, bytes), bytes);
+        }
+        let empty = text_literal("");
+        assert_eq!(int_result_code(try_text_scalar_at(empty, 0)), INVALID_INPUT);
+        assert!(bytes_result_ok(try_text_scalar_slice_utf8(empty, 0, 0)));
     }
 
     #[test]

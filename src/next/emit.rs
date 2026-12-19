@@ -32,6 +32,10 @@ fn field(name: &str) -> String {
     identifier("dur_field_", name)
 }
 
+fn variant(name: &str) -> String {
+    identifier("dur_variant_", name)
+}
+
 #[derive(Default)]
 struct Features {
     ownership: bool,
@@ -91,11 +95,11 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
         }
         Expr::Borrow(name) => {
             features.ownership = true;
-            write!(out, "(&{})", local(name)).unwrap();
+            write!(out, "({}.dur_reborrow_shared())", local(name)).unwrap();
         }
         Expr::BorrowMut(name) => {
             features.ownership = true;
-            write!(out, "(&mut {})", local(name)).unwrap();
+            write!(out, "({}.dur_reborrow_mut())", local(name)).unwrap();
         }
         Expr::Unary(Unary::Neg, inner) => {
             out.push_str("dur_neg(");
@@ -151,6 +155,17 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
                 expr(out, arg, features);
             }
             out.push(')');
+        }
+        Expr::Variant(ty, tag, arguments) => {
+            write!(out, "{}::{}", record(ty), variant(tag)).unwrap();
+            if !arguments.is_empty() {
+                out.push('(');
+                for arg in arguments {
+                    expr(out, arg, features);
+                    out.push_str(", ");
+                }
+                out.push(')');
+            }
         }
         Expr::Record(name, entries) => {
             // Temporary values enforce source order independently of field order.
@@ -289,6 +304,42 @@ fn stmt(
                 block(out, no, depth, type_params, features);
             }
             out.push('\n');
+        }
+        Stmt::Match { value, arms } => {
+            out.push_str("match ");
+            // Parentheses also disambiguate constructors or block expressions.
+            out.push('(');
+            expr(out, value, features);
+            out.push_str(
+                ") {
+",
+            );
+            for arm in arms {
+                for _ in 0..depth + 1 {
+                    out.push_str("    ");
+                }
+                write!(out, "{}::{}", record(&arm.enum_name), variant(&arm.variant)).unwrap();
+                if !arm.bindings.is_empty() {
+                    out.push('(');
+                    for binding in &arm.bindings {
+                        write!(out, "{}, ", local(binding)).unwrap();
+                    }
+                    out.push(')');
+                }
+                out.push_str(" => ");
+                block(out, &arm.body, depth + 1, type_params, features);
+                out.push_str(
+                    ",
+",
+                );
+            }
+            for _ in 0..depth {
+                out.push_str("    ");
+            }
+            out.push_str(
+                "}
+",
+            );
         }
         Stmt::While { cond, body } => {
             out.push_str("while { dur_tick(); ");
@@ -484,6 +535,34 @@ pub fn emit(program: &Program) -> String {
             .unwrap();
         }
         out.push_str("}\n\n");
+    }
+    for def in &program.enums {
+        writeln!(
+            out,
+            "#[derive(Clone, Copy)]
+enum {} {{",
+            record(&def.name)
+        )
+        .unwrap();
+        for (tag, payload) in &def.variants {
+            write!(out, "    {}", variant(tag)).unwrap();
+            if !payload.is_empty() {
+                out.push('(');
+                for field in payload {
+                    write!(out, "{}, ", ty(field, &[], &mut features)).unwrap();
+                }
+                out.push(')');
+            }
+            out.push_str(
+                ",
+",
+            );
+        }
+        out.push_str(
+            "}
+
+",
+        );
     }
     for fun in &program.functions {
         let type_params = &fun.type_params;

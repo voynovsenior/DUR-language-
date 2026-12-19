@@ -1,0 +1,15 @@
+// Explicit reborrows are constrained to named owned and borrowed byte wrappers.
+int change(mut ref Bytes arg) {
+    mut ref Bytes slot = mut ref arg;
+    ref Bytes view = ref slot;
+    ref Bytes view2 = ref view;
+    Bytes snapshot = borrow_bytes(view2);
+    int status = replace_bytes(arg, bytes_from_hex("64"));
+    return bytes_get(snapshot, 0) + status;
+}
+int main() {
+    mut own Bytes owner = own_bytes(bytes_from_hex("2a"));
+    int original = change(mut ref owner);
+    own Bytes result = move owner;
+    return original + bytes_get(borrow_bytes(ref result), 0);
+}

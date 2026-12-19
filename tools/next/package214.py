@@ -16,7 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 VERSION = "2.1.4-dev"
 PROJECT = "examples/readiness14"
 OWN = "examples/ownership141.dur"
-EXAMPLES = [OWN, "examples/inference_int.dur", "examples/static214.dur",
+REBORROW = "examples/reborrow214.dur"
+ENUMS = "examples/enums214.dur"
+LEGACY_SCALAR = "examples/legacy_scalar214.dur"
+EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 WORKSPACE = "examples/workspace214"
@@ -34,7 +37,7 @@ def make_archive(path, sources, folder, executable):
                 raise ValueError(f"invalid artifact input for {name}: {source}")
             entry = ZipInfo(f"{folder}/{name}", date_time=(1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
-            mode = 0o755 if name == executable else 0o644
+            mode = 0o755 if name == executable or name in ("dur", "dur.exe") else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
             entry.compress_type = ZIP_DEFLATED
             z.writestr(entry, source.read_bytes())
@@ -50,7 +53,7 @@ def extract(path, destination, expected):
                 file.chmod(stat.S_IMODE(entry.external_attr >> 16))
 
 
-def test_extracted(folder, executable, work):
+def test_extracted(folder, executable, work, vm_name=None):
     cli = folder / executable
     env = {k: v for k, v in os.environ.items()
            if k.upper() not in ("DUR_STORAGE_ROOT", "DUR_NET_ADDR")}
@@ -63,6 +66,8 @@ def test_extracted(folder, executable, work):
                 CARGO_HOME=str(empty / "cargo-home"), RUSTUP_HOME=str(empty / "rustup-home"))
     check([cli, "--version"], work, sans, f"DUR Next {VERSION}")
     check([cli, "check", folder / OWN], work, sans, "OK")
+    check([cli, "check", folder / REBORROW], work, sans, "OK")
+    check([cli, "check", folder / ENUMS], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
     check([cli, "check-json", folder / OWN], work, sans, '{"ok":true,"diagnostic":null}')
     bad = work / "rejected move.dur"
@@ -85,13 +90,21 @@ def test_extracted(folder, executable, work):
     check([sys.executable, helper, "run", workspace, "--compiler", cli], work, env, "214", timeout=600)
     check([cli, "check", folder / "examples/static214.dur"], work, sans, "OK")
     for source, expected in ((folder / OWN, "142"),
+                             (folder / REBORROW, "142"),
+                             (folder / ENUMS, "42"),
                              (folder / "examples/static214.dur", "42"),
                              (folder / "examples/inference_int.dur", "11")):
         check([cli, "run", source], work, env, expected, timeout=600)
     check([cli, "package", "run", folder / PROJECT], work, env, "141", timeout=600)
+    if vm_name:
+        bytecode = work / "verified.durb"
+        vm = folder / vm_name
+        check([vm, "build", folder / LEGACY_SCALAR, bytecode], work, sans, "")
+        check([vm, "verify", bytecode], work, sans, "OK")
+        check([vm, "run", bytecode], work, sans, "42")
 
 
-def package(variant, binary):
+def package(variant, binary, vm_binary=None):
     if host_variant() != variant:
         raise ValueError(f"cannot package {host_variant()} executable as {variant}")
     executable = "dur-next.exe" if os.name == "nt" else "dur-next"
@@ -101,7 +114,17 @@ def package(variant, binary):
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
                **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
-                   "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md"]}}
+                   "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
+                   "docs/adr/0013-scalar-trait-defaults.md",
+                   "docs/adr/0014-tagged-enums-and-exhaustive-match.md",
+                   "docs/adr/0015-scalar-c-abi-v1.md", "docs/adr/0016-text-scalars.md",
+                   "docs/adr/0017-deterministic-scalar-check.md",
+                   "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
+                   "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",
+                   "docs/evidence/DUR-2.1.4-dev-b247358-hosts.md"]}}
+    vm_name = ("dur.exe" if os.name == "nt" else "dur") if vm_binary else None
+    if vm_name:
+        sources[vm_name] = vm_binary
     folder = f"DUR-Next-{VERSION}-{variant}"
     output = ROOT / "dist-next" / f"{folder}.zip"
     output.parent.mkdir(exist_ok=True)
@@ -112,7 +135,7 @@ def package(variant, binary):
         extract(pending, stage / "extract", {f"{folder}/{name}" for name in sources})
         work = stage / "foreign cwd"
         work.mkdir()
-        test_extracted(stage / "extract" / folder, executable, work)
+        test_extracted(stage / "extract" / folder, executable, work, vm_name)
         # Reproducible packaging for the same inputs; **not** a reproducible build claim.
         digest = hashlib.sha256(pending.read_bytes()).hexdigest()
         sums = stage / (output.name + ".sha256")
@@ -126,5 +149,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("variant", choices=VARIANTS)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--vm", type=Path, help="include and test the legacy DUR0 tool")
     args = parser.parse_args()
-    package(args.variant, args.binary)
+    package(args.variant, args.binary, args.vm)

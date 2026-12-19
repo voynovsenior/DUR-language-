@@ -1,0 +1,16 @@
+enum Status { Ready, Offline, Failed(int, bool), }
+Status example(bool success) {
+    if (success) { return Status::Ready; }
+    return Status::Failed(40, true);
+}
+int code(Status status) {
+    match (status) {
+        Status::Ready => { return 0; },
+        Status::Offline => { return -1; },
+        Status::Failed(value, confirmed) => {
+            if (confirmed) { return value + 2; }
+            return value;
+        },
+    }
+}
+int main() { return code(example(false)); }

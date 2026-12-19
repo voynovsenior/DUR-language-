@@ -19,18 +19,22 @@ jobs:
           - os: macos-15
             variant: macOS-arm64
             binary: target/release/dur-next
+            vm: target/release/dur
             python: python3
           - os: macos-15-intel
             variant: macOS-x64
             binary: target/release/dur-next
+            vm: target/release/dur
             python: python3
           - os: windows-latest
             variant: Windows-x64
             binary: target/release/dur-next.exe
+            vm: target/release/dur.exe
             python: python
           - os: ubuntu-latest
             variant: Linux-x64
             binary: target/release/dur-next
+            vm: target/release/dur
             python: python3
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
@@ -45,6 +49,9 @@ jobs:
         run: ${{ matrix.python }} tools/release/stability.py --candidate 2.1.4 --json
       - name: Test spec report validator
         run: ${{ matrix.python }} -m unittest discover -s tools/release -p test_spec214.py
+      - name: Test release preflight provenance and fail-closed behavior
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s tools/release -p test_preflight214.py
       - name: Verify packaging inventory and deterministic ZIP metadata
         run: ${{ matrix.python }} -m unittest discover -s tools/next -p test_package214.py
       - name: Fetch pinned runtime dependencies
@@ -56,7 +63,7 @@ jobs:
       - name: Host library tests
         run: cargo test --manifest-path runtime/host/Cargo.toml --locked --offline --all-targets
       - name: Build native CLI
-        run: cargo build --locked --offline --release --bin dur-next
+        run: cargo build --locked --offline --release --bin dur-next --bin dur
       - name: Verify local workspace manager with the actual compiler
         if: runner.os == 'Linux'
         run: python3 tools/workspace/test_workspace.py
@@ -68,11 +75,14 @@ jobs:
         run: python3 tools/release/spec214.py --compiler target/release/dur-next --host-runtime --json
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Verify reconstructed C ABI and portable VM from real clients
+        if: runner.os == 'Linux'
+        run: python3 tools/release/platform214.py --compiler target/release/dur-next --vm target/release/dur --deterministic-compiler target/release/dur-next
       - name: Run reproducible generative scalar checks
         if: runner.os == 'Linux'
         run: python3 tools/release/generated214.py --compiler target/release/dur-next
       - name: Verify native programs from extracted development ZIP
-        run: ${{ matrix.python }} tools/next/package214.py ${{ matrix.variant }} ${{ matrix.binary }}
+        run: ${{ matrix.python }} tools/next/package214.py ${{ matrix.variant }} ${{ matrix.binary }} --vm ${{ matrix.vm }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Store development ZIP only in this Actions run

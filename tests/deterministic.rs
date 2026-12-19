@@ -1,0 +1,142 @@
+#![forbid(unsafe_code)]
+
+use durc::next::{check, check_deterministic};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const PURE: &str = r#"
+int total(int n) { if (n > 1) { return total(n - 1) + n; } return n; }
+int main() {
+    bool ready = total(4) == 10;
+    mut int i = 0;
+    mut int sum = 0;
+    while (ready && i < 10) {
+        i += 1;
+        if (i % 2 == 0) { continue; }
+        sum += i;
+        if (i == 9) { break; }
+    }
+    return sum + 17;
+}
+"#;
+
+#[test]
+fn admits_pure_typed_scalar_programs_without_running_them() {
+    assert!(check_deterministic(PURE).is_ok());
+    // An arithmetic trap or unreachable loop isn't a statically visible
+    // external effect. This subcommand must not execute either of them.
+    assert!(check_deterministic("int main() { return 1 / 0; }").is_ok());
+    assert!(check_deterministic("int main() { while (true) {} return 0; }").is_ok());
+}
+
+#[test]
+fn rejects_effectful_and_unsupported_constructs_after_normal_check() {
+    for (program, expected) in [
+        (
+            "int main() { if (0.25 < 0.5) { return 1; } return 0; }",
+            "Float literals",
+        ),
+        (
+            "float64 dead(float64 x) { return x; } int main() { return 42; }",
+            "must use int or bool",
+        ),
+        (
+            "int main() { float64 local = 1.5; return 42; }",
+            "binding type",
+        ),
+        (
+            "int hidden() { return print_text(\"never execute\"); } int main() { if (false) { return hidden(); } return 42; }",
+            "host/runtime call 'print_text'",
+        ),
+        (
+            "int main() { if (false && store_exists(\"file\")) { return 0; } return 42; }",
+            "host/runtime call 'store_exists'",
+        ),
+        (
+            "int main() { int[2] xs = [1, 2]; return xs[0]; }",
+            "binding type",
+        ),
+        (
+            "struct Num { int x; } int main() { return 42; }",
+            "struct declarations",
+        ),
+        (
+            "trait Marker {} int main() { return 42; }",
+            "trait declarations",
+        ),
+        (
+            "T identity<T>(T value) { return value; } int main() { return identity(42); }",
+            "generic functions",
+        ),
+        (
+            "int main() { own Bytes owner = own_bytes(bytes_from_hex(\"2a\")); return 42; }",
+            "binding type",
+        ),
+    ] {
+        check(program).unwrap_or_else(|error| panic!("normal check should accept: {error}"));
+        let error = check_deterministic(program).unwrap_err();
+        assert!(
+            error.contains("deterministic profile:") && error.contains(expected),
+            "{error:?} lacked {expected:?}"
+        );
+    }
+    assert!(check_deterministic("int main() { return true + false; }").is_err());
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn create() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("dur-deterministic-{}-{nonce}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn cli(command: &str, path: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        // These commands must work without cargo, rustc or a compiled program.
+        .env("PATH", path.parent().unwrap().join("no-tools"))
+        .arg(command)
+        .arg(path)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn real_cli_validates_the_whole_project_without_host_tools() {
+    let dir = TempDir::create();
+    let main = dir.0.join("main.dur");
+    let helper = dir.0.join("helper.dur");
+    fs::write(&main, "import helper; int main() { return value(); }").unwrap();
+    fs::write(&helper, "module helper; int value() { return 42; }").unwrap();
+
+    let accepted = cli("check-deterministic", &main);
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(accepted.stdout, b"OK\n");
+
+    fs::write(
+        &helper,
+        "module helper; int unused() { return print_text(\"never execute\"); } int value() { return 42; }",
+    )
+    .unwrap();
+    assert!(cli("check", &main).status.success());
+    let rejected = cli("check-deterministic", &main);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr)
+        .contains("deterministic profile: unused: host/runtime call 'print_text'"));
+}

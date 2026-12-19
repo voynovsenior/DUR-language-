@@ -206,6 +206,45 @@ pub fn text_len(value: Text) -> i64 {
     with_text(value, |text| text.len() as i64)
 }
 
+pub fn text_scalar_count(value: Text) -> i64 {
+    with_text(value, |text| text.chars().count() as i64)
+}
+
+pub(crate) fn text_scalar_at_raw(value: Text, at: i64) -> Option<i64> {
+    let at = usize::try_from(at).ok()?;
+    with_text(value, |text| {
+        // A UTF-8 scalar occupies at least one byte.
+        if at >= text.len() {
+            return None;
+        }
+        text.chars().nth(at).map(|c| i64::from(u32::from(c)))
+    })
+}
+
+pub(crate) fn text_scalar_slice_raw(value: Text, start: i64, end: i64) -> Option<Vec<u8>> {
+    let (start, end) = (usize::try_from(start).ok()?, usize::try_from(end).ok()?);
+    if start > end {
+        return None;
+    }
+    with_text(value, |text| {
+        if end > text.len() {
+            return None;
+        }
+        // One scan, and the final string length is an allowed empty boundary.
+        let mut offsets = text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain(std::iter::once(text.len()));
+        let from = offsets.nth(start)?;
+        let to = if start == end {
+            from
+        } else {
+            offsets.nth(end - start - 1)?
+        };
+        Some(text.get(from..to)?.as_bytes().to_vec())
+    })
+}
+
 pub fn text_eq(left: Text, right: Text) -> bool {
     with_text(left, |left| with_text(right, |right| left == right))
 }

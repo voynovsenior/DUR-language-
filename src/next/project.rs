@@ -283,6 +283,7 @@ impl Project {
             .append(&mut program.static_methods);
         self.program.impls.append(&mut program.impls);
         self.program.structs.append(&mut program.structs);
+        self.program.enums.append(&mut program.enums);
         self.program.functions.append(&mut program.functions);
         self.heights.insert(rel.to_owned(), height);
         Ok(height)
@@ -313,6 +314,7 @@ pub(super) fn load(entry: &Path) -> Result<Program, String> {
             static_methods: Vec::new(),
             impls: Vec::new(),
             structs: Vec::new(),
+            enums: Vec::new(),
             functions: Vec::new(),
         },
     };

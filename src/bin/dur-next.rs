@@ -16,7 +16,7 @@ use std::{
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
 const VERSION: &str = "DUR Next 2.1.4-dev";
-const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build [--profile debug|speed|size] FILE.dur OUTPUT | run [--profile debug|speed|size] FILE.dur | package [check|check-json] DIR | package run [--profile debug|speed|size] DIR | package build [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build [--profile debug|speed|size] FILE.dur OUTPUT | run [--profile debug|speed|size] FILE.dur | package [check|check-json] DIR | package run [--profile debug|speed|size] DIR | package build [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -193,6 +193,68 @@ fn execute(source: &OsStr, profile: Profile) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    let (profile, rest) = Profile::select(args)?;
+    let [source, namespace, output] = rest else {
+        return Err(USAGE.into());
+    };
+    if !cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) {
+        return Err("C ABI v1 currently targets Linux x86_64 GNU only".into());
+    }
+    let namespace = namespace
+        .to_str()
+        .ok_or("C ABI v1 namespace must be ASCII")?;
+    let output = Path::new(output);
+    if fs::symlink_metadata(output).is_ok() {
+        return Err("build-c requires a new output directory (not overwritten)".into());
+    }
+    let library = durc::next::emit_c_abi_file(Path::new(source), namespace)?;
+    let stage = Stage::new(&env::temp_dir())?;
+    let input = stage.0.join("library.rs");
+    let archive_name = format!("lib{}.a", library.stem);
+    let header_name = format!("{}.h", library.stem);
+    let archive = stage.0.join(&archive_name);
+    fs::write(&input, library.rust)?;
+    let mut rustc = Command::new("rustc");
+    rustc.args([
+        "--edition=2021",
+        "--crate-type=staticlib",
+        "--crate-name",
+        &library.stem,
+        "--target=x86_64-unknown-linux-gnu",
+        "-C",
+        "panic=unwind",
+    ]);
+    profile.rustc(&mut rustc);
+    let status = rustc
+        .arg(&input)
+        .arg("-o")
+        .arg(&archive)
+        .status()
+        .map_err(|e| format!("could not start host rustc: {e}; install Rust with rustup"))?;
+    if !status.success() {
+        return Err(format!("host rustc failed ({status})").into());
+    }
+    // Reserve the destination, never replacing an existing entry, only after
+    // the archive was built successfully.
+    fs::create_dir(output)?;
+    let mut header = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output.join(header_name))?;
+    header.write_all(library.header.as_bytes())?;
+    let mut archive_output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output.join(archive_name))?;
+    io::copy(&mut fs::File::open(archive)?, &mut archive_output)?;
+    Ok(())
+}
+
 fn native_command(op: &OsStr, args: &[OsString], package: bool) -> Result<(), Box<dyn Error>> {
     let (profile, rest) = Profile::select(args)?;
     let (source, output) = match rest {
@@ -215,6 +277,10 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     match args {
         [cmd] if cmd == "--version" => println!("{VERSION}"),
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
+        [cmd, file] if cmd == "check-deterministic" => {
+            durc::next::check_deterministic_file(Path::new(file))?;
+            println!("OK");
+        }
         [cmd, op, dir] if cmd == "package" && op == "check" => {
             let entry = durc::next::package_entry(Path::new(dir))?;
             check_entry(&entry)?;
@@ -249,6 +315,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             io::stdout().write_all(durc::next::emit_rust_file(Path::new(file))?.as_bytes())?;
         }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
+        [cmd, rest @ ..] if cmd == "build-c" => build_c(rest)?,
         [cmd, rest @ ..] if cmd == "build" || cmd == "run" => native_command(cmd, rest, false)?,
         _ => return Err(USAGE.into()),
     }

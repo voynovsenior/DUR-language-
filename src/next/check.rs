@@ -26,6 +26,7 @@ struct Binding {
 
 struct Checker<'a> {
     structs: BTreeMap<&'a str, &'a StructDef>,
+    enums: BTreeMap<&'a str, &'a EnumDef>,
     traits: BTreeSet<&'a str>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
     funcs: BTreeMap<&'a str, &'a Function>,
@@ -52,6 +53,29 @@ fn require_numeric(t: &Type, at: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn payload_type(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Int
+            | Type::Float
+            | Type::Bool
+            | Type::Bytes
+            | Type::Text
+            | Type::Json
+            | Type::IntVec
+            | Type::IntResult
+            | Type::BytesResult
+    )
+}
+
+fn variant<'a>(def: &'a EnumDef, name: &str) -> Result<&'a [Type], String> {
+    def.variants
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, p)| p.as_slice())
+        .ok_or_else(|| format!("unknown variant {}::{name}", def.name))
 }
 
 fn leaf_cells(ty: &Type) -> Option<usize> {
@@ -150,6 +174,10 @@ impl<'a> Checker<'a> {
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Named(name) => {
+                if let Some(def) = self.enums.get(name.as_str()) {
+                    // Largest payload plus one discriminant cell.
+                    return Ok(1 + def.variants.iter().map(|(_, p)| p.len()).max().unwrap_or(0));
+                }
                 let def = self
                     .structs
                     .get(name.as_str())
@@ -176,6 +204,7 @@ impl<'a> Checker<'a> {
     fn define(&mut self, n: &'a str, ty: &Type, mutable: bool) -> Result<(), String> {
         name_ok(n, false)?;
         if self.structs.contains_key(n)
+            || self.enums.contains_key(n)
             || self.traits.contains(n)
             || self
                 .current
@@ -242,16 +271,26 @@ impl<'a> Checker<'a> {
                 Type::OwnBytes
             }
             Expr::Borrow(n) => {
-                require(&self.lookup(n)?.ty, &Type::OwnBytes, "borrow operand")?;
+                let b = self.lookup(n)?;
+                if !matches!(b.ty, Type::OwnBytes | Type::RefBytes | Type::MutRefBytes) {
+                    return Err(format!(
+                        "borrow operand '{n}' must be an owned or borrowed Bytes binding"
+                    ));
+                }
                 Type::RefBytes
             }
             Expr::BorrowMut(n) => {
                 let b = self.lookup(n)?;
-                require(&b.ty, &Type::OwnBytes, "mutable borrow operand")?;
-                if !b.mutable {
-                    return Err(format!(
-                        "mutable borrow requires a mutable owned Bytes binding: {n}"
-                    ));
+                match b.ty {
+                    Type::OwnBytes if !b.mutable => {
+                        return Err(format!(
+                            "mutable borrow requires a mutable owned Bytes binding: {n}"
+                        ));
+                    }
+                    Type::OwnBytes | Type::MutRefBytes => {}
+                    _ => return Err(format!(
+                        "mutable borrow operand '{n}' must be a mutable owner or an exclusive reference to Bytes"
+                    )),
                 }
                 Type::MutRefBytes
             }
@@ -390,6 +429,24 @@ impl<'a> Checker<'a> {
                     f.ret.clone()
                 }
             }
+            Expr::Variant(name, tag, args) => {
+                let def = self
+                    .enums
+                    .get(name.as_str())
+                    .ok_or_else(|| format!("unknown enum: {name}"))?;
+                let types = variant(def, tag)?;
+                if args.len() != types.len() {
+                    return Err(format!(
+                        "wrong payload arity for {name}::{tag}: expected {}, got {}",
+                        types.len(),
+                        args.len()
+                    ));
+                }
+                for (arg, ty) in args.iter().zip(types) {
+                    require(&self.expr(arg)?, ty, &format!("payload of {name}::{tag}"))?;
+                }
+                Type::Named(name.clone())
+            }
             Expr::Record(name, entries) => {
                 let def = self
                     .structs
@@ -436,6 +493,65 @@ impl<'a> Checker<'a> {
         let res = self.body(block, returns);
         self.scopes.pop();
         res
+    }
+
+    fn check_match(
+        &mut self,
+        value: &Expr,
+        arms: &'a [MatchArm],
+        returns: &Type,
+    ) -> Result<bool, String> {
+        let Type::Named(name) = self.expr(value)? else {
+            return Err("match requires a user-defined enum value".into());
+        };
+        let def = *self
+            .enums
+            .get(name.as_str())
+            .ok_or("match requires a user-defined enum value")?;
+        let mut seen = BTreeSet::new();
+        let mut all_return = true;
+        for arm in arms {
+            if arm.enum_name != name {
+                return Err(format!(
+                    "wrong enum in match pattern: expected {name}, got {}",
+                    arm.enum_name
+                ));
+            }
+            let types = variant(def, &arm.variant)?;
+            if !seen.insert(arm.variant.as_str()) {
+                return Err(format!("duplicate match arm {name}::{}", arm.variant));
+            }
+            if arm.bindings.len() != types.len() {
+                return Err(format!(
+                    "wrong match payload arity for {name}::{}: expected {}, got {}",
+                    arm.variant,
+                    types.len(),
+                    arm.bindings.len()
+                ));
+            }
+            self.scopes.push(BTreeMap::new());
+            let checked = (|| {
+                for (binding, ty) in arm.bindings.iter().zip(types) {
+                    self.define(binding, ty, false)?;
+                }
+                self.body(&arm.body, returns)
+            })();
+            self.scopes.pop();
+            all_return &= checked?;
+        }
+        let missing: Vec<_> = def
+            .variants
+            .iter()
+            .map(|(tag, _)| tag.as_str())
+            .filter(|tag| !seen.contains(tag))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "non-exhaustive match for {name}: missing {}",
+                missing.join(", ")
+            ));
+        }
+        Ok(all_return)
     }
 
     fn body(&mut self, block: &'a [Stmt], returns: &Type) -> Result<bool, String> {
@@ -498,6 +614,7 @@ impl<'a> Checker<'a> {
                     let b = self.block(no, returns)?;
                     a && b
                 }
+                Stmt::Match { value, arms } => self.check_match(value, arms, returns)?,
                 Stmt::While { cond, body } => {
                     require(&self.expr(cond)?, &Type::Bool, "while condition")?;
                     self.loops += 1;
@@ -646,6 +763,7 @@ fn bound_instances(p: &Program, edges: &InstanceCalls<'_>) -> Result<(), String>
 pub fn check(p: &Program) -> Result<(), String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
+        enums: BTreeMap::new(),
         traits: BTreeSet::new(),
         trait_impls: BTreeSet::new(),
         funcs: BTreeMap::new(),
@@ -740,9 +858,31 @@ pub fn check(p: &Program) -> Result<(), String> {
             }
         }
     }
+    for def in &p.enums {
+        name_ok(&def.name, false)?;
+        if c.traits.contains(def.name.as_str()) || c.enums.insert(&def.name, def).is_some() {
+            return Err(format!("duplicate top-level name: {}", def.name));
+        }
+        if !(1..=MAX_VARIANTS).contains(&def.variants.len()) {
+            return Err(format!(
+                "enum {} requires 1..={MAX_VARIANTS} variants",
+                def.name
+            ));
+        }
+        let mut names = BTreeSet::new();
+        for (tag, types) in &def.variants {
+            name_ok(tag, false)?;
+            if !names.insert(tag) {
+                return Err(format!("duplicate enum variant {}::{tag}", def.name));
+            }
+            if types.len() > MAX_PAYLOADS || types.iter().any(|ty| !payload_type(ty)) {
+                return Err(format!("unsupported payload in {}::{tag}: expected up to {MAX_PAYLOADS} scalar or Copy runtime values", def.name));
+            }
+        }
+    }
     for s in &p.structs {
         name_ok(&s.name, false)?;
-        if c.traits.contains(s.name.as_str()) {
+        if c.traits.contains(s.name.as_str()) || c.enums.contains_key(s.name.as_str()) {
             return Err(format!("duplicate top-level name: {}", s.name));
         }
         if c.structs.insert(&s.name, s).is_some() {
@@ -783,6 +923,7 @@ pub fn check(p: &Program) -> Result<(), String> {
             return Err(format!("function name reserved by runtime: {}", f.name));
         }
         if c.structs.contains_key(f.name.as_str())
+            || c.enums.contains_key(f.name.as_str())
             || c.traits.contains(f.name.as_str())
             || c.funcs.insert(&f.name, f).is_some()
         {
@@ -810,6 +951,9 @@ pub fn check(p: &Program) -> Result<(), String> {
                 }
                 if c.structs.contains_key(t.as_str()) {
                     return Err(format!("type parameter {t} shadows a structure"));
+                }
+                if c.enums.contains_key(t.as_str()) {
+                    return Err(format!("type parameter {t} shadows an enum"));
                 }
                 if c.traits.contains(t.as_str()) {
                     return Err(format!("type parameter {t} shadows a marker trait"));
@@ -862,6 +1006,7 @@ mod tests {
     fn checker() -> Checker<'static> {
         Checker {
             structs: BTreeMap::new(),
+            enums: BTreeMap::new(),
             traits: BTreeSet::new(),
             trait_impls: BTreeSet::new(),
             funcs: BTreeMap::new(),
@@ -1004,6 +1149,7 @@ mod tests {
                     let stmts = [stmt];
                     let mut c = Checker {
                         structs: BTreeMap::new(),
+                        enums: BTreeMap::new(),
                         traits: BTreeSet::new(),
                         trait_impls: BTreeSet::new(),
                         funcs: BTreeMap::new(),

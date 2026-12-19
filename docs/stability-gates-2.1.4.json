@@ -11,7 +11,7 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Owner moves and same-type local reborrows of named Bytes do not establish general regions and escapes, projected places, partial moves, or deterministic destructor order.",
+      "reason": "Moves and explicit shared/exclusive local reborrows of named Bytes do not establish general regions and escapes, projected places, partial moves, or deterministic destructor order.",
       "evidence": []
     },
     {
@@ -23,7 +23,7 @@
     {
       "id": "language.algebraic-types",
       "status": "blocked",
-      "reason": "Dedicated typed host results do not establish user-defined generic algebraic types, exhaustive match or general error propagation.",
+      "reason": "Named Copy enums and exhaustive statement matches support typed bounded payloads; generic enums, general Option and Result, and error propagation are not implemented.",
       "evidence": []
     },
     {
@@ -35,7 +35,7 @@
     {
       "id": "language.effects-profiles",
       "status": "blocked",
-      "reason": "Narrow runtime controls are not a static transitive effect checker or a validated deterministic language profile.",
+      "reason": "An opt-in int/bool whole-project allowlist statically rejects host calls and floats, but does not establish a general effect system, capabilities in the type system or the complete deterministic profile.",
       "evidence": []
     },
     {
@@ -47,19 +47,19 @@
     {
       "id": "compiler.native-abi",
       "status": "blocked",
-      "reason": "Generating native executables through Rust does not by itself establish the DUR ABI, interoperation or cross-target compatibility.",
+      "reason": "Versioned scalar C exports are tested on Linux x86_64 GNU. They do not establish cross-target interoperation, general data layout, complex types, or the complete native ABI.",
       "evidence": []
     },
     {
       "id": "compiler.deterministic-vm",
       "status": "blocked",
-      "reason": "The legacy bytecode pipeline is not a verified implementation of the specified deterministic DUR VM.",
+      "reason": "Validated straight-line i64 DUR0 bytecode does not establish a complete deterministic DUR VM with general control flow, checked host effects and transactional state.",
       "evidence": []
     },
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Bytes, integer vectors, selected codecs, storage/TCP calls and library-backed crypto are useful slices, not a complete cross-platform library contract.",
+      "reason": "Bounded bytes, UTF-8 scalar operations, selected collections, codecs and host calls are useful slices, not a fully specified or independently verified cross-platform library.",
       "evidence": []
     },
     {

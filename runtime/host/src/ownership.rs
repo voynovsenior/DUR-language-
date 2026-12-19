@@ -5,6 +5,18 @@ use super::Bytes;
 /// An owning wrapper with move semantics (intentionally neither Copy nor Clone).
 pub struct OwnBytes(Bytes);
 
+impl OwnBytes {
+    // Method receiver dereferencing lowers the same checked DUR form for
+    // both a wrapper and a reference. The result is tied to the receiver.
+    pub fn dur_reborrow_shared(&self) -> &Self {
+        self
+    }
+
+    pub fn dur_reborrow_mut(&mut self) -> &mut Self {
+        self
+    }
+}
+
 pub fn own_bytes(value: Bytes) -> OwnBytes {
     OwnBytes(value)
 }

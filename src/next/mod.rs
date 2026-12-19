@@ -2,7 +2,10 @@
 
 mod ast;
 mod builtins;
+mod c_abi;
+pub use c_abi::CAbi;
 mod check;
+mod deterministic;
 mod diagnostics;
 mod emit;
 mod manifest;
@@ -31,6 +34,22 @@ pub fn emit_rust(source: &str) -> Result<String, String> {
     Ok(emit::emit(&program))
 }
 
+/// Validate the opt-in deterministic scalar profile without compiling or
+/// executing the program.
+pub fn check_deterministic(source: &str) -> Result<(), String> {
+    check_deterministic_program(&parse::parse(source)?)
+}
+
+/// Validate the deterministic scalar profile against the whole local project.
+pub fn check_deterministic_file(entry: &Path) -> Result<(), String> {
+    check_deterministic_program(&project::load(entry)?)
+}
+
+fn check_deterministic_program(program: &ast::Program) -> Result<(), String> {
+    check_program(program).map_err(|failure| failure.message)?;
+    deterministic::check(program).map_err(|message| format!("deterministic profile: {message}"))
+}
+
 /// Check the DUR front-end rules for a bounded, local multi-file project.
 /// Includes the DUR byte-loan analysis; no host compiler or backend needed.
 pub fn check_file(entry: &Path) -> Result<(), String> {
@@ -47,6 +66,25 @@ pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
     let program = project::load(entry)?;
     check_program(&program).map_err(|failure| failure.message)?;
     Ok(emit::emit(&program))
+}
+
+/// Generate the restricted C ABI v1 static-library source and header.
+pub fn emit_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
+    let mut program = project::load(entry)?;
+    if !program.functions.iter().any(|f| f.name == "main") {
+        // The ordinary front end currently requires an entry, but a C library
+        // does not. This checker-only entry is not callable or exported.
+        program.functions.push(ast::Function {
+            name: "main".into(),
+            type_params: Vec::new(),
+            type_bounds: Vec::new(),
+            params: Vec::new(),
+            ret: ast::Type::Int,
+            body: vec![ast::Stmt::Return(ast::Expr::Int(0))],
+        });
+    }
+    check_program(&program).map_err(|failure| failure.message)?;
+    c_abi::emit(&program, namespace)
 }
 
 /// Render the DUR front-end diagnostic, including checked byte loans.

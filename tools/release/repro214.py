@@ -134,15 +134,16 @@ def build(args):
         env, target = build_env(temp, src, rustc.parent, epoch, args.variant)
         # Registry downloads serve the separate native smoke fixture, and are
         # deliberately not part of CLI compilation (offline, locked, no deps).
-        cmd([cargo, "build", "--release", "--bin", "dur-next", "--locked", "--offline"], src, env)
+        cmd([cargo, "build", "--release", "--bin", "dur-next", "--bin", "dur", "--locked", "--offline"], src, env)
         exe = target / "release" / ("dur-next.exe" if os.name == "nt" else "dur-next")
+        vm = target / "release" / ("dur.exe" if os.name == "nt" else "dur")
         fetching = {**env, "CARGO_NET_OFFLINE": "false"}
         cmd([cargo, "fetch", "--manifest-path", "runtime/host/Cargo.toml", "--locked"], src, fetching)
         # Package smoke compiles DUR programs into its own directories. The build
         # settings that govern the CLI itself must not redirect that compilation.
         del env["CARGO_TARGET_DIR"]
         del env["CARGO_ENCODED_RUSTFLAGS"]
-        cmd([sys.executable, src / "tools/next/package214.py", args.variant, exe], src, env)
+        cmd([sys.executable, src / "tools/next/package214.py", args.variant, exe, "--vm", vm], src, env)
         bundles = list((src / "dist-next").glob("*.zip"))
         require(len(bundles) == 1, "expected exactly one verified distribution")
         archive = bundles[0]

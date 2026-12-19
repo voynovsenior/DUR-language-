@@ -60,6 +60,17 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "bytes_from_utf8" => ("dur_host::bytes_from_utf8", &[Text], Bytes),
         "bytes_to_utf8" => ("dur_host::bytes_to_utf8", &[Bytes], Text),
         "text_len" => ("dur_host::text_len", &[Text], Int),
+        "text_scalar_count" => ("dur_host::text_scalar_count", &[Text], Int),
+        "try_text_scalar_at" => (
+            "dur_host::results::try_text_scalar_at",
+            &[Text, Int],
+            IntResult,
+        ),
+        "try_text_scalar_slice_utf8" => (
+            "dur_host::results::try_text_scalar_slice_utf8",
+            &[Text, Int, Int],
+            BytesResult,
+        ),
         "text_eq" => ("dur_host::text_eq", &[Text, Text], Bool),
         "print_text" => ("dur_host::print_text", &[Text], Int),
         "json_object" => ("dur_host::json_object", &[], Json),

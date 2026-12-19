@@ -17,6 +17,9 @@ struct Loan {
     owner: Id,
     exclusive: bool,
     parent: Option<Id>,
+    // Last exclusive ancestor, or this loan when it is itself exclusive.
+    // Shared descendants do not let an independent access bypass that loan.
+    guard: Option<Id>,
 }
 enum Event {
     Nop,
@@ -98,10 +101,16 @@ impl<'a> Graph<'a> {
     }
     fn issue(&mut self, owner: Id, exclusive: bool, parent: Option<Id>) -> Result<Id, String> {
         let loan = self.loans.len();
+        let guard = if exclusive {
+            Some(loan)
+        } else {
+            parent.and_then(|id| self.loans[id].guard)
+        };
         self.loans.push(Loan {
             owner,
             exclusive,
             parent,
+            guard,
         });
         self.step(Event::Issue(loan))?;
         Ok(loan)
@@ -126,19 +135,26 @@ impl<'a> Graph<'a> {
                     return self.issue(b.owner, b.exclusive, Some(id)).map(Some);
                 }
             }
-            Expr::Move(n) | Expr::Borrow(n) | Expr::BorrowMut(n) => {
+            Expr::Move(n) => {
                 let Binding::Owner(root) = self.lookup(n)? else {
                     return Err("DUR-O004: expected owner".into());
                 };
-                if matches!(e, Expr::Move(_)) {
-                    self.step(Event::Move(root))?;
-                } else {
-                    return self
-                        .issue(root, matches!(e, Expr::BorrowMut(_)), None)
-                        .map(Some);
-                }
+                self.step(Event::Move(root))?;
             }
-            Expr::Call(_, args) | Expr::Array(args) => self.args(args)?,
+            Expr::Borrow(n) | Expr::BorrowMut(n) => {
+                let exclusive = matches!(e, Expr::BorrowMut(_));
+                let (owner, parent) = match self.lookup(n)? {
+                    Binding::Owner(root) => (root, None),
+                    Binding::Ref(id) if !exclusive || self.loans[id].exclusive => {
+                        (self.loans[id].owner, Some(id))
+                    }
+                    _ => return Err("DUR-O004: invalid byte reborrow source".into()),
+                };
+                return self.issue(owner, exclusive, parent).map(Some);
+            }
+            Expr::Call(_, args) | Expr::Array(args) | Expr::Variant(_, _, args) => {
+                self.args(args)?
+            }
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
             Expr::Unary(_, a) | Expr::Field(a, _) => {
                 self.expr(a)?;
@@ -219,6 +235,25 @@ impl<'a> Graph<'a> {
                 let yes = std::mem::replace(&mut self.at, start);
                 self.block(no)?;
                 self.at.extend(yes);
+                self.step(Event::Nop)?;
+            }
+            Stmt::Match { value, arms } => {
+                self.expr(value)?;
+                let start = std::mem::take(&mut self.at);
+                let mut ends = Vec::new();
+                for arm in arms {
+                    self.at = start.clone();
+                    self.scopes.push(BTreeMap::new());
+                    for binding in &arm.bindings {
+                        self.bind(binding, Binding::Other);
+                    }
+                    for statement in &arm.body {
+                        self.stmt(statement)?;
+                    }
+                    self.scopes.pop();
+                    ends.append(&mut self.at);
+                }
+                self.at = ends;
                 self.step(Event::Nop)?;
             }
             Stmt::While { cond, body } => {
@@ -350,12 +385,15 @@ impl<'a> Graph<'a> {
             for id in &live[i] {
                 charge()?;
                 let loan = self.loans[*id];
-                let ancestor = issued.is_some_and(|new| {
-                    let (lo, hi) = intervals[*id];
-                    let new_start = intervals[new].0;
-                    lo < new_start && new_start < hi
-                });
-                if loan.owner == owner && (exclusive || loan.exclusive) && !ancestor {
+                let through = |id| {
+                    issued.is_some_and(|new| {
+                        let (lo, hi) = intervals[id];
+                        let new_start = intervals[new].0;
+                        lo < new_start && new_start < hi
+                    })
+                };
+                let bypasses_exclusive = loan.guard.is_some_and(|guard| !through(guard));
+                if loan.owner == owner && (exclusive || bypasses_exclusive) && !through(*id) {
                     return Err(format!(
                         "DUR-O002: conflicting mutable borrow, move, or write for '{}'",
                         self.owners[owner]
@@ -396,6 +434,7 @@ fn needed(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Let { ty, .. } => ownership_type(ty),
         Stmt::If { yes, no, .. } => needed(yes) || needed(no),
+        Stmt::Match { arms, .. } => arms.iter().any(|arm| needed(&arm.body)),
         Stmt::While { body, .. } | Stmt::Block(body) => needed(body),
         _ => false,
     })

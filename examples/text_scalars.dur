@@ -1,0 +1,20 @@
+// Text is UTF-8. The final two scalars are e and combining acute accent.
+int main() {
+    string input = "é🙂é";
+    if (text_len(input) != 9 || text_scalar_count(input) != 4) { return -1; }
+    IntResult first = try_text_scalar_at(input, 0);
+    IntResult emoji = try_text_scalar_at(input, 1);
+    IntResult combining = try_text_scalar_at(input, 3);
+    if (int_result_or(first, -1) != 233 || int_result_or(emoji, -1) != 128578) { return -2; }
+    if (!int_result_ok(combining) || int_result_or(combining, -1) != 769) { return -3; }
+    if (int_result_code(try_text_scalar_at(input, -1)) != 1) { return -4; }
+    BytesResult cut = try_text_scalar_slice_utf8(input, 1, 3);
+    Bytes fallback = bytes_from_hex("ff");
+    if (!bytes_result_ok(cut)) { return -5; }
+    if (!text_eq(bytes_to_utf8(bytes_result_or(cut, fallback)), "🙂e")) { return -6; }
+    if (bytes_result_code(try_text_scalar_slice_utf8(input, 3, 2)) != 1) { return -7; }
+    if (bytes_result_code(try_text_scalar_slice_utf8(input, 5, 5)) != 1) { return -8; }
+    BytesResult empty = try_text_scalar_slice_utf8(input, 4, 4);
+    if (!bytes_result_ok(empty) || bytes_len(bytes_result_or(empty, fallback)) != 0) { return -9; }
+    return 42;
+}

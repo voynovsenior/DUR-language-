@@ -276,6 +276,8 @@ impl Project {
             height = height.max(1 + h);
         }
         self.active.pop();
+        self.program.traits.append(&mut program.traits);
+        self.program.impls.append(&mut program.impls);
         self.program.structs.append(&mut program.structs);
         self.program.functions.append(&mut program.functions);
         self.heights.insert(rel.to_owned(), height);
@@ -303,6 +305,8 @@ pub(super) fn load(entry: &Path) -> Result<Program, String> {
         files: 0,
         bytes: 0,
         program: Program {
+            traits: Vec::new(),
+            impls: Vec::new(),
             structs: Vec::new(),
             functions: Vec::new(),
         },

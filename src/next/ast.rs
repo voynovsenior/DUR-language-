@@ -5,6 +5,9 @@ pub enum Type {
     IntVec,
     IntResult,
     BytesResult,
+    OwnBytes,
+    RefBytes,
+    MutRefBytes,
     Param(String),
     Bool,
     Bytes,
@@ -15,8 +18,15 @@ pub enum Type {
 }
 #[derive(Debug)]
 pub struct Program {
+    pub traits: Vec<String>,
+    pub impls: Vec<TraitImpl>,
     pub structs: Vec<StructDef>,
     pub functions: Vec<Function>,
+}
+#[derive(Debug)]
+pub struct TraitImpl {
+    pub trait_name: String,
+    pub ty: Type,
 }
 #[derive(Debug)]
 pub struct StructDef {
@@ -27,6 +37,7 @@ pub struct StructDef {
 pub struct Function {
     pub name: String,
     pub type_params: Vec<String>,
+    pub type_bounds: Vec<(String, String)>,
     pub params: Vec<(Type, String)>,
     pub ret: Type,
     pub body: Vec<Stmt>,
@@ -71,6 +82,9 @@ pub enum Expr {
     Bool(bool),
     Text(String),
     Name(String),
+    Move(String),
+    Borrow(String),
+    BorrowMut(String),
     Unary(Unary, Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),

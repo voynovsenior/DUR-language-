@@ -23,7 +23,7 @@ class GateTests(unittest.TestCase):
             "path": self.report.name, "sha256": hashlib.sha256(self.report.read_bytes()).hexdigest()
         }
         self.obj = {
-            "schema_version": 1, "target": "1.4.0", "gates": [
+            "schema_version": 1, "target": "1.4.1", "gates": [
                 {"id": k, "status": "blocked", "reason": "Synthetic test blocker.", "evidence": []}
                 for k in stability.REQUIRED
             ]
@@ -89,7 +89,7 @@ class GateTests(unittest.TestCase):
             lambda obj: obj.update(schema_version=True),
             lambda obj: obj.update(schema_version=2),
             lambda obj: obj.update(schema_version=1.0),
-            lambda obj: obj.update(target="1.4.0-alpha.1"),
+            lambda obj: obj.update(target="1.4.1-alpha.1"),
             lambda obj: obj.update(ignore_blockers=True),
             lambda obj: obj.update(gates={}),
             lambda obj: obj["gates"].pop(),

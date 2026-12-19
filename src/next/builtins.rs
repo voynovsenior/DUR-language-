@@ -1,5 +1,8 @@
 use super::ast::Type;
-use Type::{Bool, Bytes, BytesResult, Float, Int, IntResult, IntVec, Json, Text};
+use Type::{
+    Bool, Bytes, BytesResult, Float, Int, IntResult, IntVec, Json, MutRefBytes, OwnBytes, RefBytes,
+    Text,
+};
 
 pub struct Builtin {
     pub rust: &'static str,
@@ -9,6 +12,13 @@ pub struct Builtin {
 
 pub fn resolve(name: &str) -> Option<Builtin> {
     let (rust, args, out): (&'static str, &'static [Type], Type) = match name {
+        "own_bytes" => ("dur_host::ownership::own_bytes", &[Bytes], OwnBytes),
+        "borrow_bytes" => ("dur_host::ownership::borrow_bytes", &[RefBytes], Bytes),
+        "replace_bytes" => (
+            "dur_host::ownership::replace_bytes",
+            &[MutRefBytes, Bytes],
+            Int,
+        ),
         "try_float_to_int" => ("dur_host::results::try_float_to_int", &[Float], IntResult),
         "try_i64_from_be" => ("dur_host::results::try_i64_from_be", &[Bytes], IntResult),
         "try_bytes_from_hex" => (

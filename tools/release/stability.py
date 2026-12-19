@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DUR 1.4.0 stable eligibility. This validates recorded evidence, not its authors' claims.
+"""DUR 1.4.1 stable eligibility. This validates recorded evidence, not its authors' claims.
 
 Default: exit 0 for a valid inventory, even if blocked. With --require-stable:
 0 = all required gates verified; 1 = valid inventory, but not stable. Any mode:
@@ -15,7 +15,7 @@ import re
 import sys
 
 DEFAULT = Path(__file__).resolve().parents[2] / "docs" / "stability-gates.json"
-TARGET = "1.4.0"
+TARGET = "1.4.1"
 MAX_MANIFEST = 131072
 MAX_EVIDENCE = 16 * 1024 * 1024
 # Fixed policy: deleting or renaming an unmet criterion in the inventory never waives it.

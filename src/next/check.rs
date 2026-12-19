@@ -26,6 +26,8 @@ struct Binding {
 
 struct Checker<'a> {
     structs: BTreeMap<&'a str, &'a StructDef>,
+    traits: BTreeSet<&'a str>,
+    trait_impls: BTreeSet<(&'a str, Argument)>,
     funcs: BTreeMap<&'a str, &'a Function>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     current: Option<&'a Function>,
@@ -97,7 +99,11 @@ impl Argument {
             Type::IntResult => Self::IntResult,
             Type::BytesResult => Self::BytesResult,
             Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
-            Type::Array(..) | Type::Named(_) => return None,
+            Type::Array(..)
+            | Type::Named(_)
+            | Type::OwnBytes
+            | Type::RefBytes
+            | Type::MutRefBytes => return None,
         })
     }
 }
@@ -140,6 +146,7 @@ impl<'a> Checker<'a> {
             return Ok(size);
         }
         match t {
+            Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => Ok(1),
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Named(name) => {
@@ -169,6 +176,7 @@ impl<'a> Checker<'a> {
     fn define(&mut self, n: &'a str, ty: &Type, mutable: bool) -> Result<(), String> {
         name_ok(n, false)?;
         if self.structs.contains_key(n)
+            || self.traits.contains(n)
             || self
                 .current
                 .is_some_and(|f| f.type_params.iter().any(|t| t == n))
@@ -196,6 +204,22 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    fn prove_bound(&self, actual: &Type, marker: &str, at: &str) -> Result<(), String> {
+        let satisfied = if let Type::Param(p) = actual {
+            self.current
+                .is_some_and(|f| f.type_bounds.iter().any(|(t, m)| t == p && m == marker))
+        } else {
+            Argument::from_type(actual, None)
+                .is_some_and(|arg| self.trait_impls.contains(&(marker, arg)))
+        };
+        if !satisfied {
+            return Err(format!(
+                "{at}: {actual:?} does not satisfy marker trait {marker}"
+            ));
+        }
+        Ok(())
+    }
+
     fn expr(&self, exp: &Expr) -> Result<Type, String> {
         use Binary::*;
         Ok(match exp {
@@ -204,7 +228,33 @@ impl<'a> Checker<'a> {
             Expr::Float(_) => return Err("float64 literal must be finite".into()),
             Expr::Bool(_) => Type::Bool,
             Expr::Text(_) => Type::Text,
-            Expr::Name(n) => self.lookup(n)?.ty.clone(),
+            Expr::Name(n) => {
+                let b = self.lookup(n)?;
+                if b.ty == Type::OwnBytes {
+                    return Err(format!(
+                        "owned Bytes binding {n} requires move or an explicit borrow"
+                    ));
+                }
+                b.ty.clone()
+            }
+            Expr::Move(n) => {
+                require(&self.lookup(n)?.ty, &Type::OwnBytes, "move operand")?;
+                Type::OwnBytes
+            }
+            Expr::Borrow(n) => {
+                require(&self.lookup(n)?.ty, &Type::OwnBytes, "borrow operand")?;
+                Type::RefBytes
+            }
+            Expr::BorrowMut(n) => {
+                let b = self.lookup(n)?;
+                require(&b.ty, &Type::OwnBytes, "mutable borrow operand")?;
+                if !b.mutable {
+                    return Err(format!(
+                        "mutable borrow requires a mutable owned Bytes binding: {n}"
+                    ));
+                }
+                Type::MutRefBytes
+            }
             Expr::Array(values) => {
                 if values.is_empty() || values.len() > 64 {
                     return Err("array literal needs 1..=64 elements".into());
@@ -309,6 +359,12 @@ impl<'a> Checker<'a> {
                     } else {
                         require(&actual, formal, &at)?;
                     }
+                }
+                for (param, marker) in &f.type_bounds {
+                    let actual = inferred
+                        .get(param.as_str())
+                        .ok_or_else(|| format!("{name}: cannot infer bounded parameter {param}"))?;
+                    self.prove_bound(actual, marker, &format!("{name} type argument {param}"))?;
                 }
                 if let Some(owner) = self.current.filter(|_| !f.type_params.is_empty()) {
                     let mut shape = Vec::with_capacity(f.type_params.len());
@@ -590,6 +646,8 @@ fn bound_instances(p: &Program, edges: &InstanceCalls<'_>) -> Result<(), String>
 pub fn check(p: &Program) -> Result<(), String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
+        traits: BTreeSet::new(),
+        trait_impls: BTreeSet::new(),
         funcs: BTreeMap::new(),
         scopes: Vec::new(),
         current: None,
@@ -598,8 +656,35 @@ pub fn check(p: &Program) -> Result<(), String> {
         loops: 0,
         frame_cells: 0,
     };
+    for name in &p.traits {
+        name_ok(name, false)?;
+        if builtins::resolve(name).is_some() {
+            return Err(format!("trait name reserved by runtime: {name}"));
+        }
+        if !c.traits.insert(name) {
+            return Err(format!("duplicate marker trait: {name}"));
+        }
+    }
+    for imp in &p.impls {
+        let name = imp.trait_name.as_str();
+        if !c.traits.contains(name) {
+            return Err(format!("unknown marker trait in impl: {name}"));
+        }
+        let ty = Argument::from_type(&imp.ty, None).ok_or_else(|| {
+            format!(
+                "marker impl {name} target must be a scalar or Copy runtime value, not {:?}",
+                imp.ty
+            )
+        })?;
+        if !c.trait_impls.insert((name, ty)) {
+            return Err(format!("duplicate marker impl {name} for {:?}", imp.ty));
+        }
+    }
     for s in &p.structs {
         name_ok(&s.name, false)?;
+        if c.traits.contains(s.name.as_str()) {
+            return Err(format!("duplicate top-level name: {}", s.name));
+        }
         if c.structs.insert(&s.name, s).is_some() {
             return Err(format!("duplicate structure: {}", s.name));
         }
@@ -607,6 +692,12 @@ pub fn check(p: &Program) -> Result<(), String> {
         let mut cells = 0;
         for (t, f) in &s.fields {
             name_ok(f, false)?;
+            if matches!(t, Type::OwnBytes | Type::RefBytes | Type::MutRefBytes) {
+                return Err(format!(
+                    "structure field {}.{f} cannot store owned or borrowed Bytes",
+                    s.name
+                ));
+            }
             cells += leaf_cells(t).ok_or_else(|| {
                 format!(
                     "structure field {}.{f} must be scalar, a runtime handle or a scalar array",
@@ -629,7 +720,10 @@ pub fn check(p: &Program) -> Result<(), String> {
         if builtins::resolve(&f.name).is_some() {
             return Err(format!("function name reserved by runtime: {}", f.name));
         }
-        if c.structs.contains_key(f.name.as_str()) || c.funcs.insert(&f.name, f).is_some() {
+        if c.structs.contains_key(f.name.as_str())
+            || c.traits.contains(f.name.as_str())
+            || c.funcs.insert(&f.name, f).is_some()
+        {
             return Err(format!("duplicate top-level name: {}", f.name));
         }
     }
@@ -655,9 +749,27 @@ pub fn check(p: &Program) -> Result<(), String> {
                 if c.structs.contains_key(t.as_str()) {
                     return Err(format!("type parameter {t} shadows a structure"));
                 }
+                if c.traits.contains(t.as_str()) {
+                    return Err(format!("type parameter {t} shadows a marker trait"));
+                }
                 if !f.params.iter().any(|(ty, _)| parameter_name(ty, f) == Some(t.as_str())) {
                     return Err(format!("cannot infer type parameter {t}: it must appear directly in a formal parameter"));
                 }
+            }
+            let mut bounded = BTreeSet::new();
+            for (p, marker) in &f.type_bounds {
+                if !seen.contains(p) {
+                    return Err(format!("marker bound on undeclared type parameter: {p}"));
+                }
+                if !bounded.insert(p) {
+                    return Err(format!("duplicate marker bound on type parameter: {p}"));
+                }
+                if !c.traits.contains(marker.as_str()) {
+                    return Err(format!("unknown marker trait: {marker}"));
+                }
+            }
+            if matches!(f.ret, Type::RefBytes | Type::MutRefBytes) {
+                return Err("returning borrowed Bytes is not supported".into());
             }
             let ret = c.local_type(&f.ret)?;
             c.frame_cells = 0;
@@ -688,6 +800,8 @@ mod tests {
     fn checker() -> Checker<'static> {
         Checker {
             structs: BTreeMap::new(),
+            traits: BTreeSet::new(),
+            trait_impls: BTreeSet::new(),
             funcs: BTreeMap::new(),
             scopes: vec![BTreeMap::new()],
             current: None,
@@ -828,6 +942,8 @@ mod tests {
                     let stmts = [stmt];
                     let mut c = Checker {
                         structs: BTreeMap::new(),
+                        traits: BTreeSet::new(),
+                        trait_impls: BTreeSet::new(),
                         funcs: BTreeMap::new(),
                         scopes: vec![BTreeMap::new()],
                         current: None,
@@ -1059,5 +1175,189 @@ mod tests {
         assert!(source(&src)
             .unwrap_err()
             .contains("generic call expansion budget exceeded (65536)"));
+    }
+
+    #[test]
+    fn marker_impls_support_concrete_and_forwarded_arguments() {
+        source(
+            r#"
+          int main() {
+            Bytes b = identity(bytes_from_utf8("proof"));
+            return forward(3, b);
+          }
+          T identity<T: Verified>(T x) { return x; }
+          R forward<U: Verified, R: Verified>(R a, U b) {
+            U copied = identity(b);
+            return identity(a);
+          }
+          trait Verified {}
+          impl Verified for int64 {}
+          impl Verified for Bytes {}
+        "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn marker_traits_require_explicit_exact_impl_or_caller_bound() {
+        let start = "trait Tagged {} trait Other {} impl Tagged for int {} impl Other for int {} T id<T: Tagged>(T v){return v;} ";
+        for (src, error) in [
+            (
+                "int main(){bool x=id(true);return 0;}",
+                "does not satisfy marker trait Tagged",
+            ),
+            (
+                "T forward<T>(T x){return id(x);} int main(){return forward(1);}",
+                "does not satisfy marker trait Tagged",
+            ),
+            (
+                "T forward<T: Other>(T x){return id(x);} int main(){return forward(1);}",
+                "does not satisfy marker trait Tagged",
+            ),
+            (
+                "T forward<T: Unknown>(T x){return x;} int main(){return 0;}",
+                "unknown marker trait",
+            ),
+            (
+                "T forward<Tagged,T>(Tagged t,T x){return x;} int main(){return 0;}",
+                "shadows a marker trait",
+            ),
+            (
+                "trait Tagged {} int main(){return 0;}",
+                "duplicate marker trait",
+            ),
+            (
+                "impl Tagged for int64 {} int main(){return 0;}",
+                "duplicate marker impl",
+            ),
+            (
+                "impl Unknown for int {} int main(){return 0;}",
+                "unknown marker trait in impl",
+            ),
+            (
+                "impl Tagged for int[2] {} int main(){return 0;}",
+                "marker impl Tagged target",
+            ),
+            (
+                "impl Tagged for own Bytes {} int main(){return 0;}",
+                "marker impl Tagged target",
+            ),
+            (
+                "struct Point {int x;} impl Tagged for Point {} int main(){return 0;}",
+                "marker impl Tagged target",
+            ),
+            (
+                "struct Tagged {int v;} int main(){return 0;}",
+                "duplicate top-level name",
+            ),
+            (
+                "int Tagged(){return 0;} int main(){return 0;}",
+                "duplicate top-level name",
+            ),
+        ] {
+            let got = source(&(start.to_owned() + src)).unwrap_err();
+            assert!(got.contains(error), "{src}: {got}");
+        }
+    }
+
+    #[test]
+    fn invalid_bounds_rejected_for_direct_ast_users() {
+        for (bounds, err) in [
+            (vec![("Q", "Marker")], "undeclared type parameter"),
+            (
+                vec![("T", "Marker"), ("T", "Marker")],
+                "duplicate marker bound",
+            ),
+        ] {
+            let mut p = super::super::parse::parse(
+                "trait Marker {} T id<T>(T x){return x;} int main(){return 0;}",
+            )
+            .unwrap();
+            p.functions[0].type_bounds = bounds
+                .into_iter()
+                .map(|(p, m)| (p.into(), m.into()))
+                .collect();
+            assert!(check(&p).unwrap_err().contains(err));
+        }
+    }
+
+    #[test]
+    fn ownership_metadata_types_allow_move_and_typed_borrows() {
+        source(
+            r#"
+            own Bytes forward(own Bytes v){ return move v; }
+            Bytes read(ref Bytes r){ return borrow_bytes(r); }
+            int replace(mut ref Bytes r, Bytes v){ return replace_bytes(r,v); }
+            int main(){
+                Bytes original=bytes_from_utf8("hello");
+                mut own Bytes b=own_bytes(original);
+                ref Bytes r=ref b;
+                Bytes snapshot=read(r);
+                int status=replace(mut ref b,snapshot);
+                own Bytes c=forward(move b);
+                b=own_bytes(original);
+                return bytes_len(read(ref c))+bytes_len(read(ref b))+status;
+            }
+        "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn ownership_type_errors_are_detected_before_native_analysis() {
+        let pre = r#"T id<T>(T x){return x;} own Bytes receive(own Bytes x){return move x;}
+                     int main(){Bytes raw=bytes_from_utf8("xyz");own Bytes b=own_bytes(raw);"#;
+        for (tail, err) in [
+            (
+                "own Bytes c=b;return 0;}",
+                "requires move or an explicit borrow",
+            ),
+            (
+                "own Bytes c=receive(b);return 0;}",
+                "requires move or an explicit borrow",
+            ),
+            ("own Bytes c=receive(move raw);return 0;}", "move operand"),
+            ("Bytes c=borrow_bytes(ref raw);return 0;}", "borrow operand"),
+            (
+                "int c=replace_bytes(mut ref b,raw);return c;}",
+                "requires a mutable owned Bytes binding",
+            ),
+            (
+                "Bytes c=borrow_bytes(b);return 0;}",
+                "requires move or an explicit borrow",
+            ),
+            ("own Bytes c=id(move b);return 0;}", "generic argument"),
+            ("ref Bytes c=id(ref b);return 0;}", "generic argument"),
+            ("own Bytes[1] c=move b;return 0;}", "arrays need"),
+            ("ref Bytes[1] c=ref b;return 0;}", "arrays need"),
+        ] {
+            let got = source(&(pre.to_owned() + tail)).unwrap_err();
+            assert!(got.contains(err), "{tail}: {got}");
+        }
+        for (src, err) in [
+            (
+                "ref Bytes f(own Bytes a){return ref a;} int main(){return 0;}",
+                "returning borrowed Bytes",
+            ),
+            (
+                "mut ref Bytes f(mut ref Bytes a){return a;} int main(){return 0;}",
+                "returning borrowed Bytes",
+            ),
+            (
+                "struct Rec {own Bytes v;} int main(){return 0;}",
+                "cannot store owned or borrowed Bytes",
+            ),
+            (
+                "struct Rec {ref Bytes v;} int main(){return 0;}",
+                "cannot store owned or borrowed Bytes",
+            ),
+            (
+                "own Bytes f(own Bytes a){return a;} int main(){return 0;}",
+                "requires move or an explicit borrow",
+            ),
+        ] {
+            let got = source(src).unwrap_err();
+            assert!(got.contains(err), "{src}: {got}");
+        }
     }
 }

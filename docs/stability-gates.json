@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "target": "1.4.0",
+  "target": "1.4.1",
   "gates": [
     {
       "id": "language.spec-conformance",
@@ -11,13 +11,13 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Value and handle operations in the current subset do not establish the specified DUR ownership and borrow checker.",
+      "reason": "Rust-backed verification of the bounded OwnBytes loan profile does not establish DUR lifetimes, general ownership, escapes, or drop semantics.",
       "evidence": []
     },
     {
       "id": "language.traits-generics",
       "status": "blocked",
-      "reason": "A restricted generic function slice is not evidence for user-defined generic types, trait implementation, bounds or coherence.",
+      "reason": "Copy-only generics and explicit marker traits do not establish user-defined generic types, trait methods, associated types or general coherence.",
       "evidence": []
     },
     {

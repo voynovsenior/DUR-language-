@@ -25,13 +25,35 @@ fn record(name: &str) -> String {
 fn type_parameter(name: &str) -> String {
     identifier("dur_param_", name)
 }
+fn marker_trait(name: &str) -> String {
+    identifier("dur_trait_", name)
+}
 fn field(name: &str) -> String {
     identifier("dur_field_", name)
 }
 
-fn ty(value: &Type, type_params: &[String]) -> String {
+#[derive(Default)]
+struct Features {
+    ownership: bool,
+}
+
+// This exact line cannot be injected into emitted source by a literal or
+// identifier: strings escape newlines and names are hex-encoded.
+const OWNERSHIP_MARKER: &str = "\n// DUR: native ownership\n";
+const OWNERSHIP_PATH: &str = "dur_host::ownership::";
+
+fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
     match value {
         Type::Int => "i64".into(),
+        Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => {
+            features.ownership = true;
+            let reference = match value {
+                Type::RefBytes => "&",
+                Type::MutRefBytes => "&mut ",
+                _ => "",
+            };
+            format!("{reference}{OWNERSHIP_PATH}OwnBytes")
+        }
         Type::Float => "f64".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
         Type::Bool => "bool".into(),
@@ -45,11 +67,11 @@ fn ty(value: &Type, type_params: &[String]) -> String {
         // in function scope. Globals (including record fields) use [].
         Type::Named(name) if type_params.contains(name) => type_parameter(name),
         Type::Named(name) => record(name),
-        Type::Array(inner, len) => format!("[{}; {len}]", ty(inner, type_params)),
+        Type::Array(inner, len) => format!("[{}; {len}]", ty(inner, type_params, features)),
     }
 }
 
-fn expr(out: &mut String, value: &Expr) {
+fn expr(out: &mut String, value: &Expr, features: &mut Features) {
     match value {
         Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
         Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
@@ -63,14 +85,26 @@ fn expr(out: &mut String, value: &Expr) {
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
         Expr::Text(s) => write!(out, "dur_host::text_literal({s:?})").unwrap(),
         Expr::Name(name) => out.push_str(&local(name)),
+        Expr::Move(name) => {
+            features.ownership = true;
+            out.push_str(&local(name));
+        }
+        Expr::Borrow(name) => {
+            features.ownership = true;
+            write!(out, "(&{})", local(name)).unwrap();
+        }
+        Expr::BorrowMut(name) => {
+            features.ownership = true;
+            write!(out, "(&mut {})", local(name)).unwrap();
+        }
         Expr::Unary(Unary::Neg, inner) => {
             out.push_str("dur_neg(");
-            expr(out, inner);
+            expr(out, inner, features);
             out.push(')');
         }
         Expr::Unary(Unary::Not, inner) => {
             out.push_str("(!(");
-            expr(out, inner);
+            expr(out, inner, features);
             out.push_str("))");
         }
         Expr::Binary(operator, lhs, rhs) => {
@@ -92,28 +126,29 @@ fn expr(out: &mut String, value: &Expr) {
             match lower {
                 Ok(call) => {
                     write!(out, "{call}(").unwrap();
-                    expr(out, lhs);
+                    expr(out, lhs, features);
                     out.push_str(", ");
-                    expr(out, rhs);
+                    expr(out, rhs, features);
                     out.push(')');
                 }
                 Err(infix) => {
                     out.push('(');
-                    expr(out, lhs);
+                    expr(out, lhs, features);
                     write!(out, " {infix} ").unwrap();
-                    expr(out, rhs);
+                    expr(out, rhs, features);
                     out.push(')');
                 }
             }
         }
         Expr::Call(name, args) => {
             let target = builtins::resolve(name).map_or_else(|| function(name), |b| b.rust.into());
+            features.ownership |= target.starts_with(OWNERSHIP_PATH);
             write!(out, "{target}(").unwrap();
             for (i, arg) in args.iter().enumerate() {
                 if i != 0 {
                     out.push_str(", ");
                 }
-                expr(out, arg);
+                expr(out, arg, features);
             }
             out.push(')');
         }
@@ -123,7 +158,7 @@ fn expr(out: &mut String, value: &Expr) {
             out.push_str("({ ");
             for (i, (_, value)) in entries.iter().enumerate() {
                 write!(out, "let dur_init_{i} = ").unwrap();
-                expr(out, value);
+                expr(out, value, features);
                 out.push_str("; ");
             }
             write!(out, "{} {{ ", record(name)).unwrap();
@@ -135,7 +170,7 @@ fn expr(out: &mut String, value: &Expr) {
         Expr::Array(entries) => {
             out.push('[');
             for item in entries {
-                expr(out, item);
+                expr(out, item, features);
                 out.push_str(", ");
             }
             out.push(']');
@@ -144,14 +179,14 @@ fn expr(out: &mut String, value: &Expr) {
             // Rust evaluates these operands left-to-right; the array is copied
             // before evaluating its index, never held as a mutable borrow.
             out.push_str("dur_index(");
-            expr(out, array);
+            expr(out, array, features);
             out.push_str(", ");
-            expr(out, index);
+            expr(out, index, features);
             out.push(')');
         }
         Expr::Field(base, name) => {
             out.push('(');
-            expr(out, base);
+            expr(out, base, features);
             write!(out, ").{}", field(name)).unwrap();
         }
     }
@@ -168,7 +203,13 @@ fn assignment_helper(op: &AssignOp) -> Option<&'static str> {
     }
 }
 
-fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]) {
+fn stmt(
+    out: &mut String,
+    statement: &Stmt,
+    depth: usize,
+    type_params: &[String],
+    features: &mut Features,
+) {
     for _ in 0..depth {
         out.push_str("    ");
     }
@@ -188,10 +229,10 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]
                 "let {}{}: {} = ",
                 if *mutable { "mut " } else { "" },
                 local(name),
-                ty(kind, type_params)
+                ty(kind, type_params, features)
             )
             .unwrap();
-            expr(out, value);
+            expr(out, value, features);
             out.push_str(";\n");
         }
         Stmt::Assign { name, op, value } => {
@@ -201,7 +242,7 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]
             if let Some(call) = call {
                 write!(out, "{call}({dst}, ").unwrap();
             }
-            expr(out, value);
+            expr(out, value, features);
             if call.is_some() {
                 out.push(')');
             }
@@ -215,7 +256,7 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]
         } => {
             let dst = local(name);
             out.push_str("{ let dur_idx_value = ");
-            expr(out, index);
+            expr(out, index, features);
             write!(out, "; let dur_idx_slot = dur_offset(dur_idx_value, {dst}.len()); let dur_idx_result = ").unwrap();
             let call = assignment_helper(op);
             if let Some(call) = call {
@@ -223,7 +264,7 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]
                 // not hold a mutable borrow while RHS may read this array.
                 write!(out, "{call}(dur_slot_value(&{dst}, dur_idx_slot), ").unwrap();
             }
-            expr(out, value);
+            expr(out, value, features);
             if call.is_some() {
                 out.push(')');
             }
@@ -235,29 +276,29 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]
         }
         Stmt::Return(value) => {
             out.push_str("return ");
-            expr(out, value);
+            expr(out, value, features);
             out.push_str(";\n");
         }
         Stmt::If { cond, yes, no } => {
             out.push_str("if ");
-            expr(out, cond);
+            expr(out, cond, features);
             out.push(' ');
-            block(out, yes, depth, type_params);
+            block(out, yes, depth, type_params, features);
             if !no.is_empty() {
                 out.push_str(" else ");
-                block(out, no, depth, type_params);
+                block(out, no, depth, type_params, features);
             }
             out.push('\n');
         }
         Stmt::While { cond, body } => {
             out.push_str("while { dur_tick(); ");
-            expr(out, cond);
+            expr(out, cond, features);
             out.push_str(" } ");
-            block(out, body, depth, type_params);
+            block(out, body, depth, type_params, features);
             out.push('\n');
         }
         Stmt::Block(body) => {
-            block(out, body, depth, type_params);
+            block(out, body, depth, type_params, features);
             out.push('\n');
         }
         Stmt::Break => out.push_str("break;\n"),
@@ -265,10 +306,16 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]
     }
 }
 
-fn block(out: &mut String, body: &[Stmt], depth: usize, type_params: &[String]) {
+fn block(
+    out: &mut String,
+    body: &[Stmt],
+    depth: usize,
+    type_params: &[String],
+    features: &mut Features,
+) {
     out.push_str("{\n");
     for statement in body {
-        stmt(out, statement, depth + 1, type_params);
+        stmt(out, statement, depth + 1, type_params, features);
     }
     for _ in 0..depth {
         out.push_str("    ");
@@ -276,10 +323,10 @@ fn block(out: &mut String, body: &[Stmt], depth: usize, type_params: &[String]) 
     out.push('}');
 }
 
-fn function_body(out: &mut String, body: &[Stmt], type_params: &[String]) {
+fn function_body(out: &mut String, body: &[Stmt], type_params: &[String], features: &mut Features) {
     out.push_str("{\n    let _dur_depth = dur_enter();\n");
     for statement in body {
-        stmt(out, statement, 1, type_params);
+        stmt(out, statement, 1, type_params, features);
     }
     out.push('}');
 }
@@ -407,6 +454,19 @@ fn dur_rem<T: DurNumber>(a: T, b: T) -> T {
 
 pub fn emit(program: &Program) -> String {
     let mut out = PRELUDE.to_owned();
+    let mut features = Features::default();
+    for name in &program.traits {
+        writeln!(out, "trait {} {{}}", marker_trait(name)).unwrap();
+    }
+    for implementation in &program.impls {
+        writeln!(
+            out,
+            "impl {} for {} {{}}",
+            marker_trait(&implementation.trait_name),
+            ty(&implementation.ty, &[], &mut features)
+        )
+        .unwrap();
+    }
     for def in &program.structs {
         writeln!(
             out,
@@ -415,7 +475,13 @@ pub fn emit(program: &Program) -> String {
         )
         .unwrap();
         for (kind, name) in &def.fields {
-            writeln!(out, "    {}: {},", field(name), ty(kind, &[])).unwrap();
+            writeln!(
+                out,
+                "    {}: {},",
+                field(name),
+                ty(kind, &[], &mut features)
+            )
+            .unwrap();
         }
         out.push_str("}\n\n");
     }
@@ -431,6 +497,11 @@ pub fn emit(program: &Program) -> String {
                 // DUR bindings have value semantics, even when read twice.
                 // No arithmetic, comparison, or other trait is implied.
                 write!(out, "{}: Copy", type_parameter(name)).unwrap();
+                for (param, bound) in &fun.type_bounds {
+                    if param == name {
+                        write!(out, " + {}", marker_trait(bound)).unwrap();
+                    }
+                }
             }
             out.push('>');
         }
@@ -439,10 +510,16 @@ pub fn emit(program: &Program) -> String {
             if i != 0 {
                 out.push_str(", ");
             }
-            write!(out, "{}: {}", local(name), ty(kind, type_params)).unwrap();
+            write!(
+                out,
+                "{}: {}",
+                local(name),
+                ty(kind, type_params, &mut features)
+            )
+            .unwrap();
         }
-        write!(out, ") -> {} ", ty(&fun.ret, type_params)).unwrap();
-        function_body(&mut out, &fun.body, type_params);
+        write!(out, ") -> {} ", ty(&fun.ret, type_params, &mut features)).unwrap();
+        function_body(&mut out, &fun.body, type_params, &mut features);
         out.push_str("\n\n");
     }
     writeln!(
@@ -451,7 +528,10 @@ pub fn emit(program: &Program) -> String {
         function("main")
     )
     .unwrap();
-    if out.contains("dur_host::") {
+    if features.ownership {
+        out.push_str(OWNERSHIP_MARKER);
+    }
+    if features.ownership || out.contains("dur_host::") {
         out.push_str("\nmod dur_host {\n");
         out.push_str(include_str!("../../runtime/host/src/core.rs"));
         out.push_str("\npub mod cap_io {\n");
@@ -460,7 +540,14 @@ pub fn emit(program: &Program) -> String {
         out.push_str(include_str!("../../runtime/host/src/collections.rs"));
         out.push_str("\n}\npub mod results {\n");
         out.push_str(include_str!("../../runtime/host/src/results.rs"));
+        if features.ownership {
+            out.push_str("\n}\npub mod ownership {\n");
+            out.push_str(include_str!("../../runtime/host/src/ownership.rs"));
+        }
         out.push_str("\n}\n}\n#[cfg(test)]\npub(crate) use dur_host::text_literal;\n");
+        if features.ownership {
+            out.push_str("#[cfg(test)]\npub(crate) use dur_host::{make_bytes, read_bytes};\n");
+        }
     }
     out
 }

@@ -10,7 +10,7 @@ import struct
 import subprocess
 import tempfile
 
-VERSION = "DUR Next 1.4-dev"
+VERSION = "DUR Next 1.4.1-dev"
 LIMIT = 1 << 20
 RECEIPT = {"height": 42, "payload_sha256": hashlib.sha256(b"abc").hexdigest()}
 

@@ -1,0 +1,72 @@
+name: DUR Next 1.4.1 readiness (development only)
+on:
+  push:
+    branches: [dev/dur-1.4.1-readiness]
+permissions:
+  contents: read
+concurrency:
+  group: dur-next-1.4.1-readiness
+  cancel-in-progress: true
+
+jobs:
+  development:
+    name: 1.4.1-dev (${{ matrix.variant }})
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-1.4.1-readiness'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            variant: macOS-arm64
+            binary: target/release/dur-next
+            python: python3
+          - os: macos-15-intel
+            variant: macOS-x64
+            binary: target/release/dur-next
+            python: python3
+          - os: windows-latest
+            variant: Windows-x64
+            binary: target/release/dur-next.exe
+            python: python
+          - os: ubuntu-latest
+            variant: Linux-x64
+            binary: target/release/dur-next
+            python: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: rustc -vV
+      - name: Test release-readiness evidence validator
+        run: ${{ matrix.python }} -m unittest discover -s tools/release -p test_stability.py
+      - name: Verify strict gate matches readiness evidence
+        run: ${{ matrix.python }} tools/next/package141.py verify-gate
+      - name: Fetch pinned runtime dependencies
+        run: cargo fetch --manifest-path runtime/host/Cargo.toml --locked
+      - name: Compiler tests
+        run: cargo test --locked --offline --all-targets
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Host library tests
+        run: cargo test --manifest-path runtime/host/Cargo.toml --locked --offline --all-targets
+      - name: Build native CLI
+        run: cargo build --locked --offline --release --bin dur-next
+      - name: Check the executed subset against the pinned draft inventory
+        if: runner.os == 'Linux'
+        run: python3 tools/release/spec_matrix.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Verify native programs from extracted development ZIP
+        run: ${{ matrix.python }} tools/next/package141.py package ${{ matrix.variant }} ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Store development ZIP only in this Actions run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DUR-Next-1.4.1-dev-${{ matrix.variant }}-attempt-${{ github.run_attempt }}
+          path: dist-next/DUR-Next-1.4.1-dev-${{ matrix.variant }}.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

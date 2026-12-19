@@ -7,6 +7,8 @@ mod core;
 #[allow(dead_code)]
 mod io;
 #[allow(dead_code)]
+mod ownership;
+#[allow(dead_code)]
 mod results;
 #[cfg(test)]
 pub(crate) use core::text_literal;

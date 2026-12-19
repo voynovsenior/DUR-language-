@@ -1,0 +1,20 @@
+trait Visible {}
+impl Visible for int {}
+
+T id<T: Visible>(T value) { return value; }
+
+int main() {
+    mut own Bytes owner = own_bytes(bytes_from_hex("2a"));
+
+    ref Bytes before = ref owner;
+    Bytes original = borrow_bytes(before);
+    // The shared loan ends after its last use above, although this scope continues.
+    mut ref Bytes slot = mut ref owner;
+    int changed = replace_bytes(slot, bytes_from_hex("64"));
+
+    // Last use of the mutable loan was the replacement. Ownership can now move.
+    own Bytes destination = move owner;
+    ref Bytes after = ref destination;
+    // The Bytes snapshot remains usable after both replacement and move.
+    return id(bytes_get(original, 0)) + bytes_get(borrow_bytes(after), 0);
+}

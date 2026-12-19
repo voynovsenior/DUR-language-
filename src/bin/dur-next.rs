@@ -12,7 +12,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const VERSION: &str = "DUR Next 1.4-dev";
+const VERSION: &str = "DUR Next 1.4.1-dev";
 const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build FILE.dur OUTPUT | run FILE.dur | package [check|check-json|run] DIR | package [build|export-rust] DIR OUTPUT";
 
 struct Stage(PathBuf);
@@ -99,8 +99,53 @@ fn project_files(root: &Path, generated: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn cargo_command(stage: &Stage, verb: &str, target: &Path) -> Command {
+    let mut command = Command::new("cargo");
+    command
+        .current_dir(&stage.0)
+        .args([verb, "--release", "--locked", "--quiet", "--target-dir"])
+        .arg(target)
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTC")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS");
+    command
+}
+
+fn verify_ownership(generated: &str) -> Result<(), String> {
+    if !generated.contains("\n// DUR: native ownership\n") {
+        return Ok(());
+    }
+    let stage = Stage::new(&env::temp_dir()).map_err(|e| e.to_string())?;
+    project_files(&stage.0, generated).map_err(|e| e.to_string())?;
+    let result = cargo_command(&stage, "check", &stage.0.join("target"))
+        .arg("--color=never")
+        .output()
+        .map_err(|e| format!("could not start host Cargo for ownership checking: {e}"))?;
+    if result.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&result.stderr);
+    // Keep diagnostics bounded, and do not claim a type error when Cargo itself
+    // failed to load a dependency/toolchain.
+    let first: String = text.chars().take(16384).collect();
+    Err(format!(
+        "native ownership verification failed:\n{}",
+        first.trim_end()
+    ))
+}
+
+fn check_entry(path: &Path) -> Result<(), String> {
+    let code = durc::next::emit_rust_file(path)?;
+    verify_ownership(&code)
+}
+
 fn export(source: &OsStr, dest: &OsStr) -> Result<(), Box<dyn Error>> {
     let generated = durc::next::emit_rust_file(Path::new(source))?;
+    verify_ownership(&generated)?;
     let path = Path::new(dest);
     fs::create_dir(path).map_err(|e| format!("export requires a new directory: {e}"))?;
     project_files(path, &generated)?;
@@ -112,17 +157,7 @@ fn compile_with_host(stage: &Stage, generated: &str) -> Result<PathBuf, Box<dyn 
     let target = stage.0.join("target");
     // Run in a private temp directory, not beside the user source (where Cargo
     // would discover a project-controlled .cargo/config.toml).
-    let status = Command::new("cargo")
-        .current_dir(&stage.0)
-        .args(["build", "--release", "--locked", "--quiet", "--target-dir"])
-        .arg(&target)
-        .env_remove("CARGO_BUILD_TARGET")
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("RUSTC")
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("RUSTFLAGS")
+    let status = cargo_command(stage, "build", &target)
         .status()
         .map_err(|e| format!("could not start host Cargo: {e}; install Rust with rustup"))?;
     if !status.success() {
@@ -186,12 +221,12 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
         [cmd, op, dir] if cmd == "package" && op == "check" => {
             let entry = durc::next::package_entry(Path::new(dir))?;
-            durc::next::check_file(&entry)?;
+            check_entry(&entry)?;
             println!("OK");
         }
         [cmd, op, dir] if cmd == "package" && op == "check-json" => {
             let (report, good) = match durc::next::package_entry(Path::new(dir)) {
-                Ok(entry) => durc::next::check_json_file(&entry),
+                Ok(entry) => durc::next::diagnostic_report(check_entry(&entry)),
                 Err(message) => durc::next::diagnostic_report(Err(message)),
             };
             println!("{report}");
@@ -212,11 +247,11 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             export(entry.as_os_str(), output)?;
         }
         [cmd, file] if cmd == "check" => {
-            durc::next::check_file(Path::new(file))?;
+            check_entry(Path::new(file))?;
             println!("OK");
         }
         [cmd, file] if cmd == "check-json" => {
-            let (report, good) = durc::next::check_json_file(Path::new(file));
+            let (report, good) = durc::next::diagnostic_report(check_entry(Path::new(file)));
             println!("{report}");
             if !good {
                 process::exit(1);

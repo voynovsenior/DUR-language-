@@ -1,0 +1,430 @@
+{
+  "schema_version": 1,
+  "target": "DUR Next 1.4.1-dev",
+  "spec_sha256": {
+    "specifications/LANGUAGE.md": "31c9bb3eb60824ba2041dcee130276b83a2e4a3badf86b3281226137e8f5e6cb",
+    "specifications/COMPILER.md": "b429540d1fd450acc6364a38fbb1b5d4e007e8ebac117ba8cf262880ce48a116",
+    "specifications/SECURITY-MODEL.md": "2ee4582326df27eefa9964cafa94afab9ec39a18980e55c22c42c659f0f82aa8"
+  },
+  "groups": [
+    {
+      "id": "lexical-rules",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Full draft token, literal, Unicode escape and malformed source coverage are not established.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "line-comment-decimal",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "// small ASCII fixture\nint main() { return 7; }\n"
+          }
+        },
+        {
+          "id": "unterminated-string",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "unterminated",
+            "string"
+          ],
+          "files": {
+            "main.dur": "int main() { string s = \"broken; return 0; }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "types",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Full signed/unsigned widths, algebraic/container types, and versioned representation are not established.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "finite-scalar-types",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "int main() { int n = 7; bool b = true; float64 r = 2.5; if (b) { return n + float_to_int(r); } return 0; }"
+          }
+        },
+        {
+          "id": "no-implicit-conversion",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "type",
+            "expected",
+            "mismatch"
+          ],
+          "files": {
+            "main.dur": "int main() { float64 r = 2; return 0; }"
+          }
+        },
+        {
+          "id": "mixed-array-elements",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "array",
+            "type"
+          ],
+          "files": {
+            "main.dur": "int main() { int[2] v = [1, false]; return v[0]; }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "declarations",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Public/private declarations, full constant evaluation and namespace rules are not established.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "mutable-binding",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "int main() { mut int n = 1; n += 1; return n; }"
+          }
+        },
+        {
+          "id": "immutable-binding",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "immutable",
+            "mutability",
+            "mut"
+          ],
+          "files": {
+            "main.dur": "int main() { int n = 1; n = 2; return n; }"
+          }
+        },
+        {
+          "id": "duplicate-binding",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "duplicate"
+          ],
+          "files": {
+            "main.dur": "int main() { int n = 1; int n = 2; return n; }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "expressions",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Full operator grammar, precedence, runtime traps and evaluation order are not established by check-only cases.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "index-fixed-array",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "int main() { int[3] v = [2, 4, 6]; return v[1]; }"
+          }
+        },
+        {
+          "id": "boolean-index",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "index",
+            "type"
+          ],
+          "files": {
+            "main.dur": "int main() { int[2] v = [1, 2]; return v[true]; }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "control-flow",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Loop varieties, exhaustive match and all dataflow exits are not established.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "both-branches-return",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "int main() { bool yes = true; if (yes) { return 5; } else { return 6; } }"
+          }
+        },
+        {
+          "id": "non-bool-condition",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "condition",
+            "bool"
+          ],
+          "files": {
+            "main.dur": "int main() { if (1) { return 1; } return 0; }"
+          }
+        },
+        {
+          "id": "missing-return-path",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "return"
+          ],
+          "files": {
+            "main.dur": "int main() { if (true) { return 1; } }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "functions-and-data",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Generic types, method traits, full coherence and tagged enum payloads are not verified; some semantics remain drafts.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "scalar-marker-bound",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "trait Ready {} impl Ready for int {} T id<T: Ready>(T value) { return value; } int main() { return id(2); }"
+          }
+        },
+        {
+          "id": "no-marker-implementation",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "ready"
+          ],
+          "files": {
+            "main.dur": "trait Ready {} impl Ready for int {} T id<T: Ready>(T value) { return value; } int main() { if (id(true)) { return 1; } return 0; }"
+          }
+        },
+        {
+          "id": "duplicate-marker-impl",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "duplicate",
+            "already",
+            "conflict"
+          ],
+          "files": {
+            "main.dur": "trait Ready {} impl Ready for int {} impl Ready for int {} int main() { return 0; }"
+          }
+        },
+        {
+          "id": "no-mixed-type-parameter",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "type",
+            "mismatch",
+            "conflict"
+          ],
+          "files": {
+            "main.dur": "T choose<T>(T a, T b) { return b; } int main() { return choose(1, 2.0); }"
+          }
+        },
+        {
+          "id": "method-trait-not-supported",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "marker",
+            "trait",
+            "expected"
+          ],
+          "files": {
+            "main.dur": "trait Ready { int helper(); } int main() { return 0; }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ownership-and-errors",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Only the own Bytes wrapper and bounded host result forms are covered in separate executable tests; general ownership, actual memory reclamation, Option and ? are not established.",
+      "external_tests": [
+        "tests/ownership141.rs",
+        "tests/readiness14.rs"
+      ],
+      "cases": []
+    },
+    {
+      "id": "concurrency-and-effects",
+      "coverage": "planned",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Structured concurrency is planned; no general transitive effect checker has been verified.",
+      "external_tests": [],
+      "cases": []
+    },
+    {
+      "id": "profiles",
+      "coverage": "unverified",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "No full Secure, Deterministic or System profile conformance suite.",
+      "external_tests": [],
+      "cases": []
+    },
+    {
+      "id": "keywords",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "No complete identifier/keyword reservation and grammar corpus.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "reserved-return-as-binding",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "identifier",
+            "expected"
+          ],
+          "files": {
+            "main.dur": "int main() { int return = 0; return 0; }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "library-roadmap",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Portable complete library surface, cross-host behavior and versioning are not established.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "bounded-byte-codec-surface",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "int main() { Bytes b = i64_to_be(4); return i64_from_be(b); }"
+          }
+        },
+        {
+          "id": "selected-typed-conversion",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "int main() { IntResult r = try_float_to_int(1.0); return 0; }"
+          }
+        }
+      ]
+    },
+    {
+      "id": "local-packaging",
+      "coverage": "partial",
+      "spec": "specifications/LANGUAGE.md",
+      "gap": "Local package entry only; namespaced exports and dependency locking are not verified.",
+      "external_tests": [],
+      "cases": [
+        {
+          "id": "local-dotted-import",
+          "outcome": "accept",
+          "entry": "source",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "import lib.math; int main() { return add(2, 3); }",
+            "lib/math.dur": "module lib.math; int add(int left, int right) { return left + right; }"
+          }
+        },
+        {
+          "id": "missing-local-module",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "lib.missing",
+            "missing"
+          ],
+          "files": {
+            "main.dur": "import lib.missing; int main() { return 0; }"
+          }
+        },
+        {
+          "id": "wrong-module-header",
+          "outcome": "reject",
+          "entry": "source",
+          "diagnostic_contains_any": [
+            "module"
+          ],
+          "files": {
+            "main.dur": "import lib.math; int main() { return 0; }",
+            "lib/math.dur": "module lib.other; int add(int a, int b) { return a + b; }"
+          }
+        },
+        {
+          "id": "valid-local-manifest",
+          "outcome": "accept",
+          "entry": "package",
+          "diagnostic_contains_any": [],
+          "files": {
+            "main.dur": "int main() { return 7; }",
+            "dur.project": "name = fixture\nversion = 1.0.0\nentry = main.dur\n"
+          }
+        },
+        {
+          "id": "malformed-local-manifest",
+          "outcome": "reject",
+          "entry": "package",
+          "diagnostic_contains_any": [
+            "version",
+            "expected"
+          ],
+          "files": {
+            "main.dur": "int main() { return 7; }",
+            "dur.project": "name = fixture\nversion = invalid\nentry = main.dur\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "compiler-native",
+      "coverage": "partial",
+      "spec": "specifications/COMPILER.md",
+      "gap": "This matrix runs the checker only; stable native ABI, verified IR and backend differential testing are not established.",
+      "external_tests": [],
+      "cases": []
+    },
+    {
+      "id": "compiler-dvm",
+      "coverage": "unverified",
+      "spec": "specifications/COMPILER.md",
+      "gap": "Legacy DVM does not establish full draft bytecode, fuel and transaction semantics.",
+      "external_tests": [],
+      "cases": []
+    },
+    {
+      "id": "security-and-memory",
+      "coverage": "unverified",
+      "spec": "specifications/SECURITY-MODEL.md",
+      "gap": "Draft model is not a proof or independent audit; general lifetime, capability and threat-model guarantees are not verified.",
+      "external_tests": [],
+      "cases": []
+    }
+  ]
+}

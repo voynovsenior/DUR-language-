@@ -24,7 +24,8 @@ pub fn emit_rust(source: &str) -> Result<String, String> {
     Ok(emit::emit(&program))
 }
 
-/// Load a bounded, local multi-file project and type-check the resolved package.
+/// Check the DUR front-end rules for a bounded, local multi-file project.
+/// The CLI additionally invokes native Rust borrow verification when needed.
 pub fn check_file(entry: &Path) -> Result<(), String> {
     let program = project::load(entry)?;
     check::check(&program)
@@ -37,7 +38,8 @@ pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
     Ok(emit::emit(&program))
 }
 
-/// Return one version-independent JSON diagnostic document and its success flag.
+/// Render the DUR front-end diagnostic for a project. Ownership programs also
+/// require the native verifier, which is invoked by the CLI.
 pub fn check_json_file(entry: &Path) -> (String, bool) {
     diagnostics::check_report(check_file(entry))
 }

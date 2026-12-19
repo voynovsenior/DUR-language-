@@ -293,6 +293,12 @@ struct Parser<'a> {
     pos: usize,
 }
 
+#[derive(Default)]
+struct TypeParameters {
+    names: Vec<String>,
+    bounds: Vec<(String, String)>,
+}
+
 struct Measured {
     expr: Expr,
     depth: usize,
@@ -373,7 +379,17 @@ impl<'a> Parser<'a> {
     }
 
     fn ty(&mut self) -> Result<Type, String> {
-        let element = if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
+        let element = if self.accept(Token::Name("own")) {
+            self.expect(Token::Name("Bytes"), "'Bytes' after 'own'")?;
+            Type::OwnBytes
+        } else if self.accept(Token::Name("ref")) {
+            self.expect(Token::Name("Bytes"), "'Bytes' after 'ref'")?;
+            Type::RefBytes
+        } else if self.accept(Token::Name("mut")) {
+            self.expect(Token::Name("ref"), "'ref' after 'mut' in type annotation")?;
+            self.expect(Token::Name("Bytes"), "'Bytes' after 'mut ref'")?;
+            Type::MutRefBytes
+        } else if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
             Type::Int
         } else if self.accept(Token::Name("float64")) {
             Type::Float
@@ -437,24 +453,27 @@ impl<'a> Parser<'a> {
         false
     }
 
-    fn type_params(&mut self) -> Result<Vec<String>, String> {
+    fn type_params(&mut self) -> Result<TypeParameters, String> {
+        let mut params = TypeParameters::default();
         if !self.accept(Token::Sym("<")) {
-            return Ok(Vec::new());
+            return Ok(params);
         }
-        let mut params = Vec::new();
         loop {
             let at = self.cursor().byte;
-            if params.len() == MAX_TYPE_PARAMS {
+            if params.names.len() == MAX_TYPE_PARAMS {
                 return Err(error(
                     at,
                     format!("at most {MAX_TYPE_PARAMS} type parameters are supported"),
                 ));
             }
             let name = self.name()?;
-            if params.contains(&name) {
+            if params.names.contains(&name) {
                 return Err(error(at, format!("duplicate type parameter '{name}'")));
             }
-            params.push(name);
+            if self.accept(Token::Sym(":")) {
+                params.bounds.push((name.clone(), self.name()?));
+            }
+            params.names.push(name);
             if self.accept(Token::Sym(">")) {
                 return Ok(params);
             }
@@ -465,8 +484,19 @@ impl<'a> Parser<'a> {
     fn program(&mut self) -> Result<Program, String> {
         let mut structs = Vec::new();
         let mut functions = Vec::new();
+        let mut traits = Vec::new();
+        let mut impls = Vec::new();
         while self.peek() != Token::Eof {
-            if self.accept(Token::Name("struct")) {
+            if self.accept(Token::Name("trait")) {
+                traits.push(self.name()?);
+                self.marker_body()?;
+            } else if self.accept(Token::Name("impl")) {
+                let trait_name = self.name()?;
+                self.expect(Token::Name("for"), "'for'")?;
+                let ty = self.ty()?;
+                self.marker_body()?;
+                impls.push(TraitImpl { trait_name, ty });
+            } else if self.accept(Token::Name("struct")) {
                 let name = self.name()?;
                 self.sym("{")?;
                 let mut fields = Vec::new();
@@ -480,7 +510,10 @@ impl<'a> Parser<'a> {
             } else {
                 let ret = self.ty()?;
                 let name = self.name()?;
-                let type_params = self.type_params()?;
+                let TypeParameters {
+                    names: type_params,
+                    bounds: type_bounds,
+                } = self.type_params()?;
                 self.sym("(")?;
                 let mut params = Vec::new();
                 if self.peek() != Token::Sym(")") {
@@ -496,13 +529,27 @@ impl<'a> Parser<'a> {
                 functions.push(Function {
                     name,
                     type_params,
+                    type_bounds,
                     params,
                     ret,
                     body,
                 });
             }
         }
-        Ok(Program { structs, functions })
+        Ok(Program {
+            structs,
+            functions,
+            traits,
+            impls,
+        })
+    }
+
+    fn marker_body(&mut self) -> Result<(), String> {
+        self.sym("{")?;
+        self.expect(
+            Token::Sym("}"),
+            "'}' (marker traits and impls have empty bodies)",
+        )
     }
 
     fn guard_depth(&self, depth: usize, what: &str) -> Result<(), String> {
@@ -605,7 +652,9 @@ impl<'a> Parser<'a> {
             return Ok(Stmt::Assign { name, op, value });
         }
 
-        let mutable = self.accept(Token::Name("mut"));
+        // A leading 'mut' is binding mutability except in the two-token
+        // prefix 'mut ref', which belongs to the ownership type.
+        let mutable = self.next_token() != Token::Name("ref") && self.accept(Token::Name("mut"));
         let ty = self.ty()?;
         let name = self.name()?;
         self.sym("=")?;
@@ -619,6 +668,14 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn ownership_operand(&mut self) -> Result<String, String> {
+        let name = self.name()?;
+        if matches!(self.peek(), Token::Sym("." | "[" | "(" | "{")) {
+            return Err(self.fail("ownership expression requires a bare local identifier"));
+        }
+        Ok(name)
+    }
+
     fn expr(&mut self, min: u8, recursion: usize) -> Result<Measured, String> {
         self.guard_depth(recursion, "expression")?;
         let start = self.take();
@@ -628,6 +685,12 @@ impl<'a> Parser<'a> {
             Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte)?)),
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
+            Token::Name("move") => Measured::leaf(Expr::Move(self.ownership_operand()?)),
+            Token::Name("ref") => Measured::leaf(Expr::Borrow(self.ownership_operand()?)),
+            Token::Name("mut") => {
+                self.expect(Token::Name("ref"), "'ref' after 'mut' in expression")?;
+                Measured::leaf(Expr::BorrowMut(self.ownership_operand()?))
+            }
             Token::Name(name) if !reserved(name) => self.named_expr(name, start.byte, recursion)?,
             Token::Sym("-" | "!") => {
                 let kind = if start.token == Token::Sym("-") {
@@ -861,8 +924,8 @@ mod tests {
             ("/* е */ T id<T,T>", "T>", "duplicate type parameter 'T'"),
             (
                 "T id<T:int>",
-                ":",
-                "expected ',' or '>' after type parameter",
+                "int",
+                "reserved word 'int' is not an identifier",
             ),
             ("T id<T=U>", "=", "expected ',' or '>' after type parameter"),
             ("T id<T U>", "U", "expected ',' or '>' after type parameter"),
@@ -897,6 +960,114 @@ mod tests {
                 format!("byte {byte}: {message}"),
                 "{src}"
             );
+        }
+    }
+
+    #[test]
+    fn parses_marker_declarations_and_bounds() {
+        let p = parse(
+            "trait Observed {}
+             trait Built {}
+             impl Observed for int {}
+             impl Built for Bytes {/* marker only */}
+             B select<A: Observed, B>(A a, B b) { return b; }
+             T identity<T: Built>(T value) { return value; }",
+        )
+        .unwrap();
+        assert_eq!(p.traits, ["Observed", "Built"]);
+        assert_eq!(p.impls.len(), 2);
+        assert_eq!(p.impls[0].trait_name, "Observed");
+        assert_eq!(p.impls[0].ty, Type::Int);
+        assert_eq!(p.impls[1].trait_name, "Built");
+        assert_eq!(p.impls[1].ty, Type::Bytes);
+        assert_eq!(p.functions[0].type_params, ["A", "B"]);
+        assert_eq!(
+            p.functions[0].type_bounds,
+            [("A".into(), "Observed".into())]
+        );
+        assert_eq!(p.functions[1].type_bounds, [("T".into(), "Built".into())]);
+    }
+
+    #[test]
+    fn rejects_nonmarker_traits_and_bad_bound_syntax() {
+        for (src, token) in [
+            ("trait Observed { int sample(); }", "int"),
+            ("trait Observed<T> {}", "<"),
+            (
+                "impl Observed for int { int sample() { return 1; } }",
+                "int sample",
+            ),
+            ("impl Observed int {}", "int"),
+            ("T id<T:>() {}", ">"),
+            ("T id<T: Observed: Built>() {}", ": Built"),
+            ("T id<T: Observed, T: Built>() {}", "T: Built"),
+        ] {
+            let at = src.find(token).unwrap();
+            let message = parse(src).unwrap_err();
+            assert!(
+                message.starts_with(&format!("byte {at}: ")),
+                "{src}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_ownership_types_and_only_local_operands() {
+        let p = parse(
+            "own Bytes take(own Bytes x, ref Bytes a, mut ref Bytes b) {
+                 mut own Bytes y = move x;
+                 ref Bytes sr = ref y;
+                 mut ref Bytes mr = mut ref y;
+                 mut ref Bytes rr = mut ref y;
+                 return move y;
+             }
+             int explicit_binding_mutability(own Bytes x) {
+                 mut mut ref Bytes a = mut ref x;
+                 return 0;
+             }
+             int owned_array_annotation(own Bytes[2] x) { return 0; }",
+        )
+        .unwrap();
+        let f = &p.functions[0];
+        assert_eq!(f.ret, Type::OwnBytes);
+        assert_eq!(f.params[0].0, Type::OwnBytes);
+        assert_eq!(f.params[1].0, Type::RefBytes);
+        assert_eq!(f.params[2].0, Type::MutRefBytes);
+        assert!(matches!(&f.body[0],
+            Stmt::Let { mutable: true, ty: Type::OwnBytes, value: Expr::Move(n), .. } if n == "x"));
+        assert!(matches!(&f.body[1],
+            Stmt::Let { mutable: false, ty: Type::RefBytes, value: Expr::Borrow(n), .. } if n == "y"));
+        assert!(matches!(&f.body[2],
+            Stmt::Let { mutable: false, ty: Type::MutRefBytes, value: Expr::BorrowMut(n), .. } if n == "y"));
+        assert!(matches!(&f.body[4], Stmt::Return(Expr::Move(n)) if n == "y"));
+        assert!(matches!(
+            &p.functions[1].body[0],
+            Stmt::Let {
+                mutable: true,
+                ty: Type::MutRefBytes,
+                ..
+            }
+        ));
+        assert_eq!(
+            p.functions[2].params[0].0,
+            Type::Array(Box::new(Type::OwnBytes), 2)
+        );
+        for expr in [
+            "ref foo()",
+            "ref box.data",
+            "move x[0]",
+            "mut ref (x)",
+            "move 3",
+            "ref true",
+            "mut value",
+        ] {
+            assert!(
+                parse(&format!("int f() {{ return {expr}; }}")).is_err(),
+                "{expr}"
+            );
+        }
+        for ty in ["own int", "ref bool", "mut ref IntVec", "mut Bytes"] {
+            assert!(parse(&format!("{ty} f() {{ return 0; }}")).is_err(), "{ty}");
         }
     }
 

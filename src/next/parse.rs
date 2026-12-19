@@ -110,25 +110,66 @@ fn reserved(name: &str) -> bool {
     )
 }
 
-fn text_literal(raw: &str, at: usize) -> Result<String, String> {
-    let mut chars = raw.chars();
-    let mut out = String::new();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
+// 'at' points to the byte after the backslash. 'base' is zero when
+// validating the source and the opening quote + 1 when decoding its slice.
+fn text_escape(bytes: &[u8], at: usize, base: usize) -> Result<(char, usize), String> {
+    let escaped = match bytes.get(at) {
+        Some(b'n') => '\n',
+        Some(b'r') => '\r',
+        Some(b't') => '\t',
+        Some(b'0') => '\0',
+        Some(b'"') => '"',
+        Some(b'\\') => '\\',
+        Some(b'u') => {
+            if bytes.get(at + 1) != Some(&b'{') {
+                return Err(error(
+                    base + at + 1,
+                    "expected '{' after Unicode escape marker",
+                ));
+            }
+            let start = at + 2;
+            let mut end = start;
+            let mut value = 0u32;
+            while let Some(digit) = bytes.get(end).and_then(|&b| integer_digit(b, 16)) {
+                if end - start == 6 {
+                    return Err(error(
+                        base + end,
+                        "Unicode escape has more than six hex digits",
+                    ));
+                }
+                value = value * 16 + digit as u32;
+                end += 1;
+            }
+            if end == start {
+                return Err(error(base + end, "expected hex digit in Unicode escape"));
+            }
+            if bytes.get(end) != Some(&b'}') {
+                return Err(error(
+                    base + end,
+                    "expected '}' after Unicode escape digits",
+                ));
+            }
+            let scalar = char::from_u32(value)
+                .ok_or_else(|| error(base + start, "Unicode escape is not a scalar value"))?;
+            return Ok((scalar, end + 1));
         }
-        let escaped = match chars.next() {
-            Some('n') => '\n',
-            Some('r') => '\r',
-            Some('t') => '\t',
-            Some('0') => '\0',
-            Some('"') => '"',
-            Some('\\') => '\\',
-            _ => return Err(error(at, "unsupported string escape")),
-        };
-        out.push(escaped);
+        _ => return Err(error(base + at, "unsupported string escape")),
+    };
+    Ok((escaped, at + 1))
+}
+
+fn text_literal(raw: &str, base: usize) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut copied = 0;
+    while let Some(relative) = bytes[copied..].iter().position(|&b| b == b'\\') {
+        let slash = copied + relative;
+        out.push_str(&raw[copied..slash]);
+        let (scalar, next) = text_escape(bytes, slash + 1, base)?;
+        out.push(scalar);
+        copied = next;
     }
+    out.push_str(&raw[copied..]);
     Ok(out)
 }
 
@@ -331,11 +372,8 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
                 match bytes.get(pos).copied() {
                     Some(b'"') => break,
                     Some(b'\\') => {
-                        pos += 1;
-                        match bytes.get(pos).copied() {
-                            Some(b'n' | b'r' | b't' | b'0' | b'"' | b'\\') => pos += 1,
-                            _ => return Err(error(pos, "unsupported string escape")),
-                        }
+                        let (_, next) = text_escape(bytes, pos + 1, 0)?;
+                        pos = next;
                     }
                     Some(0..=31 | 127) => return Err(error(pos, "unescaped control in string")),
                     Some(_) => pos += 1,
@@ -1456,7 +1494,7 @@ impl<'a> Parser<'a> {
                 return Err(error(start.byte, "integer literal out of int64 range"));
             }
             Token::Float(value) => Measured::leaf(Expr::Float(value)),
-            Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte)?)),
+            Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte + 1)?)),
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
             Token::Name("move") => {
@@ -2357,6 +2395,49 @@ mod tests {
             parse(&format!("int f(int {name}) {{ return {name}; }}")).unwrap();
         }
         assert!(parse("float64[1.0] f() { return [1.0]; }").is_err());
+    }
+
+    #[test]
+    fn unicode_escape_decoding_does_not_normalize_and_has_byte_offsets() {
+        let source = r#""a\u{E9}e\u{0301}\u{1f642}\u{000000}\u{10ffff}\\u{41}\u{22}""#;
+        let tokens = lex(source).unwrap();
+        let Token::Text(raw) = tokens[0].token else {
+            panic!("expected one string token");
+        };
+        assert_eq!(tokens[0].end, source.len());
+        assert_eq!(
+            text_literal(raw, 1).unwrap(),
+            "aée\u{301}🙂\0\u{10ffff}\\u{41}\""
+        );
+        for (src, expected) in [
+            (r#""\u{}""#, "byte 4: expected hex digit in Unicode escape"),
+            (
+                r#""\u{D800}""#,
+                "byte 4: Unicode escape is not a scalar value",
+            ),
+            (
+                r#""\u{110000}""#,
+                "byte 4: Unicode escape is not a scalar value",
+            ),
+            (
+                r#""\u{0000000}""#,
+                "byte 10: Unicode escape has more than six hex digits",
+            ),
+            (
+                r#""\u{1_2}""#,
+                "byte 5: expected '}' after Unicode escape digits",
+            ),
+            (
+                r#""\u0041""#,
+                "byte 3: expected '{' after Unicode escape marker",
+            ),
+            (
+                r#""π\u{41""#,
+                "byte 8: expected '}' after Unicode escape digits",
+            ),
+        ] {
+            assert_eq!(lex(src).unwrap_err(), expected, "{src}");
+        }
     }
 
     #[test]

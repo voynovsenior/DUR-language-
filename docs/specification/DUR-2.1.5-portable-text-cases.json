@@ -32,6 +32,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-TEXT-ESCAPE": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -338,6 +343,121 @@
         "exit": 0,
         "stdout": "42\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "unicode-escape-scalar-source",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){ return text_scalar_count(\"\\u{1f642}\\u{0}\"); }"
+      },
+      "expected": null
+    },
+    {
+      "id": "unicode-escape-exact-runtime",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main() {\n    string values = \"\\u{000000}\\u{0041}\\u{e9}\\u{1f642}\\u{10ffff}\";\n    string expected = bytes_to_utf8(bytes_from_hex(\"0041c3a9f09f9982f48fbfbf\"));\n    if (!text_eq(values, expected) || text_scalar_count(values) != 5) { return -1; }\n    if (text_eq(\"\\u{65}\\u{301}\", \"\\u{e9}\")) { return -2; }\n    if (!text_eq(\"\\u{22}\\u{5c}\\u{a}\", bytes_to_utf8(bytes_from_hex(\"225c0a\")))) { return -3; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "unicode-escape-empty",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return text_scalar_count(\"\\u{}\"); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 50: expected hex digit in Unicode escape"
+      }
+    },
+    {
+      "id": "unicode-escape-surrogate",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return text_scalar_count(\"\\u{DFFF}\"); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 50: Unicode escape is not a scalar value"
+      }
+    },
+    {
+      "id": "unicode-escape-above-maximum",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return text_scalar_count(\"\\u{110000}\"); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 50: Unicode escape is not a scalar value"
+      }
+    },
+    {
+      "id": "unicode-escape-seven-digits",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return text_scalar_count(\"\\u{0000000}\"); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 56: Unicode escape has more than six hex digits"
+      }
+    },
+    {
+      "id": "unicode-escape-no-opening-brace",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return text_scalar_count(\"\\u0041\"); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 49: expected '{' after Unicode escape marker"
+      }
+    },
+    {
+      "id": "unicode-escape-no-closing-brace",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return text_scalar_count(\"\\u{41\"); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 52: expected '}' after Unicode escape digits"
+      }
+    },
+    {
+      "id": "unicode-escape-bad-digit",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return text_scalar_count(\"\\u{4z}\"); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 51: expected '}' after Unicode escape digits"
       }
     }
   ]

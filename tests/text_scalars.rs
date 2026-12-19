@@ -21,3 +21,23 @@ fn utf8_scalar_slicing_and_indexing_through_native_cli() {
     assert!(run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
 }
+
+#[test]
+fn unicode_escapes_use_exact_scalars_in_native_source() {
+    let cli = env!("CARGO_BIN_EXE_dur-next");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/unicode_escapes.dur");
+    for (op, expected) in [
+        ("check-json", "{\"ok\":true,\"diagnostic\":null}"),
+        ("run", "42"),
+    ] {
+        let out = Command::new(cli)
+            .arg(op)
+            .arg(&example)
+            .env_remove("DUR_NET_ADDR")
+            .env_remove("DUR_STORAGE_ROOT")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected);
+    }
+}

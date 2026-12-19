@@ -49,6 +49,18 @@ on malformed text. A valid input may be empty or contain NUL, BOM, or
 noncharacters; a surrogate, an incomplete sequence, an overlong sequence,
 or a value above U+10FFFF fails. A `string` argument is a type error.
 
+### `DUR-TEXT-ESCAPE`
+
+A hosted native string literal supports `\u{H}`, with one through six
+ASCII hexadecimal digits between braces, upper or lower case. The value
+must be one Unicode scalar (0 through U+10FFFF, excluding surrogates).
+The lexer rejects empty, overlong, incomplete or malformed escapes and
+reports the offending source **byte**. An escape does not normalize or
+replace other characters. Escaped NUL, quote or backslash is data and
+does not terminate the token or cause a second round of escapes.
+This is the string form defined by [ADR 0130](../adr/0130-string-unicode-escapes.md);
+a separate character literal type is not enabled by this rule.
+
 ### `DUR-TEXT-FORMAT`
 
 `int_to_decimal_text(int) -> string` takes one signed 64-bit integer and

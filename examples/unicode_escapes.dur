@@ -1,0 +1,8 @@
+pure int main() {
+    string values = "\u{000000}\u{0041}\u{e9}\u{1f642}\u{10ffff}";
+    string expected = bytes_to_utf8(bytes_from_hex("0041c3a9f09f9982f48fbfbf"));
+    if (!text_eq(values, expected) || text_scalar_count(values) != 5) { return -1; }
+    if (text_eq("\u{65}\u{301}", "\u{e9}")) { return -2; }
+    if (!text_eq("\u{22}\u{5c}\u{a}", bytes_to_utf8(bytes_from_hex("225c0a")))) { return -3; }
+    return 42;
+}

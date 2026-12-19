@@ -171,3 +171,43 @@ fn bounded_mutations_are_handled_without_panics() {
         let _ = durc::next::check(&candidate);
     }
 }
+
+#[test]
+fn runtime_types_and_calls_check_and_project_export_does_not_replace() {
+    let dir = Fixture::new();
+    let src = dir.src(
+        r#"int main() { string s = "Привет\"мир"; Bytes raw = bytes_from_utf8(s);
+           Json v = json_set_text(json_object(), "name", bytes_to_utf8(raw));
+           return text_len(json_get_text(v, "name")); }"#,
+    );
+    expect_ok(cli().arg("check").arg(&src).output().unwrap(), "OK");
+    let project = dir.0.join("new project");
+    expect_ok(
+        cli()
+            .arg("export-rust")
+            .arg(&src)
+            .arg(&project)
+            .output()
+            .unwrap(),
+        "",
+    );
+    assert!(project.join("src/main.rs").is_file());
+    assert!(project.join("Cargo.lock").is_file());
+    let first = fs::read(project.join("src/main.rs")).unwrap();
+    let result = cli()
+        .arg("export-rust")
+        .arg(&src)
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_eq!(first, fs::read(project.join("src/main.rs")).unwrap());
+    for bad in [
+        "int main() { return bytes_len(7); }",
+        "int main() { Bytes b = bytes_from_hex(\"00\"); return json_get_int(b, \"x\"); }",
+        "int sha256(int n) { return n; } int main() { return 3; }",
+        r#"int main() { string text = "unrecognized\z"; return 0; }"#,
+    ] {
+        assert!(durc::next::check(bad).is_err(), "{bad}");
+    }
+}

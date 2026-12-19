@@ -2,6 +2,9 @@
 pub enum Type {
     Int,
     Bool,
+    Bytes,
+    Text,
+    Json,
     Named(String),
     Array(Box<Type>, usize),
 }
@@ -59,6 +62,7 @@ pub enum Stmt {
 pub enum Expr {
     Int(i64),
     Bool(bool),
+    Text(String),
     Name(String),
     Unary(Unary, Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),

@@ -1,6 +1,7 @@
 //! Experimental typed native compiler. The original DUR0 pipeline remains unchanged.
 
 mod ast;
+mod builtins;
 mod check;
 mod emit;
 mod parse;

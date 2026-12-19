@@ -1,11 +1,11 @@
-name: DUR Next native compiler release
+name: DUR Next Build 3 native release
 on:
   push:
-    branches: [release/dur-next-v0.2.0-alpha.1]
+    branches: [release/dur-next-v0.3.0-alpha.1]
 permissions:
   contents: read
 concurrency:
-  group: dur-next-v0.2.0-alpha.1
+  group: dur-next-v0.3.0-alpha.1
   cancel-in-progress: false
 
 jobs:
@@ -28,26 +28,44 @@ jobs:
             variant: Linux-x64
             binary: target/release/dur-next
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: rustc --version
-      - run: cargo test --all-targets
-      - run: cargo build --release --bin dur-next
-      - run: python tools/next/package.py ${{ matrix.variant }} ${{ matrix.binary }}
+      - run: rustc -vV
+      - run: cargo --version
+      - name: Fetch pinned runtime dependencies
+        run: cargo fetch --manifest-path runtime/host/Cargo.toml --locked
+      - name: Compiler tests
+        run: cargo test --locked --all-targets
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Host library tests
+        run: cargo test --manifest-path runtime/host/Cargo.toml --locked --offline --all-targets
+      - name: Build native CLI
+        run: cargo build --locked --offline --release --bin dur-next
+      - name: Extract ZIP and test on this host (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tools/next/package.py ${{ matrix.variant }} ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Extract ZIP and test on this host (Windows)
+        if: runner.os == 'Windows'
+        run: python tools/next/package.py ${{ matrix.variant }} ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dur-next-checked-${{ matrix.variant }}
-          path: dist-next/DUR-Next-0.2.0-alpha.1-${{ matrix.variant }}.zip
+          path: dist-next/DUR-Next-0.3.0-alpha.1-${{ matrix.variant }}.zip
           if-no-files-found: error
           retention-days: 7
 
   release:
-    name: Publish verified compiler archives
+    name: Publish four verified native archives
     needs: package
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/dur-next-v0.2.0-alpha.1'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/dur-next-v0.3.0-alpha.1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -58,30 +76,29 @@ jobs:
           pattern: dur-next-checked-*
           path: assets
           merge-multiple: true
-      - name: Publish all verified ZIPs without overwriting existing releases
+      - name: Publish without overwriting existing releases
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: dur-next-v0.2.0-alpha.1
+          TAG: dur-next-v0.3.0-alpha.1
         run: |
           set -euo pipefail
           cd assets
-          archives=(DUR-Next-0.2.0-alpha.1-{macOS-arm64,macOS-x64,Windows-x64,Linux-x64}.zip)
+          archives=(DUR-Next-0.3.0-alpha.1-{macOS-arm64,macOS-x64,Windows-x64,Linux-x64}.zip)
           for archive in "${archives[@]}"; do
             test -s "$archive"
             unzip -tq "$archive" >/dev/null
           done
           sha256sum "${archives[@]}" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
           cat > "${RUNNER_TEMP}/notes.md" <<'NOTES'
-          **DUR Next 0.2.0 Alpha 1** — отдельный нативный компилятор на базе Rust.
+          **DUR Next Build 3 (0.3.0 Alpha 1)**: нативный CLI с байтовыми буферами, UTF-8, JSON, SHA-256, проверкой Ed25519, файловым хранилищем и TCP-клиентом для одного явно разрешённого адреса.
 
-          Выберите подходящий ZIP в **Assets** и распакуйте целиком. На Mac с чипом Apple (включая M5) скачивайте `macOS-arm64`; для Intel Mac — `macOS-x64`. Для `build` и `run` нужен установленный `rustc`. Команды и пример находятся в архиве.
+          Выберите ZIP в **Assets**: macOS-arm64 для Apple Silicon (в том числе M5), macOS-x64 для Intel, Windows-x64 или Linux-x64. Для проверки архива есть SHA256SUMS.txt. Распакуйте ZIP и откройте START-HERE.md. Для сборки программ установите Rust и Cargo; первый запуск с новой библиотекой обычно загружает зафиксированные зависимости. Для автономной сборки их надо предварительно кэшировать.
 
-          Попробуйте `./dur-next run ledger_batch.dur` или `.\dur-next.exe run ledger_batch.dur` в PowerShell. Тест в каждом распакованном архиве проверяет, что нативная программа выводит 910. Это пример обработки пакета списаний, не блокчейн. Старый `.durb` и DUR Studio не менялись.
-
-          В этой альфе есть функции, типы `int` и `bool`, структуры, фиксированные массивы, `if/else` и `while`. Сетевых, дисковых и криптографических API пока нет. macOS CLI не нотарифицирован Apple; Windows CLI не подписан издательским сертификатом.
+          В каждом ZIP есть учебные примеры и smoke.py: он запускает настоящий CLI, собирает программу из DUR и сверяет данные на диске и ответ локального TCP-сервера. Не требует аккаунта или внешнего сервера. Это альфа, не блокчейн-платформа и не аудит безопасности. У TCP нет TLS; криптография не предоставляет генерацию ключей или подпись. macOS CLI не нотарифицирован Apple, Windows CLI не подписан сертификатом издателя.
           NOTES
           gh release create "$TAG" "${archives[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "DUR Next 0.2.0 Alpha 1" --notes-file "${RUNNER_TEMP}/notes.md"
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft
+            --title "DUR Next Build 3 · 0.3.0 Alpha 1" --notes-file "${RUNNER_TEMP}/notes.md"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft,isPrerelease

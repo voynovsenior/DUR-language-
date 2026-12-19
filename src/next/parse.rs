@@ -8,6 +8,7 @@ const MAX_DEPTH: usize = 64;
 enum Token<'a> {
     Name(&'a str),
     Int(i64),
+    Text(&'a str),
     Sym(&'a str),
     Eof,
 }
@@ -36,6 +37,8 @@ fn reserved(name: &str) -> bool {
         "int"
             | "int64"
             | "bool"
+            | "Bytes"
+            | "Json"
             | "true"
             | "false"
             | "mut"
@@ -98,6 +101,28 @@ fn reserved(name: &str) -> bool {
     )
 }
 
+fn text_literal(raw: &str, at: usize) -> Result<String, String> {
+    let mut chars = raw.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let escaped = match chars.next() {
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('t') => '\t',
+            Some('0') => '\0',
+            Some('"') => '"',
+            Some('\\') => '\\',
+            _ => return Err(error(at, "unsupported string escape")),
+        };
+        out.push(escaped);
+    }
+    Ok(out)
+}
+
 fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
     if source.len() > MAX_SOURCE {
         return Err(error(0, "source limit (65536 bytes)"));
@@ -156,6 +181,27 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
                 .parse()
                 .map_err(|_| error(start, "integer literal out of int64 range"))?;
             Token::Int(value)
+        } else if head == b'"' {
+            pos += 1;
+            let payload = pos;
+            loop {
+                match bytes.get(pos).copied() {
+                    Some(b'"') => break,
+                    Some(b'\\') => {
+                        pos += 1;
+                        match bytes.get(pos).copied() {
+                            Some(b'n' | b'r' | b't' | b'0' | b'"' | b'\\') => pos += 1,
+                            _ => return Err(error(pos, "unsupported string escape")),
+                        }
+                    }
+                    Some(0..=31 | 127) => return Err(error(pos, "unescaped control in string")),
+                    Some(_) => pos += 1,
+                    None => return Err(error(start, "unterminated string")),
+                }
+            }
+            let raw = &source[payload..pos];
+            pos += 1;
+            Token::Text(raw)
         } else {
             if matches!(pair, Some(b"++" | b"--")) {
                 return Err(error(start, "increment and decrement are not supported"));
@@ -282,6 +328,12 @@ impl<'a> Parser<'a> {
             Type::Int
         } else if self.accept(Token::Name("bool")) {
             Type::Bool
+        } else if self.accept(Token::Name("Bytes")) {
+            Type::Bytes
+        } else if self.accept(Token::Name("string")) {
+            Type::Text
+        } else if self.accept(Token::Name("Json")) {
+            Type::Json
         } else {
             Type::Named(self.name()?)
         };
@@ -488,6 +540,7 @@ impl<'a> Parser<'a> {
         let start = self.take();
         let mut left = match start.token {
             Token::Int(value) => Measured::leaf(Expr::Int(value)),
+            Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte)?)),
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
             Token::Name(name) if !reserved(name) => self.named_expr(name, start.byte, recursion)?,

@@ -1,0 +1,10 @@
+#![forbid(unsafe_code)]
+// The dur-next CLI replaces this file in a private build directory.
+#[allow(dead_code)]
+mod core;
+#[allow(dead_code)]
+mod io;
+#[cfg(test)]
+pub(crate) use core::text_literal;
+pub(crate) use core::{make_bytes, read_bytes, read_text, trap, Bytes, Text};
+fn main() {}

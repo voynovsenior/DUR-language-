@@ -1,5 +1,5 @@
 //! Translate an already-checked DUR Next program to stable, safe Rust.
-use super::ast::*;
+use super::{ast::*, builtins};
 use std::fmt::Write as _;
 
 // Only compiler-owned, disjoint namespaces enter Rust syntax. Encode bytes
@@ -30,6 +30,9 @@ fn ty(value: &Type) -> String {
     match value {
         Type::Int => "i64".into(),
         Type::Bool => "bool".into(),
+        Type::Bytes => "dur_host::Bytes".into(),
+        Type::Text => "dur_host::Text".into(),
+        Type::Json => "dur_host::Json".into(),
         Type::Named(name) => record(name),
         Type::Array(inner, len) => format!("[{}; {len}]", ty(inner)),
     }
@@ -40,6 +43,7 @@ fn expr(out: &mut String, value: &Expr) {
         Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
         Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
+        Expr::Text(s) => write!(out, "dur_host::text_literal({s:?})").unwrap(),
         Expr::Name(name) => out.push_str(&local(name)),
         Expr::Unary(Unary::Neg, inner) => {
             out.push_str("dur_neg(");
@@ -85,7 +89,8 @@ fn expr(out: &mut String, value: &Expr) {
             }
         }
         Expr::Call(name, args) => {
-            write!(out, "{}(", function(name)).unwrap();
+            let target = builtins::resolve(name).map_or_else(|| function(name), |b| b.rust.into());
+            write!(out, "{target}(").unwrap();
             for (i, arg) in args.iter().enumerate() {
                 if i != 0 {
                     out.push_str(", ");
@@ -350,7 +355,7 @@ pub fn emit(program: &Program) -> String {
     for def in &program.structs {
         writeln!(
             out,
-            "#[derive(Clone, Copy, PartialEq, Eq)]\nstruct {} {{",
+            "#[derive(Clone, Copy)]\nstruct {} {{",
             record(&def.name)
         )
         .unwrap();
@@ -377,5 +382,12 @@ pub fn emit(program: &Program) -> String {
         function("main")
     )
     .unwrap();
+    if out.contains("dur_host::") {
+        out.push_str("\nmod dur_host {\n");
+        out.push_str(include_str!("../../runtime/host/src/core.rs"));
+        out.push_str("\npub mod cap_io {\n");
+        out.push_str(include_str!("../../runtime/host/src/io.rs"));
+        out.push_str("\n}\n}\n");
+    }
     out
 }

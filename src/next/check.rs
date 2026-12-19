@@ -1,7 +1,7 @@
-use super::ast::*;
+use super::{ast::*, builtins};
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Bytes Json import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -37,7 +37,7 @@ fn scalar(t: &Type) -> bool {
 
 fn leaf_cells(ty: &Type) -> Option<usize> {
     match ty {
-        Type::Int | Type::Bool => Some(1),
+        Type::Int | Type::Bool | Type::Bytes | Type::Text | Type::Json => Some(1),
         Type::Array(inner, n) if scalar(inner) && (1..=64).contains(n) => Some(*n),
         _ => None,
     }
@@ -115,6 +115,7 @@ impl<'a> Checker<'a> {
         Ok(match exp {
             Expr::Int(_) => Type::Int,
             Expr::Bool(_) => Type::Bool,
+            Expr::Text(_) => Type::Text,
             Expr::Name(n) => self.lookup(n)?.ty.clone(),
             Expr::Array(values) => {
                 if values.is_empty() || values.len() > 64 {
@@ -169,6 +170,19 @@ impl<'a> Checker<'a> {
                     .any(|s| s.contains_key(name.as_str()))
                 {
                     return Err(format!("local binding is not callable: {name}"));
+                }
+                if let Some(builtin) = builtins::resolve(name) {
+                    if args.len() != builtin.args.len() {
+                        return Err(format!(
+                            "wrong number of arguments for {name}: expected {}, found {}",
+                            builtin.args.len(),
+                            args.len()
+                        ));
+                    }
+                    for (i, (arg, t)) in args.iter().zip(builtin.args).enumerate() {
+                        require(&self.expr(arg)?, t, &format!("{name} argument {}", i + 1))?;
+                    }
+                    return Ok(builtin.out);
                 }
                 let f = self
                     .funcs
@@ -352,6 +366,9 @@ pub fn check(p: &Program) -> Result<(), String> {
     }
     for f in &p.functions {
         name_ok(&f.name, true)?;
+        if builtins::resolve(&f.name).is_some() {
+            return Err(format!("function name reserved by runtime: {}", f.name));
+        }
         if c.structs.contains_key(f.name.as_str()) || c.funcs.insert(&f.name, f).is_some() {
             return Err(format!("duplicate top-level name: {}", f.name));
         }

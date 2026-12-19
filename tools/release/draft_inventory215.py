@@ -20,38 +20,61 @@ SUFFIX = "-cases.json"
 SPECIAL = frozenset({"named-ownership", "module-interfaces", "dur3-source-args"})
 
 
-def describe(key, cases, definition):
+def observation(key, case):
+    if key == "module-interfaces":
+        return "interface-reject" if case["expected"]["exit"] else "interface-accept"
+    if key == "dur3-source-args":
+        return "source-accept" if case["source_error"] is None else "source-reject"
+    return case["operation"]
+
+
+def describe(key, cases, definition, include_witnesses=False):
     """Call the same inventory validator the draft runner uses."""
     extras = Counter()
+    position_ids = set()
     if key in native.TRANCHES:
         items = native.tranche(key, cases, definition)["cases"]
-        counts = Counter(case["operation"] for case in items)
     elif key == "named-ownership":
         items, ranges = ownership.tranche(cases, definition)
-        counts = Counter(case["operation"] for case in items)
+        position_ids = set(ranges)
         extras["position_pairs"] = len(ranges)
     elif key == "module-interfaces":
         items = interfaces.inventory(cases, definition)
-        counts = Counter("interface-reject" if case["expected"]["exit"] else "interface-accept"
-                         for case in items)
     elif key == "dur3-source-args":
         items = transactions.inventory(cases, definition)
-        counts = Counter("source-accept" if case["source_error"] is None else "source-reject"
-                         for case in items)
         extras["portable_requests"] = sum(len(case["steps"]) for case in items)
         extras["legacy_source_checks"] = sum(len(case["legacy"]) for case in items)
     else:
         raise ValueError(f"unrecognized draft fixture profile: {key}")
+    counts = Counter(observation(key, case) for case in items)
+    details = {}
+    if include_witnesses:
+        by_rule = {rule: [] for rule in sorted(cases["rules"])}
+        for case in sorted(items, key=lambda row: row["id"]):
+            witness = {"id": case["id"], "operation": observation(key, case)}
+            if case["id"] in position_ids:
+                witness["checks_primary_and_related_range"] = True
+            if key == "module-interfaces":
+                witness["command"] = case["args"][0]
+            if key == "dur3-source-args":
+                witness.update({"portable_requests": len(case["steps"]),
+                                "legacy_source_checks": sorted(case["legacy"])})
+            by_rule[case["rule"]].append(witness)
+        p.need(all(by_rule.values()), "draft rule without an indexed witness")
+        stem = f"{DOCS}/{PREFIX}{key}"
+        details = {"rules_path": f"{stem}.md", "fixtures_path": f"{stem}{SUFFIX}",
+                   "witnesses_by_rule": by_rule}
     return {
         "profile": cases["schema"],
         "rule_ids": sorted(cases["rules"]),
         "cases": len(items),
         "case_operations": dict(sorted(counts.items())),
         **extras,
+        **details,
     }
 
 
-def inventory(repo, commit):
+def inventory(repo, commit, include_witnesses=False):
     p.need(re.fullmatch(r"[0-9a-f]{40}", commit) is not None, "a full immutable commit SHA is required")
     exact = p.git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").decode("ascii").strip()
     p.need(exact == commit, "input did not identify the selected commit")
@@ -69,7 +92,7 @@ def inventory(repo, commit):
         stem = f"{DOCS}/{PREFIX}{key}"
         try:
             row = describe(key, p.parse(p.blob(repo, commit, f"{stem}{SUFFIX}")),
-                           p.blob(repo, commit, f"{stem}.md").decode("utf-8"))
+                           p.blob(repo, commit, f"{stem}.md").decode("utf-8"), include_witnesses)
         except spec.ERRORS as err:
             raise ValueError(f"{key}: {err}") from err
         rows.append(row)
@@ -86,9 +109,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", required=True, help="exact source commit; never reads working-tree fixtures")
     parser.add_argument("--repo", type=Path, default=spec.ROOT)
+    parser.add_argument("--include-witnesses", action="store_true",
+                        help="include exact case IDs, operations and fixture paths for each rule")
     opts = parser.parse_args()
     try:
-        print(json.dumps(inventory(opts.repo, opts.commit), sort_keys=True))
+        print(json.dumps(inventory(opts.repo, opts.commit, opts.include_witnesses), sort_keys=True))
     except spec.ERRORS as err:
         parser.exit(2, f"draft inventory refused: {err}\n")
 

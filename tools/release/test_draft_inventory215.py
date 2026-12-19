@@ -23,6 +23,30 @@ class DraftInventory(unittest.TestCase):
         for row in rows:
             self.assertEqual(row["cases"], sum(row["case_operations"].values()))
 
+    def test_witness_index_connects_every_rule_to_exact_cases_without_changing_the_claim(self):
+        commit = subprocess.check_output(
+            ["git", "-C", str(spec.ROOT), "rev-parse", "HEAD"], text=True
+        ).strip()
+        compact = audit.inventory(spec.ROOT, commit)
+        full = audit.inventory(spec.ROOT, commit, include_witnesses=True)
+        self.assertFalse(full["executed"])
+        self.assertFalse(full["complete"])
+        self.assertFalse(full["publish_allowed"])
+        indexed = []
+        for summary, profile in zip(compact["profiles"], full["profiles"], strict=True):
+            self.assertNotIn("witnesses_by_rule", summary)
+            self.assertEqual(list(profile["witnesses_by_rule"]), profile["rule_ids"])
+            self.assertTrue(profile["rules_path"].endswith(".md"))
+            self.assertTrue(profile["fixtures_path"].endswith("-cases.json"))
+            cases = [w for witnesses in profile["witnesses_by_rule"].values() for w in witnesses]
+            self.assertEqual(len(cases), profile["cases"])
+            self.assertEqual(len({case["id"] for case in cases}), len(cases))
+            indexed.extend(cases)
+        self.assertEqual(len(indexed), full["draft_cases"])
+        self.assertTrue(any(c.get("checks_primary_and_related_range") for c in indexed))
+        self.assertTrue(any(c.get("command") for c in indexed))
+        self.assertTrue(any(c.get("portable_requests", 0) > 1 for c in indexed))
+
     def test_refnames_and_abbreviations_are_not_frozen_commit_inputs(self):
         for value in ("HEAD", "1234567", "f" * 41):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "immutable"):

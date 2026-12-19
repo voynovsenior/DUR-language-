@@ -8,6 +8,7 @@ use super::ast::{
 use super::builtins::Wrapping;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod direct_x86;
 mod provider_bridge;
 mod rust_backend;
 
@@ -493,6 +494,10 @@ impl VerifiedProgram {
             "regular compiler path cannot emit provider bindings"
         );
         source
+    }
+
+    pub(super) fn emit_direct_x86_64_linux(&self) -> R<String> {
+        direct_x86::emit(self)
     }
 
     pub(super) fn emit_provider_rust(&self) -> R<(String, String)> {

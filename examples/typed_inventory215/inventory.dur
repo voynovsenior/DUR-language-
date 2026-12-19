@@ -1,0 +1,57 @@
+module inventory;
+
+pure Vec<int> empty() {
+    mut Vec<int> units = vector_new<int>();
+    for (int i in 0..16) { units = vector_push(units, 0); }
+    return units;
+}
+
+pure Result<Vec<int>,int> apply(Vec<int> stock, int operation, int item, int quantity) {
+    if (item < 0 || item >= 16 || quantity <= 0) { return Result<Vec<int>,int>::Err(32); }
+    if (operation != 0 && operation != 1) { return Result<Vec<int>,int>::Err(33); }
+    match (vector_get(stock, item)) {
+        Option::None => { return Result<Vec<int>,int>::Err(32); },
+        Option::Some(existing) => {
+            mut int updated = existing + quantity;
+            if (operation == 1) {
+                if (quantity > existing) { return Result<Vec<int>,int>::Err(34); }
+                updated = existing - quantity;
+            }
+            match (vector_set(stock, item, updated)) {
+                Option::Some(units) => { return Result<Vec<int>,int>::Ok(units); },
+                Option::None => { return Result<Vec<int>,int>::Err(32); }
+            }
+        }
+    }
+}
+
+pub pure Result<Vec<int>,int> replay(Bytes data) {
+    if (bytes_len(data) < 3) { return Result<Vec<int>,int>::Err(31); }
+    int length = bytes_get(data, 2);
+    if (bytes_get(data, 0) != 73 || bytes_get(data, 1) != 49 ||
+        length > 64 || bytes_len(data) != 3 + length * 3) {
+        return Result<Vec<int>,int>::Err(31);
+    }
+    mut Vec<int> stock = empty();
+    for (int i in 0..length) {
+        int position = 3 + i * 3;
+        stock = apply(stock, bytes_get(data, position), bytes_get(data, position + 1),
+                      bytes_get(data, position + 2))?;
+    }
+    return Result<Vec<int>,int>::Ok(stock);
+}
+
+pub pure int summary(Vec<int> stock) {
+    mut int total = 0;
+    mut int active = 0;
+    for (int item in 0..16) {
+        match (vector_get(stock, item)) {
+            Option::None => { return -32; },
+            Option::Some(units) => {
+                total += units;
+                if (units > 0) { active += 1; }
+            }
+        }
+    }
+    return total * 1000 + active;
+}

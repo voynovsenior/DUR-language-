@@ -78,7 +78,11 @@ jobs:
       - name: Build native CLI
         run: cargo build --locked --offline --release --bin dur-next --bin dur
       - name: Compare scalar execution against a separate integer model
-        run: ${{ matrix.python }} -B tools/release/scalar_oracle215.py --compiler ${{ matrix.binary }} --wrapping --cases 256
+        run: ${{ matrix.python }} -B tools/release/scalar_oracle215.py --compiler ${{ matrix.binary }} --wrapping --cases 256 ${{ runner.os == 'Linux' && '--direct' || '' }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Compare typed inventory reference with its independent model
+        run: ${{ matrix.python }} -B tools/release/typed_inventory215.py --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Verify native CLI diagnostics without an external toolchain

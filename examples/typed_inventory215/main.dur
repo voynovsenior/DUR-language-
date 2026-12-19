@@ -1,0 +1,18 @@
+module receipt scoped;
+import reader;
+import inventory;
+
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -40; },
+        Option::Some(authority) => {
+            BytesResult loaded = reader.open(authority);
+            if (!bytes_result_ok(loaded)) { return -41; }
+            Bytes data = bytes_result_or(loaded, bytes_from_utf8(""));
+            match (inventory.replay(data)) {
+                Result::Ok(stock) => { return inventory.summary(stock); },
+                Result::Err(code) => { return -code; }
+            }
+        }
+    }
+}

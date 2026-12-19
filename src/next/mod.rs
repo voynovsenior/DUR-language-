@@ -73,6 +73,12 @@ pub fn emit_deterministic_rust_file(entry: &Path) -> Result<String, String> {
     Ok(check_deterministic_program(&mut program)?.emit_rust())
 }
 
+/// Emit the bounded verified integer subset as GNU x86-64 Linux assembly.
+pub fn emit_direct_x86_64_linux_file(entry: &Path) -> Result<String, String> {
+    let mut program = project::load(entry)?;
+    check_deterministic_program(&mut program)?.emit_direct_x86_64_linux()
+}
+
 fn check_deterministic_program(
     program: &mut ast::Program,
 ) -> Result<scalar_ir::VerifiedProgram, String> {

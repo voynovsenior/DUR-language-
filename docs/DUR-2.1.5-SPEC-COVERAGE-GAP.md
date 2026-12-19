@@ -112,7 +112,10 @@ python3 tools/release/protocol215.py --compiler "$CARGO_TARGET_DIR/debug/dur-nex
 executed by the verified ordinary native path, the ordinary checked-AST
 fallback, and the verified deterministic source profile. The runner inspects
 emitted functions to require the intended code paths, then compares results
-against separate Python integer arithmetic. The exact seed and first divergent
+against separate Python integer arithmetic. On GNU/Linux x86-64,
+`--direct` also compares a fourth path: the executable built by lowering
+verified control flow directly to assembly and linking it with the system
+assembler/linker. The exact seed and first divergent
 operation/operands identify a failing case. Named scalar-core fixtures and
 Cargo tests remain responsible for invalid expressions and trap ordering.
 This is development evidence, not an assurance of full-profile equivalence.

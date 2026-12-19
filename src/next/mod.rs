@@ -9,6 +9,7 @@ mod deterministic;
 mod diagnostics;
 mod emit;
 mod manifest;
+mod module_scope;
 mod ownership;
 mod parse;
 mod project;
@@ -70,7 +71,7 @@ pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
 
 /// Generate the restricted C ABI v1 static-library source and header.
 pub fn emit_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
-    let mut program = project::load(entry)?;
+    let mut program = project::load_for_c_abi(entry)?;
     if !program.functions.iter().any(|f| f.name == "main") {
         // The ordinary front end currently requires an entry, but a C library
         // does not. This checker-only entry is not callable or exported.
@@ -80,6 +81,7 @@ pub fn emit_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
             type_bounds: Vec::new(),
             params: Vec::new(),
             ret: ast::Type::Int,
+            return_borrow: None,
             body: vec![ast::Stmt::Return(ast::Expr::Int(0))],
         });
     }

@@ -1,0 +1,27 @@
+module lib.codec;
+
+// Return a view tied to exactly the caller's source loan.
+pub ref Bytes packet_view(ref Bytes source) from source {
+    return ref source;
+}
+
+// Only this module can call the helper.
+int measurement(Bytes frame) {
+    return bytes_get(frame, 1);
+}
+
+// Version 1 accepts either a marker alone or a marker plus a measurement.
+pub Result<Option<int>, int> decode(ref Bytes source) {
+    Bytes payload = borrow_bytes(source);
+    int size = bytes_len(payload);
+    if (size < 1 || size > 2) {
+        return Result<Option<int>, int>::Err(1);
+    }
+    if (bytes_get(payload, 0) != 1) {
+        return Result<Option<int>, int>::Err(2);
+    }
+    if (size == 1) {
+        return Result<Option<int>, int>::Ok(Option<int>::None);
+    }
+    return Result<Option<int>, int>::Ok(Option<int>::Some(measurement(payload)));
+}

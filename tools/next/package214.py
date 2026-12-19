@@ -22,6 +22,8 @@ LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
+GAPS_PROJECT = "examples/gaps214"
+GAPS_FILES = [f"{GAPS_PROJECT}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/codec.dur")]
 WORKSPACE = "examples/workspace214"
 WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
 WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
@@ -69,6 +71,7 @@ def test_extracted(folder, executable, work, vm_name=None):
     check([cli, "check", folder / REBORROW], work, sans, "OK")
     check([cli, "check", folder / ENUMS], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
+    check([cli, "package", "check", folder / GAPS_PROJECT], work, sans, "OK")
     check([cli, "check-json", folder / OWN], work, sans, '{"ok":true,"diagnostic":null}')
     bad = work / "rejected move.dur"
     bad.write_text(
@@ -112,13 +115,16 @@ def package(variant, binary, vm_binary=None):
                "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
                "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
-               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + [
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
                    "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
                    "docs/adr/0013-scalar-trait-defaults.md",
                    "docs/adr/0014-tagged-enums-and-exhaustive-match.md",
                    "docs/adr/0015-scalar-c-abi-v1.md", "docs/adr/0016-text-scalars.md",
                    "docs/adr/0017-deterministic-scalar-check.md",
+                   "docs/adr/0018-explicit-borrowed-byte-returns.md",
+                   "docs/adr/0019-standard-option-result.md",
+                   "docs/adr/0020-scoped-function-modules.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",
                    "docs/evidence/DUR-2.1.4-dev-b247358-hosts.md"]}}

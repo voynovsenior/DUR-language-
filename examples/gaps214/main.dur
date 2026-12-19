@@ -1,0 +1,30 @@
+module app scoped;
+import lib.codec;
+
+int reading(ref Bytes packet) {
+    Result<Option<int>, int> result = lib.codec.decode(packet);
+    match (result) {
+        Result::Err(code) => { return -code; },
+        Result::Ok(optional) => {
+            match (optional) {
+                Option::Some(value) => { return value; },
+                Option::None => { return 0; },
+            }
+        },
+    }
+}
+
+int main() {
+    own Bytes empty = own_bytes(bytes_from_hex("01"));
+    own Bytes invalid = own_bytes(bytes_from_hex("022a"));
+    if (reading(ref empty) != 0 || reading(ref invalid) != -2) { return -10; }
+
+    own Bytes frame = own_bytes(bytes_from_hex("012a"));
+    ref Bytes anchor = ref frame;
+    ref Bytes view = lib.codec.packet_view(anchor);
+    int value = reading(view);
+    // The returned loan is no longer used, so its owning buffer can move.
+    own Bytes moved = move frame;
+    if (bytes_get(borrow_bytes(ref moved), 1) != value) { return -11; }
+    return value;
+}

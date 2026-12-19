@@ -1,0 +1,27 @@
+Option<Result<int, bool>> fetch(int number) {
+    if (number > 0) {
+        return Option<Result<int, bool>>::Some(Result<int, bool>::Ok(number));
+    }
+    if (number == 0) {
+        return Option<Result<int, bool>>::Some(Result<int, bool>::Err(true));
+    }
+    return Option<Result<int, bool>>::None;
+}
+int inspect(Option<Result<int, bool>> value_to_read) {
+    match (value_to_read) {
+        Option::None => { return 0; },
+        Option::Some(result) => {
+            match (result) {
+                Result::Ok(value) => { return value; },
+                Result::Err(code) => {
+                    if (code) { return 5; }
+                    return -1;
+                },
+            }
+        },
+    }
+}
+int main() {
+    Option<Result<int, bool>> okay = fetch(37);
+    return inspect(okay) + inspect(fetch(0)) + inspect(fetch(-1));
+}

@@ -2,9 +2,9 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Bytes Json IntVec IntResult BytesResult import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
-fn name_ok(name: &str, entry: bool) -> Result<(), String> {
+pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
     let valid = bytes
         .next()
@@ -124,6 +124,8 @@ impl Argument {
             Type::BytesResult => Self::BytesResult,
             Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
             Type::Array(..)
+            | Type::Option(_)
+            | Type::Result(..)
             | Type::Named(_)
             | Type::OwnBytes
             | Type::RefBytes
@@ -165,11 +167,30 @@ impl<'a> Checker<'a> {
         Ok(ty.clone())
     }
 
+    fn standard_payload_cells(&self, ty: &Type, depth: usize) -> Result<usize, String> {
+        if payload_type(ty) {
+            return Ok(1);
+        }
+        match ty {
+            Type::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
+                Ok(1 + self.standard_payload_cells(item, depth + 1)?)
+            }
+            Type::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => Ok(1 + self
+                .standard_payload_cells(ok, depth + 1)?
+                .max(self.standard_payload_cells(err, depth + 1)?)),
+            Type::Named(name) if self.enums.contains_key(name.as_str()) => self.cells(ty),
+            _ => Err(format!(
+                "invalid Option/Result payload: {ty:?} is not a supported concrete Copy type"
+            )),
+        }
+    }
+
     fn cells(&self, t: &Type) -> Result<usize, String> {
         if let Some(size) = leaf_cells(t) {
             return Ok(size);
         }
         match t {
+            Type::Option(_) | Type::Result(..) => self.standard_payload_cells(t, 0),
             Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => Ok(1),
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
@@ -447,6 +468,28 @@ impl<'a> Checker<'a> {
                 }
                 Type::Named(name.clone())
             }
+            Expr::StdVariant(ty, tag, args) => {
+                self.standard_payload_cells(ty, 0)?;
+                let (name, cases) = ty
+                    .standard_cases()
+                    .ok_or("expected Option/Result constructor type")?;
+                let want = cases
+                    .iter()
+                    .find(|(t, _)| t == tag)
+                    .map(|(_, want)| *want)
+                    .ok_or_else(|| format!("unknown variant {name}::{tag}"))?;
+                if args.len() != want.len() {
+                    return Err(format!(
+                        "wrong payload arity for {name}::{tag}: expected {}, got {}",
+                        want.len(),
+                        args.len()
+                    ));
+                }
+                for (arg, ty) in args.iter().zip(want) {
+                    require(&self.expr(arg)?, ty, &format!("payload of {name}::{tag}"))?;
+                }
+                ty.clone()
+            }
             Expr::Record(name, entries) => {
                 let def = self
                     .structs
@@ -501,13 +544,24 @@ impl<'a> Checker<'a> {
         arms: &'a [MatchArm],
         returns: &Type,
     ) -> Result<bool, String> {
-        let Type::Named(name) = self.expr(value)? else {
-            return Err("match requires a user-defined enum value".into());
+        let actual = self.expr(value)?;
+        let (name, cases) = if let Some((name, cases)) = actual.standard_cases() {
+            (name, cases.to_vec())
+        } else if let Type::Named(name) = &actual {
+            let def = *self
+                .enums
+                .get(name.as_str())
+                .ok_or("match requires a user-defined enum value or Option/Result")?;
+            (
+                name.as_str(),
+                def.variants
+                    .iter()
+                    .map(|(tag, payload)| (tag.as_str(), payload.as_slice()))
+                    .collect(),
+            )
+        } else {
+            return Err("match requires a user-defined enum value or Option/Result".into());
         };
-        let def = *self
-            .enums
-            .get(name.as_str())
-            .ok_or("match requires a user-defined enum value")?;
         let mut seen = BTreeSet::new();
         let mut all_return = true;
         for arm in arms {
@@ -517,7 +571,11 @@ impl<'a> Checker<'a> {
                     arm.enum_name
                 ));
             }
-            let types = variant(def, &arm.variant)?;
+            let types = cases
+                .iter()
+                .find(|(tag, _)| *tag == arm.variant)
+                .map(|(_, payload)| *payload)
+                .ok_or_else(|| format!("unknown variant {name}::{}", arm.variant))?;
             if !seen.insert(arm.variant.as_str()) {
                 return Err(format!("duplicate match arm {name}::{}", arm.variant));
             }
@@ -539,10 +597,9 @@ impl<'a> Checker<'a> {
             self.scopes.pop();
             all_return &= checked?;
         }
-        let missing: Vec<_> = def
-            .variants
+        let missing: Vec<_> = cases
             .iter()
-            .map(|(tag, _)| tag.as_str())
+            .map(|(tag, _)| *tag)
             .filter(|tag| !seen.contains(tag))
             .collect();
         if !missing.is_empty() {
@@ -974,8 +1031,27 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err(format!("unknown marker trait: {marker}"));
                 }
             }
-            if matches!(f.ret, Type::RefBytes | Type::MutRefBytes) {
-                return Err("returning borrowed Bytes is not supported".into());
+            match (&f.ret, &f.return_borrow) {
+                (Type::RefBytes, Some(origin)) => {
+                    let origin_type = f
+                        .return_borrow_parameter()
+                        .map(|index| &f.params[index].0);
+                    if !matches!(origin_type, Some(Type::RefBytes | Type::MutRefBytes)) {
+                        return Err(format!(
+                            "return lifetime origin '{origin}' must name a borrowed Bytes parameter"
+                        ));
+                    }
+                }
+                (Type::RefBytes, None) => {
+                    return Err("returning borrowed Bytes requires 'from PARAMETER'".into());
+                }
+                (Type::MutRefBytes, _) => {
+                    return Err("returning borrowed Bytes exclusively is not supported".into());
+                }
+                (_, Some(_)) => {
+                    return Err("'from PARAMETER' requires a shared 'ref Bytes' result".into());
+                }
+                (_, None) => {}
             }
             let ret = c.local_type(&f.ret)?;
             c.frame_cells = 0;

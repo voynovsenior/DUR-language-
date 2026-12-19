@@ -15,7 +15,32 @@ pub enum Type {
     Json,
     Named(String),
     Array(Box<Type>, usize),
+    Option(Box<Type>),
+    Result(Box<Type>, Box<Type>),
 }
+pub const MAX_STANDARD_TYPE_DEPTH: usize = 16;
+type StandardCases<'a> = (&'static str, [(&'static str, &'a [Type]); 2]);
+
+impl Type {
+    /// Built-in tag schema at this exact concrete instantiation.
+    pub fn standard_cases(&self) -> Option<StandardCases<'_>> {
+        use std::slice::from_ref;
+        match self {
+            Self::Option(item) => {
+                Some(("Option", [("None", &[]), ("Some", from_ref(item.as_ref()))]))
+            }
+            Self::Result(ok, err) => Some((
+                "Result",
+                [
+                    ("Ok", from_ref(ok.as_ref())),
+                    ("Err", from_ref(err.as_ref())),
+                ],
+            )),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Program {
     pub traits: Vec<String>,
@@ -59,7 +84,14 @@ pub struct Function {
     pub type_bounds: Vec<(String, String)>,
     pub params: Vec<(Type, String)>,
     pub ret: Type,
+    pub return_borrow: Option<String>,
     pub body: Vec<Stmt>,
+}
+impl Function {
+    pub fn return_borrow_parameter(&self) -> Option<usize> {
+        let origin = self.return_borrow.as_ref()?;
+        self.params.iter().position(|(_, name)| name == origin)
+    }
 }
 #[derive(Debug, Clone)]
 pub enum Stmt {
@@ -113,6 +145,7 @@ pub enum Expr {
     Call(String, Vec<Expr>),
     Record(String, Vec<(String, Expr)>),
     Variant(String, String, Vec<Expr>),
+    StdVariant(Type, String, Vec<Expr>),
     Field(Box<Expr>, String),
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),

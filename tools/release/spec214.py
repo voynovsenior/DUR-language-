@@ -82,6 +82,12 @@ SHARED_SNAPSHOT_RUNTIME = (
     + 'Bytes snapshot = borrow_bytes(child); int n = replace_bytes(parent, bytes_from_hex("64")); '
     + 'return bytes_get(snapshot, 0) + bytes_get(borrow_bytes(ref owner), 0); }'
 )
+VIEW_BYTES = "ref Bytes view(ref Bytes source) from source { return ref source; } "
+RELAY_BYTES = VIEW_BYTES + "ref Bytes relay(ref Bytes p) from p { return view(p); } "
+RETURN_VIEW_RUNTIME = RELAY_BYTES + "int main() { " + OWN + (
+    "ref Bytes r = relay(ref owner); int result = bytes_get(borrow_bytes(r), 0); "
+    "own Bytes moved = move owner; return result; }"
+)
 TRAIT = "trait Rank { static int rank(Self x); } "
 IMPL = "impl Rank for int { static int rank(int v) { return v + 1; } } "
 TRAIT_CHECKS = [
@@ -128,6 +134,39 @@ ADT_CHECKS = [
         "} } int main() { return 0; }"
      ), ("wrong enum in match pattern",)),
 ]
+OPTION_RESULT_RUNTIME = """
+int option_value(Option<int> v) {
+    match (v) {
+        Option::Some(n) => { return n; },
+        Option::None => { return 3; }
+    }
+}
+int result_value(Result<int, bool> v) {
+    match (v) {
+        Result::Ok(n) => { return n; },
+        Result::Err(e) => { if (e) { return 4; } return 0; }
+    }
+}
+int main() {
+    return option_value(Option<int>::Some(20)) + option_value(Option<int>::None)
+         + result_value(Result<int, bool>::Ok(15)) + result_value(Result<int, bool>::Err(true));
+}
+"""
+ADT_CHECKS += [
+    ("ADT-OPTION-RESULT", "typed-option-and-result-construction", OPTION_RESULT_RUNTIME, ()),
+    ("ADT-OPTION-RESULT", "nested-standard-enum-type",
+     "int main() { Option<Result<int, bool>> v = Option<Result<int, bool>>::Some(Result<int, bool>::Ok(42)); return 0; }",
+     ()),
+    ("ADT-OPTION-RESULT", "result-err-incorrect-payload",
+     "int main() { Result<int, bool> v = Result<int, bool>::Err(9); return 0; }",
+     ("type mismatch in payload of result::err",)),
+    ("ADT-OPTION-RESULT", "option-incompatible-instantiations",
+     "int main() { Option<bool> v = Option<int>::Some(42); return 0; }",
+     ("expected option(bool), found option(int)",)),
+    ("ADT-OPTION-RESULT", "option-non-exhaustive-match",
+     "int extract(Option<int> v) { match (v) { Option::Some(n) => { return n; } } } int main() { return 0; }",
+     ("non-exhaustive match for option: missing none",)),
+]
 EXPECTED_STAGES = {
     "exclusive-parent-suspended": "ownership", "explicit-exclusivity-not-escalated": "type",
     **{ident: "type" for _, ident, _, hints in ADT_CHECKS if hints},
@@ -147,12 +186,55 @@ TEXT_SCALAR_RUNTIME = f"""int main() {{
     return 42;
 }}"""
 HOST_RUNTIME = [
+    ("OWN-RETURN-ORIGIN", "borrow-return-relay-then-move", RETURN_VIEW_RUNTIME, "42"),
     ("LIB-UNICODE-SCALAR", "unicode-count-index-slice", TEXT_SCALAR_RUNTIME, "42"),
     ("OWN-SHARED-REBORROW", "shared-snapshot-observable", SHARED_SNAPSHOT_RUNTIME, "142"),
     ("OWN-REBORROW", "new-value-after-chain", REBORROW_RUNTIME, "99"),
     ("OWN-LOAN-END", "snapshots-survive-move", (ROOT / "examples" / "ownership141.dur").read_text(encoding="utf-8"), "142"),
 ]
+SCOPED_APP = "module app scoped; "
+SCOPED_FILES = (("lib/math.dur", "module lib.math; pub int value() { return hidden(); } int hidden() { return 42; }"),)
+SCOPED_SHARED_NAMES = (
+    ("lib/left.dur", "module lib.left; pub int value() { return hidden(); } int hidden() { return 20; }"),
+    ("lib/right.dur", "module lib.right; pub int value() { return hidden(); } int hidden() { return 22; }"),
+)
+SCOPED_RUNTIME = SCOPED_APP + "import lib.left; import lib.right; int main() { return lib.left.value() + lib.right.value(); }"
+SCOPED_CHECKS = [
+    ("MOD-QUALIFIED-VIS", "qualified-public-function",
+     SCOPED_APP + "import lib.math; int main() { return lib.math.value(); }",
+     SCOPED_FILES, ()),
+    ("MOD-QUALIFIED-VIS", "qualified-private-function",
+     SCOPED_APP + "import lib.math; int main() { return lib.math.hidden(); }",
+     SCOPED_FILES, ("function 'lib.math.hidden' is private",)),
+    ("MOD-QUALIFIED-VIS", "unqualified-import-function",
+     SCOPED_APP + "import lib.math; int main() { return value(); }",
+     SCOPED_FILES, ("unknown local function 'value'",)),
+    ("MOD-QUALIFIED-VIS", "missing-direct-import",
+     SCOPED_APP + "import lib.helper; int main() { return lib.math.value(); }",
+     SCOPED_FILES + (("lib/helper.dur", "module lib.helper; import lib.math; pub int helper() { return lib.math.value(); }"),),
+     ("module 'lib.math' is not directly imported",)),
+]
+BORROW_RETURN_CHECKS = [
+    ("OWN-RETURN-ORIGIN", "return-annotated-input", RETURN_VIEW_RUNTIME, ()),
+    ("OWN-RETURN-ORIGIN", "shared-return-from-exclusive-input",
+     "ref Bytes freeze(mut ref Bytes source) from source { return ref source; } int main() { " + MUT
+     + "ref Bytes r = freeze(mut ref owner); int read = bytes_get(borrow_bytes(r), 0); "
+       'int replaced = replace_bytes(mut ref owner, bytes_from_hex("22")); return read; }', ()),
+]
 STAGES = [
+    ("OWN-RETURN-ORIGIN", "missing-return-origin",
+     "ref Bytes wrong(ref Bytes input) { return ref input; } int main() { return 0; }",
+     ("returning borrowed bytes requires 'from parameter'",), "type"),
+    ("OWN-RETURN-ORIGIN", "ref-from-wrong-parameter",
+     "ref Bytes wrong(ref Bytes a, ref Bytes b) from a { return b; } int main() { return 0; }",
+     ("dur-o005:",), "ownership"),
+    ("OWN-RETURN-ORIGIN", "ref-from-local-owner",
+     "ref Bytes wrong(ref Bytes input) from input { " + OWN + "return ref owner; } int main() { return 0; }",
+     ("dur-o005:",), "ownership"),
+    ("OWN-RETURN-ORIGIN", "return-loan-conflicts-with-move",
+     RELAY_BYTES + "int main() { " + OWN
+     + "ref Bytes r = relay(ref owner); own Bytes moved = move owner; return bytes_get(borrow_bytes(r), 0); }",
+     ("dur-o002:",), "ownership"),
     ("LIB-UNICODE-SCALAR", "bool-scalar-index-rejected",
      'int main() { IntResult result = try_text_scalar_at("я", true); return 0; }',
      ("type mismatch",), "type"),
@@ -188,6 +270,7 @@ def runtime_cases():
     return [
         ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
         ("ADT-MATCH", "match-dispatch-both-variants", ENUM_OK, "42", None),
+        ("ADT-OPTION-RESULT", "all-four-option-result-discriminants", OPTION_RESULT_RUNTIME, "42", None),
         ("NUM-DIV", "signed-min-divide-negative-one",
          "int main() { int min = -9223372036854775807 - 1; return min / -1; }", None, "division overflow"),
         ("NUM-CHECKED", "signed-min-negation",
@@ -223,7 +306,7 @@ def linked_rules(groups, rules_text):
     actual = [c["id"] for g in groups for c in g["cases"]]
     demand(len(old) == count == len(actual) and set(actual) == set(old),
            "historical fixture to rule mapping is incomplete or ambiguous")
-    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS + ADT_CHECKS + HOST_RUNTIME + runtime_cases()} | {c[0] for c in STAGES}
+    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS + ADT_CHECKS + HOST_RUNTIME + runtime_cases() + SCOPED_CHECKS + BORROW_RETURN_CHECKS} | {c[0] for c in STAGES}
     documented = re.findall(r"^### `([A-Z-]+)`$", rules_text, re.MULTILINE)
     demand(set(documented) == required and len(documented) == len(required),
            "rule document and tested rules differ; every selected rule needs one definition")
@@ -236,10 +319,22 @@ def invoke(argv, cwd, env, timeout=60):
 def success(out, op):
     demand(out.returncode == 0, f"{op} exit={out.returncode}: {out.stderr[:1800]}")
 
-def isolated_checker(tool, folder, env, empty, source, hints, expected_stage=None):
+def write_project_support(folder, files):
+    # Only fixture paths from this script, not input supplied by the compiler.
+    for name, text in files:
+        demand(re.fullmatch(r"(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.dur", name),
+               "invalid support source path")
+        out = folder.joinpath(*name.split("/"))
+        demand(not out.exists(), "support source would overwrite another fixture")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(text.encode("utf-8"))
+
+
+def isolated_checker(tool, folder, env, empty, source, hints, expected_stage=None, files=()):
     src = folder / 'main.dur'
     fixture = source.encode("utf-8") if isinstance(source, str) else source
     src.write_bytes(fixture + b"\n")
+    write_project_support(folder, files)
     isolated = {**env, "PATH": str(empty), "CARGO": str(empty / 'cargo'), "RUSTC": str(empty / 'rustc')}
     out = invoke([tool, 'check-json', src], folder, isolated)
     report = legacy.parse(out.stdout)
@@ -267,9 +362,10 @@ def check_runtime(out, value, trap):
                and out.stderr.strip() in (f"DUR: execution trap: {trap}", f"DUR: arithmetic trap: {trap}"),
                f"expected DUR trap {trap!r}; got {out.returncode}, {out.stdout[:180]!r}, {out.stderr[:180]!r}")
 
-def native_equal(tool, folder, env, source, value, trap):
+def native_equal(tool, folder, env, source, value, trap, files=()):
     src = folder / "test.dur"
     src.write_text(source, encoding="utf-8")
+    write_project_support(folder, files)
     exe = ".exe" if os.name == "nt" else ""
     for profile in (None, "debug", "speed", "size"):
         build = folder / ("native-" + (profile or "default") + exe)
@@ -338,7 +434,7 @@ def main(argv=None):
             empty = root / "no-tools"
             empty.mkdir()
             ownership_checks = [(r, i, "int main() { " + body + " }", h) for r, i, body, h in CHECKS]
-            for rule, ident, source, hints in ownership_checks + TRAIT_CHECKS + ADT_CHECKS:
+            for rule, ident, source, hints in ownership_checks + TRAIT_CHECKS + ADT_CHECKS + BORROW_RETURN_CHECKS:
                 path = root / ident
                 path.mkdir()
                 rows.append(record(rule, ident, "isolated-check",
@@ -348,6 +444,15 @@ def main(argv=None):
                 path.mkdir()
                 rows.append(record(rule, ident, "isolated-diagnostic-stage",
                                    lambda: isolated_checker(tool, path, env, empty, source, hints, stage)))
+            for rule, ident, source, files, hints in SCOPED_CHECKS:
+                path = root / ident
+                path.mkdir()
+                rows.append(record(rule, ident, "isolated-module-check",
+                                   lambda: isolated_checker(tool, path, env, empty, source, hints, "load" if hints else None, files)))
+            path = root / "scoped-duplicate-names-native"
+            path.mkdir()
+            rows.append(record("MOD-QUALIFIED-VIS", "scoped-duplicate-names-native", "native-profiles-and-opt0-opt3",
+                               lambda: native_equal(tool, path, env, SCOPED_RUNTIME, "42", None, SCOPED_SHARED_NAMES)))
             for rule, ident, source, value, trap in runtime_cases():
                 path = root / ident
                 path.mkdir()

@@ -36,6 +36,24 @@ fn variant(name: &str) -> String {
     identifier("dur_variant_", name)
 }
 
+fn standard_path(name: &str) -> Option<&'static str> {
+    match name {
+        "Option" => Some("::std::option::Option"),
+        "Result" => Some("::std::result::Result"),
+        _ => None,
+    }
+}
+
+fn standard_tag(name: &str, tag: &str) -> &'static str {
+    match (name, tag) {
+        ("Option", "None") => "None",
+        ("Option", "Some") => "Some",
+        ("Result", "Ok") => "Ok",
+        ("Result", "Err") => "Err",
+        _ => unreachable!("checked standard enum variant"),
+    }
+}
+
 #[derive(Default)]
 struct Features {
     ownership: bool,
@@ -71,6 +89,12 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         // in function scope. Globals (including record fields) use [].
         Type::Named(name) if type_params.contains(name) => type_parameter(name),
         Type::Named(name) => record(name),
+        Type::Option(item) => format!("::std::option::Option<{}>", ty(item, type_params, features)),
+        Type::Result(ok, err) => format!(
+            "::std::result::Result<{}, {}>",
+            ty(ok, type_params, features),
+            ty(err, type_params, features)
+        ),
         Type::Array(inner, len) => format!("[{}; {len}]", ty(inner, type_params, features)),
     }
 }
@@ -164,6 +188,31 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
                     expr(out, arg, features);
                     out.push_str(", ");
                 }
+                out.push(')');
+            }
+        }
+        Expr::StdVariant(kind, tag, arguments) => {
+            let name = match kind {
+                Type::Option(item) => {
+                    write!(out, "::std::option::Option::<{}>", ty(item, &[], features)).unwrap();
+                    "Option"
+                }
+                Type::Result(ok, err) => {
+                    write!(
+                        out,
+                        "::std::result::Result::<{}, {}>",
+                        ty(ok, &[], features),
+                        ty(err, &[], features)
+                    )
+                    .unwrap();
+                    "Result"
+                }
+                _ => unreachable!("checked standard enum type"),
+            };
+            write!(out, "::{}", standard_tag(name, tag)).unwrap();
+            if let Some(argument) = arguments.first() {
+                out.push('(');
+                expr(out, argument, features);
                 out.push(')');
             }
         }
@@ -318,7 +367,16 @@ fn stmt(
                 for _ in 0..depth + 1 {
                     out.push_str("    ");
                 }
-                write!(out, "{}::{}", record(&arm.enum_name), variant(&arm.variant)).unwrap();
+                if let Some(path) = standard_path(&arm.enum_name) {
+                    write!(
+                        out,
+                        "{path}::{}",
+                        standard_tag(&arm.enum_name, &arm.variant)
+                    )
+                    .unwrap();
+                } else {
+                    write!(out, "{}::{}", record(&arm.enum_name), variant(&arm.variant)).unwrap();
+                }
                 if !arm.bindings.is_empty() {
                     out.push('(');
                     for binding in &arm.bindings {
@@ -503,6 +561,25 @@ fn dur_rem<T: DurNumber>(a: T, b: T) -> T {
 
 "#;
 
+fn signature_type(
+    kind: &Type,
+    type_params: &[String],
+    features: &mut Features,
+    origin: bool,
+) -> String {
+    let rust = ty(kind, type_params, features);
+    if origin {
+        // Checked contracts select one shared/exclusive input and a shared
+        // output; unrelated borrowed parameters retain independent elision.
+        let inner = rust
+            .strip_prefix('&')
+            .expect("checked Bytes reference in signature");
+        format!("&'dur_origin {inner}")
+    } else {
+        rust
+    }
+}
+
 pub fn emit(program: &Program) -> String {
     let mut out = PRELUDE.to_owned();
     let mut features = Features::default();
@@ -566,11 +643,15 @@ enum {} {{",
     }
     for fun in &program.functions {
         let type_params = &fun.type_params;
+        let borrow_origin = fun.return_borrow_parameter();
         write!(out, "fn {}", function(&fun.name)).unwrap();
-        if !type_params.is_empty() {
+        if borrow_origin.is_some() || !type_params.is_empty() {
             out.push('<');
+            if borrow_origin.is_some() {
+                out.push_str("'dur_origin");
+            }
             for (i, name) in type_params.iter().enumerate() {
-                if i != 0 {
+                if i != 0 || borrow_origin.is_some() {
                     out.push_str(", ");
                 }
                 // DUR bindings have value semantics, even when read twice.
@@ -593,11 +674,21 @@ enum {} {{",
                 out,
                 "{}: {}",
                 local(name),
-                ty(kind, type_params, &mut features)
+                signature_type(kind, type_params, &mut features, borrow_origin == Some(i))
             )
             .unwrap();
         }
-        write!(out, ") -> {} ", ty(&fun.ret, type_params, &mut features)).unwrap();
+        write!(
+            out,
+            ") -> {} ",
+            signature_type(
+                &fun.ret,
+                type_params,
+                &mut features,
+                borrow_origin.is_some()
+            )
+        )
+        .unwrap();
         function_body(&mut out, &fun.body, type_params, &mut features);
         out.push_str("\n\n");
     }

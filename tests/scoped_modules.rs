@@ -1,0 +1,244 @@
+#![forbid(unsafe_code)]
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        loop {
+            let path = std::env::temp_dir().join(format!(
+                "dur-scoped-project-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => panic!("test directory: {e}"),
+            }
+        }
+    }
+
+    fn put(&self, name: &str, data: &str) -> PathBuf {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, data).unwrap();
+        path
+    }
+
+    fn entry(&self, source: &str) -> PathBuf {
+        self.put("main.dur", source)
+    }
+
+    fn check(&self, source: &str) -> Output {
+        cli("check", &self.entry(source))
+    }
+
+    fn rejects(&self, source: &str, reason: &str) {
+        let output = self.check(source);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr).replace('\\', "/");
+        assert!(stderr.contains(reason), "{stderr:?} lacked {reason:?}");
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn cli(command: &str, entry: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .args([command.as_ref(), entry.as_os_str()])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn cli_compiles_and_runs_private_helpers_and_same_names_in_different_modules() {
+    let f = Fixture::new();
+    let entry = f.entry(
+        "module app scoped; import lib.left; import lib.right;
+         int helper() { return 1; }
+         int main() {
+             int helper = helper();
+             int lib = 0;
+             return lib.left.value() + lib.right.value() + helper + lib;
+         }",
+    );
+    f.put(
+        "lib/left.dur",
+        "module lib.left; pub int value(){ return helper(); } int helper(){ return 20; }",
+    );
+    f.put(
+        "lib/right.dur",
+        "module lib.right; int helper(){ return 21; } pub int value(){ return helper(); }",
+    );
+    let checked = cli("check", &entry);
+    assert!(checked.status.success(), "{checked:?}");
+    assert_eq!(checked.stdout, b"OK\n");
+
+    let out = cli("run", &entry);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+    let deterministic = cli("check-deterministic", &entry);
+    assert!(deterministic.status.success(), "{deterministic:?}");
+}
+
+#[test]
+fn rejects_private_unqualified_and_guessed_internal_calls() {
+    let f = Fixture::new();
+    f.put(
+        "lib/math.dur",
+        "module lib.math; pub int answer() { return helper(); } int helper() { return 42; }",
+    );
+    for (call, expected) in [
+        ("lib.math.helper()", "function 'lib.math.helper' is private"),
+        ("answer()", "unknown local function 'answer'"),
+        (
+            "__dur_module_6c69622e6d617468_68656c706572()",
+            "unknown local function",
+        ),
+        ("lib.math.unknown()", "has no function 'unknown'"),
+        ("math.answer()", "module 'math' is not directly imported"),
+    ] {
+        f.rejects(
+            &format!("module app scoped; import lib.math; int main() {{ return {call}; }}"),
+            expected,
+        );
+    }
+    let entry = f.entry("module app scoped; import lib.math; int ugly() { if (false) { return lib.math.helper(); } return 0; } int main(){ return 0; }");
+    for command in ["check", "emit-rust", "run"] {
+        let output = cli(command, &entry);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("function 'lib.math.helper' is private"));
+    }
+}
+
+#[test]
+fn rejects_transitive_and_sibling_imports_without_a_direct_edge() {
+    let f = Fixture::new();
+    f.put(
+        "lib/base.dur",
+        "module lib.base; pub int value() { return 42; }",
+    );
+    f.put(
+        "lib/front.dur",
+        "module lib.front; import lib.base; pub int value() { return lib.base.value(); }",
+    );
+    f.rejects(
+        "module app scoped; import lib.front; int main() { return lib.base.value(); }",
+        "module 'lib.base' is not directly imported",
+    );
+    assert!(f
+        .check("module app scoped; import lib.front; int main() { return lib.front.value(); }")
+        .status
+        .success());
+    f.put(
+        "lib/front.dur",
+        "module lib.front; pub int value() { return lib.base.value(); }",
+    );
+    f.rejects(
+        "module app scoped; import lib.front; import lib.base; int main() { return lib.front.value(); }",
+        "lib/front.dur: value: module 'lib.base' is not directly imported",
+    );
+}
+
+#[test]
+fn retains_lexical_shadowing_and_requires_unambiguous_scoped_modules() {
+    let f = Fixture::new();
+    for body in [
+        "int main() { int id = 1; return id(); }",
+        "int inside(int id) { return id(); } int main() { return inside(0); }",
+        "int main() { if (true) { int id = 1; return id(); } return 42; }",
+    ] {
+        f.rejects(
+            &format!("module app scoped; int id() {{ return 42; }} {body}"),
+            "local binding is not callable: id",
+        );
+    }
+    f.rejects(
+        "module app scoped; int main() { int __dur_module_dead = 1; return 42; }",
+        "binding name reserved",
+    );
+    f.rejects(
+        "module app scoped; int value(){ return 1; } int value(){ return 2; } int main(){ return value(); }",
+        "duplicate function 'value'",
+    );
+    f.rejects(
+        "module app scoped; pub int main(){ return 0; }",
+        "only the entry module may define main, without pub",
+    );
+    f.rejects(
+        "module app scoped; pub int print_text(){ return 0; } int main(){ return 42; }",
+        "function name reserved by runtime",
+    );
+    f.rejects(
+        "module app scoped; import int.sub; int main(){ return 0; }",
+        "reserved identifier in scoped module path",
+    );
+    f.put("lib.dur", "int helper() { return 42; }");
+    f.rejects(
+        "module app scoped; import lib; int main(){ return 0; }",
+        "scoped imports require a matching module declaration",
+    );
+    f.put("lib.dur", "module different; int helper() { return 42; }");
+    f.rejects(
+        "module app scoped; import lib; int main(){ return 0; }",
+        "does not match import 'lib'",
+    );
+    f.put("app.dur", "module app; int helper() { return 42; }");
+    f.rejects(
+        "module app scoped; import app; int main(){ return 0; }",
+        "duplicate module 'app'",
+    );
+}
+
+#[test]
+fn refuses_unscoped_type_declarations_and_c_export_but_preserves_flat_projects() {
+    let f = Fixture::new();
+    f.put("lib.dur", "int helper() { return 42; }");
+    let entry = f.entry("module app; import lib; int main() { return helper(); }");
+    assert!(cli("check", &entry).status.success());
+    for declaration in [
+        "struct Hidden { int x; }",
+        "enum Hidden { A }",
+        "trait Hidden {}",
+    ] {
+        f.put("lib.dur", &format!("module lib; {declaration}"));
+        f.rejects(
+            "module app scoped; import lib; int main(){ return 0; }",
+            "scoped modules currently support only function declarations",
+        );
+    }
+    f.put("lib.dur", "module lib scoped; int helper() { return 42; }");
+    f.rejects(
+        "module app; import lib; int main(){ return 0; }",
+        "only the entry module can declare scoped mode",
+    );
+    let entry = f.entry("module app scoped; int main() { return 42; }");
+    let dest = f.0.join("c-lib");
+    let output = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .arg("build-c")
+        .arg(entry)
+        .arg("probe")
+        .arg(&dest)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!dest.exists());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("build-c does not support scoped modules")
+    );
+}

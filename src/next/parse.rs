@@ -295,6 +295,7 @@ struct Parser<'a> {
     tokens: Vec<Spanned<'a>>,
     pos: usize,
     in_default: bool,
+    scoped_exports: Option<BTreeSet<String>>,
 }
 
 #[derive(Default)]
@@ -383,7 +384,32 @@ impl<'a> Parser<'a> {
     }
 
     fn ty(&mut self) -> Result<Type, String> {
-        let element = if self.accept(Token::Name("own")) {
+        self.ty_at(0)
+    }
+
+    fn standard_type(&mut self, name: &str, depth: usize) -> Result<Type, String> {
+        if depth >= MAX_STANDARD_TYPE_DEPTH {
+            return Err(self.fail(format!(
+                "standard type nesting limit ({MAX_STANDARD_TYPE_DEPTH})"
+            )));
+        }
+        self.sym("<")?;
+        let first = Box::new(self.ty_at(depth + 1)?);
+        let ty = if name == "Option" {
+            Type::Option(first)
+        } else {
+            self.sym(",")?;
+            Type::Result(first, Box::new(self.ty_at(depth + 1)?))
+        };
+        self.sym(">")?;
+        Ok(ty)
+    }
+
+    fn ty_at(&mut self, depth: usize) -> Result<Type, String> {
+        let element = if let Token::Name(name @ ("Option" | "Result")) = self.peek() {
+            self.take();
+            self.standard_type(name, depth)?
+        } else if self.accept(Token::Name("own")) {
             self.expect(Token::Name("Bytes"), "'Bytes' after 'own'")?;
             Type::OwnBytes
         } else if self.accept(Token::Name("ref")) {
@@ -493,6 +519,15 @@ impl<'a> Parser<'a> {
         let mut impls = Vec::new();
         let mut static_methods = Vec::new();
         while self.peek() != Token::Eof {
+            let public = self.scoped_exports.is_some() && self.accept(Token::Name("pub"));
+            if public
+                && matches!(
+                    self.peek(),
+                    Token::Name("trait" | "impl" | "enum" | "struct")
+                )
+            {
+                return Err(self.fail("only functions can be exported from a scoped module"));
+            }
             if self.accept(Token::Name("trait")) {
                 let name = self.name()?;
                 self.sym("{")?;
@@ -542,6 +577,7 @@ impl<'a> Parser<'a> {
                         type_bounds: Vec::new(),
                         params,
                         ret,
+                        return_borrow: None,
                         body,
                     });
                     methods.push(method);
@@ -567,6 +603,9 @@ impl<'a> Parser<'a> {
             } else {
                 let ret = self.ty()?;
                 let name = self.name()?;
+                if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
+                    exports.insert(name.clone());
+                }
                 let TypeParameters {
                     names: type_params,
                     bounds: type_bounds,
@@ -582,6 +621,11 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.sym(")")?;
+                let return_borrow = if self.accept(Token::Name("from")) {
+                    Some(self.name()?)
+                } else {
+                    None
+                };
                 let body = self.block(0)?;
                 functions.push(Function {
                     name,
@@ -589,6 +633,7 @@ impl<'a> Parser<'a> {
                     type_bounds,
                     params,
                     ret,
+                    return_borrow,
                     body,
                 });
             }
@@ -925,14 +970,72 @@ impl<'a> Parser<'a> {
         Measured::new(Expr::Array(items), depth, byte)
     }
 
+    // A dotted path is a module call only when followed by arguments.
+    // Leave member access untouched unless a whole call prefix is present.
+    fn scoped_call_name(&mut self, first: &str) -> Result<Option<String>, String> {
+        if self.scoped_exports.is_none() || self.peek() != Token::Sym(".") {
+            return Ok(None);
+        }
+        let mut end = self.pos;
+        let mut parts = vec![first];
+        while self
+            .tokens
+            .get(end)
+            .is_some_and(|s| s.token == Token::Sym("."))
+        {
+            let Some(Spanned {
+                token: Token::Name(name),
+                ..
+            }) = self.tokens.get(end + 1)
+            else {
+                return Ok(None);
+            };
+            parts.push(name);
+            end += 2;
+        }
+        if !self
+            .tokens
+            .get(end)
+            .is_some_and(|s| s.token == Token::Sym("("))
+        {
+            return Ok(None);
+        }
+        if parts.len() > super::module_scope::MAX_PATH_PARTS + 1
+            || parts.iter().any(|name| !scoped_identifier(name))
+        {
+            return Err(self.fail("invalid scoped module call path"));
+        }
+        self.pos = end;
+        Ok(Some(parts.join(".")))
+    }
+
     fn named_expr(
         &mut self,
         name: &str,
         byte: usize,
         recursion: usize,
     ) -> Result<Measured, String> {
+        if matches!(name, "Option" | "Result") {
+            let ty = self.standard_type(name, 0)?;
+            self.sym(":")?;
+            self.sym(":")?;
+            let variant = self.name()?;
+            let mut depth = 1;
+            let args = if self.accept(Token::Sym("(")) {
+                let arg = self.expr(1, recursion + 1)?;
+                self.sym(")")?;
+                depth = arg.depth + 1;
+                vec![arg.expr]
+            } else {
+                Vec::new()
+            };
+            return Measured::new(Expr::StdVariant(ty, variant, args), depth, byte);
+        }
         let qualified;
-        let name = if self.accept(Token::Sym(":")) {
+        let name = if let Some(path) = self.scoped_call_name(name)? {
+            qualified = path;
+            qualified.as_str()
+        } else if self.accept(Token::Sym(":")) {
             self.sym(":")?;
             let ty = self.ty()?;
             if !self.accept(Token::Sym(":")) {
@@ -1053,8 +1156,24 @@ pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
         tokens: lex(source)?,
         pos: 0,
         in_default: false,
+        scoped_exports: None,
     }
     .program()
+}
+
+pub(super) fn scoped_identifier(name: &str) -> bool {
+    !reserved(name) && name.len() <= super::module_scope::MAX_PATH_COMPONENT
+}
+
+pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<String>), String> {
+    let mut parser = Parser {
+        tokens: lex(source)?,
+        pos: 0,
+        in_default: false,
+        scoped_exports: Some(BTreeSet::new()),
+    };
+    let program = parser.program()?;
+    Ok((program, parser.scoped_exports.unwrap_or_default()))
 }
 
 /// Materialize after all imports have been loaded, never per file.
@@ -1109,6 +1228,7 @@ pub(super) fn materialize_defaults(program: &mut Program) {
                 type_bounds: Vec::new(),
                 params,
                 ret,
+                return_borrow: None,
                 body,
             });
             inherited.push((*method).to_owned());
@@ -1120,7 +1240,11 @@ pub(super) fn materialize_defaults(program: &mut Program) {
 fn substitute_type(ty: &mut Type, concrete: &Type) {
     match ty {
         Type::Named(name) if name == "Self" => *ty = concrete.clone(),
-        Type::Array(inner, _) => substitute_type(inner, concrete),
+        Type::Array(inner, _) | Type::Option(inner) => substitute_type(inner, concrete),
+        Type::Result(ok, err) => {
+            substitute_type(ok, concrete);
+            substitute_type(err, concrete);
+        }
         _ => {}
     }
 }
@@ -1130,26 +1254,28 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
         match statement {
             Stmt::Let { ty, value, .. } => {
                 substitute_type(ty, concrete);
-                substitute_calls(value, tag);
+                substitute_calls(value, concrete, tag);
             }
-            Stmt::Assign { value, .. } | Stmt::Return(value) => substitute_calls(value, tag),
+            Stmt::Assign { value, .. } | Stmt::Return(value) => {
+                substitute_calls(value, concrete, tag)
+            }
             Stmt::AssignIndex { index, value, .. } => {
-                substitute_calls(index, tag);
-                substitute_calls(value, tag);
+                substitute_calls(index, concrete, tag);
+                substitute_calls(value, concrete, tag);
             }
             Stmt::If { cond, yes, no } => {
-                substitute_calls(cond, tag);
+                substitute_calls(cond, concrete, tag);
                 substitute_block(yes, concrete, tag);
                 substitute_block(no, concrete, tag);
             }
             Stmt::Match { value, arms } => {
-                substitute_calls(value, tag);
+                substitute_calls(value, concrete, tag);
                 for arm in arms {
                     substitute_block(&mut arm.body, concrete, tag);
                 }
             }
             Stmt::While { cond, body } => {
-                substitute_calls(cond, tag);
+                substitute_calls(cond, concrete, tag);
                 substitute_block(body, concrete, tag);
             }
             Stmt::Block(body) => substitute_block(body, concrete, tag),
@@ -1158,29 +1284,35 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
     }
 }
 
-fn substitute_calls(expr: &mut Expr, tag: &str) {
+fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
     match expr {
         Expr::Call(name, args) => {
             if let Some((head, tail)) = name.split_once("::Self::") {
                 *name = format!("{head}::{tag}::{tail}");
             }
             for arg in args {
-                substitute_calls(arg, tag);
+                substitute_calls(arg, concrete, tag);
             }
         }
-        Expr::Unary(_, inner) | Expr::Field(inner, _) => substitute_calls(inner, tag),
+        Expr::Unary(_, inner) | Expr::Field(inner, _) => substitute_calls(inner, concrete, tag),
         Expr::Binary(_, left, right) | Expr::Index(left, right) => {
-            substitute_calls(left, tag);
-            substitute_calls(right, tag);
+            substitute_calls(left, concrete, tag);
+            substitute_calls(right, concrete, tag);
         }
         Expr::Record(_, fields) => {
             for (_, value) in fields {
-                substitute_calls(value, tag);
+                substitute_calls(value, concrete, tag);
+            }
+        }
+        Expr::StdVariant(kind, _, items) => {
+            substitute_type(kind, concrete);
+            for value in items {
+                substitute_calls(value, concrete, tag);
             }
         }
         Expr::Array(items) | Expr::Variant(_, _, items) => {
             for value in items {
-                substitute_calls(value, tag);
+                substitute_calls(value, concrete, tag);
             }
         }
         Expr::Int(_)

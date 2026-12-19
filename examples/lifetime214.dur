@@ -1,0 +1,20 @@
+// The result comes from source (the second input), not scratch.
+ref Bytes view(ref Bytes scratch, ref Bytes source) from source {
+    ref Bytes child = ref source;
+    return child;
+}
+ref Bytes via_mut(mut ref Bytes source) from source {
+    mut ref Bytes child = mut ref source;
+    return ref child;
+}
+int main() {
+    mut own Bytes first = own_bytes(bytes_from_hex("2a"));
+    mut own Bytes second = own_bytes(bytes_from_hex("64"));
+    ref Bytes a = view(ref first, ref second);
+    int status = replace_bytes(mut ref first, bytes_from_hex("21"));
+    int large = bytes_get(borrow_bytes(a), 0);
+    ref Bytes b = via_mut(mut ref first);
+    int small = bytes_get(borrow_bytes(b), 0);
+    own Bytes moved = move first;
+    return large + small + status + bytes_get(borrow_bytes(ref moved), 0);
+}

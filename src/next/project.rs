@@ -1,7 +1,7 @@
-//! Project-local imports. This is flat whole-project linking, not a package
-//! manager or the draft's private-by-default module system. Compile from a
-//! trusted, stable directory; portable std path checks are not an OS sandbox.
-use super::{ast::Program, parse};
+//! Project-local imports with opt-in scoped function linking. Compile from
+//! a trusted, stable directory; portable std path checks are not an OS sandbox.
+use super::{ast::Program, module_scope, parse};
+use module_scope::{MAX_PATH_COMPONENT, MAX_PATH_PARTS};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -12,8 +12,6 @@ const MAX_DEPTH: usize = 16; // Including the entry file.
 const FILE_BYTES: usize = 65_536;
 const PROJECT_BYTES: usize = 1_048_576;
 const MAX_IMPORTS: usize = 128; // Per source file.
-const MAX_PARTS: usize = 16;
-const MAX_COMPONENT: usize = 64;
 
 struct Header<'a> {
     src: &'a str,
@@ -65,7 +63,7 @@ impl<'a> Header<'a> {
             false
         }
     }
-    fn path(&mut self) -> Result<String, String> {
+    fn path(&mut self, allow_scoped: bool) -> Result<(String, bool), String> {
         let mut parts = Vec::new();
         loop {
             self.trivia()?;
@@ -79,7 +77,7 @@ impl<'a> Header<'a> {
             while self.rest().first().is_some_and(|&b| name_cont(b)) {
                 self.pos += 1;
             }
-            if self.pos - at > MAX_COMPONENT || parts.len() >= MAX_PARTS {
+            if self.pos - at > MAX_PATH_COMPONENT || parts.len() >= MAX_PATH_PARTS {
                 return Err(format!("byte {at}: module path too long"));
             }
             let part = &self.src[at..self.pos];
@@ -96,11 +94,19 @@ impl<'a> Header<'a> {
             }
             parts.push(part);
             self.trivia()?;
-            match self.rest().first() {
+            match self.rest().first().copied() {
                 Some(b'.') => self.pos += 1,
                 Some(b';') => {
                     self.pos += 1;
-                    return Ok(parts.join("."));
+                    return Ok((parts.join("."), false));
+                }
+                _ if allow_scoped && self.keyword(b"scoped") => {
+                    self.trivia()?;
+                    if !self.rest().starts_with(b";") {
+                        return Err(format!("byte {}: expected ';' after scoped", self.pos));
+                    }
+                    self.pos += 1;
+                    return Ok((parts.join("."), true));
                 }
                 _ => {
                     return Err(format!(
@@ -114,24 +120,27 @@ impl<'a> Header<'a> {
 }
 
 struct Source {
+    module: Option<String>,
+    scoped: bool,
     body: String,
     imports: Vec<(usize, String)>,
 }
 fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
     let mut h = Header { src: &src, pos: 0 };
     let mut imports = Vec::new();
-    let mut declared = false;
+    let mut module = None;
+    let mut scoped = false;
     let mut end = 0;
     loop {
         h.trivia()?;
         let at = h.pos;
         if h.keyword(b"module") {
-            if declared || !imports.is_empty() {
+            if module.is_some() || !imports.is_empty() {
                 return Err(format!(
                     "byte {at}: module declaration must appear once, before imports"
                 ));
             }
-            let name = h.path()?;
+            let (name, opt_in) = h.path(true)?;
             if let Some(expected) = expected {
                 if expected != name {
                     return Err(format!(
@@ -139,12 +148,13 @@ fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
                     ));
                 }
             }
-            declared = true;
+            module = Some(name);
+            scoped = opt_in;
         } else if h.keyword(b"import") {
             if imports.len() >= MAX_IMPORTS {
                 return Err(format!("byte {at}: import limit ({MAX_IMPORTS} per file)"));
             }
-            imports.push((at, h.path()?));
+            imports.push((at, h.path(false)?.0));
         } else {
             break;
         }
@@ -162,7 +172,12 @@ fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
     } else {
         src
     };
-    Ok(Source { body, imports })
+    Ok(Source {
+        module,
+        scoped,
+        body,
+        imports,
+    })
 }
 
 fn redirect(m: &fs::Metadata) -> bool {
@@ -184,6 +199,9 @@ struct Project {
     heights: BTreeMap<PathBuf, usize>, // Number of files on longest suffix.
     files: usize,
     bytes: usize,
+    scoped: bool,
+    c_abi: bool,
+    units: Vec<module_scope::Unit>,
     program: Program,
 }
 impl Project {
@@ -264,27 +282,69 @@ impl Project {
             )
         })?;
         let parsed = source(src, expected).map_err(|e| format!("{here}: {e}"))?;
-        let mut program =
-            parse::parse_unlinked(&parsed.body).map_err(|e| format!("{here}: {e}"))?;
+        let entry = expected.is_none();
+        if entry {
+            self.scoped = parsed.scoped;
+            if self.scoped && self.c_abi {
+                return Err(format!("{here}: build-c does not support scoped modules"));
+            }
+        } else if parsed.scoped {
+            return Err(format!(
+                "{here}: only the entry module can declare scoped mode"
+            ));
+        }
+        let scoped_name = if self.scoped {
+            let name = parsed.module.ok_or_else(|| {
+                format!("{here}: scoped imports require a matching module declaration")
+            })?;
+            let paths = std::iter::once(name.as_str())
+                .chain(parsed.imports.iter().map(|(_, import)| import.as_str()));
+            if !paths
+                .flat_map(|path| path.split('.'))
+                .all(parse::scoped_identifier)
+            {
+                return Err(format!("{here}: reserved identifier in scoped module path"));
+            }
+            Some(name)
+        } else {
+            None
+        };
+        let (mut program, exports) = if self.scoped {
+            parse::parse_unlinked_scoped(&parsed.body)
+        } else {
+            parse::parse_unlinked(&parsed.body).map(|p| (p, Default::default()))
+        }
+        .map_err(|e| format!("{here}: {e}"))?;
         self.active.push(rel.to_owned());
         let mut height = 1;
-        for (byte, import) in parsed.imports {
+        for (byte, import) in &parsed.imports {
             let mut child: PathBuf = import.split('.').collect();
             child.set_extension("dur");
             let h = self
-                .visit(&child, Some(&import))
+                .visit(&child, Some(import))
                 .map_err(|e| format!("{here}: byte {byte}: import {import}: {e}"))?;
             height = height.max(1 + h);
         }
         self.active.pop();
-        self.program.traits.append(&mut program.traits);
-        self.program
-            .static_methods
-            .append(&mut program.static_methods);
-        self.program.impls.append(&mut program.impls);
-        self.program.structs.append(&mut program.structs);
-        self.program.enums.append(&mut program.enums);
-        self.program.functions.append(&mut program.functions);
+        if let Some(name) = scoped_name {
+            self.units.push(module_scope::Unit {
+                name,
+                file: rel.to_owned(),
+                entry,
+                imports: parsed.imports.into_iter().map(|(_, path)| path).collect(),
+                exports,
+                program,
+            });
+        } else {
+            self.program.traits.append(&mut program.traits);
+            self.program
+                .static_methods
+                .append(&mut program.static_methods);
+            self.program.impls.append(&mut program.impls);
+            self.program.structs.append(&mut program.structs);
+            self.program.enums.append(&mut program.enums);
+            self.program.functions.append(&mut program.functions);
+        }
         self.heights.insert(rel.to_owned(), height);
         Ok(height)
     }
@@ -293,6 +353,14 @@ impl Project {
 /// Parse each source at its original offsets and link declarations, in import
 /// order, before invoking the existing whole-program semantic checker.
 pub(super) fn load(entry: &Path) -> Result<Program, String> {
+    load_project(entry, false)
+}
+
+pub(super) fn load_for_c_abi(entry: &Path) -> Result<Program, String> {
+    load_project(entry, true)
+}
+
+fn load_project(entry: &Path, c_abi: bool) -> Result<Program, String> {
     let name = entry
         .file_name()
         .ok_or_else(|| format!("{}: expected source filename", entry.display()))?;
@@ -309,6 +377,9 @@ pub(super) fn load(entry: &Path) -> Result<Program, String> {
         heights: BTreeMap::new(),
         files: 0,
         bytes: 0,
+        scoped: false,
+        c_abi,
+        units: Vec::new(),
         program: Program {
             traits: Vec::new(),
             static_methods: Vec::new(),
@@ -319,6 +390,9 @@ pub(super) fn load(entry: &Path) -> Result<Program, String> {
         },
     };
     project.visit(Path::new(name), None)?;
+    if project.scoped {
+        return module_scope::link(project.units, project.program);
+    }
     parse::materialize_defaults(&mut project.program);
     Ok(project.program)
 }

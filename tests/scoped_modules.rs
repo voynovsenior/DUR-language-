@@ -238,7 +238,16 @@ fn refuses_unscoped_type_declarations_and_c_export_but_preserves_flat_projects()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(!dest.exists());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("build-c does not support scoped modules")
-    );
+    // Only the supported host reaches the scoped-project admission check.
+    let expected = if cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) {
+        "build-c does not support scoped modules"
+    } else {
+        "C ABI v1 currently targets Linux x86_64 GNU only"
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(expected), "{stderr}");
 }

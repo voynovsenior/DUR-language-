@@ -5,6 +5,7 @@ mod builtins;
 mod check;
 mod diagnostics;
 mod emit;
+mod manifest;
 mod parse;
 mod project;
 
@@ -39,4 +40,14 @@ pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
 /// Return one version-independent JSON diagnostic document and its success flag.
 pub fn check_json_file(entry: &Path) -> (String, bool) {
     diagnostics::check_report(check_file(entry))
+}
+
+/// Select the canonical entry of a validated local DUR package.
+pub fn package_entry(directory: &Path) -> Result<std::path::PathBuf, String> {
+    manifest::entry(directory)
+}
+
+/// Render a CLI-level validation result in the compiler's diagnostic format.
+pub fn diagnostic_report(result: Result<(), String>) -> (String, bool) {
+    diagnostics::check_report(result)
 }

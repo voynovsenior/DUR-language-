@@ -1,4 +1,7 @@
 // Opt-in host capabilities. No ambient file paths or addresses come from DUR.
+use super::results::{
+    bytes_fail, bytes_succeed, BytesResult, DENIED, INVALID_INPUT, IO, LIMIT, NOT_FOUND, TIMEOUT,
+};
 use super::{make_bytes, read_bytes, read_text, trap, Bytes, Text};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
@@ -21,34 +24,74 @@ const TCP_CALL_LIMIT: usize = 64;
 static STORAGE_LEFT: AtomicUsize = AtomicUsize::new(STORAGE_CALL_LIMIT);
 static TCP_LEFT: AtomicUsize = AtomicUsize::new(TCP_CALL_LIMIT);
 
+#[derive(Clone, Copy, Debug)]
+struct IoFailure {
+    code: i64,
+    diagnostic: &'static str,
+}
+
+const fn failure(code: i64, diagnostic: &'static str) -> IoFailure {
+    IoFailure { code, diagnostic }
+}
+
+fn legacy<T>(result: Result<T, IoFailure>) -> T {
+    result.unwrap_or_else(|error| trap(error.diagnostic))
+}
+
+fn recover_bytes(result: Result<Vec<u8>, IoFailure>) -> BytesResult {
+    match result {
+        // The shared Bytes arena still traps if its global allocation quota
+        // is exhausted, even when the I/O itself succeeded.
+        Ok(data) => bytes_succeed(make_bytes(data)),
+        Err(error) => bytes_fail(error.code),
+    }
+}
+
 // A process-wide monotonically decreasing budget, including unsuccessful and
 // already-existing operations. Charge before checking the host's environment.
-fn claim(counter: &AtomicUsize, exhausted: &'static str) {
+fn claim(counter: &AtomicUsize, exhausted: &'static str) -> Result<(), IoFailure> {
     let mut left = counter.load(Ordering::Relaxed);
     loop {
-        let next = left.checked_sub(1).unwrap_or_else(|| trap(exhausted));
+        let next = left
+            .checked_sub(1)
+            .ok_or_else(|| failure(LIMIT, exhausted))?;
         match counter.compare_exchange_weak(left, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return,
+            Ok(_) => return Ok(()),
             Err(observed) => left = observed,
         }
     }
 }
 
-static STORE: OnceLock<Dir> = OnceLock::new();
-static TCP_ADDR: OnceLock<SocketAddr> = OnceLock::new();
+static STORE: OnceLock<Result<Dir, IoFailure>> = OnceLock::new();
+static TCP_ADDR: OnceLock<Result<SocketAddr, IoFailure>> = OnceLock::new();
 
-fn store() -> &'static Dir {
-    STORE.get_or_init(|| {
-        let path = std::env::var_os("DUR_STORAGE_ROOT")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| trap("storage capability disabled"));
-        if !path.is_absolute() {
-            trap("DUR_STORAGE_ROOT must name an absolute directory");
-        }
-        Dir::open_ambient_dir(path, ambient_authority())
-            .unwrap_or_else(|_| trap("could not open configured storage directory"))
-    })
+fn store() -> Result<&'static Dir, IoFailure> {
+    STORE
+        .get_or_init(|| {
+            let path = std::env::var_os("DUR_STORAGE_ROOT")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .ok_or_else(|| failure(DENIED, "storage capability disabled"))?;
+            if !path.is_absolute() {
+                return Err(failure(
+                    DENIED,
+                    "DUR_STORAGE_ROOT must name an absolute directory",
+                ));
+            }
+            Dir::open_ambient_dir(path, ambient_authority())
+                .map_err(|e| fs_error(e, "could not open configured storage directory", IO))
+        })
+        .as_ref()
+        .map_err(|&e| e)
+}
+
+fn fs_error(e: io::Error, text: &'static str, missing_code: i64) -> IoFailure {
+    let code = match e.kind() {
+        ErrorKind::PermissionDenied => DENIED,
+        ErrorKind::NotFound => missing_code,
+        _ => IO,
+    };
+    failure(code, text)
 }
 
 fn valid_key(key: &str) -> bool {
@@ -72,12 +115,12 @@ fn valid_key(key: &str) -> bool {
             && stem.as_bytes()[3].is_ascii_digit())
 }
 
-fn key(text: Text) -> String {
+fn key(text: Text) -> Result<String, IoFailure> {
     let key = read_text(text);
     if !valid_key(&key) {
-        trap("invalid storage key");
+        return Err(failure(INVALID_INPUT, "invalid storage key"));
     }
-    key
+    Ok(key)
 }
 
 fn plain_file(meta: &Metadata) -> bool {
@@ -135,42 +178,51 @@ fn open_regular(dir: &Dir, name: &str) -> std::io::Result<Option<File>> {
     Ok(Some(file))
 }
 
-fn open_key(text: Text) -> Option<File> {
-    let dir = store();
-    open_regular(dir, &key(text)).unwrap_or_else(|e| match e.kind() {
-        ErrorKind::InvalidData => trap("storage key is not a regular file"),
-        _ => trap("could not open storage key"),
+fn open_key(text: Text) -> Result<Option<File>, IoFailure> {
+    let dir = store()?;
+    open_regular(dir, &key(text)?).map_err(|e| match e.kind() {
+        ErrorKind::InvalidData => failure(DENIED, "storage key is not a regular file"),
+        _ => fs_error(e, "could not open storage key", NOT_FOUND),
     })
 }
 
 pub fn store_exists(text: Text) -> bool {
-    claim(&STORAGE_LEFT, "storage call limit (256)");
-    open_key(text).is_some()
+    legacy(claim(&STORAGE_LEFT, "storage call limit (256)"));
+    legacy(open_key(text)).is_some()
 }
 
-pub fn store_read(text: Text) -> Bytes {
-    claim(&STORAGE_LEFT, "storage call limit (256)");
-    let file = open_key(text).unwrap_or_else(|| trap("storage key not found"));
+fn read_storage(text: Text) -> Result<Vec<u8>, IoFailure> {
+    claim(&STORAGE_LEFT, "storage call limit (256)")?;
+    let file = open_key(text)?.ok_or_else(|| failure(NOT_FOUND, "storage key not found"))?;
     let meta = file
         .metadata()
-        .unwrap_or_else(|_| trap("could not inspect storage file"));
+        .map_err(|e| fs_error(e, "could not inspect storage file", NOT_FOUND))?;
+    let limit_error = || failure(LIMIT, "storage read exceeds 1 MiB");
     if meta.len() > MAX_PAYLOAD as u64 {
-        trap("storage read exceeds 1 MiB");
+        return Err(limit_error());
     }
     let mut data = Vec::with_capacity(meta.len() as usize + 1);
     file.take((MAX_PAYLOAD + 1) as u64)
         .read_to_end(&mut data)
-        .unwrap_or_else(|_| trap("could not read storage file"));
+        .map_err(|e| fs_error(e, "could not read storage file", NOT_FOUND))?;
     if data.len() > MAX_PAYLOAD {
-        trap("storage read exceeds 1 MiB");
+        return Err(limit_error());
     }
-    make_bytes(data)
+    Ok(data)
+}
+
+pub fn store_read(text: Text) -> Bytes {
+    make_bytes(legacy(read_storage(text)))
+}
+
+pub fn try_store_read(text: Text) -> BytesResult {
+    recover_bytes(read_storage(text))
 }
 
 pub fn store_write_new(text: Text, bytes: Bytes) -> bool {
-    claim(&STORAGE_LEFT, "storage call limit (256)");
-    let dir = store();
-    let name = key(text);
+    legacy(claim(&STORAGE_LEFT, "storage call limit (256)"));
+    let dir = legacy(store());
+    let name = legacy(key(text));
     let data = read_bytes(bytes);
     if data.len() > MAX_PAYLOAD {
         trap("storage write exceeds 1 MiB");
@@ -198,24 +250,27 @@ pub fn store_write_new(text: Text, bytes: Bytes) -> bool {
     true
 }
 
-fn endpoint() -> SocketAddr {
+fn endpoint() -> Result<SocketAddr, IoFailure> {
     *TCP_ADDR.get_or_init(|| {
-        let value =
-            std::env::var("DUR_NET_ADDR").unwrap_or_else(|_| trap("TCP capability disabled"));
+        let disabled = || failure(DENIED, "TCP capability disabled");
+        let value = std::env::var("DUR_NET_ADDR").map_err(|_| disabled())?;
         if value.is_empty() {
-            trap("TCP capability disabled");
+            return Err(disabled());
         }
         let addr = value
             .parse::<SocketAddr>()
-            .unwrap_or_else(|_| trap("DUR_NET_ADDR must be a numeric IP address and port"));
+            .map_err(|_| failure(DENIED, "DUR_NET_ADDR must be a numeric IP address and port"))?;
         if addr.port() == 0
             || addr.ip().is_unspecified()
             || addr.ip().is_multicast()
             || matches!(addr.ip(), std::net::IpAddr::V4(ip) if ip.is_broadcast())
         {
-            trap("DUR_NET_ADDR must be an explicit unicast address and nonzero port");
+            return Err(failure(
+                DENIED,
+                "DUR_NET_ADDR must be an explicit unicast address and nonzero port",
+            ));
         }
-        addr
+        Ok(addr)
     })
 }
 
@@ -287,25 +342,37 @@ fn exchange(addr: SocketAddr, request: &[u8], timeout: Duration) -> io::Result<V
     Ok(response)
 }
 
-pub fn tcp_exchange(bytes: Bytes) -> Bytes {
-    claim(&TCP_LEFT, "TCP call limit (64)");
-    let addr = endpoint();
+fn tcp_error(e: io::Error) -> IoFailure {
+    match e.kind() {
+        ErrorKind::InvalidData => failure(LIMIT, "TCP response exceeds 1 MiB"),
+        ErrorKind::UnexpectedEof => failure(IO, "incomplete TCP response frame"),
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => failure(TIMEOUT, "TCP exchange timed out"),
+        ErrorKind::PermissionDenied => failure(DENIED, "TCP exchange failed"),
+        _ => failure(IO, "TCP exchange failed"),
+    }
+}
+
+fn send_receive(bytes: Bytes) -> Result<Vec<u8>, IoFailure> {
+    claim(&TCP_LEFT, "TCP call limit (64)")?;
+    let addr = endpoint()?;
     let request = read_bytes(bytes);
     if request.len() > MAX_PAYLOAD {
-        trap("TCP request exceeds 1 MiB");
+        return Err(failure(LIMIT, "TCP request exceeds 1 MiB"));
     }
-    make_bytes(
-        exchange(addr, &request, TCP_TIMEOUT).unwrap_or_else(|e| match e.kind() {
-            ErrorKind::InvalidData => trap("TCP response exceeds 1 MiB"),
-            ErrorKind::UnexpectedEof => trap("incomplete TCP response frame"),
-            ErrorKind::TimedOut | ErrorKind::WouldBlock => trap("TCP exchange timed out"),
-            _ => trap("TCP exchange failed"),
-        }),
-    )
+    exchange(addr, &request, TCP_TIMEOUT).map_err(tcp_error)
+}
+
+pub fn tcp_exchange(bytes: Bytes) -> Bytes {
+    make_bytes(legacy(send_receive(bytes)))
+}
+
+pub fn try_tcp_exchange(bytes: Bytes) -> BytesResult {
+    recover_bytes(send_receive(bytes))
 }
 
 #[cfg(test)]
 mod io_tests {
+    use super::super::results::{bytes_result_code, bytes_result_ok, bytes_result_or};
     use super::super::text_literal;
     use super::*;
     use std::{
@@ -347,6 +414,63 @@ mod io_tests {
                 assert!(store_exists(key));
                 assert_eq!(read_bytes(store_read(key)), [0, 255, 42]);
             }
+            Ok("recover-disabled") => {
+                let key = text_literal("unused");
+                let empty = make_bytes(Vec::new());
+                assert_eq!(bytes_result_code(try_store_read(key)), DENIED);
+                assert_eq!(bytes_result_code(try_tcp_exchange(empty)), DENIED);
+                for _ in 1..TCP_CALL_LIMIT {
+                    assert_eq!(bytes_result_code(try_tcp_exchange(empty)), DENIED);
+                }
+                assert_eq!(bytes_result_code(try_tcp_exchange(empty)), LIMIT);
+            }
+            Ok("recover-storage") => {
+                let expect = |name, code| {
+                    let result = try_store_read(text_literal(name));
+                    assert_eq!(bytes_result_code(result), code);
+                    assert_eq!(bytes_result_ok(result), code == 0);
+                    result
+                };
+                let fallback = make_bytes(vec![9]);
+                assert_eq!(
+                    read_bytes(bytes_result_or(expect("round-trip.bin", 0), fallback)),
+                    [0, 255, 42]
+                );
+                let missing = expect("missing", NOT_FOUND);
+                assert_eq!(bytes_result_or(missing, fallback), fallback);
+                expect("../entry", INVALID_INPUT);
+                expect("large", LIMIT);
+                expect("entry", DENIED);
+                for _ in 5..STORAGE_CALL_LIMIT {
+                    expect("missing", NOT_FOUND);
+                }
+                expect("missing", LIMIT);
+            }
+            Ok("recover-tcp") => {
+                let (addr, listener) = listener();
+                TCP_ADDR.set(Ok(addr)).unwrap();
+                let peer = thread::spawn(move || {
+                    for response in [
+                        vec![0, 0, 0, 2, 255, 42],
+                        ((MAX_PAYLOAD + 1) as u32).to_be_bytes().to_vec(),
+                        vec![0, 0, 0, 2, 1],
+                    ] {
+                        let (mut socket, _) = listener.accept().unwrap();
+                        socket.set_read_timeout(Some(TCP_TIMEOUT)).unwrap();
+                        let mut header = [9; 4];
+                        socket.read_exact(&mut header).unwrap();
+                        assert_eq!(header, [0; 4]);
+                        socket.write_all(&response).unwrap();
+                    }
+                });
+                let empty = make_bytes(Vec::new());
+                let good = try_tcp_exchange(empty);
+                assert!(bytes_result_ok(good));
+                assert_eq!(read_bytes(bytes_result_or(good, empty)), [255, 42]);
+                assert_eq!(bytes_result_code(try_tcp_exchange(empty)), LIMIT);
+                assert_eq!(bytes_result_code(try_tcp_exchange(empty)), IO);
+                peer.join().unwrap();
+            }
             Ok("store-budget") => {
                 let name = text_literal("unused");
                 for _ in 0..STORAGE_CALL_LIMIT {
@@ -371,7 +495,7 @@ mod io_tests {
             }
             Ok("net-budget") => {
                 let (addr, listener) = listener();
-                TCP_ADDR.set(addr).unwrap();
+                TCP_ADDR.set(Ok(addr)).unwrap();
                 thread::spawn(move || {
                     for _ in 0..TCP_CALL_LIMIT {
                         let (mut socket, _) = listener.accept().unwrap();
@@ -448,6 +572,26 @@ mod io_tests {
             fs::remove_dir(store.join("entry")).unwrap();
             std::os::unix::fs::symlink(&sample, store.join("entry")).unwrap();
             failed(child("nonregular", Some(&store)), "not a regular file");
+        }
+    }
+
+    #[test]
+    fn recoverable_io_returns_codes_and_respects_capability_budgets() {
+        let temp = Temp::new();
+        fs::write(temp.0.join("round-trip.bin"), [0, 255, 42]).unwrap();
+        fs::create_dir(temp.0.join("entry")).unwrap();
+        fs::File::create(temp.0.join("large"))
+            .unwrap()
+            .set_len(MAX_PAYLOAD as u64 + 1)
+            .unwrap();
+
+        for (case, root) in [
+            ("recover-storage", Some(temp.0.as_path())),
+            ("recover-disabled", None),
+            ("recover-tcp", None),
+        ] {
+            let out = child(case, root);
+            assert!(out.status.success(), "{out:?}");
         }
     }
 
@@ -540,7 +684,9 @@ mod io_tests {
         });
         let result = exchange(addr, b"", Duration::from_millis(105));
         peer.join().unwrap();
-        let kind = result.unwrap_err().kind();
+        let err = result.unwrap_err();
+        let kind = err.kind();
+        assert_eq!(tcp_error(err).code, TIMEOUT);
         assert!(
             matches!(kind, ErrorKind::TimedOut | ErrorKind::WouldBlock),
             "{kind}"

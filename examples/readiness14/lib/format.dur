@@ -1,0 +1,10 @@
+module lib.format;
+
+T identity<T>(T value) { return value; }
+
+B pick<A, B>(A first, B second) { return second; }
+
+IntResult read_signed_hex(string wire) {
+    BytesResult parsed = try_bytes_from_hex(wire);
+    return try_i64_from_be(bytes_result_or(parsed, bytes_from_hex("")));
+}

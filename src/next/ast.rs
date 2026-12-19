@@ -3,6 +3,9 @@ pub enum Type {
     Int,
     Float,
     IntVec,
+    IntResult,
+    BytesResult,
+    Param(String),
     Bool,
     Bytes,
     Text,
@@ -23,6 +26,7 @@ pub struct StructDef {
 #[derive(Debug)]
 pub struct Function {
     pub name: String,
+    pub type_params: Vec<String>,
     pub params: Vec<(Type, String)>,
     pub ret: Type,
     pub body: Vec<Stmt>,

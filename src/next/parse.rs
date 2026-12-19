@@ -3,6 +3,7 @@ use super::ast::*;
 const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 10_000;
 const MAX_DEPTH: usize = 64;
+const MAX_TYPE_PARAMS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Token<'a> {
@@ -40,6 +41,8 @@ fn reserved(name: &str) -> bool {
             | "bool"
             | "Bytes"
             | "IntVec"
+            | "IntResult"
+            | "BytesResult"
             | "Json"
             | "true"
             | "false"
@@ -384,6 +387,10 @@ impl<'a> Parser<'a> {
             Type::Text
         } else if self.accept(Token::Name("Json")) {
             Type::Json
+        } else if self.accept(Token::Name("IntResult")) {
+            Type::IntResult
+        } else if self.accept(Token::Name("BytesResult")) {
+            Type::BytesResult
         } else {
             Type::Named(self.name()?)
         };
@@ -430,6 +437,31 @@ impl<'a> Parser<'a> {
         false
     }
 
+    fn type_params(&mut self) -> Result<Vec<String>, String> {
+        if !self.accept(Token::Sym("<")) {
+            return Ok(Vec::new());
+        }
+        let mut params = Vec::new();
+        loop {
+            let at = self.cursor().byte;
+            if params.len() == MAX_TYPE_PARAMS {
+                return Err(error(
+                    at,
+                    format!("at most {MAX_TYPE_PARAMS} type parameters are supported"),
+                ));
+            }
+            let name = self.name()?;
+            if params.contains(&name) {
+                return Err(error(at, format!("duplicate type parameter '{name}'")));
+            }
+            params.push(name);
+            if self.accept(Token::Sym(">")) {
+                return Ok(params);
+            }
+            self.expect(Token::Sym(","), "',' or '>' after type parameter")?;
+        }
+    }
+
     fn program(&mut self) -> Result<Program, String> {
         let mut structs = Vec::new();
         let mut functions = Vec::new();
@@ -448,6 +480,7 @@ impl<'a> Parser<'a> {
             } else {
                 let ret = self.ty()?;
                 let name = self.name()?;
+                let type_params = self.type_params()?;
                 self.sym("(")?;
                 let mut params = Vec::new();
                 if self.peek() != Token::Sym(")") {
@@ -462,6 +495,7 @@ impl<'a> Parser<'a> {
                 let body = self.block(0)?;
                 functions.push(Function {
                     name,
+                    type_params,
                     params,
                     ret,
                     body,
@@ -786,6 +820,110 @@ mod tests {
             Stmt::Let { mutable: true, .. }
         ));
         assert!(matches!(program.functions[1].body[2], Stmt::While { .. }));
+    }
+
+    #[test]
+    fn parses_type_parameters_only_in_function_headers() {
+        let p = parse(
+            "T identity<T>(T value) { T copy = value; return copy; }
+             B select_second<A,B>(A a, B b) { return b; }
+             int eight<A,B,C,D,E,F,G,H>(A value) { return 7; }
+             bool below(int lo, int hi) { return identity(lo)<identity(hi); }
+             bool between(int lo, int val, int hi) { return lo<val && hi>val; }",
+        )
+        .unwrap();
+        let id = &p.functions[0];
+        assert_eq!(id.type_params, ["T"]);
+        assert_eq!(id.ret, Type::Named("T".into()));
+        assert_eq!(id.params[0].0, Type::Named("T".into()));
+        assert!(matches!(&id.body[0], Stmt::Let { ty: Type::Named(n), .. } if n == "T"));
+        assert_eq!(p.functions[1].type_params, ["A", "B"]);
+        assert_eq!(p.functions[1].params[0].0, Type::Named("A".into()));
+        assert_eq!(p.functions[1].params[1].0, Type::Named("B".into()));
+        assert_eq!(p.functions[1].ret, Type::Named("B".into()));
+        assert_eq!(p.functions[2].type_params.len(), MAX_TYPE_PARAMS);
+        assert!(p.functions[3].type_params.is_empty());
+        assert!(matches!(&p.functions[3].body[0],
+            Stmt::Return(Expr::Binary(Binary::Lt, left, right))
+            if matches!(left.as_ref(), Expr::Call(name, _) if name == "identity")
+                && matches!(right.as_ref(), Expr::Call(name, _) if name == "identity")));
+        assert!(matches!(
+            &p.functions[4].body[0],
+            Stmt::Return(Expr::Binary(Binary::And, ..))
+        ));
+    }
+
+    #[test]
+    fn generic_header_rejects_bad_syntax_at_exact_offsets() {
+        for (src, token, message) in [
+            ("T id<>", ">", "expected identifier"),
+            ("T id<T,>", ">", "expected identifier"),
+            ("/* е */ T id<T,T>", "T>", "duplicate type parameter 'T'"),
+            (
+                "T id<T:int>",
+                ":",
+                "expected ',' or '>' after type parameter",
+            ),
+            ("T id<T=U>", "=", "expected ',' or '>' after type parameter"),
+            ("T id<T U>", "U", "expected ',' or '>' after type parameter"),
+            (
+                "T id<A,B,C,D,E,F,G,H,I>",
+                "I>",
+                "at most 8 type parameters are supported",
+            ),
+            (
+                "T id<IntResult>",
+                "IntResult",
+                "reserved word 'IntResult' is not an identifier",
+            ),
+            (
+                "T id<BytesResult>",
+                "BytesResult",
+                "reserved word 'BytesResult' is not an identifier",
+            ),
+            // >= is one token; do not steal '>' to close the generic list.
+            ("T id<T>=", ">=", "expected ',' or '>' after type parameter"),
+            ("T id<T>", "", "expected '('"),
+            ("struct Point<T>", "<", "expected '{'"),
+            (
+                "int identity<int>(int arg)",
+                "int>",
+                "reserved word 'int' is not an identifier",
+            ),
+        ] {
+            let byte = src.rfind(token).unwrap();
+            assert_eq!(
+                parse(src).unwrap_err(),
+                format!("byte {byte}: {message}"),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_concrete_result_types_in_annotations() {
+        let p = parse(
+            "struct Status { IntResult length; BytesResult data; }
+             IntResult identity(IntResult value) { return value; }
+             BytesResult pass(BytesResult value) {
+                 BytesResult out = value;
+                 return out;
+             }",
+        )
+        .unwrap();
+        assert_eq!(p.structs[0].fields[0].0, Type::IntResult);
+        assert_eq!(p.structs[0].fields[1].0, Type::BytesResult);
+        assert_eq!(p.functions[0].ret, Type::IntResult);
+        assert_eq!(p.functions[0].params[0].0, Type::IntResult);
+        assert_eq!(p.functions[1].ret, Type::BytesResult);
+        assert_eq!(p.functions[1].params[0].0, Type::BytesResult);
+        assert!(matches!(
+            &p.functions[1].body[0],
+            Stmt::Let {
+                ty: Type::BytesResult,
+                ..
+            }
+        ));
     }
 
     #[test]

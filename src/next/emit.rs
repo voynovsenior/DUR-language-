@@ -22,11 +22,14 @@ fn function(name: &str) -> String {
 fn record(name: &str) -> String {
     identifier("dur_ty_", name)
 }
+fn type_parameter(name: &str) -> String {
+    identifier("dur_param_", name)
+}
 fn field(name: &str) -> String {
     identifier("dur_field_", name)
 }
 
-fn ty(value: &Type) -> String {
+fn ty(value: &Type, type_params: &[String]) -> String {
     match value {
         Type::Int => "i64".into(),
         Type::Float => "f64".into(),
@@ -35,8 +38,14 @@ fn ty(value: &Type) -> String {
         Type::Bytes => "dur_host::Bytes".into(),
         Type::Text => "dur_host::Text".into(),
         Type::Json => "dur_host::Json".into(),
+        Type::IntResult => "dur_host::results::IntResult".into(),
+        Type::BytesResult => "dur_host::results::BytesResult".into(),
+        Type::Param(name) => type_parameter(name),
+        // Parsed annotations retain Named; the checker resolves these names
+        // in function scope. Globals (including record fields) use [].
+        Type::Named(name) if type_params.contains(name) => type_parameter(name),
         Type::Named(name) => record(name),
-        Type::Array(inner, len) => format!("[{}; {len}]", ty(inner)),
+        Type::Array(inner, len) => format!("[{}; {len}]", ty(inner, type_params)),
     }
 }
 
@@ -159,7 +168,7 @@ fn assignment_helper(op: &AssignOp) -> Option<&'static str> {
     }
 }
 
-fn stmt(out: &mut String, statement: &Stmt, depth: usize) {
+fn stmt(out: &mut String, statement: &Stmt, depth: usize, type_params: &[String]) {
     for _ in 0..depth {
         out.push_str("    ");
     }
@@ -179,7 +188,7 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize) {
                 "let {}{}: {} = ",
                 if *mutable { "mut " } else { "" },
                 local(name),
-                ty(kind)
+                ty(kind, type_params)
             )
             .unwrap();
             expr(out, value);
@@ -233,10 +242,10 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize) {
             out.push_str("if ");
             expr(out, cond);
             out.push(' ');
-            block(out, yes, depth);
+            block(out, yes, depth, type_params);
             if !no.is_empty() {
                 out.push_str(" else ");
-                block(out, no, depth);
+                block(out, no, depth, type_params);
             }
             out.push('\n');
         }
@@ -244,11 +253,11 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize) {
             out.push_str("while { dur_tick(); ");
             expr(out, cond);
             out.push_str(" } ");
-            block(out, body, depth);
+            block(out, body, depth, type_params);
             out.push('\n');
         }
         Stmt::Block(body) => {
-            block(out, body, depth);
+            block(out, body, depth, type_params);
             out.push('\n');
         }
         Stmt::Break => out.push_str("break;\n"),
@@ -256,10 +265,10 @@ fn stmt(out: &mut String, statement: &Stmt, depth: usize) {
     }
 }
 
-fn block(out: &mut String, body: &[Stmt], depth: usize) {
+fn block(out: &mut String, body: &[Stmt], depth: usize, type_params: &[String]) {
     out.push_str("{\n");
     for statement in body {
-        stmt(out, statement, depth + 1);
+        stmt(out, statement, depth + 1, type_params);
     }
     for _ in 0..depth {
         out.push_str("    ");
@@ -267,10 +276,10 @@ fn block(out: &mut String, body: &[Stmt], depth: usize) {
     out.push('}');
 }
 
-fn function_body(out: &mut String, body: &[Stmt]) {
+fn function_body(out: &mut String, body: &[Stmt], type_params: &[String]) {
     out.push_str("{\n    let _dur_depth = dur_enter();\n");
     for statement in body {
-        stmt(out, statement, 1);
+        stmt(out, statement, 1, type_params);
     }
     out.push('}');
 }
@@ -406,20 +415,34 @@ pub fn emit(program: &Program) -> String {
         )
         .unwrap();
         for (kind, name) in &def.fields {
-            writeln!(out, "    {}: {},", field(name), ty(kind)).unwrap();
+            writeln!(out, "    {}: {},", field(name), ty(kind, &[])).unwrap();
         }
         out.push_str("}\n\n");
     }
     for fun in &program.functions {
-        write!(out, "fn {}(", function(&fun.name)).unwrap();
+        let type_params = &fun.type_params;
+        write!(out, "fn {}", function(&fun.name)).unwrap();
+        if !type_params.is_empty() {
+            out.push('<');
+            for (i, name) in type_params.iter().enumerate() {
+                if i != 0 {
+                    out.push_str(", ");
+                }
+                // DUR bindings have value semantics, even when read twice.
+                // No arithmetic, comparison, or other trait is implied.
+                write!(out, "{}: Copy", type_parameter(name)).unwrap();
+            }
+            out.push('>');
+        }
+        out.push('(');
         for (i, (kind, name)) in fun.params.iter().enumerate() {
             if i != 0 {
                 out.push_str(", ");
             }
-            write!(out, "{}: {}", local(name), ty(kind)).unwrap();
+            write!(out, "{}: {}", local(name), ty(kind, type_params)).unwrap();
         }
-        write!(out, ") -> {} ", ty(&fun.ret)).unwrap();
-        function_body(&mut out, &fun.body);
+        write!(out, ") -> {} ", ty(&fun.ret, type_params)).unwrap();
+        function_body(&mut out, &fun.body, type_params);
         out.push_str("\n\n");
     }
     writeln!(
@@ -435,7 +458,9 @@ pub fn emit(program: &Program) -> String {
         out.push_str(include_str!("../../runtime/host/src/io.rs"));
         out.push_str("\n}\npub mod collections {\n");
         out.push_str(include_str!("../../runtime/host/src/collections.rs"));
-        out.push_str("\n}\n}\n");
+        out.push_str("\n}\npub mod results {\n");
+        out.push_str(include_str!("../../runtime/host/src/results.rs"));
+        out.push_str("\n}\n}\n#[cfg(test)]\npub(crate) use dur_host::text_literal;\n");
     }
     out
 }

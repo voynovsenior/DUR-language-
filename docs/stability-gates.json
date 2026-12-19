@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "target": "1.4.0",
+  "gates": [
+    {
+      "id": "language.spec-conformance",
+      "status": "blocked",
+      "reason": "The native frontend accepts a documented subset. A frozen stable specification and complete conformance matrix have not been verified.",
+      "evidence": []
+    },
+    {
+      "id": "language.ownership-borrowing",
+      "status": "blocked",
+      "reason": "Value and handle operations in the current subset do not establish the specified DUR ownership and borrow checker.",
+      "evidence": []
+    },
+    {
+      "id": "language.traits-generics",
+      "status": "blocked",
+      "reason": "A restricted generic function slice is not evidence for user-defined generic types, trait implementation, bounds or coherence.",
+      "evidence": []
+    },
+    {
+      "id": "language.algebraic-types",
+      "status": "blocked",
+      "reason": "Dedicated typed host results do not establish user-defined generic algebraic types, exhaustive match or general error propagation.",
+      "evidence": []
+    },
+    {
+      "id": "language.modules-visibility-packages",
+      "status": "blocked",
+      "reason": "Local source imports and a local project entry do not establish visibility enforcement, namespaced exports or locked external dependency resolution.",
+      "evidence": []
+    },
+    {
+      "id": "language.effects-profiles",
+      "status": "blocked",
+      "reason": "Narrow runtime controls are not a static transitive effect checker or a validated deterministic language profile.",
+      "evidence": []
+    },
+    {
+      "id": "compiler.verified-ir",
+      "status": "blocked",
+      "reason": "The native compiler checks a subset of programs; typed IR verification and differential coverage for the full stable profile are unverified.",
+      "evidence": []
+    },
+    {
+      "id": "compiler.native-abi",
+      "status": "blocked",
+      "reason": "Generating native executables through Rust does not by itself establish the DUR ABI, interoperation or cross-target compatibility.",
+      "evidence": []
+    },
+    {
+      "id": "compiler.deterministic-vm",
+      "status": "blocked",
+      "reason": "The legacy bytecode pipeline is not a verified implementation of the specified deterministic DUR VM.",
+      "evidence": []
+    },
+    {
+      "id": "stdlib.portability",
+      "status": "blocked",
+      "reason": "Bytes, integer vectors, selected codecs, storage/TCP calls and library-backed crypto are useful slices, not a complete cross-platform library contract.",
+      "evidence": []
+    },
+    {
+      "id": "tooling.compatibility",
+      "status": "blocked",
+      "reason": "Existing command-line tools and diagnostics are not evidence of stable versioning, migration or clean-install compatibility.",
+      "evidence": []
+    },
+    {
+      "id": "release.host-matrix",
+      "status": "blocked",
+      "reason": "Prior prerelease assets or a single-host run cannot attest to the current candidate on every claimed host.",
+      "evidence": []
+    },
+    {
+      "id": "release.reproducibility",
+      "status": "blocked",
+      "reason": "No reports attest to independent matching builds of this candidate on every supported target.",
+      "evidence": []
+    },
+    {
+      "id": "safety.resource-limits",
+      "status": "blocked",
+      "reason": "Bounded helpers and passing examples do not validate worst-case limits or compiler/runtime regressions across the complete stable profile.",
+      "evidence": []
+    },
+    {
+      "id": "safety.independent-review",
+      "status": "blocked",
+      "reason": "No independent candidate-specific review and blocker disposition has been recorded; this is not a production-security certification.",
+      "evidence": []
+    }
+  ]
+}

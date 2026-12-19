@@ -1,0 +1,187 @@
+// Opaque inline result values. No additional runtime arena is needed.
+use super::{make_bytes, read_bytes, read_text, trap, Bytes, Text};
+
+pub const INVALID_INPUT: i64 = 1;
+pub const DENIED: i64 = 2;
+pub const NOT_FOUND: i64 = 3;
+pub const IO: i64 = 4;
+pub const LIMIT: i64 = 5;
+pub const TIMEOUT: i64 = 6;
+const MAX_HEX_LEN: usize = 1 << 20;
+
+#[derive(Clone, Copy, Debug)]
+pub struct IntResult(Result<i64, i64>);
+
+#[derive(Clone, Copy, Debug)]
+pub struct BytesResult(Result<Bytes, i64>);
+
+pub fn bytes_succeed(value: Bytes) -> BytesResult {
+    BytesResult(Ok(value))
+}
+
+pub fn bytes_fail(code: i64) -> BytesResult {
+    if !matches!(
+        code,
+        INVALID_INPUT | DENIED | NOT_FOUND | IO | LIMIT | TIMEOUT
+    ) {
+        trap("invalid result error code");
+    }
+    BytesResult(Err(code))
+}
+
+pub fn int_result_ok(result: IntResult) -> bool {
+    result.0.is_ok()
+}
+
+pub fn int_result_code(result: IntResult) -> i64 {
+    result.0.err().unwrap_or(0)
+}
+
+pub fn int_result_or(result: IntResult, fallback: i64) -> i64 {
+    result.0.unwrap_or(fallback)
+}
+
+pub fn bytes_result_ok(result: BytesResult) -> bool {
+    result.0.is_ok()
+}
+
+pub fn bytes_result_code(result: BytesResult) -> i64 {
+    result.0.err().unwrap_or(0)
+}
+
+pub fn bytes_result_or(result: BytesResult, fallback: Bytes) -> Bytes {
+    result.0.unwrap_or(fallback)
+}
+
+pub fn try_float_to_int(value: f64) -> IntResult {
+    const TWO63: f64 = 9_223_372_036_854_775_808.0;
+    let value = value.trunc();
+    IntResult(if (-TWO63..TWO63).contains(&value) {
+        Ok(value as i64)
+    } else {
+        Err(INVALID_INPUT)
+    })
+}
+
+pub fn try_i64_from_be(bytes: Bytes) -> IntResult {
+    IntResult(
+        read_bytes(bytes)
+            .as_slice()
+            .try_into()
+            .map(i64::from_be_bytes)
+            .map_err(|_| INVALID_INPUT),
+    )
+}
+
+fn nibble(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn decode_hex(input: &[u8]) -> Result<Vec<u8>, i64> {
+    if input.len() > MAX_HEX_LEN {
+        return Err(LIMIT);
+    }
+    if input.len() & 1 != 0 {
+        return Err(INVALID_INPUT);
+    }
+    let mut out = Vec::with_capacity(input.len() / 2);
+    for i in (0..input.len()).step_by(2) {
+        let hi = nibble(input[i]).ok_or(INVALID_INPUT)?;
+        let lo = nibble(input[i + 1]).ok_or(INVALID_INPUT)?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+pub fn try_bytes_from_hex(text: Text) -> BytesResult {
+    match decode_hex(read_text(text).as_bytes()) {
+        // Successful results use the same arena limits as other Bytes values.
+        // Exhausting that shared arena remains a fatal runtime error.
+        Ok(bytes) => bytes_succeed(make_bytes(bytes)),
+        Err(code) => bytes_fail(code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text_literal;
+
+    #[test]
+    fn bytes_result_codes_and_fallback() {
+        let fallback = make_bytes(vec![42]);
+        let actual = make_bytes(vec![127]);
+        let good = bytes_succeed(actual);
+        assert!(bytes_result_ok(good));
+        assert_eq!(bytes_result_code(good), 0);
+        assert_eq!(read_bytes(bytes_result_or(good, fallback)), [127]);
+        for code in 1..=6 {
+            let bad = bytes_fail(code);
+            assert!(!bytes_result_ok(bad));
+            assert_eq!(bytes_result_code(bad), code);
+            assert_eq!(bytes_result_or(bad, fallback), fallback);
+        }
+    }
+
+    #[test]
+    fn conversion_handles_signed_boundaries_and_errors() {
+        let upper = 2.0_f64.powi(63);
+        for (n, expected) in [(12.875, 12), (-12.875, -12), (-0.0, 0), (-upper, i64::MIN)] {
+            let result = try_float_to_int(n);
+            assert!(int_result_ok(result));
+            assert_eq!(int_result_code(result), 0);
+            assert_eq!(int_result_or(result, -45), expected);
+        }
+        for n in [
+            upper,
+            f64::from_bits((-upper).to_bits() + 1),
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let result = try_float_to_int(n);
+            assert!(!int_result_ok(result));
+            assert_eq!(int_result_code(result), INVALID_INPUT);
+            assert_eq!(int_result_or(result, 17), 17);
+        }
+    }
+
+    #[test]
+    fn big_endian_codec_returns_error_for_noncanonical_width() {
+        for n in [i64::MIN, i64::MAX, -1, 0, 0x0102_0304_0506_0708_i64] {
+            let result = try_i64_from_be(make_bytes(n.to_be_bytes().to_vec()));
+            assert!(int_result_ok(result));
+            assert_eq!(int_result_or(result, -56), n);
+        }
+        for len in [0, 1, 7, 9] {
+            let result = try_i64_from_be(make_bytes(vec![255; len]));
+            assert_eq!(int_result_code(result), INVALID_INPUT);
+            assert_eq!(int_result_or(result, -20), -20);
+        }
+    }
+
+    #[test]
+    fn hex_requires_ascii_digits_and_even_length() {
+        let fallback = make_bytes(vec![11]);
+        for (hex, expected) in [("", &[][..]), ("aB0cFf", &[171, 12, 255][..])] {
+            let result = try_bytes_from_hex(text_literal(hex));
+            assert!(bytes_result_ok(result));
+            assert_eq!(read_bytes(bytes_result_or(result, fallback)), expected);
+        }
+        for input in ["1", "ff \n", "é", "zz", "0x12"] {
+            let result = try_bytes_from_hex(text_literal(input));
+            assert_eq!(bytes_result_code(result), INVALID_INPUT);
+            assert_eq!(bytes_result_or(result, fallback), fallback);
+        }
+        assert_eq!(decode_hex(&vec![b'a'; MAX_HEX_LEN + 2]), Err(LIMIT));
+        assert_eq!(
+            decode_hex(&vec![b'a'; MAX_HEX_LEN]).unwrap().len(),
+            MAX_HEX_LEN / 2
+        );
+    }
+}

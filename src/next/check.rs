@@ -1,7 +1,8 @@
 use super::{ast::*, builtins};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Bytes Json IntVec import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Bytes Json IntVec IntResult BytesResult import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -27,6 +28,9 @@ struct Checker<'a> {
     structs: BTreeMap<&'a str, &'a StructDef>,
     funcs: BTreeMap<&'a str, &'a Function>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
+    current: Option<&'a Function>,
+    calls: RefCell<BTreeSet<(&'a str, &'a str)>>,
+    instance_calls: RefCell<InstanceCalls<'a>>,
     loops: usize,
     frame_cells: usize,
 }
@@ -56,8 +60,56 @@ fn leaf_cells(ty: &Type) -> Option<usize> {
         | Type::Bytes
         | Type::Text
         | Type::Json
+        | Type::IntResult
+        | Type::BytesResult
         | Type::IntVec => Some(1),
         Type::Array(inner, n) if scalar(inner) && (1..=64).contains(n) => Some(*n),
+        _ => None,
+    }
+}
+
+/// A symbolic generic call argument. Concrete variants are distinct; a
+/// parameter refers to its position in the *caller*, not the callee.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Argument {
+    Int,
+    Float,
+    Bool,
+    Text,
+    Bytes,
+    Json,
+    IntVec,
+    IntResult,
+    BytesResult,
+    Caller(usize),
+}
+
+impl Argument {
+    fn from_type(ty: &Type, owner: Option<&Function>) -> Option<Self> {
+        Some(match ty {
+            Type::Int => Self::Int,
+            Type::Float => Self::Float,
+            Type::Bool => Self::Bool,
+            Type::Text => Self::Text,
+            Type::Bytes => Self::Bytes,
+            Type::Json => Self::Json,
+            Type::IntVec => Self::IntVec,
+            Type::IntResult => Self::IntResult,
+            Type::BytesResult => Self::BytesResult,
+            Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
+            Type::Array(..) | Type::Named(_) => return None,
+        })
+    }
+}
+
+/// Identical call shapes within one template count once.
+type InstanceCalls<'a> = BTreeMap<&'a str, BTreeSet<(&'a str, Vec<Argument>)>>;
+const MAX_INSTANCES: usize = 1024;
+const MAX_INSTANCE_EDGES: usize = 65_536;
+
+fn parameter_name<'a>(ty: &'a Type, owner: &Function) -> Option<&'a str> {
+    match ty {
+        Type::Named(n) | Type::Param(n) if owner.type_params.contains(n) => Some(n),
         _ => None,
     }
 }
@@ -72,9 +124,15 @@ fn require(actual: &Type, expected: &Type, at: &str) -> Result<(), String> {
 }
 
 impl<'a> Checker<'a> {
-    fn ty(&self, t: &Type) -> Result<(), String> {
-        self.cells(t)?;
-        Ok(())
+    /// The parser keeps source type names intact. Resolve only in the declaring
+    /// function's scope; caller and callee variables with the same spelling
+    /// must never cause recursive substitution into an already inferred type.
+    fn local_type(&self, ty: &Type) -> Result<Type, String> {
+        if let Some(n) = self.current.and_then(|f| parameter_name(ty, f)) {
+            return Ok(Type::Param(n.to_owned()));
+        }
+        self.cells(ty)?;
+        Ok(ty.clone())
     }
 
     fn cells(&self, t: &Type) -> Result<usize, String> {
@@ -82,6 +140,8 @@ impl<'a> Checker<'a> {
             return Ok(size);
         }
         match t {
+            Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
+            Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Named(name) => {
                 let def = self
                     .structs
@@ -108,6 +168,13 @@ impl<'a> Checker<'a> {
 
     fn define(&mut self, n: &'a str, ty: &Type, mutable: bool) -> Result<(), String> {
         name_ok(n, false)?;
+        if self.structs.contains_key(n)
+            || self
+                .current
+                .is_some_and(|f| f.type_params.iter().any(|t| t == n))
+        {
+            return Err(format!("binding shadows type name: {n}"));
+        }
         self.frame_cells += self.cells(ty)?;
         if self.frame_cells > 512 {
             return Err("function binding capacity exceeded (512 scalar cells)".into());
@@ -212,7 +279,7 @@ impl<'a> Checker<'a> {
                     }
                     return Ok(builtin.out);
                 }
-                let f = self
+                let f = *self
                     .funcs
                     .get(name.as_str())
                     .ok_or_else(|| format!("unknown function: {name}"))?;
@@ -223,10 +290,49 @@ impl<'a> Checker<'a> {
                         args.len()
                     ));
                 }
-                for (arg, (t, arg_name)) in args.iter().zip(&f.params) {
-                    require(&self.expr(arg)?, t, &format!("{name} argument {arg_name}"))?;
+                if let Some(caller) = self.current {
+                    self.calls.borrow_mut().insert((&caller.name, &f.name));
                 }
-                f.ret.clone()
+                let mut inferred = BTreeMap::<&str, Type>::new();
+                for (arg, (formal, arg_name)) in args.iter().zip(&f.params) {
+                    let actual = self.expr(arg)?;
+                    let at = format!("{name} argument {arg_name}");
+                    if let Some(t) = parameter_name(formal, f) {
+                        if Argument::from_type(&actual, self.current).is_none() {
+                            return Err(format!("{at}: generic argument {t} must be a scalar or runtime value, not {actual:?}"));
+                        }
+                        if let Some(prev) = inferred.get(t) {
+                            require(&actual, prev, &at)?;
+                        } else {
+                            inferred.insert(t, actual);
+                        }
+                    } else {
+                        require(&actual, formal, &at)?;
+                    }
+                }
+                if let Some(owner) = self.current.filter(|_| !f.type_params.is_empty()) {
+                    let mut shape = Vec::with_capacity(f.type_params.len());
+                    for t in &f.type_params {
+                        let arg = inferred
+                            .get(t.as_str())
+                            .and_then(|ty| Argument::from_type(ty, Some(owner)))
+                            .ok_or_else(|| format!("cannot infer type parameter {t} in {name}"))?;
+                        shape.push(arg);
+                    }
+                    self.instance_calls
+                        .borrow_mut()
+                        .entry(&owner.name)
+                        .or_default()
+                        .insert((&f.name, shape));
+                }
+                if let Some(t) = parameter_name(&f.ret, f) {
+                    inferred
+                        .get(t)
+                        .ok_or_else(|| format!("cannot infer type parameter {t} in {name}"))?
+                        .clone()
+                } else {
+                    f.ret.clone()
+                }
             }
             Expr::Record(name, entries) => {
                 let def = self
@@ -286,9 +392,9 @@ impl<'a> Checker<'a> {
                     name,
                     value,
                 } => {
-                    self.ty(ty)?;
-                    require(&self.expr(value)?, ty, &format!("initializer {name}"))?;
-                    self.define(name, ty, *mutable)?;
+                    let ty = self.local_type(ty)?;
+                    require(&self.expr(value)?, &ty, &format!("initializer {name}"))?;
+                    self.define(name, &ty, *mutable)?;
                     false
                 }
                 Stmt::Assign { name, op, value } => {
@@ -358,11 +464,137 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// Reject strongly-connected call components that contain a generic function.
+/// Ordinary recursive functions stay legal. Both DFS passes use explicit
+/// stacks so a long valid chain cannot overflow the compiler's call stack.
+fn reject_generic_cycles(p: &Program, edges: &BTreeSet<(&str, &str)>) -> Result<(), String> {
+    if p.functions.iter().all(|f| f.type_params.is_empty()) {
+        return Ok(());
+    }
+    let n = p.functions.len();
+    let ids: BTreeMap<_, _> = p
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name.as_str(), i))
+        .collect();
+    let mut next = vec![Vec::new(); n];
+    let mut prev = vec![Vec::new(); n];
+    let mut self_edge = vec![false; n];
+    for &(from, to) in edges {
+        let (a, b) = (ids[from], ids[to]);
+        next[a].push(b);
+        prev[b].push(a);
+        self_edge[a] |= a == b;
+    }
+    let mut seen = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    let mut stack = Vec::new();
+    for root in 0..n {
+        if seen[root] {
+            continue;
+        }
+        stack.push((root, false));
+        while let Some((v, exit)) = stack.pop() {
+            if exit {
+                order.push(v);
+            } else if !seen[v] {
+                seen[v] = true;
+                stack.push((v, true));
+                stack.extend(next[v].iter().map(|&w| (w, false)));
+            }
+        }
+    }
+    seen.fill(false);
+    let mut todo = Vec::new();
+    for root in order.into_iter().rev() {
+        if seen[root] {
+            continue;
+        }
+        seen[root] = true;
+        todo.push(root);
+        let mut size = 0;
+        let mut generic = None;
+        while let Some(v) = todo.pop() {
+            size += 1;
+            if !p.functions[v].type_params.is_empty() {
+                generic = Some(v);
+            }
+            for &w in &prev[v] {
+                if !seen[w] {
+                    seen[w] = true;
+                    todo.push(w);
+                }
+            }
+        }
+        if let Some(v) = generic {
+            if size > 1 || self_edge[v] {
+                return Err(format!(
+                    "{}: recursive call cycle containing a generic function is not supported",
+                    p.functions[v].name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bound the native backend's monomorphization input, not just cycles:
+/// an acyclic chain can fan out into many concrete instantiations. Start at
+/// every ordinary definition (including unused ones), expand each concrete
+/// generic instance once, and cap work as well as output size. Calls *to*
+/// ordinary definitions need no propagation: their type context is empty.
+fn bound_instances(p: &Program, edges: &InstanceCalls<'_>) -> Result<(), String> {
+    let mut pending = Vec::new();
+    for f in &p.functions {
+        if f.type_params.is_empty() && edges.contains_key(f.name.as_str()) {
+            pending.push((f.name.as_str(), Vec::<Argument>::new()));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut expansions = 0;
+    while let Some((caller, bindings)) = pending.pop() {
+        let Some(calls) = edges.get(caller) else {
+            continue;
+        };
+        for &(callee, ref shape) in calls {
+            expansions += 1;
+            if expansions > MAX_INSTANCE_EDGES {
+                return Err(format!(
+                    "{caller}: generic call expansion budget exceeded ({MAX_INSTANCE_EDGES})"
+                ));
+            }
+            let mut args = Vec::with_capacity(shape.len());
+            for &arg in shape {
+                args.push(match arg {
+                    Argument::Caller(i) => *bindings.get(i).ok_or_else(|| {
+                        format!("{caller}: unresolved type argument at call to {callee}")
+                    })?,
+                    concrete => concrete,
+                });
+            }
+            let instance = (callee, args);
+            if seen.insert(instance.clone()) {
+                if seen.len() > MAX_INSTANCES {
+                    return Err(format!(
+                        "{callee}: generic specialization limit exceeded ({MAX_INSTANCES})"
+                    ));
+                }
+                pending.push(instance);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn check(p: &Program) -> Result<(), String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
         funcs: BTreeMap::new(),
         scopes: Vec::new(),
+        current: None,
+        calls: RefCell::default(),
+        instance_calls: RefCell::default(),
         loops: 0,
         frame_cells: 0,
     };
@@ -402,19 +634,39 @@ pub fn check(p: &Program) -> Result<(), String> {
         }
     }
     let entry = c.funcs.get("main").ok_or("missing int main()")?;
+    if !entry.type_params.is_empty() {
+        return Err("entry point main cannot be generic".into());
+    }
     if entry.ret != Type::Int || !entry.params.is_empty() {
         return Err("entry point must be int main() or int64 main()".into());
     }
     for f in &p.functions {
         (|| {
-            c.ty(&f.ret)?;
+            c.current = Some(f);
+            if f.type_params.len() > 8 {
+                return Err("at most 8 type parameters are supported".into());
+            }
+            let mut seen = BTreeSet::new();
+            for t in &f.type_params {
+                name_ok(t, false)?;
+                if !seen.insert(t) {
+                    return Err(format!("duplicate type parameter: {t}"));
+                }
+                if c.structs.contains_key(t.as_str()) {
+                    return Err(format!("type parameter {t} shadows a structure"));
+                }
+                if !f.params.iter().any(|(ty, _)| parameter_name(ty, f) == Some(t.as_str())) {
+                    return Err(format!("cannot infer type parameter {t}: it must appear directly in a formal parameter"));
+                }
+            }
+            let ret = c.local_type(&f.ret)?;
             c.frame_cells = 0;
             c.scopes.push(BTreeMap::new());
             for (ty, name) in &f.params {
-                c.ty(ty)?;
-                c.define(name, ty, false)?;
+                let resolved = c.local_type(ty)?;
+                c.define(name, &resolved, false)?;
             }
-            let definite = c.body(&f.body, &f.ret)?;
+            let definite = c.body(&f.body, &ret)?;
             c.scopes.pop();
             if !definite {
                 return Err(
@@ -425,7 +677,8 @@ pub fn check(p: &Program) -> Result<(), String> {
         })()
         .map_err(|msg: String| format!("{}: {msg}", f.name))?;
     }
-    Ok(())
+    reject_generic_cycles(p, &c.calls.into_inner())?;
+    bound_instances(p, &c.instance_calls.into_inner())
 }
 
 #[cfg(test)]
@@ -437,6 +690,9 @@ mod tests {
             structs: BTreeMap::new(),
             funcs: BTreeMap::new(),
             scopes: vec![BTreeMap::new()],
+            current: None,
+            calls: RefCell::default(),
+            instance_calls: RefCell::default(),
             loops: 0,
             frame_cells: 0,
         }
@@ -455,6 +711,8 @@ mod tests {
             ("f", Type::Float),
             ("b", Type::Bool),
             ("v", Type::IntVec),
+            ("ir", Type::IntResult),
+            ("br", Type::BytesResult),
             ("s", Type::Text),
             ("a", Type::Array(Box::new(Type::Float), 2)),
         ];
@@ -572,6 +830,9 @@ mod tests {
                         structs: BTreeMap::new(),
                         funcs: BTreeMap::new(),
                         scopes: vec![BTreeMap::new()],
+                        current: None,
+                        calls: RefCell::default(),
+                        instance_calls: RefCell::default(),
                         loops: 0,
                         frame_cells: 0,
                     };
@@ -586,5 +847,217 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn source(source: &str) -> Result<(), String> {
+        check(&super::super::parse::parse(source).expect("well-formed checker test program"))
+    }
+
+    #[test]
+    fn inferred_calls_substitute_in_callee_scope_once() {
+        source(
+            r#"
+          A first<A,B>(A a, B b) { return a; }
+          V swap_names<V,U>(V v, U u) { return first(v,u); }
+          T id<T>(T x) { mut T y=x; y=x; return y; }
+          T forward<U,T>(U a, T b) { return id(swap_names(b,a)); }
+          int main() {
+            bool yes = id(true);
+            float64 n = id(2.5);
+            string s = forward(false, "x");
+            Bytes b = id(bytes_from_utf8(s));
+            Json j = id(json_object());
+            IntVec v = id(vec_new());
+            return forward(s, id(17));
+          }"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn eight_bindings_and_forward_declarations_are_supported() {
+        source(
+            r#"int main() { return last(1,2.0,false,"t",json_object(),vec_new(),true,8); }
+          H last<A,B,C,D,E,F,G,H>(A a,B b,C c,D d,E e,F f,G g,H h) { return h; }"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rejects_non_inferable_mixed_shadowed_and_aggregate_type_arguments() {
+        for (src,error) in [
+            ("T pick<T>(T a,T b) {return a;} int main(){return pick(1,true);}","type mismatch"),
+            ("T pick<T>(T a,T b) {return a;} T mix<U,T>(U a,T b){return pick(a,b);} int main(){return 0;}","type mismatch"),
+            ("T absent<T>(int x){return x;} int main(){return 0;}","must appear directly"),
+            ("struct Node {int v;} T bad<Node,T>(Node n,T x){return x;} int main(){return 0;}","shadows a structure"),
+            ("T bad<T>(T x){T T=x;return T;} int main(){return 0;}","shadows type name"),
+            ("T bad<T>(T T){return T;} int main(){return 0;}","shadows type name"),
+            ("int main<T>() {return 0;}","main cannot be generic"),
+            ("T id<T>(T x){return x;} int main(){int[2] a=id([1,2]); return a[0];}","generic argument"),
+            ("struct Node {int a;} T id<T>(T x){return x;} int main(){Node n=id(Node {a:1});return n.a;}","generic argument"),
+            ("T bad<T>(T a,T[2] b){return a;} int main(){return 0;}","arrays need"),
+            ("T leak<T>(T a){return a;} T bad(T a){return a;} int main(){return 0;}","unknown type"),
+            ("T bad<T,U>(T a,U b){return b;} int main(){return 0;}","type mismatch"),
+            ("T bad<T,U>(T a,U b){mut T c=a;c=b;return c;} int main(){return 0;}","type mismatch"),
+            ("int f(int x){return x;} T bad<T>(T a){return f(a);} int main(){return 0;}","type mismatch"),
+        ] {
+            let got=source(src).unwrap_err();
+            assert!(got.contains(error),"{src}: {got}");
+        }
+    }
+
+    #[test]
+    fn opaque_types_have_no_operators_or_aggregate_access() {
+        for (body, error) in [
+            ("return x+x;", "arithmetic"),
+            ("bool b=x==x; return x;", "equality"),
+            ("bool b=x<x; return x;", "comparison"),
+            ("if(x){return x;} return x;", "if condition"),
+            ("mut T y=x; y+=x; return x;", "compound assignment"),
+            ("return x[0];", "indexing requires an array"),
+            ("return x.y;", "requires a structure"),
+            ("return bytes_slice(x,0,1);", "type mismatch"),
+        ] {
+            let s = format!("T f<T>(T x){{{body}}} int main(){{return 0;}}");
+            let got = source(&s).unwrap_err();
+            assert!(got.contains(error), "{s}: {got}");
+        }
+    }
+
+    #[test]
+    fn typed_results_support_storage_identity_and_not_interchange() {
+        source(
+            "struct Pair{IntResult value; BytesResult data;}
+          T id<T>(T x){return x;}
+          IntResult take(Pair p){return id(p.value);}
+          BytesResult keep(BytesResult r){mut BytesResult copy=id(r); copy=r; return copy;}
+          int main(){return 0;}",
+        )
+        .unwrap();
+        for src in [
+            "IntResult f(BytesResult r){return r;} int main(){return 0;}",
+            "bool f(IntResult a,IntResult b){return a==b;} int main(){return 0;}",
+            "BytesResult[2] f(BytesResult a){return [a,a];} int main(){return 0;}",
+        ] {
+            assert!(source(src).is_err(), "{src}");
+        }
+    }
+
+    #[test]
+    fn rejects_direct_and_indirect_generic_cycles_but_not_ordinary_recursion() {
+        for functions in [
+            "T r<T>(T x){return r(x);}",
+            "T a<T>(T x){return b(x);} U b<U>(U u){return a(u);}",
+            "int a<T>(T x){return b();} int b(){return c();} int c(){return a(1);}",
+            "int a<T>(T x){if(false){return a(true);} return 0;}",
+        ] {
+            let s = format!("{functions} int main(){{return 0;}}");
+            assert!(
+                source(&s).unwrap_err().contains("recursive call cycle"),
+                "{s}"
+            );
+        }
+        source("T id<T>(T x){return x;} int a(int n){return b(n);} int b(int n){if(n==0){return id(1);}return a(n-1);} int main(){return a(2);}").unwrap();
+    }
+
+    #[test]
+    fn declaration_limits_apply_even_to_direct_ast_clients() {
+        for (params, error) in [
+            (vec!["T", "T"], "duplicate type parameter"),
+            (
+                vec!["T", "U", "V", "W", "X", "Y", "Z", "A", "B"],
+                "at most 8",
+            ),
+            (vec!["IntResult"], "invalid or reserved"),
+        ] {
+            let mut p = super::super::parse::parse("T id<T>(T x){return x;} int main(){return 0;}")
+                .unwrap();
+            p.functions[0].type_params = params.into_iter().map(str::to_owned).collect();
+            assert!(check(&p).unwrap_err().contains(error));
+        }
+    }
+
+    #[test]
+    fn opaque_params_preserve_the_existing_frame_budget() {
+        let good = (0..511).map(|i| format!("T v{i}=x;")).collect::<String>();
+        source(&format!(
+            "T f<T>(T x){{{good} return x;}} int main(){{return 0;}}"
+        ))
+        .unwrap();
+        assert!(source(&format!(
+            "T f<T>(T x){{{good} T extra=x;return x;}} int main(){{return 0;}}"
+        ))
+        .unwrap_err()
+        .contains("512 scalar cells"));
+    }
+
+    /// Each layer adds one parameter position with four possible concrete
+    /// types. There is no recursive call and no type constructor.
+    fn fanout(layers: usize, leaf: &str) -> String {
+        let choices = ["1", "true", "2.0", r#""x""#];
+        let mut s = String::new();
+        for level in 0..=layers {
+            let vars = (0..level).map(|i| format!("v{i}")).collect::<Vec<_>>();
+            if level == 0 {
+                s.push_str("int main(){");
+            } else {
+                let ts = (0..level).map(|i| format!("T{i}")).collect::<Vec<_>>();
+                let params = ts
+                    .iter()
+                    .zip(&vars)
+                    .map(|(t, v)| format!("{t} {v}"))
+                    .collect::<Vec<_>>();
+                s.push_str(&format!(
+                    "int g{level}<{}>({}){{",
+                    ts.join(","),
+                    params.join(",")
+                ));
+            }
+            if level == layers {
+                s.push_str(leaf);
+            } else {
+                let prefix = if vars.is_empty() {
+                    String::new()
+                } else {
+                    vars.join(",") + ","
+                };
+                let calls = choices
+                    .iter()
+                    .map(|x| format!("g{}({prefix}{x})", level + 1))
+                    .collect::<Vec<_>>();
+                s.push_str(&format!("return {};", calls.join("+")));
+            }
+            s.push('}');
+        }
+        s
+    }
+
+    #[test]
+    fn rejects_excessive_distinct_specializations_even_on_acyclic_graphs() {
+        source(&fanout(4, "return 0;")).unwrap(); // 4+16+64+256 distinct instances
+        assert!(source(&fanout(5, "return 0;"))
+            .unwrap_err()
+            .contains("generic specialization limit exceeded (1024)"));
+    }
+
+    #[test]
+    fn bounds_symbolic_edge_expansion_even_if_concrete_sinks_coincide() {
+        let items = ["v0", "v1", "v2", "v3", "1", "true", "2.0", r#""x""#];
+        let mut leaf = String::new();
+        // 257 different call shapes, in 256 instances. All map to at most
+        // 4^3 concrete sink instances; the *edge work* limit triggers first.
+        for i in 0..257 {
+            leaf.push_str(&format!(
+                "int a{i}=sink({},{},{});",
+                items[i / 64],
+                items[(i / 8) % 8],
+                items[i % 8]
+            ));
+        }
+        leaf.push_str("return 0;");
+        let src = fanout(4, &leaf) + "int sink<A,B,C>(A a,B b,C c){return 0;}";
+        assert!(source(&src)
+            .unwrap_err()
+            .contains("generic call expansion budget exceeded (65536)"));
     }
 }

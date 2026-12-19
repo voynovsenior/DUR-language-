@@ -6,6 +6,8 @@ mod collections;
 mod core;
 #[allow(dead_code)]
 mod io;
+#[allow(dead_code)]
+mod results;
 #[cfg(test)]
 pub(crate) use core::text_literal;
 pub(crate) use core::{make_bytes, read_bytes, read_text, trap, Bytes, Text};

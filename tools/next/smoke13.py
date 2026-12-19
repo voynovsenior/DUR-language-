@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 
-VERSION = "DUR Next 1.3.0-alpha.1"
+VERSION = "DUR Next 1.4-dev"
 
 
 def run(args, cwd, env, *, want=None, error=None, timeout=60):

@@ -12,8 +12,8 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const VERSION: &str = "DUR Next 1.3.0-alpha.1";
-const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build FILE.dur OUTPUT | run FILE.dur";
+const VERSION: &str = "DUR Next 1.4-dev";
+const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build FILE.dur OUTPUT | run FILE.dur | package [check|check-json|run] DIR | package [build|export-rust] DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -184,6 +184,33 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     match args {
         [cmd] if cmd == "--version" => println!("{VERSION}"),
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
+        [cmd, op, dir] if cmd == "package" && op == "check" => {
+            let entry = durc::next::package_entry(Path::new(dir))?;
+            durc::next::check_file(&entry)?;
+            println!("OK");
+        }
+        [cmd, op, dir] if cmd == "package" && op == "check-json" => {
+            let (report, good) = match durc::next::package_entry(Path::new(dir)) {
+                Ok(entry) => durc::next::check_json_file(&entry),
+                Err(message) => durc::next::diagnostic_report(Err(message)),
+            };
+            println!("{report}");
+            if !good {
+                process::exit(1);
+            }
+        }
+        [cmd, op, dir] if cmd == "package" && op == "run" => {
+            let entry = durc::next::package_entry(Path::new(dir))?;
+            execute(entry.as_os_str())?;
+        }
+        [cmd, op, dir, output] if cmd == "package" && op == "build" => {
+            let entry = durc::next::package_entry(Path::new(dir))?;
+            build(entry.as_os_str(), output)?;
+        }
+        [cmd, op, dir, output] if cmd == "package" && op == "export-rust" => {
+            let entry = durc::next::package_entry(Path::new(dir))?;
+            export(entry.as_os_str(), output)?;
+        }
         [cmd, file] if cmd == "check" => {
             durc::next::check_file(Path::new(file))?;
             println!("OK");

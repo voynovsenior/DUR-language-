@@ -1,5 +1,5 @@
 use super::ast::Type;
-use Type::{Bool, Bytes, Float, Int, IntVec, Json, Text};
+use Type::{Bool, Bytes, BytesResult, Float, Int, IntResult, IntVec, Json, Text};
 
 pub struct Builtin {
     pub rust: &'static str,
@@ -9,6 +9,25 @@ pub struct Builtin {
 
 pub fn resolve(name: &str) -> Option<Builtin> {
     let (rust, args, out): (&'static str, &'static [Type], Type) = match name {
+        "try_float_to_int" => ("dur_host::results::try_float_to_int", &[Float], IntResult),
+        "try_i64_from_be" => ("dur_host::results::try_i64_from_be", &[Bytes], IntResult),
+        "try_bytes_from_hex" => (
+            "dur_host::results::try_bytes_from_hex",
+            &[Text],
+            BytesResult,
+        ),
+        "int_result_ok" => ("dur_host::results::int_result_ok", &[IntResult], Bool),
+        "int_result_code" => ("dur_host::results::int_result_code", &[IntResult], Int),
+        "int_result_or" => ("dur_host::results::int_result_or", &[IntResult, Int], Int),
+        "bytes_result_ok" => ("dur_host::results::bytes_result_ok", &[BytesResult], Bool),
+        "bytes_result_code" => ("dur_host::results::bytes_result_code", &[BytesResult], Int),
+        "bytes_result_or" => (
+            "dur_host::results::bytes_result_or",
+            &[BytesResult, Bytes],
+            Bytes,
+        ),
+        "try_store_read" => ("dur_host::cap_io::try_store_read", &[Text], BytesResult),
+        "try_tcp_exchange" => ("dur_host::cap_io::try_tcp_exchange", &[Bytes], BytesResult),
         "vec_new" => ("dur_host::collections::vec_new", &[], IntVec),
         "vec_len" => ("dur_host::collections::vec_len", &[IntVec], Int),
         "vec_get" => ("dur_host::collections::vec_get", &[IntVec, Int], Int),

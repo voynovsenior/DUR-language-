@@ -1,0 +1,40 @@
+import lib.format;
+
+int factorial(int n) {
+    if (n <= 1) { return 1; }
+    return n * factorial(n - 1);
+}
+
+int main() {
+    // Invalid hex/width are returned as data; a valid signed input still works next.
+    BytesResult bad_hex = try_bytes_from_hex("not hex");
+    IntResult bad_int = read_signed_hex("00");
+    if (bytes_result_ok(bad_hex) || bytes_result_code(bad_hex) != 1) { return -1; }
+    if (int_result_ok(bad_int) || int_result_code(bad_int) != 1) { return -2; }
+    int fallback = identity(int_result_or(bad_int, 7));
+
+    IntResult valid = read_signed_hex("fffffffffffffff6");
+    if (!int_result_ok(valid) || int_result_code(valid) != 0) { return -3; }
+    int decoded = pick(true, int_result_or(valid, 0));
+    if (decoded != -10 || !identity(true)) { return -4; }
+
+    IntResult overflow = try_float_to_int(9223372036854775808.0);
+    IntResult truncated = try_float_to_int(-4.75);
+    if (int_result_ok(overflow) || int_result_code(overflow) != 1) { return -5; }
+    if (!int_result_ok(truncated) || int_result_or(truncated, 0) != -4) { return -6; }
+
+    // With no storage permission or no file, use a single offline byte instead.
+    // If a valid file named bonus exists in the configured store, use its first byte.
+    BytesResult stored = try_store_read("bonus");
+    Bytes backup = identity(bytes_from_hex("04"));
+    int stored_code = bytes_result_code(stored);
+    if (!bytes_result_ok(stored) && stored_code != 2 && stored_code != 3) { return -7; }
+    Bytes bonus = pick(decoded, bytes_result_or(stored, backup));
+    if (bytes_len(bonus) == 0) { return -8; }
+
+    // Run this example with DUR_NET_ADDR unset. When the capability is denied
+    // a fallback is selected and the computation continues without any peer.
+    BytesResult exchange = try_tcp_exchange(backup);
+    if (bytes_result_ok(exchange) || bytes_result_code(exchange) != 2) { return -9; }
+    return factorial(5) - decoded + fallback + bytes_get(bonus, 0);
+}

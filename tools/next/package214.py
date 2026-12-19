@@ -20,13 +20,15 @@ REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
-EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur",
+EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 GAPS_PROJECT = "examples/gaps214"
 GAPS_FILES = [f"{GAPS_PROJECT}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/codec.dur")]
 PROPAGATION_PROJECT = "examples/propagation214"
 PROPAGATION_FILES = [f"{PROPAGATION_PROJECT}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/sensor.dur")]
+BORROWED_BUFFER = "examples/borrowed-buffer214"
+BORROWED_BUFFER_FILES = [f"{BORROWED_BUFFER}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/buffer.dur")]
 WORKSPACE = "examples/workspace214"
 WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
 WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
@@ -73,9 +75,11 @@ def test_extracted(folder, executable, work, vm_name=None):
     check([cli, "check", folder / OWN], work, sans, "OK")
     check([cli, "check", folder / REBORROW], work, sans, "OK")
     check([cli, "check", folder / ENUMS], work, sans, "OK")
+    check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
     check([cli, "package", "check", folder / GAPS_PROJECT], work, sans, "OK")
     check([cli, "package", "check", folder / PROPAGATION_PROJECT], work, sans, "OK")
+    check([cli, "package", "check", folder / BORROWED_BUFFER], work, sans, "OK")
     check([cli, "check-json", folder / OWN], work, sans, '{"ok":true,"diagnostic":null}')
     bad = work / "rejected move.dur"
     bad.write_text(
@@ -99,10 +103,12 @@ def test_extracted(folder, executable, work, vm_name=None):
     for source, expected in ((folder / OWN, "142"),
                              (folder / REBORROW, "142"),
                              (folder / ENUMS, "42"),
+                             (folder / "examples/scoped_traits/main.dur", "42"),
                              (folder / "examples/static214.dur", "42"),
                              (folder / "examples/inference_int.dur", "11")):
         check([cli, "run", source], work, env, expected, timeout=600)
     check([cli, "package", "run", folder / PROJECT], work, env, "141", timeout=600)
+    check([cli, "package", "run", folder / BORROWED_BUFFER], work, env, "42", timeout=600)
     if vm_name:
         bytecode = work / "verified.durb"
         vm = folder / vm_name
@@ -123,7 +129,7 @@ def package(variant, binary, vm_binary=None):
                "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
                "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
-               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + [
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
                    "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
                    "docs/adr/0013-scalar-trait-defaults.md",
@@ -137,6 +143,9 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0022-parametric-standard-sum-types.md",
                    "docs/adr/0023-dur1-bounded-control-flow.md",
                    "docs/adr/0024-standard-postfix-propagation.md",
+                   "docs/adr/0025-exclusive-byte-return-loans.md",
+                   "docs/adr/0026-scoped-traits.md",
+                   "docs/evidence/DUR-2.1.4-dev-input-limits.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",
                    "docs/evidence/DUR-2.1.4-dev-b247358-hosts.md"]}}

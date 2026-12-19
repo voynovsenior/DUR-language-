@@ -1,5 +1,10 @@
 # ADR 0018: explicit shared Bytes return lifetime (next DUR development slice)
 
+Historical note: [ADR 0025](0025-exclusive-byte-return-loans.md) extends this
+profile to source-bound exclusive results. The shared-return rules and the
+other scope limits below are unchanged; only the exclusion of exclusive
+results is superseded.
+
 A free function may return a shared byte reference when its signature explicitly names one
 borrowed parameter as the result's sole origin:
 

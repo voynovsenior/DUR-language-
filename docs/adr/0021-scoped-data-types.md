@@ -1,5 +1,7 @@
 # ADR 0021: Scoped data types
 
+[ADR 0026](0026-scoped-traits.md) extends scoped projects to traits.
+
 This extends [ADR 0020](0020-scoped-function-modules.md). Ordinary projects
 remain flat unless the entry file declares `module NAME scoped;`. In a
 scoped project, user-defined enums and structs now occupy their declaring

@@ -579,8 +579,8 @@ fn signature_type(
 ) -> String {
     let rust = ty(kind, type_params, features);
     if origin {
-        // Checked contracts select one shared/exclusive input and a shared
-        // output; unrelated borrowed parameters retain independent elision.
+        // Tie the checked input and result to one lifetime without dropping
+        // mutability. Unrelated references retain independent elision.
         let inner = rust
             .strip_prefix('&')
             .expect("checked Bytes reference in signature");

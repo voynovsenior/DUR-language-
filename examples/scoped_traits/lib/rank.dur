@@ -1,0 +1,8 @@
+module lib.rank;
+
+pub trait Scored {
+    static int measure(Self x);
+    static int total(Self x) { return Scored::Self::measure(x) + bonus(); }
+}
+
+int bonus() { return 2; }

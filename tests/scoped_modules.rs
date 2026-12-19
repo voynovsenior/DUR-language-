@@ -206,16 +206,11 @@ fn retains_lexical_shadowing_and_requires_unambiguous_scoped_modules() {
 }
 
 #[test]
-fn refuses_traits_and_c_export_but_preserves_flat_projects() {
+fn refuses_scoped_c_export_and_keeps_flat_modules() {
     let f = Fixture::new();
     f.put("lib.dur", "int helper() { return 42; }");
     let entry = f.entry("module app; import lib; int main() { return helper(); }");
     assert!(cli("check", &entry).status.success());
-    f.put("lib.dur", "module lib; trait Hidden {}");
-    f.rejects(
-        "module app scoped; import lib; int main(){ return 0; }",
-        "scoped modules do not support trait or impl declarations",
-    );
     f.put("lib.dur", "module lib scoped; int helper() { return 42; }");
     f.rejects(
         "module app; import lib; int main(){ return 0; }",
@@ -250,4 +245,139 @@ fn refuses_traits_and_c_export_but_preserves_flat_projects() {
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(expected), "{stderr}");
+}
+
+const SCOPED_TRAITS: &str = r#"
+module lib.rank;
+pub trait Scored {
+    static int base(Self n);
+    static int score(Self n) {
+        Self local = n;
+        return Scored::Self::base(local) + private_bonus();
+    }
+}
+int private_bonus() { return 2; }
+trait Hidden {
+    static int value(Self n) { return 0; }
+}
+impl Hidden for int {}
+T preserve<T: Hidden>(T x) { return x; }
+pub int check_hidden() { return preserve(Hidden::int::value(0)); }
+"#;
+
+#[test]
+fn scoped_trait_bounds_impls_and_default_bodies_execute_natively() {
+    let f = Fixture::new();
+    f.put("lib/rank.dur", SCOPED_TRAITS);
+    f.put(
+        "lib/local.dur",
+        r#"
+        module lib.local;
+        pub trait Scored { static int score(Self n) { return 99; } }
+        impl Scored for int {}
+    "#,
+    );
+    let entry = f.entry(
+        r#"
+        module app scoped;
+        import lib.rank;
+        import lib.local;
+        impl lib.rank.Scored for int {
+            static int base(int n) { return n; }
+        }
+        pub T preserve<T: lib.rank.Scored>(T x) { return x; }
+        int private_bonus() { return 500; }
+        int main() {
+            if (lib.local.Scored::int::score(0) == 99) {
+                return lib.rank.Scored::int::score(preserve(40)) + lib.rank.check_hidden();
+            }
+            return 0;
+        }
+    "#,
+    );
+    let checked = cli("check", &entry);
+    assert!(checked.status.success(), "{checked:?}");
+    let execution = cli("run", &entry);
+    assert!(execution.status.success(), "{execution:?}");
+    assert_eq!(execution.stdout, b"42\n");
+}
+
+#[test]
+fn scoped_traits_reject_private_guessed_unqualified_and_transitive_names() {
+    let f = Fixture::new();
+    f.put("lib/rank.dur", SCOPED_TRAITS);
+    f.put(
+        "relay.dur",
+        "module relay; import lib.rank; pub int value(){ return 42; }",
+    );
+    for (source, reason) in [
+        ("import lib.rank; int main() { return lib.rank.Hidden::int::value(42); }", "trait 'lib.rank.Hidden' is private"),
+        ("import lib.rank; int main() { return __dur_module_6c69622e72616e6b_48696464656e::int::value(42); }", "unknown local trait '__dur_module_"),
+        ("import lib.rank; T f<T: lib.rank.Hidden>(T x) { return x; } int main(){ return 42; }", "trait 'lib.rank.Hidden' is private"),
+        ("import lib.rank; impl lib.rank.Hidden for bool {} int main(){ return 42; }", "trait 'lib.rank.Hidden' is private"),
+        ("import lib.rank; T f<T: Scored>(T x) { return x; } int main(){ return 42; }", "unknown local trait 'Scored'"),
+        ("import relay; T f<T: lib.rank.Scored>(T x) { return x; } int main(){ return 42; }", "module 'lib.rank' is not directly imported"),
+        ("import relay; impl lib.rank.Scored for int {} int main(){ return 42; }", "module 'lib.rank' is not directly imported"),
+        ("import relay; int main(){ return lib.rank.Scored::int::score(42); }", "module 'lib.rank' is not directly imported"),
+    ] {
+        f.rejects(&format!("module app scoped; {source}"), reason);
+    }
+    let entry = f.entry(
+        "module app scoped; import lib.rank; int main(){ return lib.rank.Hidden::int::value(0); }",
+    );
+    let emission = cli("emit-rust", &entry);
+    assert_eq!(emission.status.code(), Some(1));
+    assert!(emission.stdout.is_empty(), "{emission:?}");
+}
+
+#[test]
+fn scoped_trait_exports_fail_closed_and_impl_coherence_is_preserved() {
+    let f = Fixture::new();
+    f.put(
+        "lib/rank.dur",
+        &format!("{SCOPED_TRAITS}\npub T leaks<T: Hidden>(T x) {{ return x; }}"),
+    );
+    f.rejects(
+        "module app scoped; import lib.rank; int main(){ return 42; }",
+        "public declaration exposes private trait 'Hidden'",
+    );
+    f.rejects(
+        "module app scoped; trait Hidden {} pub impl Hidden for int {} int main(){ return 42; }",
+        "trait implementations cannot be declared pub",
+    );
+    f.rejects(
+        "module app scoped; trait Label {} struct Label { int x; } int main(){ return 42; }",
+        "duplicate declaration 'Label'",
+    );
+    f.rejects(
+        "module app scoped; trait Label {} T f<Label>(Label x){ return x; } int main(){ return 42; }",
+        "type parameter Label shadows a type",
+    );
+    f.rejects(
+        "module app scoped; trait Label {} int main(){ int Label = 1; return 42; }",
+        "binding shadows type name: Label",
+    );
+    f.put(
+        "lib/rank.dur",
+        "module lib.rank; pub trait Scored {} impl Scored for int {}",
+    );
+    f.rejects(
+        "module app scoped; import lib.rank; impl lib.rank.Scored for int {} int main(){ return 42; }",
+        "duplicate marker impl",
+    );
+}
+
+#[test]
+fn flat_trait_projects_keep_their_unchanged_behavior() {
+    let f = Fixture::new();
+    f.put(
+        "lib.dur",
+        "trait Read { static int value(Self v){ return 42; } }",
+    );
+    let entry = f.entry(
+        "module app; import lib; impl Read for int {} int main(){ return Read::int::value(0); }",
+    );
+    let execution = cli("run", &entry);
+    assert!(execution.status.success(), "{execution:?}");
+    assert_eq!(execution.stdout, b"42\n");
 }

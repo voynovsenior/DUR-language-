@@ -11,7 +11,7 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Explicit source parameters bind returned shared Bytes loans to caller loans with escape checking. Arbitrary lifetimes, exclusive returns, projected places, partial moves and general destructor order are not established.",
+      "reason": "Explicit source parameters bind returned shared and exclusive Bytes loans to caller loans with escape and alias checking. Arbitrary lifetimes, projected places, partial moves and general destructor order are not established.",
       "evidence": []
     },
     {
@@ -29,7 +29,7 @@
     {
       "id": "language.modules-visibility-packages",
       "status": "blocked",
-      "reason": "Opt-in scoped modules expose functions and selected nominal data types while rejecting private leaks; trait export, independent module compilation and locked external dependencies remain unverified.",
+      "reason": "Opt-in scoped modules expose functions, selected nominal types and scalar traits while rejecting private leaks; independent module compilation and locked external dependencies remain unverified.",
       "evidence": []
     },
     {
@@ -83,7 +83,7 @@
     {
       "id": "safety.resource-limits",
       "status": "blocked",
-      "reason": "Bounded helpers and passing examples do not validate worst-case limits or compiler/runtime regressions across the complete stable profile.",
+      "reason": "Published front-end input caps have CLI boundary checks, but worst-case compiler work, runtime limits and regressions across the complete stable profile remain unverified.",
       "evidence": []
     },
     {
@@ -95,7 +95,7 @@
     {
       "id": "compiler.performance-regression",
       "status": "blocked",
-      "reason": "Development timing data alone cannot verify a fixed-runner regression budget for incremental builds, peak memory, binary sizes and representative runtime workloads.",
+      "reason": "A fail-closed comparator validates reviewed baseline inputs for selected time, binary size and peak-RSS metrics. No reviewed fixed-runner candidate evidence covers incremental builds or representative workloads.",
       "evidence": []
     },
     {

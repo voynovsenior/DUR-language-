@@ -88,6 +88,35 @@ RETURN_VIEW_RUNTIME = RELAY_BYTES + "int main() { " + OWN + (
     "ref Bytes r = relay(ref owner); int result = bytes_get(borrow_bytes(r), 0); "
     "own Bytes moved = move owner; return result; }"
 )
+MUTABLE_VIEW_BYTES = (
+    "mut ref Bytes mutable_view(mut ref Bytes source) from source { return mut ref source; } "
+    "mut ref Bytes naked_mut(mut ref Bytes source) from source { return source; } "
+    "mut ref Bytes relay_mut(mut ref Bytes source) from source { return mutable_view(naked_mut(source)); } "
+)
+MUTABLE_VIEW_RUNTIME = MUTABLE_VIEW_BYTES + """
+int main() {
+    mut own Bytes first = own_bytes(bytes_from_hex("01"));
+    mut own Bytes second = own_bytes(bytes_from_hex("02"));
+    mut ref Bytes from_relay = relay_mut(mut ref first);
+    int wrote_second = replace_bytes(mut ref second, bytes_from_hex("0a"));
+    int wrote_first = replace_bytes(from_relay, bytes_from_hex("20"));
+    return bytes_get(borrow_bytes(ref first), 0) + bytes_get(borrow_bytes(ref second), 0);
+}
+"""
+MUTABLE_UNRELATED_ARG_RUNTIME = """
+mut ref Bytes choose(mut ref Bytes chosen, ref Bytes side) from chosen {
+    int read = bytes_get(borrow_bytes(side), 0);
+    return mut ref chosen;
+}
+int main() {
+    mut own Bytes first = own_bytes(bytes_from_hex("01"));
+    mut own Bytes second = own_bytes(bytes_from_hex("02"));
+    mut ref Bytes chosen = choose(mut ref first, ref second);
+    int wrote_second = replace_bytes(mut ref second, bytes_from_hex("0a"));
+    int wrote_first = replace_bytes(chosen, bytes_from_hex("20"));
+    return bytes_get(borrow_bytes(ref first), 0) + bytes_get(borrow_bytes(ref second), 0);
+}
+"""
 TRAIT = "trait Rank { static int rank(Self x); } "
 IMPL = "impl Rank for int { static int rank(int v) { return v + 1; } } "
 TRAIT_CHECKS = [
@@ -380,6 +409,8 @@ TEXT_SCALAR_RUNTIME = f"""int main() {{
     return 42;
 }}"""
 HOST_RUNTIME = [
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-return-relay-runtime", MUTABLE_VIEW_RUNTIME, "42"),
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-origin-excludes-unrelated-argument-runtime", MUTABLE_UNRELATED_ARG_RUNTIME, "42"),
     ("ADT-TRY", "operand-evaluated-exactly-once", TRY_ONCE_RUNTIME,
      ("option none evaluated", "result err evaluated", "option some evaluated", "result ok evaluated", "42")),
     ("OWN-RETURN-ORIGIN", "borrow-return-relay-then-move", RETURN_VIEW_RUNTIME, "42"),
@@ -439,7 +470,37 @@ SCOPED_CHECKS += [
      SCOPED_APP + "import lib.codec; int main() { Frame value = lib.codec.Frame::Data(4); return 0; }",
      SCOPED_TYPES_FILES, ("unknown local type", "unqualified")),
 ]
+SCOPED_TRAIT_FILE = (
+    "module lib.measure; pub trait Scale { static int value(Self x); "
+    "static int read(Self x) { return Scale::Self::value(x) + adjustment(); } } "
+    "int adjustment() { return 7; } trait Local {}"
+)
+SCOPED_TRAIT_FILES = (("lib/measure.dur", SCOPED_TRAIT_FILE),)
+SCOPED_TRAIT_MAIN = SCOPED_APP + "import lib.measure; "
+SCOPED_TRAIT_RUNTIME = SCOPED_TRAIT_MAIN + (
+    "impl lib.measure.Scale for int { static int value(int x) { return x; } } "
+    "T preserve<T: lib.measure.Scale>(T x) { return x; } "
+    "int adjustment() { return 999; } "
+    "int main() { return lib.measure.Scale::int::read(preserve(35)); }"
+)
+SCOPED_CHECKS += [
+    ("MOD-QUALIFIED-TRAITS", "qualified-public-trait",
+     SCOPED_TRAIT_RUNTIME, SCOPED_TRAIT_FILES, ()),
+    ("MOD-QUALIFIED-TRAITS", "qualified-private-trait-rejected",
+     SCOPED_TRAIT_MAIN + "impl lib.measure.Local for int {} int main() { return 0; }",
+     SCOPED_TRAIT_FILES, ("trait 'lib.measure.local' is private",)),
+    ("MOD-QUALIFIED-TRAITS", "private-trait-bound-cannot-leak",
+     SCOPED_TRAIT_MAIN + "int main() { return 0; }",
+     (("lib/measure.dur", SCOPED_TRAIT_FILE + " pub T leak<T: Local>(T x) { return x; }"),),
+     ("public declaration exposes private trait 'local'",)),
+    ("MOD-QUALIFIED-TRAITS", "transitive-trait-bound-rejected",
+     SCOPED_APP + "import wrapper; T preserve<T: lib.measure.Scale>(T x) { return x; } int main() { return 0; }",
+     SCOPED_TRAIT_FILES + (("wrapper.dur", "module wrapper; import lib.measure;"),),
+     ("module 'lib.measure' is not directly imported",)),
+]
 BORROW_RETURN_CHECKS = [
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-return-relay-then-access", MUTABLE_VIEW_RUNTIME, ()),
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-origin-excludes-unrelated-argument", MUTABLE_UNRELATED_ARG_RUNTIME, ()),
     ("OWN-RETURN-ORIGIN", "return-annotated-input", RETURN_VIEW_RUNTIME, ()),
     ("OWN-RETURN-ORIGIN", "shared-return-from-exclusive-input",
      "ref Bytes freeze(mut ref Bytes source) from source { return ref source; } int main() { " + MUT
@@ -447,6 +508,25 @@ BORROW_RETURN_CHECKS = [
        'int replaced = replace_bytes(mut ref owner, bytes_from_hex("22")); return read; }', ()),
 ]
 STAGES = [
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-result-requires-exclusive-source",
+     "mut ref Bytes wrong(ref Bytes source) from source { return source; } int main() { return 0; }",
+     ("exclusive return lifetime origin 'source' must name a mut ref bytes parameter",), "type"),
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-result-from-wrong-parameter",
+     "mut ref Bytes wrong(mut ref Bytes a, mut ref Bytes b) from a { return mut ref b; } int main() { return 0; }",
+     ("dur-o005:",), "ownership"),
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-result-from-local-owner",
+     "mut ref Bytes wrong(mut ref Bytes input) from input { " + MUT + "return mut ref owner; } int main() { return 0; }",
+     ("dur-o005:",), "ownership"),
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-result-conflicts-with-owner-move",
+     MUTABLE_VIEW_BYTES + "int main() { " + MUT
+     + "mut ref Bytes r = relay_mut(mut ref owner); own Bytes moved = move owner; "
+       'return replace_bytes(r, bytes_from_hex("31")); }',
+     ("dur-o002:",), "ownership"),
+    ("OWN-MUT-RETURN-ORIGIN", "mutable-result-conflicts-with-parent-mutation",
+     MUTABLE_VIEW_BYTES + "int main() { " + MUT
+     + "mut ref Bytes p = mut ref owner; mut ref Bytes r = relay_mut(p); "
+       'int n = replace_bytes(p, bytes_from_hex("31")); return replace_bytes(r, bytes_from_hex("32")); }',
+     ("dur-o002:",), "ownership"),
     ("OWN-RETURN-ORIGIN", "missing-return-origin",
      "ref Bytes wrong(ref Bytes input) { return ref input; } int main() { return 0; }",
      ("returning borrowed bytes requires 'from parameter'",), "type"),
@@ -686,6 +766,10 @@ def main(argv=None):
             path.mkdir()
             rows.append(record("MOD-QUALIFIED-TYPES", "scoped-public-enum-and-record-native", "native-profiles-and-opt0-opt3",
                                lambda: native_equal(tool, path, env, SCOPED_TYPES_RUNTIME, "42", None, SCOPED_TYPES_FILES)))
+            path = root / "scoped-public-trait-native"
+            path.mkdir()
+            rows.append(record("MOD-QUALIFIED-TRAITS", "scoped-public-trait-native", "native-profiles-and-opt0-opt3",
+                               lambda: native_equal(tool, path, env, SCOPED_TRAIT_RUNTIME, "42", None, SCOPED_TRAIT_FILES)))
             for rule, ident, source, value, trap in runtime_cases():
                 path = root / ident
                 path.mkdir()

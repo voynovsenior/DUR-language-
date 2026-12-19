@@ -1,0 +1,52 @@
+{
+  "schema": "dur-perf-policy/1",
+  "runner_id": "replace-with-dedicated-linux-id",
+  "baseline_commit": "0000000000000000000000000000000000000000",
+  "baseline_report_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "budgets": {
+    "memory.ledger_check_max_rss_kib": {
+      "max_percent": 10,
+      "floor": 0
+    },
+    "size.compiler_bytes": {
+      "max_percent": 10,
+      "floor": 0
+    },
+    "size.ledger_executable_max_bytes": {
+      "max_percent": 10,
+      "floor": 0
+    },
+    "timing.ledger.build_fresh_output.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    },
+    "timing.ledger.check_fresh_workspace.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    },
+    "timing.ledger.check_unchanged.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    },
+    "timing.ledger.native_process_start_to_exit.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    },
+    "timing.modules.check_initial.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    },
+    "timing.modules.check_local_body_edit.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    },
+    "timing.modules.check_signature_and_consumer_edit.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    },
+    "timing.ownership.check_fresh_workspace.p95_ms": {
+      "max_percent": 10,
+      "floor": 1
+    }
+  }
+}

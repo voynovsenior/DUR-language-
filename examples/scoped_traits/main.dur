@@ -1,0 +1,10 @@
+module app scoped;
+import lib.rank;
+
+impl lib.rank.Scored for int {
+    static int measure(int x) { return x; }
+}
+
+T keep<T: lib.rank.Scored>(T x) { return x; }
+
+int main() { return lib.rank.Scored::int::total(keep(40)); }

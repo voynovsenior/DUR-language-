@@ -93,10 +93,13 @@ fn rejects_missing_misplaced_and_unsupported_annotations() {
             "borrowed Bytes parameter",
         ),
         (
-            "mut ref Bytes f(mut ref Bytes p) from p{return p;}",
-            "exclusively is not supported",
+            "mut ref Bytes f(ref Bytes p) from p{return p;}",
+            "mut ref Bytes parameter",
         ),
-        ("int f(ref Bytes p) from p{return 0;}", "requires a shared"),
+        (
+            "int f(ref Bytes p) from p{return 0;}",
+            "requires a 'ref Bytes' or 'mut ref Bytes' result",
+        ),
     ] {
         let full = format!("{bad}\nint main() {{ return 0; }}");
         let error = next::check(&full).unwrap_err();

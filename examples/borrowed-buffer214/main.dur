@@ -1,0 +1,11 @@
+module app scoped;
+import lib.buffer;
+
+int main() {
+    mut own Bytes buffer = own_bytes(bytes_from_hex("00"));
+    mut ref Bytes parent = mut ref buffer;
+    mut ref Bytes editor = lib.buffer.edit(mut ref parent);
+    int status = replace_bytes(editor, bytes_from_hex("2a"));
+    // The returned loan ends at its last use; the parent is usable again.
+    return bytes_get(borrow_bytes(ref parent), 0);
+}

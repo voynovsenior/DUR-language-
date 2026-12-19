@@ -1,0 +1,5 @@
+module lib.buffer;
+
+pub mut ref Bytes edit(mut ref Bytes source) from source {
+    return mut ref source;
+}

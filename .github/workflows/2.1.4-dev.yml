@@ -89,6 +89,8 @@ jobs:
       - name: Run reproducible generative scalar checks
         if: runner.os == 'Linux'
         run: python3 tools/release/generated214.py --compiler target/release/dur-next
+      - name: Verify front-end input limits without Rust or Cargo
+        run: ${{ matrix.python }} tools/release/limits214.py --compiler ${{ matrix.binary }}
       - name: Verify native programs from extracted development ZIP
         run: ${{ matrix.python }} tools/next/package214.py ${{ matrix.variant }} ${{ matrix.binary }} --vm ${{ matrix.vm }}
         env:

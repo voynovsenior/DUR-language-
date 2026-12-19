@@ -398,7 +398,7 @@ impl<'a> Parser<'a> {
             parts.push(self.name()?);
         }
         if parts.iter().any(|name| !scoped_identifier(name)) {
-            return Err(self.fail("invalid scoped type path"));
+            return Err(self.fail("invalid scoped name path"));
         }
         Ok(parts.join("."))
     }
@@ -521,7 +521,7 @@ impl<'a> Parser<'a> {
                 return Err(error(at, format!("duplicate type parameter '{name}'")));
             }
             if self.accept(Token::Sym(":")) {
-                params.bounds.push((name.clone(), self.name()?));
+                params.bounds.push((name.clone(), self.scoped_name()?));
             }
             params.names.push(name);
             if self.accept(Token::Sym(">")) {
@@ -540,13 +540,14 @@ impl<'a> Parser<'a> {
         let mut static_methods = Vec::new();
         while self.peek() != Token::Eof {
             let public = self.scoped_exports.is_some() && self.accept(Token::Name("pub"));
-            if public && matches!(self.peek(), Token::Name("trait" | "impl")) {
-                return Err(
-                    self.fail("only functions and data types can be exported from a scoped module")
-                );
+            if public && self.peek() == Token::Name("impl") {
+                return Err(self.fail("trait implementations cannot be declared pub"));
             }
             if self.accept(Token::Name("trait")) {
                 let name = self.name()?;
+                if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
+                    exports.insert(name.clone());
+                }
                 self.sym("{")?;
                 let mut count = 0;
                 while !self.accept(Token::Sym("}")) {
@@ -574,7 +575,7 @@ impl<'a> Parser<'a> {
                 }
                 traits.push(name);
             } else if self.accept(Token::Name("impl")) {
-                let trait_name = self.name()?;
+                let trait_name = self.scoped_name()?;
                 self.expect(Token::Name("for"), "'for'")?;
                 let ty = self.ty()?;
                 self.sym("{")?;
@@ -1078,16 +1079,12 @@ impl<'a> Parser<'a> {
             };
             return Measured::new(Expr::StdVariant(ty, variant, args), depth, byte);
         }
+        // A qualified prefix can own a record, enum variant or scalar
+        // trait method. Let the usual postfix grammar distinguish them.
+        let module_path = self.scoped_expr_name(name)?;
+        let name = module_path.as_deref().unwrap_or(name);
         let qualified;
-        let name = if let Some(path) = self.scoped_expr_name(name)? {
-            if self.accept(Token::Sym(":")) {
-                self.sym(":")?;
-                let variant = self.name()?;
-                return self.user_variant(path, variant, byte, recursion);
-            }
-            qualified = path;
-            qualified.as_str()
-        } else if self.accept(Token::Sym(":")) {
+        let name = if self.accept(Token::Sym(":")) {
             self.sym(":")?;
             let ty = self.ty()?;
             if !self.accept(Token::Sym(":")) {

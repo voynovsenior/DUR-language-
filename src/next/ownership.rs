@@ -1,4 +1,4 @@
-//! Ownership-only CFG over resolved, typed, named byte places (ADRs 0011 and 0018).
+//! Ownership-only CFG over resolved, typed, named byte places (ADRs 0011, 0018 and 0025).
 use super::ast::{Binary, Expr, Function, Program, Stmt, Type};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -21,6 +21,18 @@ struct Loan {
     // Shared descendants do not let an independent access bypass that loan.
     guard: Option<Id>,
 }
+#[derive(Clone, Copy)]
+struct CallOrigin {
+    parameter: usize,
+    exclusive: bool,
+}
+struct ReturnOrigin<'a> {
+    owner: Id,
+    name: &'a str,
+    exclusive: bool,
+}
+type CallOrigins<'a> = BTreeMap<&'a str, CallOrigin>;
+
 enum Event {
     Nop,
     Init(Id),
@@ -40,12 +52,12 @@ struct Graph<'a> {
     owners: Vec<&'a str>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     loops: Vec<(Id, Id)>,
-    returned_from: Option<(Id, &'a str)>,
-    call_origins: &'a BTreeMap<&'a str, usize>,
+    returned_from: Option<ReturnOrigin<'a>>,
+    call_origins: &'a CallOrigins<'a>,
 }
 
 impl<'a> Graph<'a> {
-    fn new(call_origins: &'a BTreeMap<&'a str, usize>) -> Self {
+    fn new(call_origins: &'a CallOrigins<'a>) -> Self {
         Self {
             nodes: vec![Node {
                 ev: Event::Nop,
@@ -132,13 +144,13 @@ impl<'a> Graph<'a> {
         Ok(())
     }
     fn call(&mut self, callee: &str, args: &'a [Expr]) -> Result<Option<Id>, String> {
-        let origin_index = self.call_origins.get(callee).copied();
+        let contract = self.call_origins.get(callee).copied();
         let mut origin = None;
         let mut inputs = Vec::new();
         for (index, arg) in args.iter().enumerate() {
             if let Some(loan) = self.expr(arg)? {
                 inputs.push(loan);
-                if origin_index == Some(index) {
+                if contract.is_some_and(|x| x.parameter == index) {
                     origin = Some(loan);
                 }
             }
@@ -148,12 +160,16 @@ impl<'a> Graph<'a> {
         if !inputs.is_empty() {
             self.step(Event::Use(inputs))?;
         }
-        if origin_index.is_some() {
+        if let Some(contract) = contract {
             let parent = origin.ok_or("DUR-O004: borrowed call result has no typed origin")?;
-            // A shared result may still carry an exclusive guard inherited
-            // from the origin argument; never lower it to an ordinary value.
+            if contract.exclusive && !self.loans[parent].exclusive {
+                return Err("DUR-O004: exclusive call result has no exclusive origin".into());
+            }
+            // Preserve exclusivity even though the call did not write the
+            // wrapper. Shared results still inherit an exclusive guard if
+            // their parent carried one through a prior call or reborrow.
             return self
-                .issue(self.loans[parent].owner, false, Some(parent))
+                .issue(self.loans[parent].owner, contract.exclusive, Some(parent))
                 .map(Some);
         }
         Ok(None)
@@ -267,11 +283,14 @@ impl<'a> Graph<'a> {
             }
             Stmt::Return(e) => {
                 let value = self.expr(e)?;
-                if let Some((origin, name)) = self.returned_from {
+                if let Some(origin) = &self.returned_from {
                     let loan = value.ok_or("DUR-O004: missing loan for typed borrowed return")?;
-                    if self.loans[loan].owner != origin || self.loans[loan].exclusive {
+                    if self.loans[loan].owner != origin.owner
+                        || self.loans[loan].exclusive != origin.exclusive
+                    {
                         return Err(format!(
-                            "DUR-O005: returned Bytes reference does not originate from borrowed parameter '{name}'"
+                            "DUR-O005: returned Bytes reference does not originate from borrowed parameter '{}' with the declared loan kind",
+                            origin.name
                         ));
                     }
                     self.step(Event::Use(vec![loan]))?;
@@ -327,7 +346,7 @@ impl<'a> Graph<'a> {
         };
         Ok(())
     }
-    fn lower(f: &'a Function, call_origins: &'a BTreeMap<&'a str, usize>) -> Result<Self, String> {
+    fn lower(f: &'a Function, call_origins: &'a CallOrigins<'a>) -> Result<Self, String> {
         let mut g = Self::new(call_origins);
         let origin_index = f.return_borrow_parameter();
         for (index, (t, n)) in f.params.iter().enumerate() {
@@ -339,7 +358,11 @@ impl<'a> Graph<'a> {
                 Type::RefBytes | Type::MutRefBytes => {
                     let owner = g.owner(n);
                     if origin_index == Some(index) {
-                        g.returned_from = Some((owner, n));
+                        g.returned_from = Some(ReturnOrigin {
+                            owner,
+                            name: n,
+                            exclusive: f.ret == Type::MutRefBytes,
+                        });
                     }
                     Binding::Ref(g.issue(owner, *t == Type::MutRefBytes, None)?)
                 }
@@ -500,8 +523,15 @@ pub(super) fn check(p: &Program) -> Result<(), String> {
         .functions
         .iter()
         .filter_map(|f| {
-            f.return_borrow_parameter()
-                .map(|index| (f.name.as_str(), index))
+            f.return_borrow_parameter().map(|parameter| {
+                (
+                    f.name.as_str(),
+                    CallOrigin {
+                        parameter,
+                        exclusive: f.ret == Type::MutRefBytes,
+                    },
+                )
+            })
         })
         .collect();
     for f in &p.functions {

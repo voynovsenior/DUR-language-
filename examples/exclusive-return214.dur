@@ -1,0 +1,21 @@
+mut ref Bytes view(mut ref Bytes source) from source {
+    return mut ref source;
+}
+
+mut ref Bytes relay(bool direct, mut ref Bytes source, ref Bytes unrelated) from source {
+    if (direct) { return source; }
+    mut ref Bytes alias = view(mut ref source);
+    return alias;
+}
+
+int forget(own Bytes temporary) { return 0; }
+
+int main() {
+    mut own Bytes owner = own_bytes(bytes_from_hex("2a"));
+    own Bytes separate = own_bytes(bytes_from_hex("ff"));
+    Bytes past = borrow_bytes(ref owner);
+    mut ref Bytes active = relay(false, mut ref owner, ref separate);
+    int disposed = forget(move separate);
+    int swapped = replace_bytes(active, bytes_from_hex("64"));
+    return bytes_get(past, 0) + bytes_get(borrow_bytes(ref owner), 0);
+}

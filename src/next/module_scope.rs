@@ -22,6 +22,7 @@ enum Kind {
     Function,
     Enum,
     Struct,
+    Trait,
 }
 
 impl Kind {
@@ -64,8 +65,9 @@ fn insert_symbol(unit: &Unit, table: &mut Symbols, name: &str, kind: Kind) -> Re
     if !parse::scoped_identifier(name) || name.starts_with(INTERNAL_PREFIX) {
         return Err(format!("{file}: invalid scoped declaration name '{name}'"));
     }
-    if is_function && builtins::resolve(name).is_some() {
-        return Err(format!("{file}: function name reserved by runtime: {name}"));
+    if (is_function || kind == Kind::Trait) && builtins::resolve(name).is_some() {
+        let label = if is_function { "function" } else { "trait" };
+        return Err(format!("{file}: {label} name reserved by runtime: {name}"));
     }
     let lowered = if name == "main" {
         "main".into()
@@ -98,14 +100,16 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
     for unit in &units {
         let file = unit.file.display();
         let p = &unit.program;
-        if !p.traits.is_empty() || !p.static_methods.is_empty() || !p.impls.is_empty() {
-            return Err(format!(
-                "{file}: scoped modules do not support trait or impl declarations"
-            ));
-        }
         let mut names = BTreeMap::new();
         for function in &p.functions {
-            insert_symbol(unit, &mut names, &function.name, Kind::Function)?;
+            // The parser emits a method symbol for each impl body. Unlike
+            // ordinary functions it is registered by the trait checker.
+            if !function.name.starts_with('@') {
+                insert_symbol(unit, &mut names, &function.name, Kind::Function)?;
+            }
+        }
+        for name in &p.traits {
+            insert_symbol(unit, &mut names, name, Kind::Trait)?;
         }
         for declaration in &p.enums {
             insert_symbol(unit, &mut names, &declaration.name, Kind::Enum)?;
@@ -126,7 +130,40 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
             symbols: &symbols,
             scopes: Vec::new(),
             type_params: BTreeSet::new(),
+            in_default: false,
         };
+        for name in unit.program.traits.drain(..) {
+            program
+                .traits
+                .push(resolver.locals()[&name].lowered.clone());
+        }
+        for mut signature in unit.program.static_methods.drain(..) {
+            // Resolve names where this default was written, not where some
+            // other module chooses to supply an implementation.
+            if let Some(body) = &mut signature.default_body {
+                resolver.in_default = true;
+                let params = signature.params.iter().map(|(_, name)| name.as_str());
+                let result = resolver.scope(params, body);
+                resolver.in_default = false;
+                result.map_err(|why| {
+                    format!(
+                        "{file}: {}::{} default: {why}",
+                        signature.trait_name, signature.method
+                    )
+                })?;
+            }
+            signature.trait_name = resolver.locals()[&signature.trait_name].lowered.clone();
+            program.static_methods.push(signature);
+        }
+        for mut implementation in unit.program.impls.drain(..) {
+            resolver.ty(&mut implementation.ty, false).map_err(|why| {
+                format!("{file}: impl {} target: {why}", implementation.trait_name)
+            })?;
+            implementation.trait_name = resolver
+                .trait_name(&implementation.trait_name, false)
+                .map_err(|why| format!("{file}: impl {}: {why}", implementation.trait_name))?;
+            program.impls.push(implementation);
+        }
         for mut declaration in unit.program.enums.drain(..) {
             let item = &resolver.locals()[&declaration.name];
             for (tag, types) in &mut declaration.variants {
@@ -153,10 +190,18 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
             resolver
                 .function(&mut function)
                 .map_err(|why| format!("{file}: {}: {why}", function.name))?;
-            function.name = resolver.locals()[&function.name].lowered.clone();
+            function.name = if function.name.starts_with('@') {
+                resolver
+                    .static_method(&function.name)
+                    .map_err(|why| format!("{file}: {}: {why}", function.name))?
+            } else {
+                resolver.locals()[&function.name].lowered.clone()
+            };
             program.functions.push(function);
         }
     }
+    // Defaults have stable lowered trait and function identities now.
+    parse::materialize_defaults(&mut program);
     Ok(program)
 }
 
@@ -166,6 +211,7 @@ struct Resolver<'a> {
     symbols: &'a SymbolTable,
     scopes: Vec<BTreeSet<String>>,
     type_params: BTreeSet<String>,
+    in_default: bool,
 }
 
 impl Resolver<'_> {
@@ -203,12 +249,31 @@ impl Resolver<'_> {
                 format!("unknown local {label} '{name}'; use a qualified name for an import")
             })?;
         if exposed && !entry.public {
-            return Err(format!("public declaration exposes private type '{name}'"));
+            return Err(format!(
+                "public declaration exposes private {label} '{name}'"
+            ));
         }
         Ok(entry)
     }
 
+    fn trait_name(&self, name: &str, exposed: bool) -> Result<String, String> {
+        self.item(name, "trait", |kind| kind == Kind::Trait, exposed)
+            .map(|symbol| symbol.lowered.clone())
+    }
+
+    fn static_method(&self, name: &str) -> Result<String, String> {
+        let Some((trait_name, rest)) = name.strip_prefix('@').and_then(|s| s.split_once("::"))
+        else {
+            return Err("invalid static method symbol".into());
+        };
+        let lowered = self.trait_name(trait_name, false)?;
+        Ok(format!("@{lowered}::{rest}"))
+    }
+
     fn call(&self, name: &str) -> Result<String, String> {
+        if name.starts_with('@') {
+            return self.static_method(name);
+        }
         if !name.contains('.') {
             if self.scopes.iter().rev().any(|scope| scope.contains(name)) {
                 return Err(format!("local binding is not callable: {name}"));
@@ -224,7 +289,8 @@ impl Resolver<'_> {
 
     fn ty(&self, ty: &mut Type, exposed: bool) -> Result<(), String> {
         match ty {
-            Type::Named(name) if self.type_params.contains(name) => {}
+            Type::Named(name)
+                if self.type_params.contains(name) || (self.in_default && name == "Self") => {}
             Type::Named(name) => {
                 *name = self
                     .item(name, "type", Kind::is_type, exposed)?
@@ -262,7 +328,7 @@ impl Resolver<'_> {
                 || self
                     .locals()
                     .get(name)
-                    .is_some_and(|item| item.kind.is_type())
+                    .is_some_and(|item| item.kind != Kind::Function)
             {
                 return Err(format!(
                     "type parameter {name} shadows a type or reserved symbol"
@@ -272,7 +338,15 @@ impl Resolver<'_> {
         self.type_params.clear();
         self.type_params
             .extend(function.type_params.iter().cloned());
-        let exposed = self.locals()[&function.name].public;
+        let exposed = self
+            .locals()
+            .get(&function.name)
+            .is_some_and(|item| item.public);
+        for (parameter, bound) in &mut function.type_bounds {
+            *bound = self
+                .trait_name(bound, exposed)
+                .map_err(|why| format!("bound on {parameter}: {why}"))?;
+        }
         self.ty(&mut function.ret, exposed)
             .map_err(|why| format!("return type: {why}"))?;
         for (ty, name) in &mut function.params {
@@ -292,7 +366,7 @@ impl Resolver<'_> {
         if self
             .locals()
             .get(name)
-            .is_some_and(|item| item.kind.is_type())
+            .is_some_and(|item| item.kind != Kind::Function)
         {
             return Err(format!("binding shadows type name: {name}"));
         }

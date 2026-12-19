@@ -1125,24 +1125,27 @@ pub fn check(p: &Program) -> Result<(), String> {
                 }
             }
             match (&f.ret, &f.return_borrow) {
-                (Type::RefBytes, Some(origin)) => {
+                (Type::RefBytes | Type::MutRefBytes, Some(origin)) => {
                     let origin_type = f
                         .return_borrow_parameter()
                         .map(|index| &f.params[index].0);
-                    if !matches!(origin_type, Some(Type::RefBytes | Type::MutRefBytes)) {
+                    if f.ret == Type::MutRefBytes {
+                        if origin_type != Some(&Type::MutRefBytes) {
+                            return Err(format!(
+                                "exclusive return lifetime origin '{origin}' must name a mut ref Bytes parameter"
+                            ));
+                        }
+                    } else if !matches!(origin_type, Some(Type::RefBytes | Type::MutRefBytes)) {
                         return Err(format!(
                             "return lifetime origin '{origin}' must name a borrowed Bytes parameter"
                         ));
                     }
                 }
-                (Type::RefBytes, None) => {
+                (Type::RefBytes | Type::MutRefBytes, None) => {
                     return Err("returning borrowed Bytes requires 'from PARAMETER'".into());
                 }
-                (Type::MutRefBytes, _) => {
-                    return Err("returning borrowed Bytes exclusively is not supported".into());
-                }
                 (_, Some(_)) => {
-                    return Err("'from PARAMETER' requires a shared 'ref Bytes' result".into());
+                    return Err("'from PARAMETER' requires a 'ref Bytes' or 'mut ref Bytes' result".into());
                 }
                 (_, None) => {}
             }

@@ -1,6 +1,6 @@
 use crate::diagnostic::Error;
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kind { Int(i64), Name(String), Symbol(u8), Eof }
+pub enum Kind { Int(i64), IntMinMagnitude, Name(String), Symbol(u8), Eof }
 #[derive(Debug, Clone)]
 pub struct Token { pub kind: Kind, pub offset: usize }
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
@@ -37,7 +37,11 @@ fn lex_profile(source: &str, transaction: bool) -> Result<Vec<Token>, Error> {
         let kind = if c.is_ascii_digit() {
             i += 1;
             while i < b.len() && b[i].is_ascii_digit() { i += 1; }
-            Kind::Int(source[start..i].parse().map_err(|_| Error::new(start, "integer range"))?)
+            match source[start..i].parse::<u64>() {
+                Ok(n) if n == i64::MIN.unsigned_abs() => Kind::IntMinMagnitude,
+                Ok(n) if n <= i64::MAX as u64 => Kind::Int(n as i64),
+                _ => return Err(Error::new(start, "integer range")),
+            }
         } else if c.is_ascii_alphabetic() || c == b'_' {
             i += 1;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') { i += 1; }

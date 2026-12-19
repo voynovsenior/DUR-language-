@@ -461,7 +461,7 @@ impl<'a> Checker<'a> {
             Expr::Float(_) => return Err("float64 literal must be finite".into()),
             Expr::Bool(_) => Type::Bool,
             Expr::Text(_) => Type::Text,
-            Expr::Name(n) => {
+            Expr::Name(n, _) => {
                 let b = self.lookup(n)?;
                 if b.ty == Type::OwnBytes {
                     return Err(format!(
@@ -470,16 +470,17 @@ impl<'a> Checker<'a> {
                 }
                 b.ty.clone()
             }
-            Expr::Move(n) => {
+            Expr::Move(n, _) => {
                 require(&self.lookup(n)?.ty, &Type::OwnBytes, "move operand")?;
                 Type::OwnBytes
             }
-            Expr::Borrow(name) => self.borrow_type(name, false)?,
-            Expr::BorrowMut(name) => self.borrow_type(name, true)?,
+            Expr::Borrow(name, _) => self.borrow_type(name, false)?,
+            Expr::BorrowMut(name, _) => self.borrow_type(name, true)?,
             Expr::BorrowField {
                 root,
                 path,
                 exclusive,
+                ..
             } => {
                 let b = self.lookup(root)?;
                 let mut ty = &b.ty;
@@ -499,7 +500,7 @@ impl<'a> Checker<'a> {
                 }
                 Type::ScalarRef(scalar, *exclusive)
             }
-            Expr::Deref(name) => {
+            Expr::Deref(name, _) => {
                 let Type::ScalarRef(scalar, _) = self.lookup(name)?.ty else {
                     return Err(format!(
                         "dereference requires a named scalar reference: {name}"
@@ -715,7 +716,7 @@ impl<'a> Checker<'a> {
                 }
                 Type::Named(name.clone())
             }
-            Expr::Field(object, field) => self.field_type(&self.expr(object)?, field)?.clone(),
+            Expr::Field(object, field, _) => self.field_type(&self.expr(object)?, field)?.clone(),
         })
     }
 
@@ -814,7 +815,9 @@ impl<'a> Checker<'a> {
                     self.define(name, &ty, *mutable)?;
                     false
                 }
-                Stmt::Assign { name, op, value } => {
+                Stmt::Assign {
+                    name, op, value, ..
+                } => {
                     let var = self.lookup(name)?;
                     if !var.mutable {
                         return Err(format!("assignment to immutable binding: {name}"));
@@ -829,7 +832,7 @@ impl<'a> Checker<'a> {
                     )?;
                     false
                 }
-                Stmt::AssignDeref { name, value } => {
+                Stmt::AssignDeref { name, value, .. } => {
                     let Type::ScalarRef(scalar, true) = self.lookup(name)?.ty else {
                         return Err(format!(
                             "dereference assignment requires a mutable scalar reference: {name}"
@@ -1042,10 +1045,12 @@ pub fn check(p: &Program) -> Result<(), String> {
             return Err(format!("duplicate marker trait: {name}"));
         }
     }
+    let associated = super::associated::declarations(p)?;
     // Qualified symbols begin with @ (not an identifier byte in source).
     let mut signatures: BTreeMap<&str, BTreeMap<&str, &StaticSignature>> = BTreeMap::new();
     for sig in &p.static_methods {
         name_ok(&sig.method, false)?;
+        super::associated::check_signature(sig, associated.get(sig.trait_name.as_str()))?;
         // Validate the declaration itself even when no impl inherits its body.
         // Overriding a default must not make a reserved parameter name legal.
         for (_, name) in &sig.params {
@@ -1081,6 +1086,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         if !c.trait_impls.insert((name, ty)) {
             return Err(format!("duplicate marker impl {name} for {:?}", imp.ty));
         }
+        super::associated::check_impl(imp, associated.get(name))?;
         let expected = signatures.get(name);
         let mut supplied = BTreeSet::new();
         if expected.is_some() && scalar_tag(&imp.ty).is_none() {
@@ -1097,20 +1103,8 @@ pub fn check(p: &Program) -> Result<(), String> {
             let fun = lowered
                 .get(symbol.as_str())
                 .ok_or("missing lowered static method")?;
-            let resolve = |t: &Type| {
-                if matches!(t, Type::Named(n) if n=="Self") {
-                    imp.ty.clone()
-                } else {
-                    t.clone()
-                }
-            };
-            if resolve(&sig.ret) != fun.ret
-                || !sig
-                    .params
-                    .iter()
-                    .map(|(ty, _)| resolve(ty))
-                    .eq(fun.params.iter().map(|(t, _)| t.clone()))
-            {
+            let (ret, params) = sig.resolve(imp)?;
+            if ret != fun.ret || !params.iter().eq(fun.params.iter().map(|(ty, _)| ty)) {
                 return Err(format!(
                     "static method signature mismatch for {name}::{method}"
                 ));
@@ -1322,7 +1316,7 @@ mod tests {
     }
 
     fn name(n: &str) -> Expr {
-        Expr::Name(n.into())
+        Expr::Name(n.into(), TextRange::default())
     }
 
     #[test]
@@ -1424,6 +1418,7 @@ mod tests {
             vec![
                 Stmt::Assign {
                     name: "x".into(),
+                    range: TextRange::default(),
                     op,
                     value: value(),
                 },

@@ -171,7 +171,9 @@ impl Builder<'_> {
                     let slot = self.define(name, scalar(ty)?)?;
                     self.g.blocks[i].ops.push(Op::Write(slot));
                 }
-                Stmt::Assign { name, op, value } => {
+                Stmt::Assign {
+                    name, op, value, ..
+                } => {
                     let slot = self.lookup(name)?;
                     let bin = match op {
                         AssignOp::Set => None,
@@ -249,7 +251,7 @@ impl Builder<'_> {
         let op = match e {
             Expr::Int(value) => Op::Int(*value),
             Expr::Bool(value) => Op::Bool(*value),
-            Expr::Name(n) => Op::Read(self.lookup(n)?),
+            Expr::Name(n, _) => Op::Read(self.lookup(n)?),
             Expr::Unary(op, x) => {
                 i = self.expr(i, x)?;
                 Op::Unary(*op)

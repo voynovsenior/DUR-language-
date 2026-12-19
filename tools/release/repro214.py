@@ -118,6 +118,7 @@ def platform_tooling(variant):
 
 
 def build(args):
+    version = getattr(args, "archive_version", "2.1.4-dev")
     commit = cmd(["git", "rev-parse", "HEAD"], capture=True)
     require(not args.commit or args.commit == commit, "checkout is not the requested commit")
     tree = cmd(["git", "rev-parse", "HEAD^{tree}"], capture=True)
@@ -146,7 +147,7 @@ def build(args):
         # settings that govern the CLI itself must not redirect that compilation.
         del env["CARGO_TARGET_DIR"]
         del env["CARGO_ENCODED_RUSTFLAGS"]
-        cmd([sys.executable, src / "tools/next/package214.py", args.variant, exe, "--vm", vm], src, env)
+        cmd([sys.executable, src / "tools/next/package214.py", args.variant, exe, "--vm", vm, "--version", version], src, env)
         bundles = list((src / "dist-next").glob("*.zip"))
         require(len(bundles) == 1, "expected exactly one verified distribution")
         archive = bundles[0]
@@ -158,7 +159,7 @@ def build(args):
                 "ZIP does not contain the measured executable")
         require(archive.with_suffix(".zip.sha256").read_text(encoding="ascii")
                 == f"{archive_digest['sha256']}  {archive.name}\n", "packager checksum mismatch")
-        report = {"schema": 1, "profile": PROFILE, "variant": args.variant, "lane": args.lane,
+        report = {"schema": 1, "profile": profile_for_archive(version), "variant": args.variant, "lane": args.lane,
                   "commit": commit, "tree": tree, "source_date_epoch": epoch,
                   "build": {"rustc": rust_version, "cargo": cargo_version,
                             "linker_environment": platform_tooling(args.variant),
@@ -172,8 +173,15 @@ def build(args):
     print(f"{args.variant} lane {args.lane}: CLI and tested ZIP digests recorded")
 
 
+def profile_for_archive(version):
+    profiles = {"2.1.4-dev": PROFILE, "2.1.4": PROFILE,
+                "2.1.5-dev": "dur215-dev-repro-v1", "2.1.5": "dur215-repro-v1"}
+    require(version in profiles, "unknown archive version")
+    return profiles[version]
+
+
 def validate_record(report, variant, lane, commit, *, archive_version="2.1.4-dev"):
-    require(type(report) is dict and report.get("schema") == 1 and report.get("profile") == PROFILE,
+    require(type(report) is dict and report.get("schema") == 1 and report.get("profile") == profile_for_archive(archive_version),
             "unexpected evidence schema/profile")
     require((report.get("variant"), report.get("lane"), report.get("commit")) == (variant, lane, commit),
             "evidence variant/lane/commit mismatch")
@@ -183,7 +191,6 @@ def validate_record(report, variant, lane, commit, *, archive_version="2.1.4-dev
             "invalid pinned toolchain")
     require(type(report["archive"]["members"]) is dict and bool(report["archive"]["members"]),
             "invalid archive inventory")
-    require(archive_version in ("2.1.4-dev", "2.1.4"), "unknown archive version")
     folder = f"DUR-Next-{archive_version}-{variant}"
     executable = "dur-next.exe" if variant == "Windows-x64" else "dur-next"
     require(report["archive"]["name"] == f"{folder}.zip", "unexpected archive name or version")
@@ -210,17 +217,19 @@ def compare_pair(a, b):
 
 
 def compare(args):
+    version = getattr(args, "archive_version", "2.1.4-dev")
+    artifact_prefix = "repro215" if version == "2.1.5-dev" else "repro214"
     groups = []
     for variant in args.variants:
         records = []
         for lane in ("a", "b"):
             suffix = f"-attempt-{args.attempt}" if args.attempt is not None else ""
-            path = args.input / f"repro214-{variant}-{lane}{suffix}" / "report.json"
+            path = args.input / f"{artifact_prefix}-{variant}-{lane}{suffix}" / "report.json"
             try:
                 require(path.stat().st_size <= 1024 * 1024, "evidence file too large")
                 with path.open(encoding="utf-8") as file:
                     record = json.load(file)
-                validate_record(record, variant, lane, args.commit)
+                validate_record(record, variant, lane, args.commit, archive_version=version)
                 records.append(record)
             except (ValueError, KeyError, TypeError, OSError) as err:
                 groups.append({"variant": variant, "reproducible": False,
@@ -229,7 +238,7 @@ def compare(args):
         else:
             groups.append(compare_pair(*records))
     successful = all(g["reproducible"] for g in groups)
-    write_json(args.output, {"schema": 1, "profile": PROFILE, "commit": args.commit,
+    write_json(args.output, {"schema": 1, "profile": profile_for_archive(version), "commit": args.commit,
                             "all_supported_hosts": set(args.variants) == set(VARIANTS),
                             "reproducible": successful, "hosts": groups,
                             "scope": "Native DUR CLI and extracted development ZIP; no stable release certification."})
@@ -246,9 +255,11 @@ def main():
     b.add_argument("--variant", choices=VARIANTS, required=True)
     b.add_argument("--lane", choices=("a", "b"), required=True)
     b.add_argument("--commit")
+    b.add_argument("--archive-version", choices=("2.1.4-dev", "2.1.5-dev"), default="2.1.4-dev")
     b.add_argument("--output", type=Path, required=True)
     c = sub.add_parser("compare")
     c.add_argument("--commit", required=True)
+    c.add_argument("--archive-version", choices=("2.1.4-dev", "2.1.5-dev"), default="2.1.4-dev")
     c.add_argument("--input", type=Path, required=True)
     c.add_argument("--output", type=Path, required=True)
     c.add_argument("--attempt", type=int, help="match CI artifacts from this attempt only")

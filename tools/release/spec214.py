@@ -857,7 +857,9 @@ def main(argv=None):
                      help="also run ownership programs with locked, cached Rust host dependencies")
     cli.add_argument("--require-complete", action="store_true",
                      help="exit 1 for any partial or unsupported group, even when all selected cases pass")
+    cli.add_argument("--suite", choices=("2.1.4-dev", "2.1.5-dev"), default="2.1.4-dev")
     opt = cli.parse_args(argv)
+    target = "DUR Next " + opt.suite
     try:
         tool = opt.compiler.resolve(strict=True)
         groups = legacy.matrix(legacy.MANIFEST, ROOT)
@@ -868,8 +870,8 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="dur214-spec-") as name:
             root = Path(name)
             version = invoke([tool, "--version"], root, env)
-            demand(version.returncode == 0 and version.stdout.strip() == TARGET and not version.stderr,
-                   "expected " + TARGET)
+            demand(version.returncode == 0 and version.stdout.strip() == target and not version.stderr,
+                   "expected " + target)
             v = invoke(["rustc", "-V"], root, env)
             success(v, "rustc -V")
             # This lane tests evolution from the pinned 1.4.1 draft inventory. Its cases
@@ -919,7 +921,7 @@ def main(argv=None):
                     path = root / ident
                     path.mkdir()
                     rows.append(record(rule, ident, "native-host-run", lambda: host_runtime(tool, path, env, source, value)))
-        report = dict(target=TARGET, compiler=version.stdout.strip(), rustc=v.stdout.strip(),
+        report = dict(target=target, compiler=version.stdout.strip(), rustc=v.stdout.strip(),
                       valid=True, complete=False, host_runtime=opt.host_runtime, rules=len({r["rule"] for r in rows}), cases=len(rows), passed=sum(x["passed"] for x in rows),
                       draft_groups={g["id"]: g["coverage"] for g in groups}, results=rows)
         code = int(report["passed"] != len(rows) or opt.require_complete)
@@ -931,7 +933,7 @@ def main(argv=None):
     elif not report["valid"]:
         print("invalid 2.1.4 conformance run:", report["error"], file=sys.stderr)
     else:
-        print(f"{TARGET}: {report['passed']}/{report['cases']} selected cases; full conformance not established.")
+        print(f"{target}: {report['passed']}/{report['cases']} selected cases; full conformance not established.")
         for row in report["results"]:
             if not row["passed"]:
                 print(f"FAIL {row['rule']} {row['id']}: {row['error']}")

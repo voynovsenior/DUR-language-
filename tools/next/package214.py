@@ -15,11 +15,14 @@ from package141 import check, host_variant, run, VARIANTS
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "2.1.4-dev"
+DEV_VERSIONS = (VERSION, "2.1.5-dev")
+STABLE_VERSIONS = ("2.1.4", "2.1.5")
 PROJECT = "examples/readiness14"
 OWN = "examples/ownership141.dur"
 REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
 NESTED_LOANS = "examples/nested-record-loans214.dur"
+ASSOCIATED_215 = "examples/associated_types215.dur"
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
 PORTABLE_LOOP = "examples/portable_loop.dur"
@@ -92,6 +95,9 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     check([cli, "check", folder / REBORROW], work, sans, "OK")
     check([cli, "check", folder / ENUMS], work, sans, "OK")
     check([cli, "check", folder / NESTED_LOANS], work, sans, "OK")
+    if version in ("2.1.5", "2.1.5-dev"):
+        check([cli, "check", folder / ASSOCIATED_215], work, sans, "OK")
+        check([cli, "run", folder / ASSOCIATED_215], work, env, "42", timeout=600)
     check([cli, "check", folder / "examples/byte-loop-return214.dur"], work, sans, "OK")
     check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
@@ -210,7 +216,7 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
 
 
 def package(variant, binary, vm_binary=None, *, version=VERSION):
-    if version not in (VERSION, "2.1.4") or (version != VERSION and vm_binary is None):
+    if version not in (*DEV_VERSIONS, *STABLE_VERSIONS) or (version in STABLE_VERSIONS and vm_binary is None):
         raise ValueError("unknown package version or missing stable VM")
     if host_variant() != variant:
         raise ValueError(f"cannot package {host_variant()} executable as {variant}")
@@ -261,10 +267,19 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",
                    "docs/evidence/DUR-2.1.4-dev-b247358-hosts.md"]}}
-    if version == "2.1.4":
-        stable_rules = "docs/specification/DUR-2.1.4-stable-rules.json"
+    if version in ("2.1.5", "2.1.5-dev"):
+        sources["README-RU.md"] = ROOT / "tools/next/README-215-ZIP-RU.md"
+        sources["docs/stability-gates-2.1.5.json"] = ROOT / "docs/stability-gates-2.1.5.json"
+        sources["docs/DUR-2.1.5-READINESS-RU.md"] = ROOT / "docs/DUR-2.1.5-READINESS-RU.md"
+        for name in (ASSOCIATED_215, "docs/adr/0044-scalar-trait-associated-types.md",
+                     "docs/adr/0045-ownership-diagnostic-ranges.md",
+                     "docs/adr/0046-signed-minimum-literal.md"):
+            sources[name] = ROOT / name
+    if version in STABLE_VERSIONS:
+        stable_rules = f"docs/specification/DUR-{version}-stable-rules.json"
         sources[stable_rules] = ROOT / stable_rules
-        sources["README-RU.md"] = ROOT / "tools/next/README-214-STABLE-RU.md"
+        suffix = version.replace(".", "")
+        sources["README-RU.md"] = ROOT / f"tools/next/README-{suffix}-STABLE-RU.md"
     vm_name = ("dur.exe" if os.name == "nt" else "dur") if vm_binary else None
     if vm_name:
         sources[vm_name] = vm_binary
@@ -285,7 +300,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
         sums.write_bytes(f"{digest}  {output.name}\n".encode("ascii"))
         os.replace(pending, output)
         os.replace(sums, output.with_suffix(".zip.sha256"))
-    label = "development ZIP" if version == VERSION else "stable-candidate ZIP (not published)"
+    label = "development ZIP" if version in DEV_VERSIONS else "stable-candidate ZIP (not published)"
     print(f"Verified extracted {label}: {output.name} SHA-256={digest}")
 
 
@@ -294,5 +309,8 @@ if __name__ == "__main__":
     parser.add_argument("variant", choices=VARIANTS)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--vm", type=Path, help="include and test the legacy DUR0 tool")
+    parser.add_argument("--version", default=VERSION, choices=DEV_VERSIONS + STABLE_VERSIONS)
     args = parser.parse_args()
-    package(args.variant, args.binary, args.vm)
+    if args.version in STABLE_VERSIONS:
+        parser.error("stable-candidate packaging must use the exact-candidate verifier")
+    package(args.variant, args.binary, args.vm, version=args.version)

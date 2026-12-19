@@ -17,6 +17,7 @@ import native_matrix214 as matrix
 import preflight214 as p
 import repro214 as r
 import stable_repro214 as stable
+from stable_pipeline215 import target
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -36,9 +37,9 @@ class GitHub:
             self.headers["Authorization"] = f"Bearer {token}"
 
     @staticmethod
-    def bounded(response):
-        raw = response.read(p.MAX_JSON + 1)
-        p.need(0 < len(raw) <= p.MAX_JSON, "Actions response exceeds receipt input budget")
+    def bounded(response, limit=p.MAX_JSON):
+        raw = response.read(limit + 1)
+        p.need(0 < len(raw) <= limit, "Actions response exceeds receipt input budget")
         return raw
 
     def request(self, route):
@@ -54,10 +55,10 @@ class GitHub:
         except URLError:
             raise ValueError("could not read GitHub Actions metadata") from None
 
-    def archive(self, artifact_id):
+    def archive(self, artifact_id, *, limit=p.MAX_JSON):
         try:
             with self.request(f"artifacts/{artifact_id}/zip") as response:
-                return self.bounded(response)
+                return self.bounded(response, limit)
         except HTTPError as err:
             p.need(err.code == 302, f"GitHub Actions artifact download HTTP {err.code}")
             url = err.headers["Location"]
@@ -70,20 +71,26 @@ class GitHub:
             raise ValueError("could not contact GitHub Actions artifact API") from None
         try:
             with self.opener.open(Request(url, headers={"User-Agent": self.headers["User-Agent"]}), timeout=30) as response:
-                return self.bounded(response)
+                return self.bounded(response, limit)
         except (HTTPError, URLError):
             raise ValueError("could not read artifact from signed HTTPS storage") from None
 
 
-def read_artifact(api, meta, name, filename, repo_id, run_id, commit):
+def raw_artifact(api, meta, name, repo_id, run_id, commit, *, limit=p.MAX_JSON):
     wanted = meta["workflow_run"]
     p.need(stable.positive(meta["id"]) and meta["name"] == name
            and wanted["id"] == run_id and wanted["head_sha"] == commit
            and wanted["repository_id"] == wanted["head_repository_id"] == repo_id and meta["expired"] is False,
            "expired or mismatched Actions artifact metadata")
-    raw = api.archive(meta["id"])
+    raw = api.archive(meta["id"]) if limit == p.MAX_JSON else api.archive(meta["id"], limit=limit)
+    p.need(0 < len(raw) <= limit, "Actions artifact exceeds receipt input budget")
     p.need(meta["digest"] == "sha256:" + p.digest(raw) and meta["size_in_bytes"] == len(raw),
            "Actions artifact bytes differ from GitHub digest or size")
+    return raw
+
+
+def read_artifact(api, meta, name, filename, repo_id, run_id, commit):
+    raw = raw_artifact(api, meta, name, repo_id, run_id, commit)
     with ZipFile(BytesIO(raw)) as zipped:
         entries = zipped.infolist()
         p.need(len(entries) == 1 and entries[0].filename == filename
@@ -93,7 +100,7 @@ def read_artifact(api, meta, name, filename, repo_id, run_id, commit):
         return p.parse(zipped.read(entries[0]))
 
 
-def finalize(api, identity, epoch, run_id, attempt):
+def successful_attempt(api, identity, run_id, attempt, workflow, label, expected):
     p.need(stable.positive(run_id) and stable.positive(attempt), "expected positive GitHub run and attempt IDs")
     commit = identity["commit"]
     base = f"runs/{run_id}/attempts/{attempt}"
@@ -104,10 +111,9 @@ def finalize(api, identity, epoch, run_id, attempt):
            and run["repository"]["full_name"].lower() == p.REPO.lower()
            and run["head_repository"]["id"] == repo_id and run["status"] == "completed"
            and run["conclusion"] == "success" and run["event"] in ("push", "workflow_dispatch")
-           and run["path"].partition("@")[0] == stable.WORKFLOW,
-           "expected successful completed exact stable-repro Actions attempt in the release repository")
+           and run["path"].partition("@")[0] == workflow,
+           f"expected successful completed exact {label} Actions attempt in the release repository")
     jobs = api.json(f"{base}/jobs?per_page=100")
-    expected = {stable.job_name(*pair) for pair in stable.PAIRS} | {stable.IDENTIFY_JOB, stable.COMPARE_JOB}
     p.need(jobs["total_count"] == len(jobs["jobs"]) == len(expected), "missing or unexpected attempt jobs")
     by_name = {}
     seen = set()
@@ -116,20 +122,34 @@ def finalize(api, identity, epoch, run_id, attempt):
                and stable.positive(job["id"]) and job["id"] not in seen and job["run_id"] == run_id
                and job["head_sha"] == commit and job["status"] == "completed" and job["conclusion"] == "success",
                "unsuccessful or unrelated attempt job")
-        by_name[job["name"]] = job["id"]
+        by_name[job["name"]] = job
         seen.add(job["id"])
+    return repo_id, by_name
+
+
+def successful_artifacts(api, run_id, names):
     artifacts = api.json(f"runs/{run_id}/artifacts?per_page=100")
     p.need(artifacts["total_count"] == len(artifacts["artifacts"]), "too many Actions artifacts to verify")
-    names = {stable.lane_name(*pair, attempt): pair for pair in stable.PAIRS}
-    final_name = stable.aggregate_name(attempt)
     by_artifact = {}
     used_ids = set()
     for row in artifacts["artifacts"]:
-        if row["name"] in names or row["name"] == final_name:
+        if row["name"] in names:
             p.need(row["name"] not in by_artifact and row["id"] not in used_ids, "duplicate Actions artifact")
             by_artifact[row["name"]] = row
             used_ids.add(row["id"])
-    p.need(by_artifact.keys() == names.keys() | {final_name}, "missing attempt-specific Actions observations")
+    p.need(by_artifact.keys() == names, "missing attempt-specific Actions observations")
+
+    return by_artifact
+
+
+def finalize(api, identity, epoch, run_id, attempt):
+    commit = identity["commit"]
+    workflow = target(identity["version"]).workflow("repro")
+    expected = {stable.job_name(*pair) for pair in stable.PAIRS} | {stable.IDENTIFY_JOB, stable.COMPARE_JOB}
+    repo_id, jobs = successful_attempt(api, identity, run_id, attempt, workflow, "stable-repro", expected)
+    names = {stable.lane_name(*pair, attempt): pair for pair in stable.PAIRS}
+    final_name = stable.aggregate_name(attempt)
+    by_artifact = successful_artifacts(api, run_id, names.keys() | {final_name})
 
     def get(name, filename):
         return read_artifact(api, by_artifact[name], name, filename, repo_id, run_id, commit)
@@ -139,11 +159,11 @@ def finalize(api, identity, epoch, run_id, attempt):
     p.need(combined == get(final_name, stable.MATRIX_FILE), "uploaded matrix disagrees with independent lane observations")
     for row in combined["hosts"]:
         for lane in row["lanes"]:
-            lane["job_id"] = by_name[stable.job_name(row["variant"], lane["lane"])]
+            lane["job_id"] = jobs[stable.job_name(row["variant"], lane["lane"])]["id"]
     # This mirrors the preflight schema; actual release asset bytes and protected
     # maintainer review are required separately and never provided by this command.
     return {"schema": 1, "kind": "reproducibility", "candidate": identity,
-            "actions": {"repository": p.REPO, "workflow": stable.WORKFLOW, "head_sha": commit,
+            "actions": {"repository": p.REPO, "workflow": workflow, "head_sha": commit,
                         "run_id": run_id, "attempt": attempt, "artifact_id": by_artifact[final_name]["id"],
                         "conclusion": "success"},
             "aggregate": combined, "publish_allowed": False}
@@ -156,8 +176,8 @@ def main():
     args = parser.parse_args()
     try:
         p.need(not os.path.lexists(args.output), "receipt output must be new")
-        identity = matrix.frozen_identity(args.repo, args.commit, args.tree)
-        p.blob(args.repo, args.commit, stable.WORKFLOW)
+        identity = matrix.frozen_identity(args.repo, args.commit, args.tree, version=args.version)
+        p.blob(args.repo, args.commit, target(args.version).workflow("repro"))
         epoch = stable.source_epoch(args.repo, args.commit)
         receipt = finalize(GitHub(), identity, epoch, args.run_id, args.attempt)
         r.write_json(args.output, receipt)

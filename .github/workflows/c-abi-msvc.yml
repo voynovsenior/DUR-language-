@@ -1,0 +1,41 @@
+name: DUR C ABI on native MSVC x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'dev/dur-2.1.4-*', 'dev/dur-2.1.5-*', release/2.1.5]
+  pull_request:
+    branches: [main, 'dev/dur-2.1.4-*', 'dev/dur-2.1.5-*', release/2.1.5]
+
+permissions:
+  contents: read
+
+jobs:
+  c-abi-msvc-x64:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust x64 MSVC and fetch locked host dependencies
+        run: |
+          rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.100.1-x86_64-pc-windows-msvc fetch --locked --manifest-path runtime/host/Cargo.toml
+      - name: Build, link, and execute the official C11 caller
+        shell: cmd
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-msvc
+        run: |
+          "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > "%RUNNER_TEMP%\dur-msvc-install.txt"
+          if errorlevel 1 exit /b 1
+          set "DUR_MSVC="
+          set /p DUR_MSVC=<"%RUNNER_TEMP%\dur-msvc-install.txt"
+          if not defined DUR_MSVC exit /b 1
+          call "%DUR_MSVC%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          where cl.exe || exit /b 1
+          where link.exe || exit /b 1
+          rustc -vV || exit /b 1
+          cargo test --locked --offline --release --test c_abi -- --include-ignored --nocapture

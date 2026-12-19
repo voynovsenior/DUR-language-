@@ -1,5 +1,6 @@
 //! Experimental typed native compiler. The original DUR0 pipeline remains unchanged.
 
+mod associated;
 mod ast;
 mod builtins;
 mod c_abi;
@@ -20,7 +21,11 @@ use std::path::Path;
 
 fn check_program(program: &ast::Program) -> Result<(), Failure> {
     check::check(program).map_err(|message| Stage::Type.failure(message))?;
-    ownership::check(program).map_err(|message| Stage::Ownership.failure(message))
+    ownership::check(program).map_err(|error| {
+        let mut failure = Stage::Ownership.failure(error.message);
+        failure.locations = error.locations;
+        failure
+    })
 }
 
 /// Parse, resolve and type-check the supported DUR Next subset.
@@ -65,7 +70,7 @@ fn check_deterministic_program(
 /// Check the DUR front-end rules for a bounded, local multi-file project.
 /// Includes the DUR byte-loan analysis; no host compiler or backend needed.
 pub fn check_file(entry: &Path) -> Result<(), String> {
-    check_file_with_stage(entry).map_err(|failure| failure.message)
+    check_file_with_stage(entry).map_err(Failure::human)
 }
 
 fn check_file_with_stage(entry: &Path) -> Result<(), Failure> {
@@ -107,6 +112,7 @@ fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, Stri
             params: Vec::new(),
             ret: ast::Type::Int,
             return_borrow: None,
+            source_file: None,
             body: vec![ast::Stmt::Return(ast::Expr::Int(0))],
         });
     }

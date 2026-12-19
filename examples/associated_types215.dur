@@ -1,0 +1,14 @@
+trait Select {
+    type Output;
+    static Self::Output select(Self value);
+}
+
+impl Select for int {
+    type Output = bool;
+    static bool select(int value) { return value == 42; }
+}
+
+int main() {
+    if (Select::int::select(42)) { return 42; }
+    return 0;
+}

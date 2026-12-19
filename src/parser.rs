@@ -26,7 +26,13 @@ impl Parser<'_> {
         let t = self.take()?;
         let mut lhs = match t.kind {
             Kind::Int(n) => self.node(Expr::Int(n), t.offset),
+            Kind::IntMinMagnitude => return Err(Error::new(t.offset, "integer range")),
             Kind::Name(n) => self.node(Expr::Name(n), t.offset),
+            Kind::Symbol(b'-') if self.peek()?.kind == Kind::IntMinMagnitude => {
+                if depth + 1 >= 64 { return Err(Error::new(self.peek()?.offset, "nesting limit")); }
+                self.take()?;
+                self.node(Expr::Int(i64::MIN), t.offset)
+            }
             Kind::Symbol(b'-') => { let x = self.expr(3, depth+1)?; self.node(Expr::Neg(x), t.offset) }
             Kind::Symbol(b'(') => { let x = self.expr(0, depth+1)?; self.sym(b')')?; x }
             _ => return Err(Error::new(t.offset, "expected expression")),

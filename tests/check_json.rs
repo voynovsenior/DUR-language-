@@ -173,3 +173,121 @@ int main() {
     assert_eq!(single.stdout, package.stdout);
     rejected(package, "ownership", "DUR-E-OWNERSHIP", "owner");
 }
+
+fn exact_range(source: &str, needle: &str, file: &str) -> String {
+    let (start, _) = source
+        .match_indices(needle)
+        .next()
+        .expect("expected marked source");
+    format!(
+        r#"{{"file":"{file}","start":{start},"end":{}}}"#,
+        start + needle.len()
+    )
+}
+
+fn check_without_tools(dir: &Fixture, verb: &str, path: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .arg(verb)
+        .arg(path)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn nested_conflict_ranges_locate_exact_access_and_live_loan_without_host_tools() {
+    let dir = Fixture::new();
+    const DECL: &str = "struct Root { Inner child; } struct Inner { int count; int other; } mut ref int relay(mut ref int x) from x { return x; }";
+    const INIT: &str = "Root{child:Inner{count:17,other:25}}";
+    for (body, primary, related) in [
+        ("mut ref int hold = mut ref  r.child.count; int other = (r).child.count; return *hold+other;", "(r).child.count", "mut ref  r.child.count"),
+        ("mut ref int hold = relay(mut ref  r.child.count); Inner copy=(r).child; return *hold+copy.count;", "(r).child", "mut ref  r.child.count"),
+        ("mut ref int hold = mut ref  r.child.count; Root copy=(r); return *hold+copy.child.count;", "r);", "mut ref  r.child.count"),
+        ("ref int hold = ref r.child.count; r=Root{child:Inner{count:0,other:0}}; return *hold;", "r=Root", "ref r.child.count"),
+        ("ref int hold = ref  r.child.count; mut ref int bad = mut ref r.child.count; return *hold + *bad;", "mut ref r.child.count", "ref  r.child.count"),
+        ("mut ref int hold = mut ref r.child.count; ref int alias = ref hold; *hold=5; return *alias;", "*hold=5", "ref hold"),
+    ] {
+        let source=format!("/* 🦀 UTF-8 */\r\n{DECL}\r\nint main(){{ mut Root r={INIT}; /* 🦀 */ {body} }}");
+        let entry=dir.put("main.dur",&source);
+        let out=check_without_tools(&dir,"check-json",&entry);
+        let doc=std::str::from_utf8(&out.stdout).unwrap();
+        assert_eq!(out.status.code(),Some(1),"{doc}");
+        assert_eq!(doc.lines().count(),1,"{doc}");
+        assert!(doc.contains(r#""stage":"ownership","code":"DUR-E-OWNERSHIP""#) && doc.contains("DUR-O002"),"{doc}");
+        let mut start=source.rfind(primary).unwrap();
+        let wanted = match primary {
+            "r);" => { /* select only the identifier even when grouped */ "r" }
+            "r=Root" => "r",
+            "*hold=5" => "*hold",
+            _ => primary,
+        };
+        start += primary.find(wanted).unwrap();
+        let end=start+wanted.len();
+        assert!(doc.contains(&format!(r#""primary":{{"file":"main.dur","start":{start},"end":{end}}}"#)), "{body}: {doc}");
+        assert!(doc.contains(&format!(r#""related":{}"#,exact_range(&source,related,"main.dur"))),"{body}: {doc}");
+        let text=check_without_tools(&dir,"check",&entry);
+        let msg=String::from_utf8_lossy(&text.stderr);
+        assert!(msg.contains(&format!("main.dur:{start}..{end}: conflicting access")) && msg.contains("live loan"),"{msg}");
+    }
+}
+
+#[test]
+fn imported_method_ranges_keep_original_relative_file_and_offsets() {
+    let dir = Fixture::new();
+    std::fs::create_dir(dir.0.join("lib")).unwrap();
+    let library = concat!(
+        "/* 🦀 заголовок */\r\nmodule lib.ranks;\r\n",
+        "pub trait Rank { static int rank(Self n) { ",
+        "mut int value = 40; mut ref int hold = mut ref value; ",
+        "return value + *hold; }}\r\n",
+        "impl Rank for int {}\r\n",
+    );
+    dir.put("lib/ranks.dur", library);
+    let entry = dir.put(
+        "main.dur",
+        "module app scoped; import lib.ranks; int main(){return lib.ranks.Rank::int::rank(2);}",
+    );
+    let out = check_without_tools(&dir, "check-json", &entry);
+    let doc = std::str::from_utf8(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert!(doc.contains("DUR-O002"), "{doc}");
+    let start = library.find("return value").unwrap() + "return ".len();
+    assert!(
+        doc.contains(&format!(
+            r#""primary":{{"file":"lib/ranks.dur","start":{start},"end":{}}}"#,
+            start + "value".len()
+        )),
+        "{doc}"
+    );
+    assert!(
+        doc.contains(&format!(
+            r#""related":{}"#,
+            exact_range(library, "mut ref value", "lib/ranks.dur")
+        )),
+        "{doc}"
+    );
+}
+
+#[test]
+fn location_metadata_preserves_package_parity_and_omits_non_conflicts() {
+    let dir = Fixture::new();
+    dir.put(
+        "dur.project",
+        "name = p\nversion = 1.0.0\nentry = main.dur\n",
+    );
+    let source = "int main(){mut int n=42; mutable_dummy_missing;}";
+    let entry = dir.put("main.dur", source);
+    let syntax = check_without_tools(&dir, "check-json", &entry);
+    let doc = String::from_utf8_lossy(&syntax.stdout);
+    assert_eq!(syntax.status.code(), Some(1), "{doc}");
+    assert!(
+        !doc.contains("\"primary\"") && !doc.contains("\"related\""),
+        "{doc}"
+    );
+    let source = "int main(){mut int n=42; mut ref int p=mut ref n; return n+*p;}";
+    let entry = dir.put("main.dur", source);
+    let single = check_without_tools(&dir, "check-json", &entry);
+    let package = dir.check_package();
+    assert_eq!(single.stdout, package.stdout);
+    assert!(String::from_utf8_lossy(&package.stdout).contains("\"primary\""));
+}

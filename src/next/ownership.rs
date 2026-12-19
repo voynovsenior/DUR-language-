@@ -1,5 +1,6 @@
 //! Ownership-only CFG over resolved and typed named places (ADRs 0011, 0018, 0025, 0027, 0039, 0043).
-use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace, Stmt, Type};
+use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace, Stmt, TextRange, Type};
+use super::diagnostics::PairedLocations;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Id = usize;
@@ -17,6 +18,7 @@ enum Binding {
 struct Loan {
     owner: Id,
     exclusive: bool,
+    range: TextRange,
     parent: Option<Id>,
     // Last exclusive ancestor, or this loan when it is itself exclusive.
     // Shared descendants do not let an independent access bypass that loan.
@@ -44,6 +46,7 @@ enum Event {
 }
 struct Node {
     ev: Event,
+    range: TextRange,
     prev: Vec<Id>,
     next: Vec<Id>,
 }
@@ -84,6 +87,7 @@ impl<'a> Graph<'a> {
         Self {
             nodes: vec![Node {
                 ev: Event::Nop,
+                range: TextRange::default(),
                 prev: vec![],
                 next: vec![],
             }],
@@ -104,6 +108,7 @@ impl<'a> Graph<'a> {
         }
         self.nodes.push(Node {
             ev,
+            range: TextRange::default(),
             prev: vec![],
             next: vec![],
         });
@@ -119,7 +124,11 @@ impl<'a> Graph<'a> {
         }
     }
     fn step(&mut self, ev: Event) -> Result<Id, String> {
+        self.step_at(ev, TextRange::default())
+    }
+    fn step_at(&mut self, ev: Event, range: TextRange) -> Result<Id, String> {
         let n = self.node(ev)?;
+        self.nodes[n].range = range;
         self.join(n);
         self.at.push(n);
         Ok(n)
@@ -157,13 +166,13 @@ impl<'a> Graph<'a> {
         members.insert(path, id);
         id
     }
-    fn projected_read(&mut self, mut value: &'a Expr) -> Result<(), String> {
+    fn projected_read(&mut self, mut value: &'a Expr, range: TextRange) -> Result<(), String> {
         let mut path = Vec::new();
-        while let Expr::Field(parent, field) = value {
+        while let Expr::Field(parent, field, _) = value {
             path.push(field.as_str());
             value = parent;
         }
-        if let Expr::Name(name) = value {
+        if let Expr::Name(name, _) = value {
             let Binding::Place(base) = self.lookup(name)? else {
                 return Err("DUR-O004: field read lacks its typed record binding".into());
             };
@@ -171,14 +180,20 @@ impl<'a> Graph<'a> {
             // ancestor must not conflict with a loan of a disjoint sibling.
             path.reverse();
             let place = self.projected(base, path);
-            self.step(Event::Read(place))?;
+            self.step_at(Event::Read(place), range)?;
         } else {
             // Accessing a computed record evaluates its expression once.
             self.expr(value)?;
         }
         Ok(())
     }
-    fn issue(&mut self, owner: Id, exclusive: bool, parent: Option<Id>) -> Result<Id, String> {
+    fn issue(
+        &mut self,
+        owner: Id,
+        exclusive: bool,
+        parent: Option<Id>,
+        range: TextRange,
+    ) -> Result<Id, String> {
         let loan = self.loans.len();
         let guard = if exclusive {
             Some(loan)
@@ -188,10 +203,11 @@ impl<'a> Graph<'a> {
         self.loans.push(Loan {
             owner,
             exclusive,
+            range,
             parent,
             guard,
         });
-        self.step(Event::Issue(loan))?;
+        self.step_at(Event::Issue(loan), range)?;
         Ok(loan)
     }
     fn args(&mut self, vals: impl IntoIterator<Item = &'a Expr>) -> Result<(), String> {
@@ -232,31 +248,36 @@ impl<'a> Graph<'a> {
             // wrapper. Shared results still inherit an exclusive guard if
             // their parent carried one through a prior call or reborrow.
             return self
-                .issue(self.loans[parent].owner, contract.exclusive, Some(parent))
+                .issue(
+                    self.loans[parent].owner,
+                    contract.exclusive,
+                    Some(parent),
+                    self.loans[parent].range,
+                )
                 .map(Some);
         }
         Ok(None)
     }
     fn expr(&mut self, e: &'a Expr) -> Result<Option<Id>, String> {
         match e {
-            Expr::Name(n) => match self.lookup(n)? {
+            Expr::Name(n, range) => match self.lookup(n)? {
                 Binding::Ref(id) => {
                     let b = self.loans[id];
-                    return self.issue(b.owner, b.exclusive, Some(id)).map(Some);
+                    return self.issue(b.owner, b.exclusive, Some(id), *range).map(Some);
                 }
                 Binding::Place(place) => {
-                    self.step(Event::Read(place))?;
+                    self.step_at(Event::Read(place), *range)?;
                 }
                 _ => {}
             },
-            Expr::Move(n) => {
+            Expr::Move(n, range) => {
                 let Binding::Owner(root) = self.lookup(n)? else {
                     return Err("DUR-O004: expected owner".into());
                 };
-                self.step(Event::Move(root))?;
+                self.step_at(Event::Move(root), *range)?;
             }
-            Expr::Borrow(n) | Expr::BorrowMut(n) => {
-                let exclusive = matches!(e, Expr::BorrowMut(_));
+            Expr::Borrow(n, range) | Expr::BorrowMut(n, range) => {
+                let exclusive = matches!(e, Expr::BorrowMut(..));
                 let (owner, parent) = match self.lookup(n)? {
                     Binding::Owner(root) | Binding::Place(root) => (root, None),
                     Binding::Ref(id) if !exclusive || self.loans[id].exclusive => {
@@ -264,27 +285,28 @@ impl<'a> Graph<'a> {
                     }
                     _ => return Err("DUR-O004: invalid byte reborrow source".into()),
                 };
-                return self.issue(owner, exclusive, parent).map(Some);
+                return self.issue(owner, exclusive, parent, *range).map(Some);
             }
             Expr::BorrowField {
                 root,
                 path,
                 exclusive,
+                range,
             } => {
                 let Binding::Place(base) = self.lookup(root)? else {
                     return Err("DUR-O004: projected loan lacks its typed record binding".into());
                 };
                 let place = self.projected(base, path.iter().map(String::as_str).collect());
-                return self.issue(place, *exclusive, None).map(Some);
+                return self.issue(place, *exclusive, None, *range).map(Some);
             }
-            Expr::Deref(name) => {
-                self.pointee_access(name, false)?;
+            Expr::Deref(name, range) => {
+                self.pointee_access(name, false, *range)?;
             }
             Expr::Call(callee, args) => return self.call(callee, args),
             Expr::Array(args) | Expr::Variant(_, _, args) => self.args(args)?,
             Expr::StdVariant(_, _, args) => self.args(args)?,
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
-            Expr::Field(..) => self.projected_read(e)?,
+            Expr::Field(_, _, range) => self.projected_read(e, *range)?,
             Expr::Unary(_, a) => {
                 self.expr(a)?;
             }
@@ -318,7 +340,12 @@ impl<'a> Graph<'a> {
         };
         Ok(None)
     }
-    fn pointee_access(&mut self, name: &str, exclusive: bool) -> Result<(), String> {
+    fn pointee_access(
+        &mut self,
+        name: &str,
+        exclusive: bool,
+        range: TextRange,
+    ) -> Result<(), String> {
         let Binding::Ref(parent) = self.lookup(name)? else {
             return Err("DUR-O004: dereference requires a loan".into());
         };
@@ -326,7 +353,7 @@ impl<'a> Graph<'a> {
         if exclusive && !loan.exclusive {
             return Err("DUR-O004: write requires an exclusive loan".into());
         }
-        let access = self.issue(loan.owner, exclusive, Some(parent))?;
+        let access = self.issue(loan.owner, exclusive, Some(parent), range)?;
         self.step(Event::Use(vec![access]))?;
         Ok(())
     }
@@ -361,15 +388,20 @@ impl<'a> Graph<'a> {
                 };
                 self.bind(name, b)
             }
-            Stmt::Assign { name, value, op } => {
+            Stmt::Assign {
+                name,
+                value,
+                op,
+                range,
+            } => {
                 let binding = self.lookup(name)?;
                 if let (Binding::Place(place), false) = (binding, *op == AssignOp::Set) {
-                    self.step(Event::Read(place))?;
+                    self.step_at(Event::Read(place), *range)?;
                 }
                 self.expr(value)?;
                 match binding {
                     Binding::Owner(id) | Binding::Place(id) => {
-                        self.step(Event::Init(id))?;
+                        self.step_at(Event::Init(id), *range)?;
                     }
                     Binding::Ref(_) => {
                         return Err(
@@ -379,10 +411,10 @@ impl<'a> Graph<'a> {
                     Binding::Other => {}
                 }
             }
-            Stmt::AssignDeref { name, value } => {
+            Stmt::AssignDeref { name, value, range } => {
                 // The place is used after the RHS (which can itself reborrow it).
                 self.expr(value)?;
-                self.pointee_access(name, true)?;
+                self.pointee_access(name, true, *range)?;
             }
             Stmt::AssignIndex { index, value, .. } => {
                 self.expr(index)?;
@@ -476,7 +508,7 @@ impl<'a> Graph<'a> {
                             exclusive: f.ret.reference().is_some_and(|(_, exclusive)| exclusive),
                         });
                     }
-                    Binding::Ref(g.issue(owner, exclusive, None)?)
+                    Binding::Ref(g.issue(owner, exclusive, None, TextRange::default())?)
                 }
                 _ if ScalarPlace::from_type(t).is_some() || matches!(t, Type::Named(_)) => {
                     Binding::Place(g.owner(n))
@@ -514,7 +546,7 @@ impl<'a> Graph<'a> {
         intervals
     }
 
-    fn verify(&self) -> Result<(), String> {
+    fn verify(&self) -> Result<(), VerifyError> {
         let count = self.nodes.len();
         let mut reached = vec![false; count];
         let mut stack = vec![0];
@@ -591,10 +623,14 @@ impl<'a> Graph<'a> {
                     && (exclusive || bypasses_exclusive)
                     && !through(*id)
                 {
-                    return Err(format!(
-                        "DUR-O002: conflicting mutable borrow, move, or write for '{}'",
-                        self.owners[owner]
-                    ));
+                    return Err(VerifyError {
+                        message: format!(
+                            "DUR-O002: conflicting mutable borrow, move, or write for '{}'",
+                            self.owners[owner]
+                        ),
+                        ranges: (n.range.is_known() && loan.range.is_known())
+                            .then_some((n.range, loan.range)),
+                    });
                 }
             }
         }
@@ -617,10 +653,9 @@ impl<'a> Graph<'a> {
             if matches!(n.ev,Event::Move(v) if v==id)
                 || matches!(n.ev, Event::Issue(loan) if self.loans[loan].owner == id)
             {
-                return Err(format!(
-                    "DUR-O001: use after move of '{}'",
-                    self.owners[id].name
-                ));
+                return Err(
+                    format!("DUR-O001: use after move of '{}'", self.owners[id].name).into(),
+                );
             }
             queue.extend(n.next.iter().map(|&p| (p, id)));
         }
@@ -633,12 +668,14 @@ fn ownership_type(t: &Type) -> bool {
 
 fn ownership_expr(expr: &Expr) -> bool {
     match expr {
-        Expr::Borrow(_)
-        | Expr::BorrowMut(_)
+        Expr::Borrow(..)
+        | Expr::BorrowMut(..)
         | Expr::BorrowField { .. }
-        | Expr::Move(_)
-        | Expr::Deref(_) => true,
-        Expr::Unary(_, value) | Expr::Field(value, _) | Expr::Try(value) => ownership_expr(value),
+        | Expr::Move(..)
+        | Expr::Deref(..) => true,
+        Expr::Unary(_, value) | Expr::Field(value, _, _) | Expr::Try(value) => {
+            ownership_expr(value)
+        }
         Expr::Binary(_, first, second) | Expr::Index(first, second) => {
             ownership_expr(first) || ownership_expr(second)
         }
@@ -666,8 +703,28 @@ fn needed(ss: &[Stmt]) -> bool {
         Stmt::Break | Stmt::Continue => false,
     })
 }
-pub(super) fn check(p: &Program) -> Result<(), String> {
+struct VerifyError {
+    message: String,
+    ranges: Option<(TextRange, TextRange)>,
+}
+
+impl From<String> for VerifyError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            ranges: None,
+        }
+    }
+}
+
+pub(super) struct OwnershipFailure {
+    pub message: String,
+    pub locations: Option<PairedLocations>,
+}
+
+pub(super) fn check(p: &Program) -> Result<(), OwnershipFailure> {
     let mut errors = Vec::new();
+    let mut locations = None;
     let call_origins = p
         .functions
         .iter()
@@ -687,8 +744,20 @@ pub(super) fn check(p: &Program) -> Result<(), String> {
         if !f.params.iter().any(|(t, _)| ownership_type(t)) && !needed(&f.body) {
             continue;
         }
-        if let Err(e) = Graph::lower(f, &call_origins).and_then(|g| g.verify()) {
-            errors.push(format!("{}: {e}", f.name));
+        if let Err(error) = Graph::lower(f, &call_origins)
+            .map_err(VerifyError::from)
+            .and_then(|g| g.verify())
+        {
+            if errors.is_empty() {
+                if let (Some((primary, related)), Some(file)) = (error.ranges, &f.source_file) {
+                    locations = Some(PairedLocations {
+                        file: file.clone(),
+                        primary,
+                        related,
+                    });
+                }
+            }
+            errors.push(format!("{}: {}", f.name, error.message));
             if errors.len() >= 16 {
                 break;
             }
@@ -697,6 +766,9 @@ pub(super) fn check(p: &Program) -> Result<(), String> {
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(errors.join("\n"))
+        Err(OwnershipFailure {
+            message: errors.join("\n"),
+            locations,
+        })
     }
 }

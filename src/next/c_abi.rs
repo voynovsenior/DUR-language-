@@ -43,7 +43,7 @@ impl Admission<'_> {
     fn expr(&mut self, e: &Expr) -> Result<(), String> {
         self.tick()?;
         match e {
-            Expr::Int(_) | Expr::Bool(_) | Expr::Name(_) => {}
+            Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => {}
             Expr::Unary(_, inner) => self.expr(inner)?,
             Expr::Binary(_, a, b) => {
                 self.expr(a)?;
@@ -333,7 +333,7 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
         Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
         Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
-        Expr::Name(name) => out.push_str(&encoded("dur_bind_", name)),
+        Expr::Name(name, _) => out.push_str(&encoded("dur_bind_", name)),
         Expr::Unary(op, inner) => {
             out.push('(');
             if *op == Unary::Not {
@@ -405,7 +405,9 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
                 emit_expr(out, value)?;
                 out.push_str(";\n");
             }
-            Stmt::Assign { name, op, value } => {
+            Stmt::Assign {
+                name, op, value, ..
+            } => {
                 let dst = encoded("dur_bind_", name);
                 write!(out, "{dst} = ").unwrap();
                 let checked = match op {

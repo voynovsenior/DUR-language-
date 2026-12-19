@@ -1,6 +1,10 @@
 //! Dependency-free serialization of the stable check-json response.
 //! Stages are assigned by the compiler, never inferred from message text.
 
+use super::ast::TextRange;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
     Project,
@@ -23,20 +27,51 @@ impl Stage {
         Failure {
             stage: self,
             message,
+            locations: None,
         }
     }
+}
+
+pub(super) struct PairedLocations {
+    pub file: Arc<str>,
+    pub primary: TextRange,
+    pub related: TextRange,
 }
 
 pub(super) struct Failure {
     stage: Stage,
     pub(super) message: String,
+    pub(super) locations: Option<PairedLocations>,
+}
+
+impl Failure {
+    pub(super) fn human(mut self) -> String {
+        if let Some(locations) = self.locations {
+            write!(
+                self.message,
+                "\n{}:{}..{}: conflicting access\n{}:{}..{}: live loan",
+                locations.file,
+                locations.primary.start,
+                locations.primary.end,
+                locations.file,
+                locations.related.start,
+                locations.related.end,
+            )
+            .unwrap();
+        }
+        self.message
+    }
 }
 
 /// Return one JSON document (without a line terminator) and whether checking passed.
 pub(super) fn check_report(result: Result<(), Failure>) -> (String, bool) {
     match result {
         Ok(()) => success(),
-        Err(failure) => error(&failure.message, Some(failure.stage)),
+        Err(failure) => error(
+            &failure.message,
+            Some(failure.stage),
+            failure.locations.as_ref(),
+        ),
     }
 }
 
@@ -44,7 +79,7 @@ pub(super) fn check_report(result: Result<(), Failure>) -> (String, bool) {
 pub(super) fn legacy_report(result: Result<(), String>) -> (String, bool) {
     match result {
         Ok(()) => success(),
-        Err(message) => error(&message, None),
+        Err(message) => error(&message, None, None),
     }
 }
 
@@ -52,7 +87,11 @@ fn success() -> (String, bool) {
     (r#"{"ok":true,"diagnostic":null}"#.to_owned(), true)
 }
 
-fn error(message: &str, stage: Option<Stage>) -> (String, bool) {
+fn error(
+    message: &str,
+    stage: Option<Stage>,
+    locations: Option<&PairedLocations>,
+) -> (String, bool) {
     let mut out = String::from(r#"{"ok":false,"diagnostic":{"severity":"error","message":"#);
     append_json_string(&mut out, message);
     if let Some(stage) = stage {
@@ -62,8 +101,20 @@ fn error(message: &str, stage: Option<Stage>) -> (String, bool) {
         out.push_str(r#","code":"#);
         append_json_string(&mut out, code);
     }
+    if let Some(locs) = locations {
+        out.push_str(r#","primary":"#);
+        append_range(&mut out, &locs.file, locs.primary);
+        out.push_str(r#","related":"#);
+        append_range(&mut out, &locs.file, locs.related);
+    }
     out.push_str("}}");
     (out, false)
+}
+
+fn append_range(out: &mut String, file: &str, range: TextRange) {
+    out.push_str(r#"{"file":"#);
+    append_json_string(out, file);
+    write!(out, r#","start":{},"end":{}}}"#, range.start, range.end).unwrap();
 }
 
 fn append_json_string(out: &mut String, message: &str) {

@@ -1,3 +1,26 @@
+use std::sync::Arc;
+
+/// Zero-based half-open UTF-8 offsets in the original source.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TextRange {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl TextRange {
+    pub fn from_offsets(start: usize, end: usize) -> Self {
+        // The source parser bounds a file to 65536 bytes.
+        Self {
+            start: start as u32,
+            end: end as u32,
+        }
+    }
+
+    pub fn is_known(self) -> bool {
+        self.start < self.end
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
@@ -91,6 +114,7 @@ impl Type {
 pub struct Program {
     pub traits: Vec<String>,
     pub static_methods: Vec<StaticSignature>,
+    pub associated_types: Vec<AssociatedType>,
     pub impls: Vec<TraitImpl>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
@@ -101,6 +125,7 @@ pub struct TraitImpl {
     pub trait_name: String,
     pub ty: Type,
     pub methods: Vec<String>,
+    pub associated_types: Vec<(String, Type)>,
 }
 #[derive(Debug)]
 pub struct StructDef {
@@ -134,6 +159,7 @@ pub struct Function {
     pub params: Vec<(Type, String)>,
     pub ret: Type,
     pub return_borrow: Option<String>,
+    pub source_file: Option<Arc<str>>,
     pub body: Vec<Stmt>,
 }
 impl Function {
@@ -152,11 +178,13 @@ pub enum Stmt {
     },
     Assign {
         name: String,
+        range: TextRange,
         op: AssignOp,
         value: Expr,
     },
     AssignDeref {
         name: String,
+        range: TextRange,
         value: Expr,
     },
     AssignIndex {
@@ -189,16 +217,17 @@ pub enum Expr {
     Float(f64),
     Bool(bool),
     Text(String),
-    Name(String),
-    Move(String),
-    Borrow(String),
-    BorrowMut(String),
+    Name(String, TextRange),
+    Move(String, TextRange),
+    Borrow(String, TextRange),
+    BorrowMut(String, TextRange),
     BorrowField {
         root: String,
         path: Vec<String>,
         exclusive: bool,
+        range: TextRange,
     },
-    Deref(String),
+    Deref(String, TextRange),
     Unary(Unary, Box<Expr>),
     Try(Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
@@ -206,7 +235,7 @@ pub enum Expr {
     Record(String, Vec<(String, Expr)>),
     Variant(String, String, Vec<Expr>),
     StdVariant(Type, String, Vec<Expr>),
-    Field(Box<Expr>, String),
+    Field(Box<Expr>, String, TextRange),
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
 }
@@ -241,14 +270,30 @@ pub enum AssignOp {
     Rem,
 }
 
-/// 2.1.4-dev: scalar method interfaces. Implementations lower to ordinary functions.
+/// An associated type belongs to a trait, not to the ambient type namespace.
+#[derive(Debug)]
+pub struct AssociatedType {
+    pub trait_name: String,
+    pub name: String,
+}
+
+/// Trait-local signature types disappear when a concrete impl is resolved.
+#[derive(Debug)]
+pub enum StaticType {
+    Concrete(Type),
+    SelfType,
+    Associated(String),
+}
+
+/// Scalar method interfaces. Implementations lower to ordinary functions.
 #[derive(Debug)]
 pub struct StaticSignature {
     pub trait_name: String,
     pub method: String,
-    pub ret: Type,
-    pub params: Vec<(Type, String)>,
+    pub ret: StaticType,
+    pub params: Vec<(StaticType, String)>,
     pub default_body: Option<Vec<Stmt>>,
+    pub source_file: Option<Arc<str>>,
 }
 
 pub fn scalar_tag(ty: &Type) -> Option<&'static str> {

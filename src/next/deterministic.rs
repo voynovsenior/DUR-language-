@@ -97,7 +97,7 @@ impl Profile<'_> {
 
     fn expression(&self, expression: &Expr) -> Result<(), String> {
         match expression {
-            Expr::Int(_) | Expr::Bool(_) | Expr::Name(_) => Ok(()),
+            Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
             Expr::Float(_) => Err("Float literals are not allowed".into()),
             Expr::Unary(Unary::Neg | Unary::Not, operand) => self.expression(operand),
             Expr::Binary(

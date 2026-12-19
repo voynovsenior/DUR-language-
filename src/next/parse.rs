@@ -5,12 +5,13 @@ const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 10_000;
 const MAX_DEPTH: usize = 64;
 const MAX_TYPE_PARAMS: usize = 8;
-type ParsedMethod = (Type, String, Vec<(Type, String)>);
+type ParsedMethod = (StaticType, String, Vec<(StaticType, String)>);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Token<'a> {
     Name(&'a str),
     Int(i64),
+    IntMinMagnitude,
     Float(f64),
     Text(&'a str),
     Sym(&'a str),
@@ -21,6 +22,7 @@ enum Token<'a> {
 struct Spanned<'a> {
     token: Token<'a>,
     byte: usize,
+    end: usize,
 }
 
 fn error(byte: usize, context: impl std::fmt::Display) -> String {
@@ -177,10 +179,11 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
         }
         Token::Float(value)
     } else {
-        Token::Int(
-            raw.parse()
-                .map_err(|_| error(start, "integer literal out of int64 range"))?,
-        )
+        match raw.parse::<u64>() {
+            Ok(magnitude) if magnitude == i64::MIN.unsigned_abs() => Token::IntMinMagnitude,
+            Ok(magnitude) if magnitude <= i64::MAX as u64 => Token::Int(magnitude as i64),
+            _ => return Err(error(start, "integer literal out of int64 range")),
+        }
     };
     Ok((token, end))
 }
@@ -282,11 +285,16 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
             }
             Token::Sym(&source[start..pos])
         };
-        tokens.push(Spanned { token, byte: start });
+        tokens.push(Spanned {
+            token,
+            byte: start,
+            end: pos,
+        });
     }
     tokens.push(Spanned {
         token: Token::Eof,
         byte: source.len(),
+        end: source.len(),
     });
     Ok(tokens)
 }
@@ -336,6 +344,10 @@ impl<'a> Parser<'a> {
         self.tokens
             .get(self.pos + 1)
             .map_or(Token::Eof, |spanned| spanned.token)
+    }
+
+    fn range_since(&self, start: usize) -> TextRange {
+        TextRange::from_offsets(start, self.tokens[self.pos - 1].end)
     }
 
     fn take(&mut self) -> Spanned<'a> {
@@ -549,6 +561,7 @@ impl<'a> Parser<'a> {
         let mut traits = Vec::new();
         let mut impls = Vec::new();
         let mut static_methods = Vec::new();
+        let mut associated_types = Vec::new();
         while self.peek() != Token::Eof {
             let public = self.scoped_exports.is_some() && self.accept(Token::Name("pub"));
             if public && self.peek() == Token::Name("impl") {
@@ -561,8 +574,22 @@ impl<'a> Parser<'a> {
                 }
                 self.sym("{")?;
                 let mut count = 0;
+                let mut type_count = 0;
                 while !self.accept(Token::Sym("}")) {
-                    self.expect(Token::Name("static"), "'static' or '}' in trait")?;
+                    if self.accept(Token::Name("type")) {
+                        if type_count >= 16 {
+                            return Err(self.fail("maximum 16 associated types per trait"));
+                        }
+                        type_count += 1;
+                        let item = self.name()?;
+                        self.sym(";")?;
+                        associated_types.push(AssociatedType {
+                            trait_name: name.clone(),
+                            name: item,
+                        });
+                        continue;
+                    }
+                    self.expect(Token::Name("static"), "'static', 'type' or '}' in trait")?;
                     let (ret, method, params) = self.static_signature(true)?;
                     if count >= 16 {
                         return Err(self.fail("maximum 16 trait methods"));
@@ -582,6 +609,7 @@ impl<'a> Parser<'a> {
                         ret,
                         params,
                         default_body,
+                        source_file: None,
                     });
                 }
                 traits.push(name);
@@ -591,8 +619,25 @@ impl<'a> Parser<'a> {
                 let ty = self.ty()?;
                 self.sym("{")?;
                 let mut methods = Vec::new();
+                let mut bindings = Vec::new();
                 while !self.accept(Token::Sym("}")) {
-                    self.expect(Token::Name("static"), "'static' or '}' in impl")?;
+                    if self.accept(Token::Name("type")) {
+                        if bindings.len() >= 16 {
+                            return Err(self.fail("maximum 16 associated type bindings per impl"));
+                        }
+                        let item = self.name()?;
+                        self.sym("=")?;
+                        let binding = self.ty()?;
+                        if scalar_tag(&binding).is_none() {
+                            return Err(
+                                self.fail("associated type binding requires int, bool or float64")
+                            );
+                        }
+                        self.sym(";")?;
+                        bindings.push((item, binding));
+                        continue;
+                    }
+                    self.expect(Token::Name("static"), "'static', 'type' or '}' in impl")?;
                     let (ret, method, params) = self.static_signature(false)?;
                     if methods.len() >= 16 {
                         return Err(self.fail("maximum 16 trait methods"));
@@ -600,13 +645,21 @@ impl<'a> Parser<'a> {
                     let name = method_symbol(&trait_name, &ty, &method)
                         .ok_or_else(|| self.fail("static impl requires scalar target"))?;
                     let body = self.block(0)?;
+                    let concrete = |kind: StaticType| match kind {
+                        StaticType::Concrete(t) => t,
+                        _ => unreachable!("impl signature parser accepts only concrete types"),
+                    };
                     functions.push(Function {
                         name,
                         type_params: Vec::new(),
                         type_bounds: Vec::new(),
-                        params,
-                        ret,
+                        params: params
+                            .into_iter()
+                            .map(|(ty, name)| (concrete(ty), name))
+                            .collect(),
+                        ret: concrete(ret),
                         return_borrow: None,
+                        source_file: None,
                         body,
                     });
                     methods.push(method);
@@ -615,6 +668,7 @@ impl<'a> Parser<'a> {
                     trait_name,
                     ty,
                     methods,
+                    associated_types: bindings,
                 });
             } else if self.accept(Token::Name("enum")) {
                 let declaration = self.enumeration()?;
@@ -670,6 +724,7 @@ impl<'a> Parser<'a> {
                     params,
                     ret,
                     return_borrow,
+                    source_file: None,
                     body,
                 });
             }
@@ -678,6 +733,7 @@ impl<'a> Parser<'a> {
             structs,
             enums,
             static_methods,
+            associated_types,
             functions,
             traits,
             impls,
@@ -749,23 +805,29 @@ impl<'a> Parser<'a> {
         Ok(Stmt::Match { value, arms })
     }
 
-    fn static_signature(&mut self, allow_self: bool) -> Result<ParsedMethod, String> {
-        let scalar_or_self = |ty: &Type| {
-            scalar_tag(ty).is_some() || (allow_self && matches!(ty, Type::Named(n) if n=="Self"))
-        };
-        let ret = self.ty()?;
-        if !scalar_or_self(&ret) {
-            return Err(self.fail("unsupported static method result type"));
+    fn static_type(&mut self, allow_self: bool, error: &str) -> Result<StaticType, String> {
+        if allow_self && self.accept(Token::Name("Self")) {
+            if self.accept(Token::Sym(":")) {
+                self.sym(":")?;
+                return Ok(StaticType::Associated(self.name()?));
+            }
+            return Ok(StaticType::SelfType);
         }
+        let ty = self.ty()?;
+        if scalar_tag(&ty).is_none() {
+            return Err(self.fail(error));
+        }
+        Ok(StaticType::Concrete(ty))
+    }
+
+    fn static_signature(&mut self, allow_self: bool) -> Result<ParsedMethod, String> {
+        let ret = self.static_type(allow_self, "unsupported static method result type")?;
         let method = self.name()?;
         self.sym("(")?;
-        let mut params: Vec<(Type, String)> = Vec::new();
+        let mut params: Vec<(StaticType, String)> = Vec::new();
         loop {
-            let ty = self.ty()?;
-            if !scalar_or_self(&ty) {
-                return Err(self.fail("unsupported static method parameter type"));
-            }
-            if allow_self && params.is_empty() && !matches!(&ty, Type::Named(n) if n=="Self") {
+            let ty = self.static_type(allow_self, "unsupported static method parameter type")?;
+            if allow_self && params.is_empty() && !matches!(ty, StaticType::SelfType) {
                 return Err(self.fail("first static trait parameter must be Self"));
             }
             if params.len() >= 8 {
@@ -839,12 +901,13 @@ impl<'a> Parser<'a> {
                 return self.match_statement(depth);
             }
             Token::Sym("*") => {
-                self.take();
+                let start = self.take().byte;
                 let name = self.ownership_operand()?;
+                let range = self.range_since(start);
                 self.sym("=")?;
                 let value = self.expr(1, 0)?.expr;
                 self.sym(";")?;
-                return Ok(Stmt::AssignDeref { name, value });
+                return Ok(Stmt::AssignDeref { name, range, value });
             }
             Token::Name("while") => {
                 self.take();
@@ -889,11 +952,18 @@ impl<'a> Parser<'a> {
         }
 
         if let Some(op) = assignment(self.next_token()) {
+            let start = self.cursor().byte;
             let name = self.name()?;
+            let range = self.range_since(start);
             self.take();
             let value = self.expr(1, 0)?.expr;
             self.sym(";")?;
-            return Ok(Stmt::Assign { name, op, value });
+            return Ok(Stmt::Assign {
+                name,
+                range,
+                op,
+                value,
+            });
         }
 
         // A leading 'mut' is binding mutability except in the two-token
@@ -920,7 +990,7 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
-    fn borrow_operand(&mut self, exclusive: bool) -> Result<Expr, String> {
+    fn borrow_operand(&mut self, start: usize, exclusive: bool) -> Result<Expr, String> {
         let root = self.name()?;
         let mut path = Vec::new();
         while self.accept(Token::Sym(".")) {
@@ -932,14 +1002,16 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(), Token::Sym("[" | "(" | "{")) {
             return Err(self.fail("borrow requires a named binding or named record field path"));
         }
+        let range = self.range_since(start);
         Ok(match path.is_empty() {
             false => Expr::BorrowField {
                 root,
                 path,
                 exclusive,
+                range,
             },
-            true if exclusive => Expr::BorrowMut(root),
-            true => Expr::Borrow(root),
+            true if exclusive => Expr::BorrowMut(root, range),
+            true => Expr::Borrow(root, range),
         })
     }
 
@@ -948,18 +1020,31 @@ impl<'a> Parser<'a> {
         let start = self.take();
         let mut left = match start.token {
             Token::Int(value) => Measured::leaf(Expr::Int(value)),
+            Token::IntMinMagnitude => {
+                return Err(error(start.byte, "integer literal out of int64 range"));
+            }
             Token::Float(value) => Measured::leaf(Expr::Float(value)),
             Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte)?)),
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
-            Token::Name("move") => Measured::leaf(Expr::Move(self.ownership_operand()?)),
-            Token::Name("ref") => Measured::leaf(self.borrow_operand(false)?),
+            Token::Name("move") => {
+                let name = self.ownership_operand()?;
+                Measured::leaf(Expr::Move(name, self.range_since(start.byte)))
+            }
+            Token::Name("ref") => Measured::leaf(self.borrow_operand(start.byte, false)?),
             Token::Name("mut") => {
                 self.expect(Token::Name("ref"), "'ref' after 'mut' in expression")?;
-                Measured::leaf(self.borrow_operand(true)?)
+                Measured::leaf(self.borrow_operand(start.byte, true)?)
             }
             Token::Name(name) if !reserved(name) => self.named_expr(name, start.byte, recursion)?,
-            Token::Sym("*") => Measured::leaf(Expr::Deref(self.ownership_operand()?)),
+            Token::Sym("*") => {
+                let name = self.ownership_operand()?;
+                Measured::leaf(Expr::Deref(name, self.range_since(start.byte)))
+            }
+            Token::Sym("-") if self.accept(Token::IntMinMagnitude) => {
+                self.guard_depth(recursion + 1, "expression")?;
+                Measured::leaf(Expr::Int(i64::MIN))
+            }
             Token::Sym("-" | "!") => {
                 let kind = if start.token == Token::Sym("-") {
                     Unary::Neg
@@ -988,7 +1073,11 @@ impl<'a> Parser<'a> {
             let pos = self.cursor().byte;
             if self.accept(Token::Sym(".")) {
                 let name = self.name()?;
-                left = Measured::new(Expr::Field(Box::new(left.expr), name), left.depth + 1, pos)?;
+                left = Measured::new(
+                    Expr::Field(Box::new(left.expr), name, self.range_since(start.byte)),
+                    left.depth + 1,
+                    pos,
+                )?;
             } else if self.accept(Token::Sym("[")) {
                 let idx = self.expr(1, recursion + 1)?;
                 self.sym("]")?;
@@ -1194,7 +1283,10 @@ impl<'a> Parser<'a> {
             self.sym("}")?;
             Measured::new(Expr::Record(name.into(), fields), depth, byte)
         } else {
-            Ok(Measured::leaf(Expr::Name(name.into())))
+            Ok(Measured::leaf(Expr::Name(
+                name.into(),
+                self.range_since(byte),
+            )))
         }
     }
 }
@@ -1296,17 +1388,20 @@ pub(super) fn materialize_defaults(program: &mut Program) {
             if explicit.contains(method) {
                 continue;
             }
+            // The checker diagnoses unresolved and malformed bindings.
+            // Never fabricate a type to instantiate a default.
+            let Ok((ret, resolved)) = signature.resolve(implementation) else {
+                continue;
+            };
+            let params = resolved
+                .into_iter()
+                .zip(signature.params.iter().map(|(_, name)| name.clone()))
+                .collect();
             let mut body = signature
                 .default_body
                 .clone()
                 .expect("only defaults in map");
             substitute_block(&mut body, &implementation.ty, tag);
-            let mut ret = signature.ret.clone();
-            substitute_type(&mut ret, &implementation.ty);
-            let mut params = signature.params.clone();
-            for (ty, _) in &mut params {
-                substitute_type(ty, &implementation.ty);
-            }
             program.functions.push(Function {
                 name: format!("@{name}::{tag}::{method}"),
                 type_params: Vec::new(),
@@ -1314,6 +1409,7 @@ pub(super) fn materialize_defaults(program: &mut Program) {
                 params,
                 ret,
                 return_borrow: None,
+                source_file: signature.source_file.clone(),
                 body,
             });
             inherited.push((*method).to_owned());
@@ -1379,7 +1475,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
                 substitute_calls(arg, concrete, tag);
             }
         }
-        Expr::Unary(_, inner) | Expr::Try(inner) | Expr::Field(inner, _) => {
+        Expr::Unary(_, inner) | Expr::Try(inner) | Expr::Field(inner, _, _) => {
             substitute_calls(inner, concrete, tag);
         }
         Expr::Binary(_, left, right) | Expr::Index(left, right) => {
@@ -1406,12 +1502,12 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Text(_)
-        | Expr::Name(_)
-        | Expr::Move(_)
-        | Expr::Borrow(_)
-        | Expr::BorrowMut(_)
+        | Expr::Name(..)
+        | Expr::Move(..)
+        | Expr::Borrow(..)
+        | Expr::BorrowMut(..)
         | Expr::BorrowField { .. }
-        | Expr::Deref(_) => {}
+        | Expr::Deref(..) => {}
     }
 }
 
@@ -1598,12 +1694,12 @@ mod tests {
         assert_eq!(f.params[1].0, Type::RefBytes);
         assert_eq!(f.params[2].0, Type::MutRefBytes);
         assert!(matches!(&f.body[0],
-            Stmt::Let { mutable: true, ty: Type::OwnBytes, value: Expr::Move(n), .. } if n == "x"));
+            Stmt::Let { mutable: true, ty: Type::OwnBytes, value: Expr::Move(n, _), .. } if n == "x"));
         assert!(matches!(&f.body[1],
-            Stmt::Let { mutable: false, ty: Type::RefBytes, value: Expr::Borrow(n), .. } if n == "y"));
+            Stmt::Let { mutable: false, ty: Type::RefBytes, value: Expr::Borrow(n, _), .. } if n == "y"));
         assert!(matches!(&f.body[2],
-            Stmt::Let { mutable: false, ty: Type::MutRefBytes, value: Expr::BorrowMut(n), .. } if n == "y"));
-        assert!(matches!(&f.body[4], Stmt::Return(Expr::Move(n)) if n == "y"));
+            Stmt::Let { mutable: false, ty: Type::MutRefBytes, value: Expr::BorrowMut(n, _), .. } if n == "y"));
+        assert!(matches!(&f.body[4], Stmt::Return(Expr::Move(n, _)) if n == "y"));
         assert!(matches!(
             &p.functions[1].body[0],
             Stmt::Let {

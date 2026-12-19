@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 use std::{env,fs,process};
 #[derive(Clone,Debug,PartialEq)]
-enum T { Int(i64), Word(String), Sym(char) }
+enum T { Int(i64), IntMinMagnitude, Word(String), Sym(char) }
 fn lex(s:&str)->Result<Vec<T>,String>{
  let mut it=s.chars().peekable(); let mut out=Vec::new();
  while let Some(c)=it.next(){
  if c.is_ascii_whitespace(){continue}
  if c=='/' && it.peek()==Some(&'/'){while let Some(x)=it.next(){if x=='\n'{break}}continue}
- if c.is_ascii_digit(){let mut n=c.to_string();while it.peek().is_some_and(|x|x.is_ascii_digit()){n.push(it.next().ok_or("lexer")?)}out.push(T::Int(n.parse().map_err(|_|"integer out of range")?));}
+ if c.is_ascii_digit(){let mut n=c.to_string();while it.peek().is_some_and(|x|x.is_ascii_digit()){n.push(it.next().ok_or("lexer")?)}out.push(match n.parse::<u64>() { Ok(n) if n == i64::MIN.unsigned_abs() => T::IntMinMagnitude, Ok(n) if n <= i64::MAX as u64 => T::Int(n as i64), _ => return Err("integer out of range".into()) });}
  else if c.is_ascii_alphabetic()||c=='_'{let mut n=c.to_string();while it.peek().is_some_and(|x|x.is_ascii_alphanumeric()||*x=='_'){n.push(it.next().ok_or("lexer")?)}out.push(T::Word(n));}
  else if "{}();=+-*/%".contains(c){out.push(T::Sym(c));}else{return Err(format!("invalid character: {c}"))}
  if out.len()>10000{return Err("token limit".into())}
@@ -21,7 +21,7 @@ impl P{
  fn word(&mut self,s:&str)->Result<(),String>{self.expect(T::Word(s.into()))}
  fn expr(&mut self,min:u8,depth:u8)->Result<i64,String>{
  if depth>=64{return Err("expression nesting limit".into())}
- let mut a=match self.take()?{T::Int(n)=>n,T::Word(n)=>*self.vars.get(&n).ok_or("unknown variable")?,T::Sym('(')=>{let n=self.expr(0,depth+1)?;self.sym(')')?;n},T::Sym('-')=>self.expr(3,depth+1)?.checked_neg().ok_or("overflow")?,_=>return Err("expected expression".into())};
+ let mut a=match self.take()?{T::Int(n)=>n,T::Word(n)=>*self.vars.get(&n).ok_or("unknown variable")?,T::Sym('(')=>{let n=self.expr(0,depth+1)?;self.sym(')')?;n},T::Sym('-') if self.t.get(self.i)==Some(&T::IntMinMagnitude)=>{if depth+1>=64{return Err("expression nesting limit".into())}self.i+=1;i64::MIN},T::Sym('-')=>self.expr(3,depth+1)?.checked_neg().ok_or("overflow")?,T::IntMinMagnitude=>return Err("integer out of range".into()),_=>return Err("expected expression".into())};
  loop{let (op,p)=match self.t.get(self.i){Some(T::Sym(c @ ('+'|'-')))=>(*c,1),Some(T::Sym(c @ ('*'|'/'|'%')))=>(*c,2),_=>break};if p<min{break}self.i+=1;let b=self.expr(p+1,depth+1)?;a=match op{'+' => a.checked_add(b),'-'=>a.checked_sub(b),'*'=>a.checked_mul(b),'/'=>a.checked_div(b),'%'=>a.checked_rem(b),_=>None}.ok_or("arithmetic overflow or division by zero")?;}Ok(a)
  }
  fn run(&mut self)->Result<i64,String>{

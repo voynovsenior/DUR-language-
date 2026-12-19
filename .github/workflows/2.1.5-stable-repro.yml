@@ -1,0 +1,108 @@
+name: DUR 2.1.5 stable candidate reproducibility (no publication)
+
+on:
+  push:
+    branches: [release/2.1.5]
+  workflow_dispatch:
+    inputs:
+      candidate_tree:
+        description: Exact 40-character tree ID for the commit at the selected ref
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  identify:
+    name: Identify exact stable candidate
+    if: github.repository == 'voynovsenior/DUR-language-'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.candidate.outputs.tree }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require tracked normative inventory at this commit
+        id: candidate
+        shell: bash
+        env:
+          REQUESTED_TREE: ${{ inputs.candidate_tree }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$tree" = "$REQUESTED_TREE"
+          fi
+          python3 -B tools/release/native_matrix214.py --version 2.1.5 --commit "$GITHUB_SHA" --tree "$tree"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+  observe:
+    name: Stable repro / ${{ matrix.platform.variant }} / ${{ matrix.lane }}
+    needs: identify
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [a, b]
+        platform:
+          - {os: ubuntu-24.04, variant: Linux-x64, python: python3}
+          - {os: macos-15, variant: macOS-arm64, python: python3}
+          - {os: macos-15-intel, variant: macOS-x64, python: python3}
+          - {os: windows-2022, variant: Windows-x64, python: python}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Independently build, test and hash the candidate ZIP
+        shell: bash
+        env:
+          CANDIDATE_TREE: ${{ needs.identify.outputs.tree }}
+          PYTHON: ${{ matrix.platform.python }}
+          VARIANT: ${{ matrix.platform.variant }}
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          pinned="$("$PYTHON" -B tools/release/repro214.py pin)"
+          rustup toolchain install "$pinned" --profile minimal
+          "$PYTHON" -B tools/release/stable_repro214.py build --version 2.1.5 --commit "$GITHUB_SHA" --tree "$CANDIDATE_TREE" --variant "$VARIANT" --lane "$LANE" --attempt "$GITHUB_RUN_ATTEMPT" --output lane.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stable-repro-${{ matrix.platform.variant }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
+          path: lane.json
+          if-no-files-found: error
+          retention-days: 30
+
+  collect:
+    name: Compare eight clean stable lanes
+    needs: [identify, observe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: stable-repro-*-attempt-${{ github.run_attempt }}
+          path: observations
+          merge-multiple: false
+      - name: Compare exact stable bytes and native build environment for every host
+        shell: bash
+        env:
+          CANDIDATE_TREE: ${{ needs.identify.outputs.tree }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/release/stable_repro214.py compare --version 2.1.5 --commit "$GITHUB_SHA" --tree "$CANDIDATE_TREE" --attempt "$GITHUB_RUN_ATTEMPT" --inputs observations --output repro-observations.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stable-repro-matrix-attempt-${{ github.run_attempt }}
+          path: repro-observations.json
+          if-no-files-found: error
+          retention-days: 30

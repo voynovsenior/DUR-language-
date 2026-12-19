@@ -70,6 +70,11 @@ CANDIDATES = {
 }
 
 
+# A version bump must not waive any 2.1.4 criterion.
+CANDIDATES["2.1.5"] = (DEFAULT.with_name("stability-gates-2.1.5.json"),
+                       dict(CANDIDATES["2.1.4"][1]))
+
+
 class Invalid(ValueError):
     """Malformed policy document or unverifiable evidence declaration."""
 

@@ -126,21 +126,22 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         Expr::Float(_) => out.push_str("dur_trap(\"non-finite float literal\")"),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
         Expr::Text(s) => write!(out, "dur_host::text_literal({s:?})").unwrap(),
-        Expr::Name(name) => out.push_str(&local(name)),
-        Expr::Move(name) => {
+        Expr::Name(name, _) => out.push_str(&local(name)),
+        Expr::Move(name, _) => {
             features.ownership = true;
             out.push_str(&local(name));
         }
-        Expr::Borrow(name) => {
+        Expr::Borrow(name, _) => {
             write!(out, "({}.dur_reborrow_shared())", local(name)).unwrap();
         }
-        Expr::BorrowMut(name) => {
+        Expr::BorrowMut(name, _) => {
             write!(out, "({}.dur_reborrow_mut())", local(name)).unwrap();
         }
         Expr::BorrowField {
             root,
             path,
             exclusive,
+            ..
         } => {
             write!(
                 out,
@@ -154,7 +155,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             }
             out.push(')');
         }
-        Expr::Deref(name) => {
+        Expr::Deref(name, _) => {
             write!(out, "(*{})", local(name)).unwrap();
         }
         Expr::Try(operand) => {
@@ -290,7 +291,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             expr(out, index, type_params, features);
             out.push(')');
         }
-        Expr::Field(base, name) => {
+        Expr::Field(base, name, _) => {
             out.push('(');
             expr(out, base, type_params, features);
             write!(out, ").{}", field(name)).unwrap();
@@ -341,7 +342,9 @@ fn stmt(
             expr(out, value, type_params, features);
             out.push_str(";\n");
         }
-        Stmt::Assign { name, op, value } => {
+        Stmt::Assign {
+            name, op, value, ..
+        } => {
             let dst = local(name);
             write!(out, "{dst} = ").unwrap();
             let call = assignment_helper(op);
@@ -354,7 +357,7 @@ fn stmt(
             }
             out.push_str(";\n");
         }
-        Stmt::AssignDeref { name, value } => {
+        Stmt::AssignDeref { name, value, .. } => {
             out.push_str("{ let dur_deref_value = ");
             expr(out, value, type_params, features);
             writeln!(out, "; *{} = dur_deref_value; }}", local(name)).unwrap();

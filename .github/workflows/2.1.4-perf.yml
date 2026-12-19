@@ -1,7 +1,7 @@
-name: DUR 2.1.4 development performance baseline
+name: DUR development performance baseline
 on:
   push:
-    branches: ['dev/dur-2.1.4*']
+    branches: ['dev/dur-2.1.4*', dev/dur-2.1.5-readiness]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
         run: python3 tools/perf/transaction214.py --dur target/release/dur --compiler-commit "$GITHUB_SHA" --samples 21 --output dur3-perf.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: DUR-2.1.4-dev-perf-linux-${{ github.run_attempt }}
+          name: DUR-dev-perf-linux-${{ github.run_attempt }}
           path: |
             dur-perf.json
             dur3-perf.json

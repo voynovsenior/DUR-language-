@@ -1,0 +1,47 @@
+name: DUR 2.1.5 stable specification (no publication)
+
+on:
+  push:
+    branches: [release/2.1.5]
+  workflow_dispatch:
+    inputs:
+      candidate_tree:
+        description: Exact 40-character tree ID for the commit at the selected release branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  specification:
+    name: Execute exact stable specification
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/2.1.5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tools/release -p test_stable_spec215.py
+      - name: Validate exact tree and run the complete stable specification
+        shell: bash
+        env:
+          REQUESTED_TREE: ${{ inputs.candidate_tree }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$tree" = "$REQUESTED_TREE"
+          fi
+          pinned="$(python3 -B tools/release/repro214.py pin)"
+          rustup toolchain install "$pinned" --profile minimal
+          python3 -B tools/release/stable_spec215.py --commit "$GITHUB_SHA" --tree "$tree" --attempt "$GITHUB_RUN_ATTEMPT" --output spec-observation.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stable-spec-attempt-${{ github.run_attempt }}
+          path: spec-observation.json
+          if-no-files-found: error
+          retention-days: 30

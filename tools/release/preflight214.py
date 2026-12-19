@@ -76,8 +76,8 @@ def blob(repo, commit, file, limit=MAX_JSON):
     return data
 
 
-def tracked_gates(repo, commit):
-    raw = blob(repo, commit, GATES)
+def tracked_gates(repo, commit, *, version=VERSION, gates_path=GATES):
+    raw = blob(repo, commit, gates_path)
     inventory = parse(raw)
     need(type(inventory.get("gates")) is list and len(inventory["gates"]) <= 64,
          "invalid tracked gate inventory")
@@ -102,7 +102,7 @@ def tracked_gates(repo, commit):
                 need(total <= 16 * 1024 * 1024, "tracked evidence exceeds total budget")
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(data)
-        return read_manifest(manifest, VERSION)
+        return read_manifest(manifest, version)
 
 
 def load_ref(root, ref, limit):
@@ -164,10 +164,10 @@ def record_digest(data):
     return {"size": len(data), "sha256": digest(data)}
 
 
-def verify_asset(raw, variant):
+def verify_asset(raw, variant, *, version=VERSION):
     from io import BytesIO
 
-    prefix = f"DUR-Next-{VERSION}-{variant}"
+    prefix = f"DUR-Next-{version}-{variant}"
     windows = variant.startswith("Windows")
     suffix = ".exe" if windows else ""
     cli, vm = "dur-next" + suffix, "dur" + suffix
@@ -198,9 +198,9 @@ def verify_asset(raw, variant):
     return {**record_digest(raw), "name": f"{prefix}.zip", "members": members, "cli": executable}
 
 
-def check_native(doc, identity, assets):
+def check_native(doc, identity, assets, *, version=VERSION):
     receipt(doc, identity, "native")
-    producer(doc["actions"], identity, ".github/workflows/2.1.4-stable-native.yml")
+    producer(doc["actions"], identity, f".github/workflows/{version}-stable-native.yml")
     fields(doc["hosts"], HOSTS, "native host matrix")
     checks = {"compiler-tests", "host-library-tests", "fresh-install", "extract-zip",
               "toolchain-free-check", "native-example-run", "legacy-bytecode-roundtrip"}
@@ -209,7 +209,7 @@ def check_native(doc, identity, assets):
         job = row["job_id"]
         need(type(job) is int and job > 0 and job not in jobs, "native proof needs distinct job IDs")
         jobs.add(job)
-        need(row.get("variant") == variant and row.get("compiler_version") == CLI_VERSION
+        need(row.get("variant") == variant and row.get("compiler_version") == f"DUR Next {version}"
              and row.get("clean_runner") is True and row.get("host") == repro214.VARIANTS[variant],
              "expected exact stable native compiler on a clean host")
         fields(row["checks"], checks, "native smoke tests")
@@ -217,11 +217,11 @@ def check_native(doc, identity, assets):
         need(row["asset"] == assets[variant], "native test evidence used other artifact bytes")
 
 
-def check_reproducibility(doc, identity, assets):
+def check_reproducibility(doc, identity, assets, *, version=VERSION, profile=repro214.PROFILE):
     receipt(doc, identity, "reproducibility")
-    producer(doc["actions"], identity, ".github/workflows/2.1.4-stable-repro.yml")
+    producer(doc["actions"], identity, f".github/workflows/{version}-stable-repro.yml")
     aggregate = doc["aggregate"]
-    need(aggregate.get("commit") == identity["commit"] and aggregate.get("profile") == repro214.PROFILE
+    need(aggregate.get("commit") == identity["commit"] and aggregate.get("profile") == profile
          and aggregate.get("all_supported_hosts") is True and aggregate.get("reproducible") is True,
          "all-host stable reproducibility is not verified")
     hosts = aggregate["hosts"]
@@ -235,7 +235,7 @@ def check_reproducibility(doc, identity, assets):
             job = lane["job_id"]
             need(type(job) is int and job > 0 and job not in jobs, "reproduction proof needs distinct job IDs")
             jobs.add(job)
-            repro214.validate_record(lane, variant, label, identity["commit"], archive_version=VERSION)
+            repro214.validate_record(lane, variant, label, identity["commit"], archive_version=version)
             need(lane["tree"] == identity["tree"], "reproduction used another source tree")
             need(lane["cli"] == assets[variant]["cli"]
                  and all(lane["archive"][k] == assets[variant][k]

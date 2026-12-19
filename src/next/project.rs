@@ -317,6 +317,18 @@ impl Project {
             parse::parse_unlinked(&parsed.body).map(|p| (p, Default::default()))
         }
         .map_err(|e| format!("{here}: {e}"))?;
+        let source_file: std::sync::Arc<str> = rel
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+            .into();
+        for function in &mut program.functions {
+            function.source_file = Some(source_file.clone());
+        }
+        for method in &mut program.static_methods {
+            method.source_file = Some(source_file.clone());
+        }
         self.active.push(rel.to_owned());
         let mut height = 1;
         for (byte, import) in &parsed.imports {
@@ -339,6 +351,9 @@ impl Project {
             });
         } else {
             self.program.traits.append(&mut program.traits);
+            self.program
+                .associated_types
+                .append(&mut program.associated_types);
             self.program
                 .static_methods
                 .append(&mut program.static_methods);
@@ -385,6 +400,7 @@ fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, St
         program: Program {
             traits: Vec::new(),
             static_methods: Vec::new(),
+            associated_types: Vec::new(),
             impls: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),

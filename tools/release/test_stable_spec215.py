@@ -1,0 +1,181 @@
+"""Synthetic candidate provenance plus optional public-CLI fixtures, never a release."""
+from copy import deepcopy
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import preflight214 as p
+import stable_spec215 as s
+import stable_spec_receipt215 as receipt
+
+
+NORMATIVE = {"schema": 1, "version": s.VERSION, "rules": {
+    "DUR-TEST-SCALAR": ["check-accept", "check-reject", "native-run"],
+    "DUR-TEST-HOST": ["host-runtime"],
+}}
+CASES = {"schema": 1, "version": s.VERSION, "cases": [
+    {"id": "test-check-accept", "rule": "DUR-TEST-SCALAR", "operation": "check-accept", "entry": "source",
+     "files": {"main.dur": "int main() { return 42; }"}, "expected": None},
+    {"id": "test-check-reject", "rule": "DUR-TEST-SCALAR", "operation": "check-reject", "entry": "source",
+     "files": {"main.dur": "int main() { int x = absent; return x; }"},
+     "expected": {"stage": "type", "message": "main: unknown variable: absent"}},
+    {"id": "test-native-trap", "rule": "DUR-TEST-SCALAR", "operation": "native-run", "entry": "source",
+     "files": {"main.dur": "int main() { return 1 / 0; }"},
+     "expected": {"exit": 1, "stdout": "", "stderr": "DUR: arithmetic trap: division by zero\n"}},
+    {"id": "test-host-runtime", "rule": "DUR-TEST-HOST", "operation": "host-runtime", "entry": "source",
+     "files": {"main.dur": 'int main() { int logged = print_text("fixture-host-observable"); return 42; }'},
+     "expected": {"exit": 0, "stdout": "fixture-host-observable\n42\n", "stderr": ""}},
+]}
+
+
+class FakeActions:
+    def __init__(self, identity, report):
+        run, attempt, repo_id, artifact, commit = 37, 2, 95, 98, identity["commit"]
+        stream = BytesIO()
+        with ZipFile(stream, "w") as archive:
+            archive.writestr(s.OBSERVATION, json.dumps(report))
+        self.raw = stream.getvalue()
+        base = f"runs/{run}/attempts/{attempt}"
+        self.db = {
+            base: {"id": run, "run_attempt": attempt, "head_sha": commit,
+                   "head_commit": {"tree_id": identity["tree"]}, "repository": {"id": repo_id, "full_name": p.REPO},
+                   "head_repository": {"id": repo_id}, "status": "completed", "conclusion": "success",
+                   "event": "push", "path": s.WORKFLOW, "head_branch": "release/2.1.5"},
+            f"{base}/jobs?per_page=100": {"total_count": 1, "jobs": [
+                {"id": 19, "name": s.JOB, "head_sha": commit, "run_id": run,
+                 "status": "completed", "conclusion": "success"}
+            ]},
+            f"runs/{run}/artifacts?per_page=100": {"total_count": 1, "artifacts": [
+                {"id": artifact, "name": s.artifact_name(attempt), "expired": False,
+                 "digest": "sha256:" + p.digest(self.raw), "size_in_bytes": len(self.raw),
+                 "workflow_run": {"id": run, "head_sha": commit,
+                                  "repository_id": repo_id, "head_repository_id": repo_id}}
+            ]},
+        }
+
+    def json(self, route):
+        return self.db[route]
+
+    def archive(self, ident):
+        assert ident == 98
+        return self.raw
+
+
+class StableSpecTests(unittest.TestCase):
+    def repo(self, cases=True, normative=True):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        p.git(root, "init", "-q")
+        (root / "README.md").write_text("TEST FIXTURE ONLY\n", encoding="utf-8")
+        for create, rel, obj in ((cases, s.FIXTURES, CASES), (normative, s.NORMATIVE, NORMATIVE)):
+            if create:
+                dest = root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(json.dumps(obj), encoding="utf-8")
+        p.git(root, "add", ".")
+        p.git(root, "-c", "user.name=Test fixture", "-c", "user.email=fixture@example.invalid",
+              "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "test fixture")
+        return (root, p.git(root, "rev-parse", "HEAD").decode().strip(),
+                p.git(root, "rev-parse", "HEAD^{tree}").decode().strip())
+
+    @staticmethod
+    def observation(identity, info):
+        return {"schema": 1, "kind": "stable-spec-observation", "candidate": identity, "attempt": 2,
+                "compiler_version": s.CLI_VERSION, "host": s.RUST_HOST, "rust_release": s.r.PIN,
+                "complete": True, "host_runtime": True, "normative_sha256": identity["normative_sha256"],
+                "fixtures_sha256": info["fixtures_sha256"], "results": s.result_list(info),
+                "actions_provenance_attested": False, "publish_allowed": False}
+
+    def test_exact_commit_fixture_receipt_roundtrip(self):
+        repo, commit, tree = self.repo()
+        identity, normative, info = s.tracked(repo, commit, tree)
+        s.clean_checkout(repo, identity)
+        api = FakeActions(identity, self.observation(identity, info))
+        doc = receipt.finalize(api, identity, info, 37, 2)
+        s.validate_receipt(doc, identity, normative, repo=repo)
+        self.assertEqual(doc["actions"]["artifact_id"], 98)
+        self.assertEqual(len(doc["results"]), 4)
+        self.assertFalse(doc["publish_allowed"])
+        (repo / s.FIXTURES).write_text("dirty replacement", encoding="utf-8")
+        s.validate_receipt(doc, identity, normative, repo=repo)  # reads Git, not mutable checkout
+        with self.assertRaisesRegex(ValueError, "tracked clean"):
+            s.clean_checkout(repo, identity)
+
+    def test_normative_and_fixtures_must_exist_in_commit(self):
+        for cases, normative, reason in [(True, False, "frozen stable rule inventory"),
+                                         (False, True, "tracked executable case inventory")]:
+            repo, commit, tree = self.repo(cases, normative)
+            with self.assertRaisesRegex(ValueError, reason):
+                s.tracked(repo, commit, tree)
+            with self.assertRaisesRegex(ValueError, "commit/tree mismatch"):
+                s.tracked(repo, commit, "a" * 40)
+
+    def test_inventory_rejects_empty_partial_extra_and_traversal(self):
+        required = s.operations_for(NORMATIVE)
+        def alter(edit):
+            table = deepcopy(CASES)
+            edit(table["cases"])
+            return table
+        for bad in [alter(lambda cases: cases.pop()), alter(lambda cases: cases.append(cases[0])),
+                    alter(lambda cases: cases[0]["files"].update({"../probe.dur": "x"})),
+                    alter(lambda cases: cases[0].update(rule="DUR-UNTRACKED")),
+                    alter(lambda cases: cases[1]["expected"].update(message="could not start host rustc"))]:
+            with self.assertRaises(ValueError):
+                s.validate_fixture_cases(bad, required)
+        with self.assertRaisesRegex(ValueError, "positive, negative, native and host"):
+            s.operations_for({**NORMATIVE, "rules": {"DUR-NARROW": ["check-accept"]}})
+        self.assertEqual(s.contents({"hex": "ff"}), b"\xff")
+
+    def test_provenance_rejects_dirty_attempt_and_invalid_observations(self):
+        repo, commit, tree = self.repo()
+        identity, normative, info = s.tracked(repo, commit, tree)
+        fresh = self.observation(identity, info)
+        for mutation in [dict(attempt=1), dict(compiler_version="DUR Next 2.1.5-dev"),
+                         dict(fixtures_sha256="b" * 64), dict(results=fresh["results"][:-1]),
+                         dict(results=[dict(fresh["results"][0], passed=1)] + fresh["results"][1:])]:
+            with self.assertRaises(ValueError):
+                receipt.finalize(FakeActions(identity, {**fresh, **mutation}), identity, info, 37, 2)
+        for route, key, bad in [
+            ("runs/37/attempts/2", "head_sha", "b" * 40),
+            ("runs/37/attempts/2", "path", ".github/workflows/forged.yml"),
+            ("runs/37/attempts/2", "head_branch", "dev/testing"),
+            ("runs/37/attempts/2", "conclusion", "failure"),
+        ]:
+            api = FakeActions(identity, fresh)
+            api.db[route][key] = bad
+            with self.assertRaises(ValueError):
+                receipt.finalize(api, identity, info, 37, 2)
+        api = FakeActions(identity, fresh)
+        api.raw += b"x"
+        with self.assertRaisesRegex(ValueError, "digest or size"):
+            receipt.finalize(api, identity, info, 37, 2)
+        doc = receipt.finalize(FakeActions(identity, fresh), identity, info, 37, 2)
+        with self.assertRaises(ValueError):
+            s.validate_receipt({**doc, "fixtures_sha256": "b" * 64}, identity, normative, repo=repo)
+
+    def test_fixture_cannot_pass_on_failed_subprocess(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)
+            with patch.object(s, "run_case", side_effect=ValueError("test failure")):
+                with self.assertRaisesRegex(ValueError, "test-check-accept: test failure"):
+                    s.execute(Path("/not-used"), {"cases": CASES["cases"]}, path, {})
+
+    @unittest.skipUnless(os.environ.get("DUR_SPEC_FIXTURE_CLI"), "set to run four fixtures with a real development CLI")
+    def test_real_cli_cases_do_not_imply_stability(self):
+        tool = Path(os.environ["DUR_SPEC_FIXTURE_CLI"]).resolve(strict=True)
+        with tempfile.TemporaryDirectory() as name:
+            env = {**os.environ, "CARGO_NET_OFFLINE": "true"}
+            env.pop("DUR_NET_ADDR", None)
+            env.pop("DUR_STORAGE_ROOT", None)
+            out = s.execute(tool, {"cases": CASES["cases"]}, Path(name), env)
+        self.assertEqual(len(out), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

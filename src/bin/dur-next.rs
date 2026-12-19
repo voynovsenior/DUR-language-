@@ -225,8 +225,8 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let [source, namespace, output] = rest else {
         return Err(USAGE.into());
     };
-    let target = c_abi214::host_target()
-        .ok_or("C ABI v1 currently targets Linux x86_64 GNU and macOS ARM64/x86_64")?;
+    let target = c_abi214::Target::host()
+        .ok_or("C ABI v1 currently targets Linux x86_64 GNU, macOS ARM64/x86_64, and Windows x64 MSVC")?;
     let namespace = namespace
         .to_str()
         .ok_or("C ABI v1 namespace must be ASCII")?;
@@ -238,7 +238,7 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let stage = Stage::new(&env::temp_dir())?;
     let input = stage.0.join("library.rs");
     let response_name = format!("{}.link.rsp", library.stem);
-    let archive_name = format!("lib{}.a", library.stem);
+    let archive_name = target.archive(&library.stem);
     let header_name = format!("{}.h", library.stem);
     let archive = stage.0.join(&archive_name);
     fs::write(&input, library.rust)?;
@@ -249,12 +249,15 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         "--crate-name",
         &library.stem,
         "--target",
-        target,
+        target.triple(),
         "--color=never",
         "--print=native-static-libs",
         "-C",
         "panic=unwind",
     ]);
+    if target == c_abi214::Target::WindowsX64Msvc {
+        rustc.args(["-C", "target-feature=-crt-static"]); // C callers use /MD.
+    }
     profile.rustc(&mut rustc);
     let compiled = rustc
         .arg(&input)
@@ -272,7 +275,7 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
-    let response = c_abi214::link_response(&compiler_diagnostics)?;
+    let response = c_abi214::link_response(target, &compiler_diagnostics)?;
     let mut built_archive = fs::File::open(archive)?;
     // Reserve the destination, never replacing an existing entry, only after
     // the archive was built successfully.

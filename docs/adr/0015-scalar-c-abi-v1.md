@@ -2,8 +2,8 @@
 
 Status: development; the interface is versioned, not a declaration of full DUR ABI stability.
 The implemented host/target pairs are Linux x86_64 GNU, macOS Apple Silicon
-ARM64 (`aarch64-apple-darwin`), and macOS Intel x86_64
-(`x86_64-apple-darwin`). A CLI builds a library for its own architecture,
+ARM64 (`aarch64-apple-darwin`), macOS Intel x86_64
+(`x86_64-apple-darwin`), and Windows x64 MSVC (`x86_64-pc-windows-msvc`). A CLI builds a library for its own architecture,
 including an Intel CLI under Rosetta; use the ARM64 CLI on Apple Silicon
 to produce an ARM64 archive. This is native compilation, not a universal
 binary or a cross-compiler.
@@ -13,11 +13,21 @@ dur-next build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR
 ```
 
 This command uses the existing checked project front end and host `rustc`,
-but not Cargo. It produces `dur_abi_v1_NAMESPACE.h` and
-`libdur_abi_v1_NAMESPACE.a` plus `dur_abi_v1_NAMESPACE.link.rsp` in a new
-directory. The response file records that Rust compilation's ordered native
-archive dependencies; pass it to the C compiler **after** the archive. It is
-a compiler response file, not a shell script. Imported source follows the
+but not Cargo. It creates a new directory containing:
+- `dur_abi_v1_NAMESPACE.h`;
+- `libdur_abi_v1_NAMESPACE.a` on Linux/macOS, or `dur_abi_v1_NAMESPACE.lib`
+  (COFF) on Windows x64 MSVC;
+- `dur_abi_v1_NAMESPACE.link.rsp`, with the ordered native archive
+  dependencies reported by rustc.
+
+Pass the response file to the linking program **after** the archive. It is
+a linker response file, not a shell script. On Windows the response file
+allows bare SDK library names and `/defaultlib:msvcrt` only: no external
+paths or other linker directives. Use the x64 MSVC Build Tools and Windows
+SDK in an x64 Developer Command Prompt and compile the C caller with the
+dynamic CRT (`/MD`, including with DUR's `debug` profile), not `/MT` or
+`/MDd`. Windows ARM64, Win32 x86, GNU/MinGW and DLL export are not supported.
+Imported source follows the
 existing local project rules. `main` is optional and is never exported.
 Every other function is exported under `dur_abi_v1_NAMESPACE_FUNCTION`.
 Namespaces match `[a-z][a-z0-9]{0,23}`. Exported function names are portable ASCII
@@ -40,6 +50,14 @@ cc main.c -Iout out/libdur_abi_v1_demo.a @out/dur_abi_v1_demo.link.rsp -o demo
 xcrun --sdk macosx clang -arch arm64 main.c -Iout \
   out/libdur_abi_v1_demo.a @out/dur_abi_v1_demo.link.rsp -o demo
 # Use -arch x86_64 on an Intel Mac with the Intel DUR CLI.
+```
+
+```bat
+rem Windows x64 MSVC Native Tools Command Prompt:
+dur-next.exe build-c --profile speed math.dur demo out
+cl.exe /nologo /TC /std:c11 /MD /Iout /c main.c /Fomain.obj
+link.exe /nologo /machine:x64 /out:demo.exe main.obj out\dur_abi_v1_demo.lib @out\dur_abi_v1_demo.link.rsp
+demo.exe
 ```
 
 ```c
@@ -83,7 +101,14 @@ int main(void) {
   outside the supported profile. The integration test links and runs a real
   C11 harness with `cc` on Linux x86_64 and SDK Clang on native macOS runners.
   On macOS it also checks the archive architecture with `lipo` before linking.
+  The Windows integration is a separate native MSVC job, using `cl.exe`
+  and `link.exe /MACHINE:X64`. It exercises all build profiles, the
+  16-byte struct result (returned indirectly on MSVC x64), eight ordered
+  inputs, arithmetic traps, invalid Booleans and fuel exhaustion. To run
+  locally from an x64 Native Tools terminal, use
+  `cargo test --locked --release --test c_abi -- --include-ignored`.
 
 The targets and response-file mechanism follow the
 [Rust macOS target documentation](https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html)
+[Microsoft x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention),
 and [rustc native static library print option](https://doc.rust-lang.org/rustc/command-line-arguments/print-options.html#native-static-libs).

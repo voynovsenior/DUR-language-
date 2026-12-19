@@ -332,7 +332,9 @@ def main(argv=None):
     cli.add_argument("--vm", type=Path, help="legacy DUR binary for portable bytecode cases")
     cli.add_argument("--deterministic-compiler", type=Path, help="DUR Next binary for opt-in deterministic subset cases")
     cli.add_argument("--freestanding-compiler", type=Path, help="DUR Next binary for Linux x86_64 no-CRT proof")
+    cli.add_argument("--suite", choices=("2.1.4-dev", "2.1.5-dev"), default="2.1.4-dev")
     opt = cli.parse_args(argv)
+    target = "DUR Next " + opt.suite
     if not (opt.compiler or opt.vm or opt.deterministic_compiler or opt.freestanding_compiler):
         cli.error("specify at least one compiler or VM evidence lane")
     try:
@@ -347,7 +349,7 @@ def main(argv=None):
             if opt.compiler:
                 c_toolchain(platform.system(), platform.machine())
                 tool = opt.compiler.resolve(strict=True)
-                spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), spec214.TARGET, None)
+                spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), target, None)
                 cases += [
                     ("ABI-C-SCALAR", "verified-external-c-caller", tool, supported_abi),
                     ("ABI-C-SCALAR", "unsupported-float-interface", tool, unsupported_abi),
@@ -378,7 +380,7 @@ def main(argv=None):
                                   lambda p, t, e, code=code, expected=expected: flow_sources(p, t, e, code, expected)))
             if opt.deterministic_compiler:
                 tool = opt.deterministic_compiler.resolve(strict=True)
-                spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), spec214.TARGET, None)
+                spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), target, None)
                 for ident, code, err in DETERMINISTIC_CASES:
                     cases.append(("DETERMINISTIC-SUBSET", ident, tool,
                                   lambda p, t, e, code=code, err=err: deterministic_case(p, t, e, code, err)))
@@ -386,7 +388,7 @@ def main(argv=None):
                 spec214.demand(platform.system() == "Linux" and platform.machine() == "x86_64",
                                "freestanding no-CRT proof is scoped to Linux x86_64 hosts")
                 tool = opt.freestanding_compiler.resolve(strict=True)
-                spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), spec214.TARGET, None)
+                spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), target, None)
                 cases += [
                     ("SYS-FREESTANDING", "elf-no-crt-host-smoke", tool, freestanding_object),
                     ("SYS-FREESTANDING", "reject-hosted-target", tool, lambda p, t, e:

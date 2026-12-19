@@ -70,6 +70,7 @@ def main(args=None):
     cli.add_argument("--compiler", required=True, type=Path)
     cli.add_argument("--seed", type=int, default=214)
     cli.add_argument("--trials", type=int, default=64)
+    cli.add_argument("--suite", choices=("2.1.4-dev", "2.1.5-dev"), default="2.1.4-dev")
     opt = cli.parse_args(args)
     if not (1 <= opt.trials <= 4096 and 0 <= opt.seed < 2**32):
         cli.error("--trials must be 1..4096 and --seed must be an unsigned 32-bit integer")
@@ -81,7 +82,7 @@ def main(args=None):
             for name in ("DUR_NET_ADDR", "DUR_STORAGE_ROOT"):
                 env.pop(name, None)
             version = spec214.invoke([tool, "--version"], root, env)
-            spec214.demand(version.returncode == 0 and version.stdout.strip() == spec214.TARGET,
+            spec214.demand(version.returncode == 0 and version.stdout.strip() == "DUR Next " + opt.suite,
                            "wrong compiler version")
             accepted = rejected = 0
             src = root / "typed.dur"

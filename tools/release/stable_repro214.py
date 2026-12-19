@@ -16,8 +16,9 @@ import native_matrix214 as matrix
 import preflight214 as p
 import repro214 as r
 import stable_native214 as native
+from stable_pipeline215 import VERSION_CHOICES, target
 
-WORKFLOW = ".github/workflows/2.1.4-stable-repro.yml"
+WORKFLOW = target(p.VERSION).workflow("repro")
 PAIRS = tuple((variant, lane) for variant in sorted(p.HOSTS) for lane in ("a", "b"))
 LANE_FILE = "lane.json"
 MATRIX_FILE = "repro-observations.json"
@@ -48,18 +49,20 @@ def source_epoch(repo, commit):
 
 
 def build(args, identity, epoch):
+    release = target(identity["version"])
     p.need(positive(args.attempt), "expected positive run attempt")
     p.need(not os.path.lexists(args.output), "observation output must be new")
     with tempfile.TemporaryDirectory(prefix=f"dur214-repro-stable-{args.lane}-") as tmp:
         observation = native.build(SimpleNamespace(repo=args.repo, commit=args.commit, tree=args.tree,
-                                                   variant=args.variant, output=Path(tmp) / "tested"))
-        p.need(observation["candidate"] == identity and observation["compiler_version"] == p.CLI_VERSION,
+                                                   variant=args.variant, output=Path(tmp) / "tested",
+                                                   version=release.version))
+        p.need(observation["candidate"] == identity and observation["compiler_version"] == release.compiler_version,
                "stable lane used another candidate or compiler")
         # Same locked Rust installation used by the build and smoke test.
         cargo = r.cmd(["rustup", "which", "--toolchain", r.PIN, "cargo"], capture=True)
         cargo_version = r.cmd([cargo, "-V"], capture=True)
         asset = observation["asset"]
-        report = {"schema": 1, "profile": r.PROFILE, "variant": args.variant, "lane": args.lane,
+        report = {"schema": 1, "profile": r.profile_for_archive(release.version), "variant": args.variant, "lane": args.lane,
                   "commit": args.commit, "tree": args.tree, "source_date_epoch": epoch,
                   "build": {"rustc": observation["rustc"], "cargo": cargo_version,
                             "linker_environment": r.platform_tooling(args.variant),
@@ -68,20 +71,21 @@ def build(args, identity, epoch):
                   "archive": {**{k: asset[k] for k in ("name", "size", "sha256", "members")},
                               "python": platform.python_version(), "zlib": zlib.ZLIB_RUNTIME_VERSION},
                   "cli": asset["cli"], "kind": "stable-repro-lane-observation",
-                  "candidate": identity, "attempt": args.attempt, "compiler_version": p.CLI_VERSION,
+                  "candidate": identity, "attempt": args.attempt, "compiler_version": release.compiler_version,
                   "publish_allowed": False}
         validate_lane(report, args.variant, args.lane, args.attempt, identity, epoch)
         r.write_json(args.output, report)
 
 
 def validate_lane(doc, variant, lane, attempt, identity, epoch):
+    release = target(identity["version"])
     p.fields(doc, ("schema", "kind", "profile", "variant", "lane", "commit", "tree",
                    "source_date_epoch", "build", "archive", "cli", "candidate", "attempt",
                    "compiler_version", "publish_allowed"), "stable reproduction observation")
     p.need(type(doc["schema"]) is int and doc["kind"] == "stable-repro-lane-observation"
            and positive(doc["attempt"]) and doc["attempt"] == attempt and doc["candidate"] == identity
            and doc["tree"] == identity["tree"] and doc["source_date_epoch"] == epoch
-           and doc["compiler_version"] == p.CLI_VERSION and doc["publish_allowed"] is False,
+           and doc["compiler_version"] == release.compiler_version and doc["publish_allowed"] is False,
            "stale or non-stable lane observation")
     p.fields(doc["build"], ("rustc", "cargo", "linker_environment", "image_os", "image_version"), "build environment")
     p.need(doc["build"]["cargo"].startswith(f"cargo {r.PIN} ")
@@ -91,8 +95,8 @@ def validate_lane(doc, variant, lane, attempt, identity, epoch):
     p.fields(doc["archive"], ("name", "size", "sha256", "members", "python", "zlib"), "archive measurements")
     p.need(all(isinstance(doc["archive"][k], str) and doc["archive"][k] for k in ("python", "zlib")),
            "missing package tool version")
-    r.validate_record(doc, variant, lane, identity["commit"], archive_version=p.VERSION)
-    prefix = f"DUR-Next-{p.VERSION}-{variant}"
+    r.validate_record(doc, variant, lane, identity["commit"], archive_version=release.version)
+    prefix = release.asset_name(variant)[:-4]
     vm = "dur.exe" if variant.startswith("Windows-") else "dur"
     p.need(f"{prefix}/{vm}" in doc["archive"]["members"], "stable ZIP is missing measured VM")
 
@@ -111,6 +115,7 @@ def local_lanes(root, attempt):
 
 
 def aggregate(records, identity, epoch, attempt):
+    release = target(identity["version"])
     p.need(positive(attempt) and records.keys() == set(PAIRS), "requires exact eight lanes from this attempt")
     hosts = []
     for variant in sorted(p.HOSTS):
@@ -121,12 +126,13 @@ def aggregate(records, identity, epoch, attempt):
         p.need(compared["reproducible"], f"{variant}: native build environments or tested ZIP bytes differ")
         hosts.append(compared)
     return {"schema": 1, "kind": "stable-repro-matrix-observations", "candidate": identity, "attempt": attempt,
-            "profile": r.PROFILE, "commit": identity["commit"], "all_supported_hosts": True,
+            "profile": r.profile_for_archive(release.version), "commit": identity["commit"], "all_supported_hosts": True,
             "reproducible": True, "hosts": hosts, "actions_provenance_attested": False, "publish_allowed": False}
 
 
 def common(parser):
     parser.add_argument("--repo", type=Path, default=native.ROOT)
+    parser.add_argument("--version", choices=VERSION_CHOICES, default=p.VERSION)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--tree", required=True)
     parser.add_argument("--attempt", required=True, type=int)
@@ -146,7 +152,7 @@ def main():
     args = parser.parse_args()
     try:
         p.need(positive(args.attempt), "expected positive run attempt")
-        identity = matrix.frozen_identity(args.repo, args.commit, args.tree)
+        identity = matrix.frozen_identity(args.repo, args.commit, args.tree, version=args.version)
         epoch = source_epoch(args.repo, args.commit)
         if args.command == "build":
             build(args, identity, epoch)

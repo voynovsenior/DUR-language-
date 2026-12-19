@@ -1,7 +1,7 @@
-name: DUR 2.1.4 consensus-profile native replay
+name: DUR consensus-profile native replay
 on:
   push:
-    branches: [dev/dur-2.1.4-dot-continuation]
+    branches: [dev/dur-2.1.4-dot-continuation, dev/dur-2.1.5-readiness, release/2.1.5]
 permissions:
   contents: read
 concurrency:

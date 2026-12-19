@@ -1,5 +1,6 @@
 #![cfg(any(
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
     all(
         target_os = "macos",
         any(target_arch = "aarch64", target_arch = "x86_64")
@@ -68,6 +69,7 @@ fn darwin_arch() -> &'static str {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn c_compiler(archive: &Path) -> Command {
     #[cfg(target_os = "macos")]
     {
@@ -94,6 +96,65 @@ fn c_compiler(archive: &Path) -> Command {
     }
 }
 
+fn with_path(prefix: &str, path: &Path) -> std::ffi::OsString {
+    let mut option = std::ffi::OsString::from(prefix);
+    option.push(path);
+    option
+}
+
+#[cfg(not(target_os = "windows"))]
+fn link_c_caller(lib: &Path, harness: &Path, exe: &Path) {
+    let archive = lib.join("libdur_abi_v1_demo.a");
+    let response = lib.join("dur_abi_v1_demo.link.rsp");
+    assert!(response.is_file(), "missing native linker response file");
+    success(
+        c_compiler(&archive)
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
+            .arg(lib)
+            .arg(harness)
+            .arg(archive)
+            .arg(with_path("@", &response))
+            .arg("-o")
+            .arg(exe)
+            .output()
+            .expect("C compiler is required for the ABI integration test"),
+    );
+}
+
+#[cfg(target_os = "windows")]
+fn link_c_caller(lib: &Path, harness: &Path, exe: &Path) {
+    let archive = lib.join("dur_abi_v1_demo.lib");
+    let response = lib.join("dur_abi_v1_demo.link.rsp");
+    assert!(
+        archive.is_file() && response.is_file(),
+        "missing native linker artifacts"
+    );
+    assert!(!lib.join("libdur_abi_v1_demo.a").exists());
+    let object = lib.join("harness native.obj");
+    success(
+        Command::new("cl.exe")
+            .args([
+                "/nologo", "/TC", "/std:c11", "/MD", "/W4", "/WX", "/c", "/I",
+            ])
+            .arg(lib)
+            .arg(harness)
+            .arg(with_path("/Fo", &object))
+            .output()
+            .expect("run the integration test in the x64 MSVC developer prompt"),
+    );
+    success(
+        Command::new("link.exe")
+            .current_dir(lib)
+            .args(["/NOLOGO", "/MACHINE:X64", "/WX", "/SUBSYSTEM:CONSOLE"])
+            .arg(with_path("/OUT:", exe))
+            .arg(object)
+            .arg(archive)
+            .arg("@dur_abi_v1_demo.link.rsp")
+            .output()
+            .expect("MSVC link.exe is required for the ABI integration test"),
+    );
+}
+
 const EXAMPLE: &str = r#"
 int combine(int a, int b) {
     mut int sum = 0;
@@ -111,6 +172,11 @@ int quotient(int a, int b) { return a / b; }
 int checked_neg(int a) { return -a; }
 int checked_add(int a) { return a + 1; }
 int with_calls(int x) { return quotient(checked_add(x), checked_neg(-1)); }
+int ordered8(int a, bool b, int c, int d, int e, int f, int g, int h) {
+    mut int value = a*10000000 + c*100000 + d*10000 + e*1000 + f*100 + g*10 + h;
+    if (b) { value += 1000000; }
+    return value;
+}
 bool or_guard(bool valid, int x) { return valid && (quotient(2, x) > 0); }
 
 int busy(int x) {
@@ -144,6 +210,12 @@ int main(void) {
     assert(r.status == DUR_ABI_V1_ARITHMETIC && r.value == 0);
     r = dur_abi_v1_demo_with_calls(41);
     assert(r.status == DUR_ABI_V1_OK && r.value == 42);
+    /* Windows x64 places the 16-byte result through a hidden pointer.
+     * Ordering exercises arguments that spill past the register window. */
+    r = dur_abi_v1_demo_ordered8(-2, 1, 3, 4, 5, 6, 7, 8);
+    assert(r.status == DUR_ABI_V1_OK && r.value == -18654322);
+    r = dur_abi_v1_demo_ordered8(-2, 255, 3, 4, 5, 6, 7, 8);
+    assert(r.status == DUR_ABI_V1_INPUT && r.value == 0);
     r = dur_abi_v1_demo_or_guard(0, 0);
     assert(r.status == DUR_ABI_V1_OK && r.value == 0);
     r = dur_abi_v1_demo_or_guard(1, 0);
@@ -161,6 +233,10 @@ int main(void) {
 "#;
 
 #[test]
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "requires an x64 MSVC developer prompt; run with --include-ignored"
+)]
 fn c_harness_links_and_matches_native_with_scoped_traps() {
     let dir = Fixture::new();
     let src = dir.put("library input.dur", EXAMPLE);
@@ -178,26 +254,15 @@ fn c_harness_links_and_matches_native_with_scoped_traps() {
                 .output()
                 .unwrap(),
         );
-        let exe = dir.0.join(format!("linked-{profile}"));
-        let archive = lib.join("libdur_abi_v1_demo.a");
-        let response = lib.join("dur_abi_v1_demo.link.rsp");
-        // Preserve the path as an OS string (paths may include spaces).
-        let mut response_arg = std::ffi::OsString::from("@");
-        response_arg.push(&response);
-        assert!(response.is_file(), "missing native linker response file");
-        success(
-            c_compiler(&archive)
-                .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
-                .arg(&lib)
-                .arg(&harness)
-                .arg(&archive)
-                .arg(response_arg)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .expect("C compiler is required for the ABI integration test"),
+        let exe = dir
+            .0
+            .join(format!("linked-{profile}{}", env::consts::EXE_SUFFIX));
+        link_c_caller(&lib, &harness, &exe);
+        let actual = success(Command::new(exe).output().unwrap());
+        assert_eq!(
+            actual.lines().collect::<Vec<_>>(),
+            native.lines().collect::<Vec<_>>()
         );
-        assert_eq!(success(Command::new(exe).output().unwrap()), native);
     }
 }
 

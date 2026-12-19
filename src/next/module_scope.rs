@@ -137,6 +137,10 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
                 .traits
                 .push(resolver.locals()[&name].lowered.clone());
         }
+        for mut associated in unit.program.associated_types.drain(..) {
+            associated.trait_name = resolver.locals()[&associated.trait_name].lowered.clone();
+            program.associated_types.push(associated);
+        }
         for mut signature in unit.program.static_methods.drain(..) {
             // Resolve names where this default was written, not where some
             // other module chooses to supply an implementation.
@@ -449,13 +453,13 @@ impl Resolver<'_> {
             | Expr::Float(_)
             | Expr::Bool(_)
             | Expr::Text(_)
-            | Expr::Name(_)
-            | Expr::Move(_)
-            | Expr::Borrow(_)
-            | Expr::BorrowMut(_)
+            | Expr::Name(..)
+            | Expr::Move(..)
+            | Expr::Borrow(..)
+            | Expr::BorrowMut(..)
             | Expr::BorrowField { .. }
-            | Expr::Deref(_) => {}
-            Expr::Unary(_, operand) | Expr::Try(operand) | Expr::Field(operand, _) => {
+            | Expr::Deref(..) => {}
+            Expr::Unary(_, operand) | Expr::Try(operand) | Expr::Field(operand, _, _) => {
                 self.expression(operand)?
             }
             Expr::Binary(_, lhs, rhs) | Expr::Index(lhs, rhs) => {

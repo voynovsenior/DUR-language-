@@ -1,0 +1,125 @@
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MIN: &str = "-9223372036854775808";
+const NEXT: &str = env!("CARGO_BIN_EXE_dur-next");
+const DUR: &str = env!("CARGO_BIN_EXE_dur");
+const LEGACY: &str = env!("CARGO_BIN_EXE_durc");
+
+struct Work(std::path::PathBuf);
+impl Work {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "dur215-signed-min-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn call(tool: &str, cwd: &Path, args: &[&str]) -> Output {
+    Command::new(tool)
+        .current_dir(cwd)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn ok(out: Output, expected: &str) {
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected);
+}
+
+#[test]
+fn signed_min_is_a_constant_across_native_and_all_portable_profiles() {
+    let dir = Work::new();
+    fs::write(
+        dir.0.join("min.dur"),
+        format!("int main() {{ return {MIN}; }}"),
+    )
+    .unwrap();
+    ok(call(LEGACY, &dir.0, &["min.dur"]), MIN);
+    ok(call(NEXT, &dir.0, &["check", "min.dur"]), "OK");
+    ok(call(NEXT, &dir.0, &["run", "min.dur"]), MIN);
+    ok(call(NEXT, &dir.0, &["run-deterministic", "min.dur"]), MIN);
+    for (build, magic) in [
+        ("build", b"DUR0"),
+        ("build-flow", b"DUR1"),
+        ("build-loop", b"DUR2"),
+        ("build-transaction", b"DUR3"),
+    ] {
+        let code = format!("{build}.durb");
+        ok(call(DUR, &dir.0, &[build, "min.dur", &code]), "");
+        assert_eq!(&fs::read(dir.0.join(&code)).unwrap()[..4], magic);
+        if magic != b"DUR3" {
+            ok(call(DUR, &dir.0, &["run", &code]), MIN);
+        } else {
+            ok(call(DUR, &dir.0, &["make-dur3-state", "input"]), "OK");
+            ok(
+                call(
+                    DUR,
+                    &dir.0,
+                    &["run-dur3-v1", &code, "input", "output", "--fuel", "2"],
+                ),
+                r#"{"profile":"dur3-transaction-v1","outcome":"committed","value":-9223372036854775808,"fuel_used":2}"#,
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_direct_unary_minus_admits_the_minimum_magnitude() {
+    let dir = Work::new();
+    for expression in [
+        "9223372036854775808",
+        "-(9223372036854775808)",
+        "-9223372036854775809",
+    ] {
+        fs::write(
+            dir.0.join("range.dur"),
+            format!("int main() {{ return {expression}; }}"),
+        )
+        .unwrap();
+        for (tool, args) in [
+            (LEGACY, &["range.dur"][..]),
+            (NEXT, &["check", "range.dur"]),
+            (NEXT, &["check-deterministic", "range.dur"]),
+            (DUR, &["check", "range.dur"]),
+            (DUR, &["check-flow", "range.dur"]),
+            (DUR, &["check-loop", "range.dur"]),
+            (DUR, &["check-transaction", "range.dur"]),
+        ] {
+            let out = call(tool, &dir.0, args);
+            assert_eq!(out.status.code(), Some(1), "{tool} {args:?}: {out:?}");
+            let diagnostic = String::from_utf8_lossy(&out.stderr);
+            assert!(diagnostic.contains("range"), "{diagnostic}");
+        }
+    }
+    fs::write(
+        dir.0.join("trap.dur"),
+        format!("int main() {{ return -({MIN}); }}"),
+    )
+    .unwrap();
+    let out = call(NEXT, &dir.0, &["run-deterministic", "trap.dur"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("negation overflow"),
+        "{out:?}"
+    );
+}

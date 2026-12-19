@@ -25,6 +25,8 @@ EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, "examples/text_s
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 GAPS_PROJECT = "examples/gaps214"
 GAPS_FILES = [f"{GAPS_PROJECT}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/codec.dur")]
+PROPAGATION_PROJECT = "examples/propagation214"
+PROPAGATION_FILES = [f"{PROPAGATION_PROJECT}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/sensor.dur")]
 WORKSPACE = "examples/workspace214"
 WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
 WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
@@ -73,6 +75,7 @@ def test_extracted(folder, executable, work, vm_name=None):
     check([cli, "check", folder / ENUMS], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
     check([cli, "package", "check", folder / GAPS_PROJECT], work, sans, "OK")
+    check([cli, "package", "check", folder / PROPAGATION_PROJECT], work, sans, "OK")
     check([cli, "check-json", folder / OWN], work, sans, '{"ok":true,"diagnostic":null}')
     bad = work / "rejected move.dur"
     bad.write_text(
@@ -120,7 +123,7 @@ def package(variant, binary, vm_binary=None):
                "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
                "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
-               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + [
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
                    "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
                    "docs/adr/0013-scalar-trait-defaults.md",
@@ -133,6 +136,7 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0021-scoped-data-types.md",
                    "docs/adr/0022-parametric-standard-sum-types.md",
                    "docs/adr/0023-dur1-bounded-control-flow.md",
+                   "docs/adr/0024-standard-postfix-propagation.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",
                    "docs/evidence/DUR-2.1.4-dev-b247358-hosts.md"]}}

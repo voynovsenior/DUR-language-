@@ -1,0 +1,52 @@
+module app scoped;
+import lib.sensor;
+
+Option<int> calibrated(Bytes frame) {
+    // When the frame has no measurement, the addition is not evaluated.
+    int raw = lib.sensor.measurement(frame)?;
+    return Option<int>::Some(raw + 2);
+}
+
+Result<Option<int>, int> reading(Bytes raw) {
+    // A malformed frame returns the exact error code from the imported helper.
+    Bytes frame = lib.sensor.validate(raw)?;
+    return Result<Option<int>, int>::Ok(calibrated(frame));
+}
+
+bool is_missing(Result<Option<int>, int> outcome) {
+    match (outcome) {
+        Result::Err(code) => { return false; },
+        Result::Ok(value) => {
+            match (value) {
+                Option::Some(number) => { return false; },
+                Option::None => { return true; },
+            }
+        },
+    }
+}
+
+bool error_is(Result<Option<int>, int> outcome, int expected) {
+    match (outcome) {
+        Result::Err(code) => { return code == expected; },
+        Result::Ok(value) => { return false; },
+    }
+}
+
+int report(Result<Option<int>, int> outcome) {
+    match (outcome) {
+        Result::Err(code) => { return -code; },
+        Result::Ok(value) => {
+            match (value) {
+                Option::Some(number) => { return number; },
+                Option::None => { return 0; },
+            }
+        },
+    }
+}
+
+int main() {
+    if (!is_missing(reading(bytes_from_hex("01")))) { return -101; }
+    if (!error_is(reading(bytes_from_hex("0228")), 23)) { return -102; }
+    if (!error_is(reading(bytes_from_hex("")), 17)) { return -103; }
+    return report(reading(bytes_from_hex("0128")));
+}

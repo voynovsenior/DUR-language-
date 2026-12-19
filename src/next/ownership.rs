@@ -190,6 +190,17 @@ impl<'a> Graph<'a> {
             Expr::Unary(_, a) | Expr::Field(a, _) => {
                 self.expr(a)?;
             }
+            Expr::Try(operand) => {
+                if self.expr(operand)?.is_some() {
+                    return Err("DUR-O004: propagation operand cannot carry a borrow".into());
+                }
+                let branch = self.step(Event::Nop)?;
+                // Failure returns immediately: earlier effects are preserved,
+                // but no later loan/use or branch join is reachable from here.
+                let returns = self.node(Event::Nop)?;
+                self.edge(branch, returns);
+                // Only the success edge stays on the continuing frontier.
+            }
             Expr::Index(a, b) => {
                 self.expr(a)?;
                 self.expr(b)?;

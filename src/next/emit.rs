@@ -125,6 +125,11 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             features.ownership = true;
             write!(out, "({}.dur_reborrow_mut())", local(name)).unwrap();
         }
+        Expr::Try(operand) => {
+            out.push_str("((");
+            expr(out, operand, type_params, features);
+            out.push_str(")?)");
+        }
         Expr::Unary(Unary::Neg, inner) => {
             out.push_str("dur_neg(");
             expr(out, inner, type_params, features);

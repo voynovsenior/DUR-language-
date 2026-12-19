@@ -222,6 +222,145 @@ ADT_CHECKS += [
      "T id<T>(T value) { return value; } int main() { Option<int> v = id(Option<int>::None); return 0; }",
      ("generic", "copy", "unsupported")),
 ]
+TRY_LANGUAGE_RUNTIME = """
+Option<T> passthrough<T>(Option<T> value) {
+    T unwrapped = value?;
+    return Option<T>::Some(unwrapped);
+}
+Option<int> increment(Option<int> value) {
+    return Option<int>::Some(passthrough(value)? + 1);
+}
+Result<int, bool> increase(Result<int, bool> value) {
+    int x = value?;
+    return Result<int, bool>::Ok(x + 2);
+}
+Option<bool> project_option(Option<Option<int>> value) {
+    return Option<bool>::Some(value?? > 0);
+}
+Result<bool, bool> project_result(Result<int, bool> value) {
+    return Result<bool, bool>::Ok(value? > 0);
+}
+int option_score(Option<int> value) {
+    match (value) {
+        Option::Some(n) => { return n; },
+        Option::None => { return 7; }
+    }
+}
+int result_score(Result<int, bool> value) {
+    match (value) {
+        Result::Ok(n) => { return n; },
+        Result::Err(e) => { if (e) { return 5; } return 3; }
+    }
+}
+int main() {
+    match (project_option(Option<Option<int>>::Some(Option<int>::Some(1)))) {
+        Option::Some(flag) => { if (!flag) { return 1; } },
+        Option::None => { return 2; }
+    }
+    match (project_option(Option<Option<int>>::Some(Option<int>::None))) {
+        Option::Some(flag) => { return 3; },
+        Option::None => {}
+    }
+    match (project_result(Result<int, bool>::Err(false))) {
+        Result::Ok(flag) => { return 4; },
+        Result::Err(flag) => { if (flag) { return 5; } }
+    }
+    match (project_result(Result<int, bool>::Ok(3))) {
+        Result::Ok(flag) => { if (!flag) { return 6; } },
+        Result::Err(flag) => { return 7; }
+    }
+    return option_score(increment(Option<int>::Some(10))) + option_score(increment(Option<int>::None))
+         + result_score(increase(Result<int, bool>::Ok(17))) + result_score(increase(Result<int, bool>::Err(true)));
+}
+"""
+TRY_ORDER_RUNTIME = """
+int add(int a, int b) { return a + b; }
+Option<int> short_and(Option<int> value) {
+    if (false && value? > 0) { return Option<int>::Some(99); }
+    return Option<int>::Some(20);
+}
+Option<int> short_or(Option<int> value) {
+    if (true || value? > 0) { return Option<int>::Some(17); }
+    return Option<int>::Some(98);
+}
+Result<int, bool> argument_order(Result<int, bool> value) {
+    return Result<int, bool>::Ok(add(value?, 1 / 0));
+}
+int main() {
+    match (argument_order(Result<int, bool>::Err(true))) {
+        Result::Ok(n) => { return n; },
+        Result::Err(e) => { if (!e) { return 0; } }
+    }
+    match (short_and(Option<int>::None)) {
+        Option::Some(n) => { if (n != 20) { return 0; } },
+        Option::None => { return 1; }
+    }
+    match (short_or(Option<int>::None)) {
+        Option::Some(n) => { return n + 25; },
+        Option::None => { return 2; }
+    }
+}
+"""
+TRY_ONCE_RUNTIME = """
+Option<int> observe_option(bool good) {
+    if (good) {
+        int logged = print_text("option some evaluated");
+        return Option<int>::Some(40);
+    }
+    int logged = print_text("option none evaluated");
+    return Option<int>::None;
+}
+Result<int, bool> observe_result(bool good) {
+    if (good) {
+        int logged = print_text("result ok evaluated");
+        return Result<int, bool>::Ok(2);
+    }
+    int logged = print_text("result err evaluated");
+    return Result<int, bool>::Err(true);
+}
+Option<int> unwrap_option(bool good) {
+    int n = observe_option(good)?;
+    return Option<int>::Some(n);
+}
+Result<int, bool> unwrap_result(bool good) {
+    int n = observe_result(good)?;
+    return Result<int, bool>::Ok(n);
+}
+int main() {
+    Option<int> ignored_none = unwrap_option(false);
+    Result<int, bool> ignored_err = unwrap_result(false);
+    match (unwrap_option(true)) {
+        Option::Some(a) => {
+            match (unwrap_result(true)) {
+                Result::Ok(b) => { return a + b; },
+                Result::Err(e) => { return 0; }
+            }
+        },
+        Option::None => { return 0; }
+    }
+}
+"""
+ADT_CHECKS += [
+    ("ADT-TRY", "check-option-result-propagation", TRY_LANGUAGE_RUNTIME, ()),
+    ("ADT-TRY", "reject-plain-return-context",
+     "int bad(Option<int> value) { return value?; } int main() { return 0; }",
+     ("postfix '?' on option requires an enclosing option result",)),
+    ("ADT-TRY", "reject-conversion-of-result-error-type",
+     "Result<int, int> bad(Result<int, bool> value) { int n = value?; return Result<int, int>::Ok(n); } int main() { return 0; }",
+     ("type mismatch in postfix '?' result error type",)),
+    ("ADT-TRY", "reject-option-in-result-context",
+     "Result<int, bool> bad(Option<int> value) { int n = value?; return Result<int, bool>::Ok(n); } int main() { return 0; }",
+     ("postfix '?' on option requires an enclosing option result",)),
+    ("ADT-TRY", "reject-result-in-option-context",
+     "Option<int> bad(Result<int, bool> value) { int n = value?; return Option<int>::Some(n); } int main() { return 0; }",
+     ("postfix '?' on result requires an enclosing result result",)),
+    ("ADT-TRY", "reject-non-wrapper-operand",
+     "Option<int> bad(int value) { int n = value?; return Option<int>::Some(n); } int main() { return 0; }",
+     ("postfix '?' requires a standard option or result operand, found int",)),
+    ("ADT-TRY", "reject-implicit-host-result-conversion",
+     "Result<int, bool> bad(IntResult value) { int n = value?; return Result<int, bool>::Ok(n); } int main() { return 0; }",
+     ("postfix '?' requires a standard option or result operand, found intresult",)),
+]
 EXPECTED_STAGES = {
     "exclusive-parent-suspended": "ownership", "explicit-exclusivity-not-escalated": "type",
     **{ident: "type" for _, ident, _, hints in ADT_CHECKS if hints},
@@ -241,6 +380,8 @@ TEXT_SCALAR_RUNTIME = f"""int main() {{
     return 42;
 }}"""
 HOST_RUNTIME = [
+    ("ADT-TRY", "operand-evaluated-exactly-once", TRY_ONCE_RUNTIME,
+     ("option none evaluated", "result err evaluated", "option some evaluated", "result ok evaluated", "42")),
     ("OWN-RETURN-ORIGIN", "borrow-return-relay-then-move", RETURN_VIEW_RUNTIME, "42"),
     ("LIB-UNICODE-SCALAR", "unicode-count-index-slice", TEXT_SCALAR_RUNTIME, "42"),
     ("OWN-SHARED-REBORROW", "shared-snapshot-observable", SHARED_SNAPSHOT_RUNTIME, "142"),
@@ -355,6 +496,8 @@ def runtime_cases():
         ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
         ("ADT-MATCH", "match-dispatch-both-variants", ENUM_OK, "42", None),
         ("ADT-OPTION-RESULT", "all-four-option-result-discriminants", OPTION_RESULT_RUNTIME, "42", None),
+        ("ADT-TRY", "try-returns-all-four-outcomes", TRY_LANGUAGE_RUNTIME, "42", None),
+        ("ADT-TRY", "try-respects-short-circuit-and-argument-order", TRY_ORDER_RUNTIME, "42", None),
         ("ADT-PARAMETRIC-WRAPPERS", "generic-wrapper-native-dispatch", GENERIC_OPTION_RESULT_RUNTIME, "42", None),
         ("NUM-DIV", "signed-min-divide-negative-one",
          "int main() { int min = -9223372036854775807 - 1; return min / -1; }", None, "division overflow"),
@@ -440,7 +583,8 @@ def isolated_checker(tool, folder, env, empty, source, hints, expected_stage=Non
 
 def check_runtime(out, value, trap):
     if trap is None:
-        demand(out.returncode == 0 and out.stdout.splitlines() == [value] and not out.stderr,
+        expected = [value] if isinstance(value, str) else list(value)
+        demand(out.returncode == 0 and out.stdout.splitlines() == expected and not out.stderr,
                f"expected value {value!r}; got {out.returncode}, {out.stdout[:180]!r}, {out.stderr[:180]!r}")
     else:
         demand(out.returncode == 1 and not out.stdout and len(out.stderr.splitlines()) == 1

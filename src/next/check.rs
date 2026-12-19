@@ -419,6 +419,33 @@ impl<'a> Checker<'a> {
                 require(&self.expr(index)?, &Type::Int, "array index")?;
                 *item
             }
+            Expr::Try(operand) => {
+                let found = self.expr(operand)?;
+                let return_type = self
+                    .current
+                    .ok_or("postfix '?' requires an enclosing Option or Result function")?;
+                let enclosing = self.local_type(&return_type.ret)?;
+                match (found, enclosing) {
+                    (Type::Option(item), Type::Option(_)) => *item,
+                    (Type::Result(item, error), Type::Result(_, expected)) => {
+                        require(&error, &expected, "postfix '?' Result error type")?;
+                        *item
+                    }
+                    (Type::Option(_), _) => {
+                        return Err(
+                            "postfix '?' on Option requires an enclosing Option result".into()
+                        );
+                    }
+                    (Type::Result(..), _) => {
+                        return Err(
+                            "postfix '?' on Result requires an enclosing Result result".into()
+                        );
+                    }
+                    (other, _) => {
+                        return Err(format!("postfix '?' requires a standard Option or Result operand, found {other:?}"));
+                    }
+                }
+            }
             Expr::Unary(op, value) => {
                 let t = self.expr(value)?;
                 match op {

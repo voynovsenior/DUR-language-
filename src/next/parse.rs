@@ -275,7 +275,7 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
                 )
             ) {
                 pos += 2;
-            } else if b"{}[](),.;:=+-*/%!<>".contains(&head) {
+            } else if b"{}[](),.;:=+-*/%!<>?".contains(&head) {
                 pos += 1;
             } else {
                 return Err(error(start, "unsupported character"));
@@ -938,8 +938,8 @@ impl<'a> Parser<'a> {
             _ => return Err(error(start.byte, "expected expression")),
         };
 
-        // Postfix member access and indexing bind more tightly than unary
-        // and infix expressions; allow them to chain left to right.
+        // Member access, indexing and propagation bind more tightly than
+        // unary and infix expressions. Chain in source order.
         loop {
             let pos = self.cursor().byte;
             if self.accept(Token::Sym(".")) {
@@ -953,6 +953,8 @@ impl<'a> Parser<'a> {
                     left.depth.max(idx.depth) + 1,
                     pos,
                 )?;
+            } else if self.accept(Token::Sym("?")) {
+                left = Measured::new(Expr::Try(Box::new(left.expr)), left.depth + 1, pos)?;
             } else {
                 break;
             }
@@ -1337,7 +1339,9 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
                 substitute_calls(arg, concrete, tag);
             }
         }
-        Expr::Unary(_, inner) | Expr::Field(inner, _) => substitute_calls(inner, concrete, tag),
+        Expr::Unary(_, inner) | Expr::Try(inner) | Expr::Field(inner, _) => {
+            substitute_calls(inner, concrete, tag);
+        }
         Expr::Binary(_, left, right) | Expr::Index(left, right) => {
             substitute_calls(left, concrete, tag);
             substitute_calls(right, concrete, tag);

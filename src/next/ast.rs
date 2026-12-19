@@ -141,6 +141,7 @@ pub enum Expr {
     Borrow(String),
     BorrowMut(String),
     Unary(Unary, Box<Expr>),
+    Try(Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
     Record(String, Vec<(String, Expr)>),

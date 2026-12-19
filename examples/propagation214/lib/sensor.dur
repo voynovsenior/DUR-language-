@@ -1,0 +1,20 @@
+module lib.sensor;
+
+// A frame has a version byte and at most one measurement byte.
+pub Result<Bytes, int> validate(Bytes frame) {
+    int width = bytes_len(frame);
+    if (width < 1 || width > 2) {
+        return Result<Bytes, int>::Err(17);
+    }
+    if (bytes_get(frame, 0) != 1) {
+        return Result<Bytes, int>::Err(23);
+    }
+    return Result<Bytes, int>::Ok(frame);
+}
+
+pub Option<int> measurement(Bytes frame) {
+    if (bytes_len(frame) != 2) {
+        return Option<int>::None;
+    }
+    return Option<int>::Some(bytes_get(frame, 1));
+}

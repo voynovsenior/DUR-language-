@@ -23,7 +23,7 @@
     {
       "id": "language.algebraic-types",
       "status": "blocked",
-      "reason": "Nested Option and Result, including generic function wrappers, and exhaustive statement matches are implemented in a bounded profile. User-defined generic types, non-Copy payloads and general error propagation remain unverified.",
+      "reason": "Bounded standard Option and Result, exhaustive statement matches and same-family postfix propagation with exact error types are implemented. User-defined generic types, non-Copy payloads and generalized propagation remain unverified.",
       "evidence": []
     },
     {

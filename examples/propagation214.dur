@@ -1,0 +1,23 @@
+Option<int> increment(Option<int> input) {
+    return Option<int>::Some(input? + 1);
+}
+Result<int, bool> increment_checked(Result<int, bool> input) {
+    int value = input?;
+    return Result<int, bool>::Ok(value + 1);
+}
+int main() {
+    match (increment(Option<int>::None)) {
+        Option::Some(unexpected) => { return -1; },
+        Option::None => {},
+    }
+    match (increment_checked(Result<int, bool>::Err(true))) {
+        Result::Ok(unexpected) => { return -2; },
+        Result::Err(unchanged) => {
+            if (!unchanged) { return -3; }
+        },
+    }
+    match (increment(Option<int>::Some(41))) {
+        Option::Some(value) => { return value; },
+        Option::None => { return -4; },
+    }
+}

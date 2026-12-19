@@ -373,7 +373,9 @@ impl Resolver<'_> {
             | Expr::Move(_)
             | Expr::Borrow(_)
             | Expr::BorrowMut(_) => {}
-            Expr::Unary(_, operand) | Expr::Field(operand, _) => self.expression(operand)?,
+            Expr::Unary(_, operand) | Expr::Try(operand) | Expr::Field(operand, _) => {
+                self.expression(operand)?
+            }
             Expr::Binary(_, lhs, rhs) | Expr::Index(lhs, rhs) => {
                 self.expression(lhs)?;
                 self.expression(rhs)?;

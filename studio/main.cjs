@@ -1,0 +1,132 @@
+'use strict';
+const { app, BrowserWindow, dialog, ipcMain, session, Menu } = require('electron');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const os = require('node:os');
+const { randomUUID } = require('node:crypto');
+const { validateText, execute, indexProject, load } = require('./core.cjs');
+const page = pathToFileURL(path.join(__dirname, 'index.html')).href;
+const distributed = app.isPackaged || path.resolve(__dirname) === path.resolve(process.resourcesPath,'app');
+const bin = (!distributed && process.env.DUR_COMPILER_PATH) ||
+  path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur.exe' : 'dur');
+const docs = new Map(), projectFiles = new Map();
+let win, root = null, busy = false, dirty = false;
+function remember(file, content) {
+  for (const [id, value] of docs) if (value.file === file) { return {id,name:path.basename(file),content}; }
+  const id = randomUUID();
+  docs.set(id, { file, original: content });
+  return { id, name:path.basename(file), content };
+}
+const filters = [{name:'Исходный код DUR',extensions:['dur']}];
+function discarded() {
+  return dialog.showMessageBoxSync(win, { type:'warning', title:'DUR Studio',
+    message:'Закрыть без сохранения изменений?', buttons:['Остаться','Не сохранять'],
+    defaultId:0, cancelId:0 }) === 1;
+}
+function handle(name, handler) {
+  ipcMain.handle('dur:' + name, async (event,...args) => {
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+        event.senderFrame.url !== page) throw Error('Недопустимый источник.');
+    return handler(...args);
+  });
+}
+handle('dirty', value => { dirty = value === true; });
+handle('confirmDrop', discarded);
+handle('forget', id => { if(typeof id==='string') docs.delete(id); });
+handle('openFile', async () => {
+  const {canceled,filePaths} = await dialog.showOpenDialog(win,{properties:['openFile'], filters});
+  if (canceled) return null;
+  const file=await fs.realpath(filePaths[0]); return remember(file, await load(file));
+});
+handle('openFolder', async () => {
+  const {canceled,filePaths} = await dialog.showOpenDialog(win,{properties:['openDirectory']});
+  if (canceled) return null;
+  const folder=await fs.realpath(filePaths[0]);
+  root=folder;return refresh();
+});
+async function refresh(){
+  if(!root) return null;
+  const {entries,truncated}=await indexProject(root);
+  projectFiles.clear();
+  const files=entries.map(relative=>{const key=randomUUID();projectFiles.set(key,relative);return {key,relative:relative.split(path.sep).join('/')};});
+  return {name:path.basename(root) || root, files, truncated};
+}
+handle('refreshProject',refresh);
+handle('openEntry', async key => {
+  const rel=projectFiles.get(key); if(!rel || !root) throw Error('Открой папку проекта заново.');
+  const file=await fs.realpath(path.join(root,rel));
+  if (file !== path.join(root,rel)) throw Error('Путь изменился. Открой файл через диалог.');
+  return remember(file, await load(file));
+});
+handle('saveFile', async (id,name,content) => {
+  validateText(content);
+  const old=docs.get(id);
+  let file=old?.file;
+  if(file) {
+    const now=await load(file);
+    if(now!==old.original && now!==content && dialog.showMessageBoxSync(win,{type:'warning',
+      message:'Файл изменился на диске. Перезаписать?',buttons:['Отмена','Перезаписать'],defaultId:0,cancelId:0})!==1) return null;
+  } else {
+    const res=await dialog.showSaveDialog(win,{defaultPath:path.join(root || app.getPath('documents'),path.basename(String(name||'untitled.dur'))),filters});
+    if(res.canceled) return null;
+    file=res.filePath;
+    if(!path.extname(file)){
+      file+='.dur';
+      try{
+        await fs.lstat(file);
+        if(dialog.showMessageBoxSync(win,{type:'warning',message:'Файл '+path.basename(file)+' уже существует. Перезаписать?',buttons:['Отмена','Перезаписать'],defaultId:0,cancelId:0})!==1) return null;
+      }catch(e){if(e.code!=='ENOENT')throw e;}
+    }
+    if(path.extname(file).toLowerCase()!=='.dur') throw Error('Сохраняй исходный код с расширением .dur.');
+    for(const [key,d] of docs) if(key!==id && d.file===file) throw Error('Этот файл уже открыт в редакторе.');
+  }
+  // Write and rename beside the destination so an interruption does not truncate an existing document.
+  const part=path.join(path.dirname(file),'.dur-'+randomUUID()+'.tmp');
+  let priorMode=0o600;try{priorMode=(await fs.lstat(file)).mode & 0o777;}catch(e){if(e.code!=='ENOENT')throw e;}
+  try { await fs.writeFile(part,content,{flag:'wx',mode:priorMode}); await fs.rename(part,file); }
+  finally { await fs.rm(part,{force:true}).catch(()=>{}); }
+  const doc=remember(file, content);docs.get(doc.id).original=content;return doc;
+});
+handle('execute', async (mode, content) => {
+  if(busy)throw Error('Компилятор уже запущен.');
+  busy=true;try{return await execute(bin,mode,content);}finally{busy=false;}
+});
+app.whenReady().then(async()=>{
+  session.defaultSession.setPermissionRequestHandler((_w,_p,done)=>done(false));
+  session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_d,done)=>done({cancel:true}));
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{role:'appMenu'},{role:'editMenu'},{role:'windowMenu'}]) : null);
+  win=new BrowserWindow({width:1180,height:790,minWidth:760,minHeight:520,
+    title:'DUR Studio',backgroundColor:'#181b21',show:false,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webviewTag:false,devTools:!distributed}});
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',e=>e.preventDefault());
+  win.on('close',e=>{if(dirty && !discarded()) e.preventDefault();});
+  await win.loadFile(path.join(__dirname,'index.html'));
+  if(process.argv.includes('--dur-studio-smoke')){
+    try{
+      // Exercise the same Run button, renderer IPC, build and VM as a user would.
+      const out=await win.webContents.executeJavaScript(`(async()=>{
+        const editor=document.querySelector('#source'), run=document.querySelector('#run');
+        if(!editor?.value.includes('main')||!run)throw Error('Editor failed to initialize');
+        run.click();
+        for(let i=0;i<160;i++){
+          await new Promise(resolve=>setTimeout(resolve,100));
+          if(!run.disabled)break;
+        }
+        const output=document.querySelector('#console .log-out')?.textContent?.trim();
+        if(run.disabled||output!=='42'||document.querySelector('#task').textContent!=='ГОТОВО')
+          throw Error('Run test failed: '+document.querySelector('#console').textContent);
+        return output;})()`);
+      const resultFile=process.env.DUR_STUDIO_SMOKE_RESULT;
+      if(resultFile){
+        const root=await fs.realpath(os.tmpdir()), parent=await fs.realpath(path.dirname(resultFile));
+        const rel=path.relative(root,parent);
+        if(rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel)) throw Error('Smoke result must be inside system temp.');
+        await fs.writeFile(path.join(parent,path.basename(resultFile)),'ok',{flag:'wx'});
+      }
+      console.log('DUR Studio smoke test passed:',out);app.exit(0);
+    }catch(error){console.error(error);app.exit(1);}
+  }else win.show();
+}).catch(e=>{console.error(e);app.exit(1);});
+app.on('window-all-closed',()=>app.quit());

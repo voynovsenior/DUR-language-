@@ -1,0 +1,100 @@
+name: DUR Studio desktop release
+on:
+  push:
+    branches: [release/dur-studio-v0.1.0-alpha.1]
+permissions:
+  contents: read
+concurrency:
+  group: dur-studio-v0.1.0-alpha.1
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'voynovsenior/DUR-language-'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            variant: macOS-arm64
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            variant: macOS-x64
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            variant: Windows-x64
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Test release packaging helpers
+        run: python -m unittest discover -s tools/studio -p test_*.py
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --target ${{ matrix.target }}
+      - name: Compile the real DUR bytecode frontend
+        run: cargo build --release --bin dur --target ${{ matrix.target }}
+      - name: Package native app and exercise the extracted ZIP
+        run: python tools/studio/package.py ${{ matrix.variant }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: checked-${{ matrix.variant }}
+          path: dist-studio/DUR-Studio-0.1.0-alpha.1-${{ matrix.variant }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish checked ZIPs in GitHub Releases
+    needs: package
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/dur-studio-v0.1.0-alpha.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: checked-*
+          path: assets
+          merge-multiple: true
+      - name: Publish all three archives together (never overwrite a release)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: dur-studio-v0.1.0-alpha.1
+        run: |
+          set -euo pipefail
+          cd assets
+          archives=(DUR-Studio-0.1.0-alpha.1-{macOS-arm64,macOS-x64,Windows-x64}.zip)
+          for archive in "${archives[@]}"; do
+            test -s "$archive"
+            unzip -tq "$archive" >/dev/null
+          done
+          sha256sum "${archives[@]}" > SHA256SUMS.txt
+          cat > "${RUNNER_TEMP}/notes.md" <<'NOTES'
+          **DUR Studio** — автономный графический редактор с компилятором DUR в байт-код.
+          Выберите ZIP в разделе **Assets**, распакуйте архив целиком и откройте приложение.
+
+          | Компьютер | Архив |
+          |---|---|
+          | MacBook с процессором Apple (M1–M5, ARM64) | macOS-arm64 |
+          | Mac с процессором Intel | macOS-x64 |
+          | Windows на Intel/AMD, 64-разрядная | Windows-x64 |
+
+          В распакованной папке запустите **DUR Studio.app** (Mac) или **DUR Studio.exe** (Windows).
+          Откройте **example/hello.dur** и нажмите **Запустить** — вы должны увидеть **42**.
+          Rust, Node.js и интернет для работы не нужны. Не выбирайте автоматически добавленные архивы **Source code**, если нужен готовый редактор.
+
+          В каждом ZIP есть встроенный байт-кодовый `dur`; экспериментальный `dur-native` не входит. В выпуск попадают только архивы, у которых CI открыл распакованное приложение и проверил результат работы кнопки Run. Это не тест на личном устройстве пользователя.
+          У альфы нет Developer ID, нотарификации Apple и собственной подписи издателя DUR для Windows: macOS или Windows может заблокировать первый запуск. Не отключайте системные средства защиты. Файл SHA256SUMS.txt содержит контрольные суммы архивов.
+          NOTES
+          gh release create "$TAG" "${archives[@]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "DUR Studio 0.1.0 Alpha 1" --notes-file "${RUNNER_TEMP}/notes.md"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft

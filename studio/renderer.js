@@ -1,0 +1,92 @@
+'use strict';
+(() => {
+  const $ = sel => document.querySelector(sel);
+  const el = (tag, cls, txt) => {const e=document.createElement(tag); if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
+  const source=$('#source'), colour=$('#colour'), gutter=$('#gutter'), numbers=$('#numbers'), consoleBox=$('#console');
+  const api=window.studio, docs=[];
+  const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
+  let active, project, counter=1, working=false;
+  function log(cls,txt){while(consoleBox.childElementCount>=250)consoleBox.firstElementChild.remove();consoleBox.append(el('div', 'log-'+cls,txt));consoleBox.scrollTop=consoleBox.scrollHeight;}
+  function state(txt){$('#state').textContent=txt;}
+  function report(e){const msg=String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,'');log('error',msg);state('Ошибка');}
+  function guard(fun){return async(...args)=>{try{return await fun(...args);}catch(e){report(e);}};}
+  function dirty(d){return d.text!==d.saved;}
+  let lastDirty;
+  function syncDirty(){const d=docs.some(dirty);if(lastDirty!==d){lastDirty=d;api.dirty(d).catch(report);}}
+  function position(){const before=source.value.slice(0,source.selectionStart).split('\n');$('#position').textContent='Стр '+before.length+' : '+(before.at(-1).length+1);}
+  function syncScroll(){colour.scrollTop=source.scrollTop;colour.scrollLeft=source.scrollLeft;gutter.scrollTop=source.scrollTop;}
+  function paint(){
+    const txt=source.value, parts=document.createDocumentFragment();
+    const rx=/(\/\/[^\n]*|"(?:(?:\\.)|[^"\\\n])*"|\b(?:int|main|return)\b|\b[0-9]+\b)/g;
+    let last=0;
+    for(const m of txt.matchAll(rx)){parts.append(document.createTextNode(txt.slice(last,m.index)));const token=m[0];parts.append(el('span',token.startsWith('//')?'comment':token.startsWith('"')?'str':/^\d/.test(token)?'num':token==='main'?'fn':'kw',token));last=m.index+token.length;}
+    parts.append(document.createTextNode(txt.slice(last)+'\n'));colour.replaceChildren(parts);
+    numbers.textContent=Array.from({length:txt.split('\n').length},(_,i)=>String(i+1)).join('\n')+'\n';
+    syncScroll();position();
+  }
+  function draft(name,text='',saved=text,id=null){return {name,text,saved,id,cursor:0,top:0,left:0};}
+  function tabs(){
+    const list=$('#tabs');list.replaceChildren();
+    for(const d of docs){
+      const wrap=el('div','tabwrap'+(d===active?' on':'')), tab=el('button'), close=el('button','close',dirty(d)?'●':'×');
+      tab.append(el('span','fileicon','◇'),el('span','',d.name));tab.title=d.name;
+      tab.onclick=()=>select(d);close.title='Закрыть '+d.name;close.setAttribute('aria-label',close.title);
+      close.onclick=guard(async()=>{if(dirty(d) && !await api.confirmDrop())return;if(d.id)await api.forget(d.id);const idx=docs.indexOf(d);docs.splice(idx,1);
+        if(!docs.length)docs.push(draft('untitled.dur')); if(d===active)select(docs[Math.min(idx,docs.length-1)]);else {tabs();tree();syncDirty();}
+      });
+      wrap.append(tab,close);list.append(wrap);
+    }
+    $('#crumb').textContent=active?.name||'';document.title=(active?active.name+' · ':'')+'DUR Studio';
+  }
+  function select(d){
+    if(active){active.cursor=source.selectionStart;active.top=source.scrollTop;active.left=source.scrollLeft;}
+    active=d;source.value=d.text;source.setSelectionRange(d.cursor,d.cursor);paint();
+    source.scrollTop=d.top;source.scrollLeft=d.left;syncScroll();tabs();tree();syncDirty();source.focus();
+  }
+  function current(doc){if(!doc)return;let d=docs.find(x=>x.id===doc.id);if(!d){d=draft(doc.name,doc.content,doc.content,doc.id);docs.push(d);} select(d);}
+  function fileButton(parent,label,open,isActive){
+    const btn=el('button','treefile'+(isActive?' active':''),label);btn.title=label;btn.onclick=guard(open);parent.append(btn);
+  }
+  function tree(){
+    const panel=$('#tree');panel.replaceChildren();$('#projectName').textContent=project?.name||'Рабочая область';
+    if(!project){for(const d of docs)fileButton(panel,d.name,()=>select(d),d===active);return;}
+    const folders=new Map([['',panel]]);
+    for(const f of project.files){const bits=f.relative.split('/'), name=bits.pop();let key='', parent=panel;
+      for(const bit of bits){key+='/'+bit;if(!folders.has(key)){const detail=el('details'), label=el('summary','',bit), group=el('div');detail.open=true;detail.append(label,group);parent.append(detail);folders.set(key,group);}parent=folders.get(key);}
+      fileButton(parent,name,async()=>{const doc=await api.openEntry(f.key);f.id=doc.id;current(doc);},!!f.id && active?.id===f.id);
+    }
+    if(!project.files.length) panel.append(el('div','treehint','В этой папке пока нет файлов .dur.'));
+    if(project.truncated)panel.append(el('div','treehint','Показана часть проекта. Остальные файлы можно открыть отдельно.'));
+  }
+  async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);}
+  function add(){const d=draft('untitled-'+(counter++)+'.dur');docs.push(d);select(d);}
+  async function command(mode){
+    if(working||!active)return;working=true;const d=active, name=d.name;
+    $('#check').disabled=$('#run').disabled=true;$('#task').textContent=mode==='run'?'RUN':'CHECK';state('Компилятор работает…');
+    log('meta',(mode==='run'?'▶ Запуск · ':'✓ Проверка · ')+name+(dirty(d)?' (несохранённый буфер)':''));
+    try{
+      const result=await api.execute(mode,d.text);
+      if(result.stdout.trimEnd())log('out',result.stdout.trimEnd());
+      if(result.stderr.trimEnd())log('error',result.stderr.trimEnd());
+      const status=result.ok?'Успешно':'Ошибка';
+      log(result.ok?'ok':'error',status+' · '+result.elapsed+' мс');
+      $('#task').textContent=result.ok?'ГОТОВО':'ОШИБКА';state(status+': '+name);
+    }catch(e){report(e);$('#task').textContent='ОШИБКА';}finally{working=false;$('#check').disabled=$('#run').disabled=false;}
+  }
+  $('#new').onclick=add;$('#open').onclick=guard(async()=>current(await api.openFile()));
+  $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
+  $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
+  $('#clear').onclick=()=>consoleBox.replaceChildren();
+  source.addEventListener('input',()=>{active.text=source.value;paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');});
+  source.addEventListener('scroll',syncScroll);document.addEventListener('selectionchange',position);
+  source.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();document.execCommand('insertText',false,'    ');}});
+  document.addEventListener('keydown',guard(async e=>{
+    if(e.key==='F5'){e.preventDefault();await command('run');return;} if(!(e.ctrlKey||e.metaKey)||e.altKey)return;
+    const k=e.code;if(k==='KeyS'){e.preventDefault();await save();}
+    else if(k==='KeyO'){e.preventDefault();if(e.shiftKey)$('#folder').click();else $('#open').click();}
+    else if(k==='KeyN'){e.preventDefault();add();}
+    else if(k==='Enter'){e.preventDefault();await command('check');}
+  }));
+  const main=draft('main.dur',sample);docs.push(main);select(main);
+  log('meta','DUR Studio готова. Нажми F5, чтобы запустить main.dur.');
+})();

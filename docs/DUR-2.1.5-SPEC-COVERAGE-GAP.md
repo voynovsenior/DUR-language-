@@ -104,3 +104,15 @@ export CARGO_TARGET_DIR="$PWD/target"
 cargo build --locked -j2 --bin dur-next --bin dur
 python3 tools/release/protocol215.py --compiler "$CARGO_TARGET_DIR/debug/dur-next" --vm "$CARGO_TARGET_DIR/debug/dur" --suite 2.1.5-dev
 ```
+
+### Scalar arithmetic differential checks
+
+`tools/release/scalar_oracle215.py` deterministically generates positive signed
+64-bit arithmetic, bitwise and shift observations. The same observations are
+executed by the verified ordinary native path, the ordinary checked-AST
+fallback, and the verified deterministic source profile. The runner inspects
+emitted functions to require the intended code paths, then compares results
+against separate Python integer arithmetic. The exact seed and first divergent
+operation/operands identify a failing case. Named scalar-core fixtures and
+Cargo tests remain responsible for invalid expressions and trap ordering.
+This is development evidence, not an assurance of full-profile equivalence.

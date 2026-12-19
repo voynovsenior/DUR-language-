@@ -77,6 +77,10 @@ jobs:
         run: cargo test --manifest-path runtime/host/Cargo.toml --locked --offline --all-targets
       - name: Build native CLI
         run: cargo build --locked --offline --release --bin dur-next --bin dur
+      - name: Compare scalar execution against a separate integer model
+        run: ${{ matrix.python }} -B tools/release/scalar_oracle215.py --compiler ${{ matrix.binary }} --wrapping --cases 256
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Verify native CLI diagnostics without an external toolchain
         run: ${{ matrix.python }} -B tools/release/protocol215.py --suite 2.1.5-dev --compiler ${{ matrix.binary }} --vm ${{ matrix.vm }}
       - name: Audit the pinned draft rule inventory (not a stable release)

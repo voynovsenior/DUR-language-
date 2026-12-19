@@ -398,6 +398,7 @@ impl<'a> Graph<'a> {
             | Expr::UInt(_)
             | Expr::Narrow(..)
             | Expr::Wide(..)
+            | Expr::Uint256(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Float(_) => {}

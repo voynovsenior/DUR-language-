@@ -86,6 +86,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::UInt => "u64".into(),
         Type::Narrow(kind) => kind.rust_type().into(),
         Type::Wide(kind) => kind.rust_type().into(),
+        Type::Uint256 => "dur_host::numeric::U256".into(),
         Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => {
             features.ownership = true;
             let reference = match value {
@@ -162,6 +163,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         Expr::UInt(value) => write!(out, "{value}u64").unwrap(),
         Expr::Narrow(kind, value) => write!(out, "{value}{}", kind.rust_type()).unwrap(),
         Expr::Wide(kind, bits) => out.push_str(&kind.format_value(*bits)),
+        Expr::Uint256(hi, lo) => write!(out, "dur_host::numeric::U256::from_words({hi}u128, {lo}u128)").unwrap(),
         Expr::Float32(value) if value.is_finite() => {
             write!(out, "f32::from_bits(0x{:08x}u32)", value.to_bits()).unwrap();
         }
@@ -1345,10 +1347,49 @@ enum {} {{",
             out.push_str("\n}\npub mod ownership {\n");
             out.push_str(include_str!("../../runtime/host/src/ownership.rs"));
         }
+        let numeric = out.contains("dur_host::numeric::");
+        if numeric {
+            out.push_str("\n}\npub mod numeric { pub use ethnum::U256;");
+        }
         out.push_str("\n}\n}\n#[cfg(test)]\npub(crate) use dur_host::text_literal;\n");
+        if numeric { out.push_str(U256_HOST); }
         if features.ownership {
             out.push_str("#[cfg(test)]\npub(crate) use dur_host::{make_bytes, read_bytes};\n");
         }
     }
     Ok(out)
 }
+
+const U256_HOST: &str = r#"
+use dur_host::numeric::U256 as DurUint256;
+impl DurNumber for DurUint256 {
+    fn is_zero(self) -> bool { self == DurUint256::ZERO }
+    fn neg(self) -> Option<Self> { self.checked_neg() }
+    fn add(self, b: Self) -> Option<Self> { self.checked_add(b) }
+    fn sub(self, b: Self) -> Option<Self> { self.checked_sub(b) }
+    fn mul(self, b: Self) -> Option<Self> { self.checked_mul(b) }
+    fn div(self, b: Self) -> Option<Self> { self.checked_div(b) }
+    fn rem(self, b: Self) -> Option<Self> { self.checked_rem(b) }
+}
+impl DurShift for DurUint256 {
+    fn count(self) -> Option<u32> { u32::try_from(self).ok().filter(|&count| count < 256) }
+    fn left(self, count: u32) -> Option<Self> {
+        let shifted = self.checked_shl(count)?;
+        (shifted.checked_shr(count)? == self).then_some(shifted)
+    }
+    fn right(self, count: u32) -> Self {
+        self.checked_shr(count).unwrap_or_else(|| dur_trap("shift count out of range"))
+    }
+}
+dur_int_casts!(i8;DurUint256);
+dur_int_casts!(u8;DurUint256);
+dur_int_casts!(i16;DurUint256);
+dur_int_casts!(u16;DurUint256);
+dur_int_casts!(i32;DurUint256);
+dur_int_casts!(u32;DurUint256);
+dur_int_casts!(i64;DurUint256);
+dur_int_casts!(u64;DurUint256);
+dur_int_casts!(i128;DurUint256);
+dur_int_casts!(u128;DurUint256);
+dur_int_casts!(DurUint256;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128,DurUint256);
+"#;

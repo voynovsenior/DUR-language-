@@ -26,6 +26,7 @@ enum Ty {
     UInt,
     Narrow(NarrowInt),
     Wide(WideInt),
+    Uint256,
     Bool,
     Char,
     Float,
@@ -44,6 +45,7 @@ enum Atom {
     UInt,
     Narrow(NarrowInt),
     Wide(WideInt),
+    Uint256,
     Bool,
     Char,
     Float,
@@ -279,6 +281,7 @@ impl Atom {
             Self::UInt => Type::UInt,
             Self::Narrow(kind) => Type::Narrow(kind),
             Self::Wide(kind) => Type::Wide(kind),
+            Self::Uint256 => Type::Uint256,
             Self::Bool => Type::Bool,
             Self::Float => Type::Float,
             Self::Float32 => Type::Float32,
@@ -296,6 +299,7 @@ impl Atom {
             Type::UInt => Some(Self::UInt),
             Type::Narrow(kind) => Some(Self::Narrow(*kind)),
             Type::Wide(kind) => Some(Self::Wide(*kind)),
+            Type::Uint256 => Some(Self::Uint256),
             Type::Bool => Some(Self::Bool),
             Type::Char => Some(Self::Char),
             Type::CastError => Some(Self::CastError),
@@ -314,6 +318,7 @@ impl Ty {
             Type::UInt if mode == Mode::Native => Some(Self::UInt),
             Type::Narrow(kind) if mode == Mode::Native => Some(Self::Narrow(*kind)),
             Type::Wide(kind) if mode == Mode::Native => Some(Self::Wide(*kind)),
+            Type::Uint256 if mode == Mode::Native => Some(Self::Uint256),
             Type::Char if mode == Mode::Native => Some(Self::Char),
             Type::CastError if mode == Mode::Native => Some(Self::CastError),
             Type::Void if mode == Mode::Native => Some(Self::Void),
@@ -338,6 +343,7 @@ impl Ty {
             Self::UInt => Some(Atom::UInt),
             Self::Narrow(kind) => Some(Atom::Narrow(kind)),
             Self::Wide(kind) => Some(Atom::Wide(kind)),
+            Self::Uint256 => Some(Atom::Uint256),
             Self::Bool => Some(Atom::Bool),
             Self::Char => Some(Atom::Char),
             Self::CastError => Some(Atom::CastError),
@@ -353,6 +359,7 @@ impl Ty {
             Atom::UInt => Self::UInt,
             Atom::Narrow(kind) => Self::Narrow(kind),
             Atom::Wide(kind) => Self::Wide(kind),
+            Atom::Uint256 => Self::Uint256,
             Atom::Bool => Self::Bool,
             Atom::Char => Self::Char,
             Atom::CastError => Self::CastError,
@@ -390,6 +397,9 @@ impl Ty {
             Self::CastError if mode == Mode::Deterministic => Err(format!(
                 "CastError {context} are not allowed in deterministic IR"
             )),
+            Self::Uint256 if mode == Mode::Deterministic => Err(format!(
+                "uint256 values are not allowed in deterministic IR {context}"
+            )),
             Self::Wide(_) if mode == Mode::Deterministic => Err(format!(
                 "128-bit integers are not allowed in deterministic IR {context}"
             )),
@@ -424,7 +434,7 @@ impl Ty {
     }
 
     fn numeric(self) -> bool {
-        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Wide(_) | Self::Float | Self::Float32)
+        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Wide(_) | Self::Uint256 | Self::Float | Self::Float32)
     }
 }
 
@@ -437,6 +447,7 @@ enum Op {
     UInt(u64),
     Narrow(NarrowInt, i64),
     Wide(WideInt, u128),
+    Uint256(u128, u128),
     Bool(bool),
     Char(char),
     CodePoint,
@@ -1090,6 +1101,7 @@ impl Builder<'_> {
             Expr::UInt(_) => Ok(Ty::UInt),
             Expr::Narrow(kind, _) => Ok(Ty::Narrow(*kind)),
             Expr::Wide(kind, _) => Ok(Ty::Wide(*kind)),
+            Expr::Uint256(..) => Ok(Ty::Uint256),
             Expr::CastError => Ok(Ty::CastError),
             Expr::Cast(target, _) => {
                 let target = Atom::from_type(target).ok_or("unsupported IR cast target")?;
@@ -1208,6 +1220,7 @@ impl Builder<'_> {
             Expr::UInt(value) => Op::UInt(*value),
             Expr::Narrow(kind, value) => Op::Narrow(*kind, *value),
             Expr::Wide(kind, bits) => Op::Wide(*kind, *bits),
+            Expr::Uint256(hi, lo) => Op::Uint256(*hi, *lo),
             Expr::CastError => Op::CastError,
             Expr::Cast(target, operand) => {
                 i = self.expr(i, operand)?;
@@ -1343,7 +1356,7 @@ impl Builder<'_> {
 
 fn integer_operand(stack: &[Ty]) -> R<Ty> {
     match stack.last().copied() {
-        Some(ty @ (Ty::Int | Ty::UInt | Ty::Narrow(_) | Ty::Wide(_))) => Ok(ty),
+        Some(ty @ (Ty::Int | Ty::UInt | Ty::Narrow(_) | Ty::Wide(_) | Ty::Uint256)) => Ok(ty),
         _ => Err("expected signed or unsigned integer operand on stack".into()),
     }
 }
@@ -1558,6 +1571,10 @@ fn verify(
                     pop(&mut stack, Ty::Void)?;
                 }
                 Op::Int(_) => stack.push(Ty::Int),
+                Op::Uint256(..) => {
+                    Ty::Uint256.check_mode(mode, "literals", records)?;
+                    stack.push(Ty::Uint256);
+                }
                 Op::Wide(kind, _) => {
                     let ty = Ty::Wide(kind);
                     ty.check_mode(mode, "literals", records)?;
@@ -1645,7 +1662,7 @@ fn verify(
                 Op::Unary(u) => {
                     let ty = match u {
                         Unary::Neg => match numeric_operand(&stack)? {
-                            Ty::UInt | Ty::Wide(WideInt::U128) => return Err("unsigned IR negation is not allowed".into()),
+                            Ty::UInt | Ty::Wide(WideInt::U128) | Ty::Uint256 => return Err("unsigned IR negation is not allowed".into()),
                             Ty::Narrow(kind) if kind.unsigned() => return Err("unsigned IR negation is not allowed".into()),
                             ty => ty,
                         },

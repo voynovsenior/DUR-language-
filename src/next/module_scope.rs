@@ -417,6 +417,7 @@ impl Resolver<'_> {
             | Type::UInt
             | Type::Narrow(_)
             | Type::Wide(_)
+            | Type::Uint256
             | Type::Bytes
             | Type::Text
             | Type::Json => {}
@@ -568,6 +569,7 @@ impl Resolver<'_> {
             | Expr::UInt(_)
             | Expr::Narrow(..)
             | Expr::Wide(..)
+            | Expr::Uint256(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)

@@ -14,6 +14,7 @@ enum Token<'a> {
     IntMinMagnitude,
     UIntMagnitude(u64),
     WideMagnitude(u128),
+    Uint256Magnitude(ethnum::U256),
     IntegerTooLarge,
     Float(f64, &'a str),
     Char(char),
@@ -286,20 +287,29 @@ fn integer_digits(
 }
 
 fn integer_token(raw: &[u8], start: usize, radix: u64) -> Result<Token<'static>, String> {
+    use ethnum::U256;
     let limit = u128::from(i64::MIN.unsigned_abs());
     let mut value = 0u128;
+    let mut big = None::<U256>;
     for &byte in raw {
-        if byte == b'_' {
-            continue;
+        if byte == b'_' { continue; }
+        let digit = integer_digit(byte, radix).ok_or_else(|| error(start, "invalid integer literal"))?;
+        if big.is_none() {
+            if let Some(next) = value.checked_mul(u128::from(radix))
+                .and_then(|v| v.checked_add(u128::from(digit)))
+            {
+                value = next;
+                continue;
+            }
         }
-        let digit =
-            integer_digit(byte, radix).ok_or_else(|| error(start, "invalid integer literal"))?;
-        let Some(next) = value.checked_mul(u128::from(radix)).and_then(|v| v.checked_add(u128::from(digit))) else {
-            // Complete lexing already validated every digit. The requested
-            // source type, if any, determines the diagnostic in the parser.
+        let wide = big.unwrap_or_else(|| U256::new(value));
+        let Some(next) = wide.checked_mul(U256::from(radix)).and_then(|v| v.checked_add(U256::from(digit))) else {
             return Ok(Token::IntegerTooLarge);
         };
-        value = next;
+        big = Some(next);
+    }
+    if let Some(big) = big {
+        return Ok(Token::Uint256Magnitude(big));
     }
     Ok(match value.cmp(&limit) {
         std::cmp::Ordering::Less => Token::Int(value as i64),
@@ -583,6 +593,7 @@ enum ContextNumeric {
     UInt,
     Narrow(NarrowInt),
     Wide(WideInt),
+    Uint256,
     Float32,
 }
 
@@ -595,6 +606,7 @@ fn numeric_context(kind: &Type) -> Option<(ContextNumeric, bool)> {
         Type::UInt => ContextNumeric::UInt,
         Type::Narrow(kind) => ContextNumeric::Narrow(*kind),
         Type::Wide(kind) => ContextNumeric::Wide(*kind),
+        Type::Uint256 => ContextNumeric::Uint256,
         Type::Float32 => ContextNumeric::Float32,
         _ => return None,
     }, array))
@@ -616,7 +628,7 @@ impl<'a> Parser<'a> {
             self.guard_depth(literal - start + 1, "expression")?;
             literal += 1;
         }
-        let negative = matches!(kind, ContextNumeric::Narrow(_) | ContextNumeric::Wide(_) | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
+        let negative = matches!(kind, ContextNumeric::Narrow(_) | ContextNumeric::Wide(_) | ContextNumeric::Uint256 | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
         let digits = literal + usize::from(negative);
         let mut end = digits + 1;
         for _ in start..literal {
@@ -640,16 +652,24 @@ impl<'a> Parser<'a> {
             return Ok(Some(Measured::leaf(Expr::Float32(if negative { -value } else { value }))));
         }
         let magnitude = match self.token_at(digits) {
-            Token::Int(value) => Some(value as u128),
-            Token::IntMinMagnitude => Some(u128::from(i64::MIN.unsigned_abs())),
-            Token::UIntMagnitude(value) => Some(u128::from(value)),
-            Token::WideMagnitude(value) => Some(value),
+            Token::Int(value) => Some(ethnum::U256::new(value as u128)),
+            Token::IntMinMagnitude => Some(ethnum::U256::from(i64::MIN.unsigned_abs())),
+            Token::UIntMagnitude(value) => Some(ethnum::U256::from(value)),
+            Token::WideMagnitude(value) => Some(ethnum::U256::new(value)),
+            Token::Uint256Magnitude(value) => Some(value),
             Token::IntegerTooLarge => None,
             _ => return Ok(None),
         };
         let fail = |name| error(self.tokens[digits].byte, format!("integer literal out of {name} range"));
         let expr = match kind {
             ContextNumeric::UInt => Expr::UInt(magnitude.and_then(|m|u64::try_from(m).ok()).ok_or_else(||fail("uint64"))?),
+            ContextNumeric::Uint256 => {
+                if negative {
+                    return Err(fail("uint256"));
+                }
+                let (hi, lo) = magnitude.ok_or_else(|| fail("uint256"))?.into_words();
+                Expr::Uint256(hi, lo)
+            }
             ContextNumeric::Wide(tag) => {
                 let max = match (tag, negative) {
                     (WideInt::I128, false) => i128::MAX as u128,
@@ -657,7 +677,7 @@ impl<'a> Parser<'a> {
                     (WideInt::U128, false) => u128::MAX,
                     (WideInt::U128, true) => return Err(fail(tag.source_type())),
                 };
-                let magnitude=magnitude.filter(|&value|value<=max).ok_or_else(||fail(tag.source_type()))?;
+                let magnitude=magnitude.and_then(|m|u128::try_from(m).ok()).filter(|&value|value<=max).ok_or_else(||fail(tag.source_type()))?;
                 Expr::Wide(tag, if negative {0u128.wrapping_sub(magnitude)} else {magnitude})
             }
 
@@ -943,6 +963,8 @@ impl<'a> Parser<'a> {
             Type::Int
         } else if self.accept(Token::Name("uint")) || self.accept(Token::Name("uint64")) {
             Type::UInt
+        } else if self.accept(Token::Name("uint256")) {
+            Type::Uint256
         } else if let Some(kind) = wide {
             self.take();
             Type::Wide(kind)
@@ -1989,7 +2011,7 @@ impl<'a> Parser<'a> {
         let start = self.take();
         let mut left = match start.token {
             Token::Int(value) => Measured::leaf(Expr::Int(value)),
-            Token::IntMinMagnitude | Token::UIntMagnitude(_) | Token::WideMagnitude(_) | Token::IntegerTooLarge => {
+            Token::IntMinMagnitude | Token::UIntMagnitude(_) | Token::WideMagnitude(_) | Token::Uint256Magnitude(_) | Token::IntegerTooLarge => {
                 return Err(error(start.byte, "integer literal out of int64 range"));
             }
             Token::Float(value, _) => Measured::leaf(Expr::Float(value)),
@@ -2041,6 +2063,7 @@ impl<'a> Parser<'a> {
                         token: Token::Name("bool"),
                         ..
                     } => Type::Bool,
+                    Spanned { token: Token::Name("uint256"), .. } => Type::Uint256,
                     Spanned { token: Token::Name(word), .. } if WideInt::from_source(word).is_some() =>
                         Type::Wide(WideInt::from_source(word).expect("tested wide type")),
                     Spanned { token: Token::Name(word), .. }
@@ -2747,6 +2770,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::UInt(_)
         | Expr::Narrow(..)
         | Expr::Wide(..)
+        | Expr::Uint256(..)
         | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
@@ -3145,7 +3169,8 @@ mod tests {
             ("0x8000000000000001", Token::UIntMagnitude(0x8000000000000001)),
             ("18_446_744_073_709_551_615", Token::UIntMagnitude(u64::MAX)),
             ("18_446_744_073_709_551_616", Token::WideMagnitude(18446744073709551616)),
-            ("340282366920938463463374607431768211456", Token::IntegerTooLarge),
+            ("340282366920938463463374607431768211456", Token::Uint256Magnitude(ethnum::U256::from_words(1,0))),
+            ("115792089237316195423570985008687907853269984665640564039457584007913129639936", Token::IntegerTooLarge),
             ("0o1000000000000000000000", Token::IntMinMagnitude),
             ("9_223_372_036_854_775_808", Token::IntMinMagnitude),
         ] {

@@ -66,6 +66,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
         Ty::UInt => "u64".into(),
         Ty::Narrow(kind) => kind.rust_type().into(),
         Ty::Wide(kind) => kind.rust_type().into(),
+        Ty::Uint256 => "dur_host::numeric::U256".into(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
         Ty::Void => "()".into(),
@@ -97,6 +98,7 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
         Ty::UInt => "0u64".into(),
         Ty::Narrow(kind) => format!("0{}", kind.rust_type()).into(),
         Ty::Wide(kind) => format!("0{}", kind.rust_type()).into(),
+        Ty::Uint256 => "dur_host::numeric::U256::ZERO".into(),
         Ty::Bool => "false".into(),
         Ty::Void => "()".into(),
         Ty::Never => unreachable!("never cannot be a verified operand slot"),
@@ -234,6 +236,10 @@ pub(super) fn emit_function(
                 Op::Wide(kind, bits) => push(out, &mut stack, i, format_args!("{}", kind.format_value(bits))),
                 Op::Float32(bits) => push(
                     out, &mut stack, i, format_args!("f32::from_bits(0x{bits:08x}u32)"),
+                ),
+                Op::Uint256(hi, lo) => push(
+                    out, &mut stack, i,
+                    format_args!("dur_host::numeric::U256::from_words({hi}u128, {lo}u128)"),
                 ),
                 Op::Read(slot) => push(out, &mut stack, i, format_args!("dur_slot_{slot}")),
                 Op::Write(slot) => {

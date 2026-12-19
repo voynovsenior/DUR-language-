@@ -34,6 +34,7 @@ pub enum Type {
     UInt,
     Narrow(NarrowInt),
     Wide(WideInt),
+    Uint256,
     Float,
     Float32,
     IntVec,
@@ -243,11 +244,11 @@ pub(super) struct ClosedValueLayout {
 
 impl Type {
     pub(super) fn integer(&self) -> bool {
-        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Wide(_))
+        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Wide(_) | Self::Uint256)
     }
 
     pub(super) fn unsigned_integer(&self) -> bool {
-        matches!(self, Self::UInt | Self::Wide(WideInt::U128)) || matches!(self, Self::Narrow(tag) if tag.unsigned())
+        matches!(self, Self::UInt | Self::Wide(WideInt::U128) | Self::Uint256) || matches!(self, Self::Narrow(tag) if tag.unsigned())
     }
 
     pub(super) fn admits_cast_from(&self, source: &Self) -> bool {
@@ -279,6 +280,7 @@ impl Type {
                 | Self::UInt
                 | Self::Narrow(_)
                 | Self::Wide(_)
+                | Self::Uint256
                 | Self::Float
                 | Self::Float32
                 | Self::Bool
@@ -558,6 +560,7 @@ pub enum Expr {
     UInt(u64),
     Narrow(NarrowInt, i64),
     Wide(WideInt, u128),
+    Uint256(u128, u128),
     Float(f64),
     Float32(f32),
     Bool(bool),

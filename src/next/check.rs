@@ -210,6 +210,7 @@ impl Argument {
             | Type::Vector(_)
             | Type::Narrow(_)
             | Type::Wide(_)
+            | Type::Uint256
             | Type::Float32
             | Type::Array(..)
             | Type::Tuple(_)
@@ -751,6 +752,7 @@ impl<'a> Checker<'a> {
             Expr::Narrow(kind, value) if kind.admits(*value) => Type::Narrow(*kind),
             Expr::Narrow(..) => return Err("narrow integer literal is out of range".into()),
             Expr::Wide(kind, _) => Type::Wide(*kind),
+            Expr::Uint256(..) => Type::Uint256,
             Expr::Float32(value) if value.is_finite() => Type::Float32,
             Expr::Float32(_) => return Err("float32 literal must be finite".into()),
             Expr::Float(value) if value.is_finite() => Type::Float,

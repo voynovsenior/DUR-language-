@@ -256,6 +256,7 @@ fn visit_expr_calls(
         | Expr::UInt(_)
         | Expr::Narrow(..)
         | Expr::Wide(..)
+        | Expr::Uint256(..)
         | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
@@ -545,6 +546,7 @@ impl<'a> Projections<'a> {
             | Expr::UInt(_)
             | Expr::Narrow(..)
             | Expr::Wide(..)
+            | Expr::Uint256(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)

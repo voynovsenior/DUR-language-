@@ -2172,6 +2172,14 @@ impl<'a> Parser<'a> {
             let pos = self.cursor().byte;
             if self.accept(Token::Sym(".")) {
                 if let Token::Int(field) = self.peek() {
+                    // A decimal literal followed immediately by a second dot
+                    // is malformed, not a tuple projection on that literal.
+                    if matches!(start.token, Token::Float(..))
+                        && start.end == pos
+                        && matches!(left.expr, Expr::Float(_))
+                    {
+                        return Err(error(pos, "malformed decimal literal"));
+                    }
                     let token = self.take();
                     if token.end - token.byte != 1 || !(0..MAX_TUPLE_ITEMS as i64).contains(&field) {
                         return Err(error(token.byte, "tuple projection requires a decimal index from 0 to 7"));
@@ -3016,7 +3024,12 @@ mod tests {
             scalar.functions[0].body[0],
             Stmt::AssignDeref { .. }
         ));
-        for ty in ["own int", "ref float64", "mut ref IntVec", "mut Bytes"] {
+        let borrowed = parse("int f(ref float64 value) { return 0; }").unwrap();
+        assert_eq!(
+            borrowed.functions[0].params[0].0,
+            Type::ScalarRef(ScalarPlace::Float, false)
+        );
+        for ty in ["own int", "ref float32", "mut ref IntVec", "mut Bytes"] {
             assert!(parse(&format!("{ty} f() {{ return 0; }}")).is_err(), "{ty}");
         }
     }

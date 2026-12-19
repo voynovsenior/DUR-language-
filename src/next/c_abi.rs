@@ -168,6 +168,12 @@ impl Admission<'_> {
                 self.expr(b)?;
             }
             Expr::Call(name, args) => {
+                if builtins::Wrapping::for_name(name).is_some() {
+                    for arg in args {
+                        self.expr(arg)?;
+                    }
+                    return Ok(());
+                }
                 let Some(&target) = self.allowed.get(name.as_str()) else {
                     return Err(unavailable("runtime or unexported calls"));
                 };
@@ -621,6 +627,17 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
             out.push(')');
         }
         Expr::Call(name, args) => {
+            if let Some(operation) = builtins::Wrapping::for_name(name) {
+                write!(out, "{}(", operation.target()).unwrap();
+                for (i, arg) in args.iter().enumerate() {
+                    if i != 0 {
+                        out.push_str(", ");
+                    }
+                    emit_expr(out, arg)?;
+                }
+                out.push(')');
+                return Ok(());
+            }
             write!(out, "{}(", encoded("dur_impl_", name)).unwrap();
             for arg in args {
                 emit_expr(out, arg)?;

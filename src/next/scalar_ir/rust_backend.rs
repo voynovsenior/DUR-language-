@@ -258,6 +258,12 @@ pub(super) fn emit_function(
                     };
                     push(out, &mut stack, i, format_args!("{expr}"));
                 }
+                Op::Wrapping(operation) => {
+                    let rhs = pop(&mut stack);
+                    let lhs = pop(&mut stack);
+                    let target = operation.target();
+                    push(out, &mut stack, i, format_args!("{target}({lhs}, {rhs})"));
+                }
                 Op::MakeArray(len) => {
                     let items = stack.split_off(stack.len() - len).join(", ");
                     push(out, &mut stack, i, format_args!("[{items}]"));

@@ -5,6 +5,7 @@ use super::ast::{
     break_targets_current_loop, AssignOp, Binary, Expr, Function, MatchArm, Program, Stmt,
     StructDef, Type, Unary, MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
 };
+use super::builtins::Wrapping;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod provider_bridge;
@@ -401,6 +402,7 @@ enum Op {
     Write(Id),
     Unary(Unary),
     Binary(Binary),
+    Wrapping(Wrapping),
     MakeArray(usize),
     MakeSum(SumShape, Case),
     MakeRecord(Id, Box<[usize]>), // Layout and literal field indices in source order.
@@ -1251,6 +1253,13 @@ impl Builder<'_> {
                 for a in args {
                     i = self.expr(i, a)?
                 }
+                if let Some(operation) = Wrapping::for_name(n) {
+                    if args.len() != 2 {
+                        return Err("wrapping arithmetic requires two operands".into());
+                    }
+                    self.g.blocks[i].ops.push(Op::Wrapping(operation));
+                    return Ok(i);
+                }
                 Op::Call(
                     *self
                         .ids
@@ -1565,6 +1574,11 @@ fn verify(
                     pop(&mut stack, input)?;
                     pop(&mut stack, input)?;
                     stack.push(output);
+                }
+                Op::Wrapping(_) => {
+                    pop(&mut stack, Ty::Int)?;
+                    pop(&mut stack, Ty::Int)?;
+                    stack.push(Ty::Int);
                 }
                 Op::MakeArray(len) => {
                     if mode == Mode::Deterministic {

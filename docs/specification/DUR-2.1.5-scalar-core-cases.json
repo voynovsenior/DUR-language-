@@ -1881,6 +1881,34 @@
         "stdout": "",
         "stderr": "DUR: arithmetic trap: division by zero\n"
       }
+    },
+    {
+      "id": "arithmetic-explicit-wrapping-boundaries",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){if(wrapping_add(9223372036854775807,1)!=-9223372036854775808||wrapping_sub(-9223372036854775808,1)!=9223372036854775807||wrapping_mul(-9223372036854775808,-1)!=-9223372036854775808){return -1;}return wrapping_add(wrapping_mul(5,8),2);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "arithmetic-explicit-wrapping-does-not-catch-operand-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return wrapping_add(1/0,9223372036854775807+1);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
     }
   ]
 }

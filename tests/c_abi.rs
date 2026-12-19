@@ -183,6 +183,9 @@ int compound_bits(int a, int n) {
     value &= 42;
     return value;
 }
+int wrap_mix(int a,int b){
+    return wrapping_add(wrapping_mul(a, b), wrapping_sub(-9223372036854775808, -9223372036854775808));
+}
 int loop_value(int x) {loop {return x;}}
 int loop_fuel(){loop {}}
 int with_calls(int x) { return quotient(checked_add(x), checked_neg(-1)); }
@@ -240,6 +243,10 @@ int main(void) {
     assert(r.status == DUR_ABI_V1_ARITHMETIC && r.value == 0);
     r = dur_abi_v1_demo_compound_bits(0, 64);
     assert(r.status == DUR_ABI_V1_ARITHMETIC && r.value == 0);
+    r = dur_abi_v1_demo_wrap_mix(21, 2);
+    assert(r.status == DUR_ABI_V1_OK && r.value == 42);
+    r = dur_abi_v1_demo_wrap_mix(INT64_MAX, 2);
+    assert(r.status == DUR_ABI_V1_OK && r.value == -2);
     r = dur_abi_v1_demo_loop_value(42);
     assert(r.status == DUR_ABI_V1_OK && r.value == 42);
     r = dur_abi_v1_demo_loop_fuel();

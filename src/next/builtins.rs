@@ -11,8 +11,42 @@ pub struct Builtin {
     pub out: Type,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Wrapping {
+    Add,
+    Sub,
+    Mul,
+}
+
+impl Wrapping {
+    pub(super) fn for_name(name: &str) -> Option<Self> {
+        match name {
+            "wrapping_add" => Some(Self::Add),
+            "wrapping_sub" => Some(Self::Sub),
+            "wrapping_mul" => Some(Self::Mul),
+            _ => None,
+        }
+    }
+
+    pub(super) fn target(self) -> &'static str {
+        match self {
+            Self::Add => "i64::wrapping_add",
+            Self::Sub => "i64::wrapping_sub",
+            Self::Mul => "i64::wrapping_mul",
+        }
+    }
+}
+
 pub fn resolve(name: &str) -> Option<Builtin> {
     type Signature = (Option<&'static str>, &'static str, &'static [Type], Type);
+    if let Some(operation) = Wrapping::for_name(name) {
+        return Some(Builtin {
+            external_effect: None,
+            rust: operation.target(),
+            args: &[Int, Int],
+            out: Int,
+        });
+    }
     let (external_effect, rust, args, out): Signature = match name {
         "own_bytes" => (None, "dur_host::ownership::own_bytes", &[Bytes], OwnBytes),
         "borrow_bytes" => (

@@ -414,3 +414,43 @@ fn verified_backend_preserves_trap_order_and_exact_native_budget_edges() {
         }
     }
 }
+
+#[test]
+fn explicit_wrapping_arithmetic_is_pure_and_native_at_all_boundaries() {
+    let dir = TempDir::create();
+    let main = dir.0.join("wrapping.dur");
+    let source = r#"
+        pure int usable(int x) { return wrapping_add(x, 2); }
+        int main() {
+            if (wrapping_add(9223372036854775807, 1) != -9223372036854775808) {return 1;}
+            if (wrapping_sub(-9223372036854775808, 1) != 9223372036854775807) {return 2;}
+            if (wrapping_mul(-9223372036854775808, -1) != -9223372036854775808) {return 3;}
+            return usable(wrapping_mul(5, 8));
+        }
+    "#;
+    assert!(check_deterministic(source).is_ok());
+    fs::write(&main, source).unwrap();
+    let emitted = cli("emit-rust-deterministic", &main);
+    assert!(emitted.status.success(), "{emitted:?}");
+    let rendered = String::from_utf8(emitted.stdout).unwrap();
+    assert!(rendered.contains("i64::wrapping_add("));
+    assert!(rendered.contains("i64::wrapping_sub("));
+    assert!(rendered.contains("i64::wrapping_mul("));
+    for operation in ["run", "run-deterministic"] {
+        let run = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .arg(operation)
+            .arg(&main)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"42\n");
+    }
+    for (expr, diagnostic) in [
+        ("wrapping_add(1)", "wrong number of arguments for wrapping_add"),
+        ("wrapping_sub(1.0, 1)", "wrapping_sub argument 1"),
+        ("wrapping_mul(1, true)", "wrapping_mul argument 2"),
+    ] {
+        let message = check(&format!("int main(){{return {expr};}}")).unwrap_err();
+        assert!(message.contains(diagnostic), "{message:?}");
+    }
+}

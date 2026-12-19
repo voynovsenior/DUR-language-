@@ -129,7 +129,7 @@ impl Profile<'_> {
                 Stmt::CallStatement(call) if self.native => self.expression(call)?,
                 Stmt::Break | Stmt::Continue => {}
                 _ => {
-                    return Err("unsupported statement; only scalar control flow is allowed".into())
+                    return Err("unsupported statement; only scalar control flow is allowed".into());
                 }
             }
         }
@@ -200,6 +200,12 @@ impl Profile<'_> {
                 self.expression(right)
             }
             Expr::Call(name, args) => {
+                if builtins::Wrapping::for_name(name).is_some() {
+                    for arg in args {
+                        self.expression(arg)?;
+                    }
+                    return Ok(());
+                }
                 if builtins::resolve(name).is_some() {
                     return Err(format!("host/runtime call '{name}' is not allowed"));
                 }

@@ -72,6 +72,16 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-SCALAR-VOID": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-SCALAR-CAST": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -1591,6 +1601,160 @@
       "expected": {
         "stage": "type",
         "message": "main: type mismatch in return: expected Int, found Char"
+      }
+    },
+    {
+      "id": "void-procedure-fallthrough-admitted",
+      "rule": "DUR-SCALAR-VOID",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "void f(){} int main(){f();return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "void-procedure-skips-after-early-return",
+      "rule": "DUR-SCALAR-VOID",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "void f(bool early){if(early){return;}int bad=1/0;} void g(){f(true);} int main(){g();return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
+      }
+    },
+    {
+      "id": "void-procedure-eagerly-evaluates-body",
+      "rule": "DUR-SCALAR-VOID",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "void f(){int bad=1/0;} int main(){f();return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stderr": "DUR: arithmetic trap: division by zero\n",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "void-return-cannot-include-value",
+      "rule": "DUR-SCALAR-VOID",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "void f(){return 1;} int main(){return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: void procedure must return without a value"
+      }
+    },
+    {
+      "id": "void-return-not-for-int",
+      "rule": "DUR-SCALAR-VOID",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in return: expected Int, found Void"
+      }
+    },
+    {
+      "id": "void-statement-must-call-procedure",
+      "rule": "DUR-SCALAR-VOID",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int f(){return 42;} int main(){f();return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in standalone procedure call: expected Void, found Int"
+      }
+    },
+    {
+      "id": "void-no-binding-from-no-result",
+      "rule": "DUR-SCALAR-VOID",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "void f(){} int main(){auto value=f();return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: void cannot occupy a local binding or parameter"
+      }
+    },
+    {
+      "id": "cast-returns-a-specific-result",
+      "rule": "DUR-SCALAR-CAST",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,CastError> x=cast<int>(42.75);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "cast-propagates-out-of-range-risk",
+      "rule": "DUR-SCALAR-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "Result<char,CastError> code(int n){char x=cast<char>(n)?;return Result<char,CastError>::Ok(x);} int main(){match(code(0xd800)){Result::Err(e)=>{if(e!=CastError::OutOfRange){return -1;}},Result::Ok(v)=>{return -2;}} match(code(42)){Result::Ok(x)=>{return char_code_point(x);},Result::Err(e)=>{return -3;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
+      }
+    },
+    {
+      "id": "cast-rejects-loss-and-exact-boundary",
+      "rule": "DUR-SCALAR-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(cast<float64>(9007199254740993)){Result::Err(e)=>{},Result::Ok(x)=>{return -1;}} match(cast<float64>(-9223372036854775808)){Result::Ok(f)=>{if(f!=-9223372036854775808.0){return -2;}},Result::Err(e)=>{return -3;}} match(cast<int>(42.75)){Result::Ok(n)=>{return n;},Result::Err(e)=>{return -4;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
+      }
+    },
+    {
+      "id": "cast-rejects-unspecified-pair",
+      "rule": "DUR-SCALAR-CAST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){auto x=cast<char>(true);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unsupported checked cast from Bool to Char"
+      }
+    },
+    {
+      "id": "cast-rejects-nonscalar-target",
+      "rule": "DUR-SCALAR-CAST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){auto x=cast<Bytes>(42);return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 23: cast target must be int, float64, char or bool"
       }
     }
   ]

@@ -3,20 +3,21 @@
    The byte lexer and static constraints are defined in the accompanying text. *)
 
 unit          = function, { function }, end-of-input ;
-function      = scalar-type, function-name, "(", [ parameters ], ")", block ;
+function      = (scalar-type | "void"), function-name, "(", [ parameters ], ")", block ;
 function-name = "main" | identifier ;
 parameters    = parameter, { ",", parameter } ;
 parameter     = scalar-type, identifier ;
 scalar-type   = "int" | "int64" | "bool" | "char" ;
 
 block         = "{", { statement }, "}" ;
-statement     = declaration | constant | assignment | return | conditional | while | range-for | loop
+statement     = declaration | constant | assignment | return | procedure-call | conditional | while | range-for | loop
               | "break", ";" | "continue", ";" | block ;
 declaration   = [ "mut" ], (scalar-type | "auto"), identifier, "=", expression, ";" ;
 constant      = "const", scalar-type, identifier, "=", expression, ";" ;
 assignment    = identifier, assign-op, expression, ";" ;
 assign-op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
-return        = "return", expression, ";" ;
+return        = "return", [ expression ], ";" ;
+procedure-call = call, ";" ;
 conditional   = "if", "(", expression, ")", block,
                 [ "else", (block | conditional) ] ;
 while         = "while", "(", expression, ")", block ;
@@ -38,9 +39,13 @@ product       = prefix, { ("*" | "/" | "%"), prefix } ;
 prefix        = ("!" | "~" | "-"), prefix | "-", min-magnitude | primary ;
 primary       = ordinary-integer | character-literal | "true" | "false"
               | "char_code_point", "(", expression, ")"
+              | "cast", "<", cast-type, ">", "(", expression, ")"
+              | "CastError", "::", "OutOfRange"
               | identifier | call | "(", expression, ")" ;
 call          = function-name, "(", [ arguments ], ")" ;
 arguments     = expression, { ",", expression } ;
+
+cast-type     = "int" | "int64" | "float64" | "char" | "bool" ;
 
 (* Lexical terminals by predicates over complete maximal tokens:
    identifier: ASCII [A-Za-z_][A-Za-z_0-9]*, excluding reserved names;

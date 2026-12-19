@@ -64,7 +64,8 @@ impl Profile<'_> {
     fn scalar(&self, value: &Type, context: &str) -> Result<(), String> {
         let admitted = match value {
             Type::Int | Type::Bool => true,
-            Type::Float | Type::Char => self.native,
+            Type::Float | Type::Char | Type::CastError => self.native,
+            Type::Void => self.native && context == "return type",
             Type::Named(name) => self.native && (self.record)(name),
             Type::Array(item, len) if self.native => {
                 (1..=64).contains(len)
@@ -136,6 +137,7 @@ impl Profile<'_> {
                     self.body(body)?;
                 }
                 Stmt::Block(body) | Stmt::Loop(body) => self.body(body)?,
+                Stmt::CallStatement(call) if self.native => self.expression(call)?,
                 Stmt::Break | Stmt::Continue => {}
                 _ => {
                     return Err("unsupported statement; only scalar control flow is allowed".into())
@@ -148,7 +150,11 @@ impl Profile<'_> {
     fn expression(&self, expression: &Expr) -> Result<(), String> {
         match expression {
             Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
-            Expr::Float(_) | Expr::Char(_) if self.native => Ok(()),
+            Expr::Float(_) | Expr::Char(_) | Expr::Unit | Expr::CastError if self.native => Ok(()),
+            Expr::Cast(target, value) if self.native => {
+                self.scalar(target, "cast target")?;
+                self.expression(value)
+            }
             Expr::CodePoint(value) if self.native => self.expression(value),
             Expr::Array(items) if self.native => {
                 for item in items {

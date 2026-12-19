@@ -59,6 +59,8 @@ fn reserved(name: &str) -> bool {
         "int"
             | "array_get"
             | "char_code_point"
+            | "cast"
+            | "CastError"
             | "int64"
             | "bool"
             | "Bytes"
@@ -737,6 +739,10 @@ impl<'a> Parser<'a> {
             Type::Float
         } else if self.accept(Token::Name("bool")) {
             Type::Bool
+        } else if self.accept(Token::Name("CastError")) {
+            Type::CastError
+        } else if self.accept(Token::Name("void")) {
+            Type::Void
         } else if self.accept(Token::Name("char")) {
             Type::Char
         } else if self.accept(Token::Name("IntVec")) {
@@ -1579,6 +1585,9 @@ impl<'a> Parser<'a> {
             }
             Token::Name("return") => {
                 self.take();
+                if self.accept(Token::Sym(";")) {
+                    return Ok(Stmt::Return(Expr::Unit));
+                }
                 let expr = self.expr(1, 0)?.expr;
                 self.sym(";")?;
                 return Ok(Stmt::Return(expr));
@@ -1651,6 +1660,28 @@ impl<'a> Parser<'a> {
                 op,
                 value,
             });
+        }
+
+        // A name followed by a call delimiter may be a procedure
+        // statement. Qualified named type declarations still fall back
+        // to the declaration grammar when the tentative expression fails.
+        if matches!(self.peek(), Token::Name(name) if !reserved(name))
+            && matches!(self.next_token(), Token::Sym("(" | "." | ":"))
+        {
+            let at = self.pos;
+            let immediate = self.next_token() == Token::Sym("(");
+            match self.expr(1, 0) {
+                Ok(Measured {
+                    expr: expr @ Expr::Call(..),
+                    ..
+                }) => {
+                    self.sym(";")?;
+                    return Ok(Stmt::CallStatement(expr));
+                }
+                Err(message) if immediate => return Err(message),
+                Ok(_) if immediate => return Err(self.fail("expected standalone function call")),
+                _ => self.pos = at,
+            }
         }
 
         // A leading 'mut' is binding mutability except in the two-token
@@ -1738,6 +1769,48 @@ impl<'a> Parser<'a> {
             Token::Name("mut") => {
                 self.expect(Token::Name("ref"), "'ref' after 'mut' in expression")?;
                 Measured::leaf(self.borrow_operand(start.byte, true)?)
+            }
+            Token::Name("cast") => {
+                self.sym("<")?;
+                let kind = match self.take() {
+                    Spanned {
+                        token: Token::Name("int" | "int64"),
+                        ..
+                    } => Type::Int,
+                    Spanned {
+                        token: Token::Name("float64"),
+                        ..
+                    } => Type::Float,
+                    Spanned {
+                        token: Token::Name("char"),
+                        ..
+                    } => Type::Char,
+                    Spanned {
+                        token: Token::Name("bool"),
+                        ..
+                    } => Type::Bool,
+                    other => {
+                        return Err(error(
+                            other.byte,
+                            "cast target must be int, float64, char or bool",
+                        ))
+                    }
+                };
+                self.sym(">")?;
+                self.sym("(")?;
+                let item = self.expr(1, recursion + 1)?;
+                self.sym(")")?;
+                Measured::new(
+                    Expr::Cast(kind, Box::new(item.expr)),
+                    item.depth + 1,
+                    start.byte,
+                )?
+            }
+            Token::Name("CastError") => {
+                self.sym(":")?;
+                self.sym(":")?;
+                self.expect(Token::Name("OutOfRange"), "'OutOfRange' cast error")?;
+                Measured::leaf(Expr::CastError)
             }
             Token::Name("char_code_point") => {
                 self.sym("(")?;
@@ -2275,7 +2348,8 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
             | Stmt::AssignField { value, .. }
             | Stmt::AssignDeref { value, .. }
             | Stmt::Return(value)
-            | Stmt::Drop(value) => substitute_calls(value, concrete, tag),
+            | Stmt::Drop(value)
+            | Stmt::CallStatement(value) => substitute_calls(value, concrete, tag),
             Stmt::AssignIndex { index, value, .. } => {
                 substitute_calls(index, concrete, tag);
                 substitute_calls(value, concrete, tag);
@@ -2313,6 +2387,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         }
         Expr::Unary(_, inner)
         | Expr::CodePoint(inner)
+        | Expr::Cast(_, inner)
         | Expr::Try(inner)
         | Expr::Field(inner, _, _) => {
             substitute_calls(inner, concrete, tag);
@@ -2337,10 +2412,12 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
                 substitute_calls(value, concrete, tag);
             }
         }
-        Expr::Int(_)
+        Expr::Unit
+        | Expr::Int(_)
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Char(_)
+        | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
         | Expr::Move(..)

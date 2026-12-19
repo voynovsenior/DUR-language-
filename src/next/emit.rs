@@ -108,6 +108,8 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::IntVec => "dur_host::collections::IntVec".into(),
         Type::Bool => "bool".into(),
         Type::Char => "char".into(),
+        Type::Void => "()".into(),
+        Type::CastError => "DurCastError".into(),
         Type::Bytes => "dur_host::Bytes".into(),
         Type::Text => "dur_host::Text".into(),
         Type::Json => "dur_host::Json".into(),
@@ -147,7 +149,14 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         }
         Expr::Float(_) => out.push_str("dur_trap(\"non-finite float literal\")"),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
+        Expr::Unit => out.push_str("()"),
         Expr::Char(scalar) => write!(out, "{scalar:?}").unwrap(),
+        Expr::CastError => out.push_str("DurCastError::OutOfRange"),
+        Expr::Cast(target, operand) => {
+            write!(out, "dur_cast::<{}, _>(", ty(target, type_params, features)).unwrap();
+            expr(out, operand, type_params, features);
+            out.push(')');
+        }
         Expr::CodePoint(item) => {
             out.push_str("i64::from(u32::from(");
             expr(out, item, type_params, features);
@@ -486,6 +495,10 @@ fn stmt(
             expr(out, value, type_params, features);
             out.push_str(");\n");
         }
+        Stmt::CallStatement(call) => {
+            expr(out, call, type_params, features);
+            out.push_str(";\n");
+        }
         Stmt::Return(value) => {
             if let Some(exclusive) = features.exclusive_return_origin {
                 // The checker proves the exact input place, including the
@@ -786,6 +799,39 @@ fn dur_shr(value: i64, count: i64) -> i64 {
 }
 "#;
 
+pub(super) const CAST_PRELUDE: &str = r#"
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DurCastError { OutOfRange }
+trait DurCast<T> { fn dur_cast(self) -> Result<T, DurCastError>; }
+fn dur_cast<T, S: DurCast<T>>(value: S) -> Result<T, DurCastError> { value.dur_cast() }
+
+impl DurCast<i64> for i64 { fn dur_cast(self) -> Result<i64, DurCastError> { Ok(self) } }
+impl DurCast<bool> for bool { fn dur_cast(self) -> Result<bool, DurCastError> { Ok(self) } }
+impl DurCast<char> for char { fn dur_cast(self) -> Result<char, DurCastError> { Ok(self) } }
+impl DurCast<f64> for f64 { fn dur_cast(self) -> Result<f64, DurCastError> {
+    self.is_finite().then_some(self).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<i64> for f64 { fn dur_cast(self) -> Result<i64, DurCastError> {
+    const TWO63: f64 = 9_223_372_036_854_775_808.0;
+    let truncated = self.trunc();
+    if (-TWO63..TWO63).contains(&truncated) { Ok(truncated as i64) }
+    else { Err(DurCastError::OutOfRange) }
+} }
+impl DurCast<f64> for i64 { fn dur_cast(self) -> Result<f64, DurCastError> {
+    let candidate = self as f64;
+    // Compare in i128 to avoid i64 saturation misclassifying i64::MAX.
+    (candidate as i128 == i128::from(self)).then_some(candidate).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<char> for i64 { fn dur_cast(self) -> Result<char, DurCastError> {
+    u32::try_from(self).ok().and_then(char::from_u32).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<i64> for char { fn dur_cast(self) -> Result<i64, DurCastError> { Ok(i64::from(u32::from(self))) } }
+impl DurCast<bool> for i64 { fn dur_cast(self) -> Result<bool, DurCastError> {
+    match self { 0 => Ok(false), 1 => Ok(true), _ => Err(DurCastError::OutOfRange) }
+} }
+impl DurCast<i64> for bool { fn dur_cast(self) -> Result<i64, DurCastError> { Ok(i64::from(self)) } }
+"#;
+
 // The inherent OwnBytes methods remain independent. Autoderef selects the
 // impl for the scalar pointee, whether the place is a value or a reference.
 const SCALAR_BORROW: &str = r#"
@@ -863,6 +909,7 @@ pub fn emit(program: &Program) -> Result<String, String> {
     let mut out = PRELUDE.to_owned();
     out.push_str(CHECKED_SHIFT_CORE);
     out.push_str(EXECUTABLE_SHIFT_WRAPPERS);
+    out.push_str(CAST_PRELUDE);
     let mut features = Features::default();
     let mut hierarchy = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (child, parent) in &program.trait_parents {

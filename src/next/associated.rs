@@ -185,7 +185,8 @@ fn visit_calls(
             | Stmt::AssignField { value, .. }
             | Stmt::AssignDeref { value, .. }
             | Stmt::Return(value)
-            | Stmt::Drop(value) => visit_expr_calls(value, visit)?,
+            | Stmt::Drop(value)
+            | Stmt::CallStatement(value) => visit_expr_calls(value, visit)?,
             Stmt::AssignIndex { index, value, .. } => {
                 visit_expr_calls(index, visit)?;
                 visit_expr_calls(value, visit)?;
@@ -225,6 +226,7 @@ fn visit_expr_calls(
         }
         Expr::Unary(_, value)
         | Expr::CodePoint(value)
+        | Expr::Cast(_, value)
         | Expr::Try(value)
         | Expr::Field(value, _, _) => {
             visit_expr_calls(value, visit)?;
@@ -243,10 +245,12 @@ fn visit_expr_calls(
                 visit_expr_calls(arg, visit)?;
             }
         }
-        Expr::Int(_)
+        Expr::Unit
+        | Expr::Int(_)
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Char(_)
+        | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
         | Expr::Move(..)
@@ -442,7 +446,8 @@ impl<'a> Projections<'a> {
                 | Stmt::AssignField { value, .. }
                 | Stmt::AssignDeref { value, .. }
                 | Stmt::Return(value)
-                | Stmt::Drop(value) => self.expr(value)?,
+                | Stmt::Drop(value)
+                | Stmt::CallStatement(value) => self.expr(value)?,
                 Stmt::AssignIndex { index, value, .. } => {
                     self.expr(index)?;
                     self.expr(value)?;
@@ -474,6 +479,7 @@ impl<'a> Projections<'a> {
         match expr {
             Expr::Unary(_, child)
             | Expr::CodePoint(child)
+            | Expr::Cast(_, child)
             | Expr::Try(child)
             | Expr::Field(child, _, _) => self.expr(child)?,
             Expr::Index(left, right)
@@ -520,10 +526,12 @@ impl<'a> Projections<'a> {
                     self.expr(arg)?;
                 }
             }
-            Expr::Int(_)
+            Expr::Unit
+            | Expr::Int(_)
             | Expr::Float(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+            | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)
             | Expr::Move(..)

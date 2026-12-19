@@ -360,7 +360,7 @@ impl<'a> Graph<'a> {
             Expr::StdVariant(_, _, args) => self.args(args)?,
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
             Expr::Field(_, _, range) => self.projected_read(e, *range)?,
-            Expr::Unary(_, a) | Expr::CodePoint(a) => {
+            Expr::Unary(_, a) | Expr::CodePoint(a) | Expr::Cast(_, a) => {
                 self.expr(a)?;
             }
             Expr::Try(operand) => {
@@ -389,7 +389,13 @@ impl<'a> Graph<'a> {
                     self.expr(b)?;
                 }
             }
-            Expr::Int(_) | Expr::Bool(_) | Expr::Char(_) | Expr::Text(_) | Expr::Float(_) => {}
+            Expr::Unit
+            | Expr::Int(_)
+            | Expr::Bool(_)
+            | Expr::Char(_)
+            | Expr::CastError
+            | Expr::Text(_)
+            | Expr::Float(_) => {}
         };
         Ok(None)
     }
@@ -532,6 +538,9 @@ impl<'a> Graph<'a> {
                 if self.expr(value)?.is_some() {
                     return Err("DUR-O004: drop cannot consume a borrowed reference".into());
                 }
+            }
+            Stmt::CallStatement(call) => {
+                self.expr(call)?;
             }
             Stmt::Return(e) => {
                 let value = self.expr(e)?;
@@ -830,6 +839,7 @@ fn ownership_expr(expr: &Expr) -> bool {
         | Expr::Deref(..) => true,
         Expr::Unary(_, value)
         | Expr::CodePoint(value)
+        | Expr::Cast(_, value)
         | Expr::Field(value, _, _)
         | Expr::Try(value) => ownership_expr(value),
         Expr::Binary(_, first, second)
@@ -849,7 +859,9 @@ fn needed(ss: &[Stmt]) -> bool {
         Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
         Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } | Stmt::AssignField { .. } => true,
         Stmt::Drop(_) => true,
-        Stmt::Assign { value, .. } | Stmt::Return(value) => ownership_expr(value),
+        Stmt::Assign { value, .. } | Stmt::Return(value) | Stmt::CallStatement(value) => {
+            ownership_expr(value)
+        }
         Stmt::AssignIndex {
             path, index, value, ..
         } => !path.is_empty() || ownership_expr(index) || ownership_expr(value),

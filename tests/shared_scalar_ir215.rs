@@ -1474,3 +1474,139 @@ fn scoped_constants_fold_with_runtime_arithmetic_and_never_execute_skipped_traps
         assert!(String::from_utf8_lossy(&bad.stdout).contains(reason), "{source}: {bad:?}");
     }
 }
+
+#[test]
+fn void_procedures_execute_with_exact_control_and_type_rules() {
+    let dir = Temp::new();
+    let src = dir.0.join("main.dur");
+    fs::write(
+        &src,
+        "void invoke(bool safe){if(safe){return;} int error=1/0;}
+                     void nested(){invoke(true);}
+                     int main(){nested();return 42;}",
+    )
+    .unwrap();
+    let generated = cli("emit-rust", None, &src);
+    assert!(generated.status.success(), "{generated:?}");
+    let rendered = String::from_utf8_lossy(&generated.stdout);
+    for symbol in [
+        "dur_fn_696e766f6b65",
+        "dur_fn_6e6573746564",
+        "dur_fn_6d61696e",
+    ] {
+        assert!(rust_body(&rendered, symbol).contains("enum DurBlock"));
+    }
+    for profile in ["debug", "speed", "size"] {
+        let out = cli("run", Some(profile), &src);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    assert_eq!(
+        cli("check-deterministic", None, &src).status.code(),
+        Some(1)
+    );
+
+    fs::write(
+        dir.0.join("helper.dur"),
+        "module helper;pub void add(mut ref int x){*x=*x+1;}",
+    )
+    .unwrap();
+    fs::write(
+        &src,
+        "module app scoped;import helper;int main(){mut int n=41;helper.add(mut ref n);return n;}",
+    )
+    .unwrap();
+    let out = cli("run", None, &src);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+
+    for (source, reason) in [
+        (
+            "void f(){return 1;} int main(){return 42;}",
+            "void procedure must return without a value",
+        ),
+        ("int main(){return;}", "type mismatch in return"),
+        (
+            "int f(){return 42;} int main(){f();return 0;}",
+            "standalone procedure call",
+        ),
+        (
+            "void f(){} int main(){auto value=f();return 0;}",
+            "void cannot occupy",
+        ),
+    ] {
+        fs::write(&src, source).unwrap();
+        let out = cli("check-json", None, &src);
+        assert_eq!(out.status.code(), Some(1), "{source}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(reason),
+            "{source}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn verified_checked_casts_produce_exact_results_and_propagate_errors() {
+    let dir = Temp::new();
+    let src = dir.0.join("casts.dur");
+    fs::write(&src, r#"
+       Result<char,CastError> code(int n){
+          auto point=cast<char>(n)?;
+          return Result<char,CastError>::Ok(point);
+       }
+       int main(){
+         match(code(0xd800)){Result::Err(e)=>{if(e!=CastError::OutOfRange){return -1;}},
+                              Result::Ok(c)=>{return -2;}}
+         match(cast<float64>(9223372036854775807)){Result::Err(e)=>{},
+                                                   Result::Ok(n)=>{return -3;}}
+         match(cast<float64>(9007199254740993)){Result::Err(e)=>{},
+                                               Result::Ok(n)=>{return -4;}}
+         match(cast<float64>(-9223372036854775808)){Result::Ok(n)=>{if(n!=-9223372036854775808.0){return -5;}},
+                                                   Result::Err(e)=>{return -6;}}
+         match(cast<int>(-42.99)){Result::Ok(n)=>{if(n!=-42){return -7;}},
+                                  Result::Err(e)=>{return -8;}}
+         match(cast<int>(9223372036854775808.0)){Result::Err(e)=>{},
+                                               Result::Ok(n)=>{return -9;}}
+         match(cast<bool>(2)){Result::Err(e)=>{},Result::Ok(b)=>{return -10;}}
+         match(code(42)){Result::Ok(x)=>{return char_code_point(x);},Result::Err(e)=>{return -11;}}
+       }
+    "#).unwrap();
+    let generated = cli("emit-rust", None, &src);
+    assert!(generated.status.success(), "{generated:?}");
+    let rendered = String::from_utf8_lossy(&generated.stdout);
+    for symbol in ["dur_fn_636f6465", "dur_fn_6d61696e"] {
+        assert!(rust_body(&rendered, symbol).contains("enum DurBlock"));
+    }
+    for profile in ["debug", "speed", "size"] {
+        let out = cli("run", Some(profile), &src);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    assert_eq!(
+        cli("check-deterministic", None, &src).status.code(),
+        Some(1)
+    );
+
+    for (program, reason) in [
+        (
+            "int main(){auto bad=cast<char>(true);return 0;}",
+            "unsupported checked cast from Bool to Char",
+        ),
+        (
+            "int main(){auto bad=cast<Bytes>(42);return 0;}",
+            "cast target must be int, float64, char or bool",
+        ),
+        (
+            "int main(){return cast<int>(42.0);}",
+            "expected Int, found Result",
+        ),
+    ] {
+        fs::write(&src, program).unwrap();
+        let out = cli("check-json", None, &src);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(reason),
+            "{out:?}"
+        );
+    }
+}

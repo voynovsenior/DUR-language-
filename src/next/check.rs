@@ -2,7 +2,7 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main array_get char_code_point Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main array_get char_code_point cast CastError Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -182,6 +182,8 @@ impl Argument {
             Type::BytesResult => Self::BytesResult,
             Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
             Type::Auto(_)
+            | Type::Void
+            | Type::CastError
             | Type::Char
             | Type::Array(..)
             | Type::Option(_)
@@ -312,6 +314,14 @@ impl<'a> Checker<'a> {
         Ok(resolved)
     }
 
+    fn return_type(&self, ty: &Type) -> Result<Type, String> {
+        if *ty == Type::Void {
+            Ok(Type::Void)
+        } else {
+            self.local_type(ty)
+        }
+    }
+
     fn standard_payload_layout(
         &self,
         ty: &Type,
@@ -368,6 +378,7 @@ impl<'a> Checker<'a> {
             }
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
+            Type::Void => Err("void cannot occupy a local binding or parameter".into()),
             Type::Named(name) => {
                 if let Some(&cells) = self.enum_cells.get(name.as_str()) {
                     return Ok(cells);
@@ -706,6 +717,7 @@ impl<'a> Checker<'a> {
     fn expr(&self, exp: &Expr) -> Result<Type, String> {
         use Binary::*;
         Ok(match exp {
+            Expr::Unit => Type::Void,
             Expr::Int(_) => Type::Int,
             Expr::Float(value) if value.is_finite() => Type::Float,
             Expr::Float(_) => return Err("float64 literal must be finite".into()),
@@ -824,6 +836,16 @@ impl<'a> Checker<'a> {
                 require(&self.expr(index)?, &Type::Int, "array_get index")?;
                 Type::Option(item)
             }
+            Expr::CastError => Type::CastError,
+            Expr::Cast(target, operand) => {
+                let source = self.expr(operand)?;
+                if !target.admits_cast_from(&source) {
+                    return Err(format!(
+                        "unsupported checked cast from {source:?} to {target:?}"
+                    ));
+                }
+                Type::Result(Box::new(target.clone()), Box::new(Type::CastError))
+            }
             Expr::CodePoint(item) => {
                 require(&self.expr(item)?, &Type::Char, "char_code_point")?;
                 Type::Int
@@ -833,7 +855,7 @@ impl<'a> Checker<'a> {
                 let return_type = self
                     .current
                     .ok_or("postfix '?' requires an enclosing Option or Result function")?;
-                let enclosing = self.local_type(&return_type.ret)?;
+                let enclosing = self.return_type(&return_type.ret)?;
                 match (found, enclosing) {
                     (Type::Option(item), Type::Option(_)) => *item,
                     (Type::Result(item, error), Type::Result(_, expected)) => {
@@ -885,7 +907,7 @@ impl<'a> Checker<'a> {
                         require(&left, &Type::Bool, "logical operator")?;
                         Type::Bool
                     }
-                    Eq | Ne if scalar(&left) => Type::Bool,
+                    Eq | Ne if scalar(&left) || left == Type::CastError => Type::Bool,
                     Eq | Ne => return Err("equality is only supported for scalar values".into()),
                 }
             }
@@ -1287,7 +1309,14 @@ impl<'a> Checker<'a> {
                     }
                     false
                 }
+                Stmt::CallStatement(call) => {
+                    require(&self.expr(call)?, &Type::Void, "standalone procedure call")?;
+                    false
+                }
                 Stmt::Return(exp) => {
+                    if *returns == Type::Void && !matches!(exp, Expr::Unit) {
+                        return Err("void procedure must return without a value".into());
+                    }
                     require(&self.expr(exp)?, returns, "return")?;
                     true
                 }
@@ -1904,7 +1933,7 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
                 (None, None) => {}
             }
             }
-            let ret = c.local_type(&f.ret)?;
+            let ret = c.return_type(&f.ret)?;
             c.frame_cells = 0;
             c.scopes.push(BTreeMap::new());
             for (ty, name) in &f.params {
@@ -1913,7 +1942,7 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
             }
             let definite = c.body(&f.body, &ret)?;
             c.scopes.pop();
-            if !definite {
+            if !definite && ret != Type::Void {
                 return Err(
                     "not all paths provably return (a while loop alone does not count)".into(),
                 );

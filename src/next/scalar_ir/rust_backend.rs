@@ -14,6 +14,7 @@ pub(super) fn emit(program: &VerifiedProgram) -> (String, Option<String>) {
     out.push_str(super::super::emit::PRELUDE);
     out.push_str(super::super::emit::CHECKED_SHIFT_CORE);
     out.push_str(super::super::emit::EXECUTABLE_SHIFT_WRAPPERS);
+    out.push_str(super::super::emit::CAST_PRELUDE);
     let mut bridge = None;
     let names = (0..program.functions.len())
         .map(|id| format!("dur_ir_fn_{id}"))
@@ -64,6 +65,8 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
         Ty::Int => "i64".into(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
+        Ty::Void => "()".into(),
+        Ty::CastError => "DurCastError".into(),
         Ty::CheckedIndex(..) => "usize".into(),
         Ty::CapturedField(_) => "()".into(),
         Ty::Float => "f64".into(),
@@ -87,6 +90,8 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
         Ty::Bool => "false".into(),
+        Ty::Void => "()".into(),
+        Ty::CastError => "DurCastError::OutOfRange".into(),
         Ty::Char => r#"'\0'"#.into(),
         Ty::CheckedIndex(..) | Ty::CapturedField(_) => {
             unreachable!("checked lvalues are never local slots")
@@ -180,10 +185,25 @@ pub(super) fn emit_function(
         for (i, op) in block.ops.iter().enumerate() {
             match *op {
                 Op::Tick => out.push_str("                dur_tick();\n"),
+                Op::Unit => push(out, &mut stack, i, format_args!("()")),
+                Op::DiscardUnit => {
+                    let _ = pop(&mut stack);
+                }
                 Op::Int(i64::MIN) => push(out, &mut stack, i, format_args!("i64::MIN")),
                 Op::Int(n) => push(out, &mut stack, i, format_args!("{n}i64")),
                 Op::Bool(b) => push(out, &mut stack, i, format_args!("{b}")),
                 Op::Char(c) => push(out, &mut stack, i, format_args!("{c:?}")),
+                Op::CastError => push(out, &mut stack, i, format_args!("DurCastError::OutOfRange")),
+                Op::Cast(target) => {
+                    let value = pop(&mut stack);
+                    let kind = ty(Ty::from_atom(target), records);
+                    push(
+                        out,
+                        &mut stack,
+                        i,
+                        format_args!("dur_cast::<{kind}, _>({value})"),
+                    );
+                }
                 Op::CodePoint => {
                     let value = pop(&mut stack);
                     push(

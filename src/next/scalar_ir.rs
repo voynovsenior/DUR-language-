@@ -16,6 +16,8 @@ type Loops = Option<(Id, Id)>; // (break, continue)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ty {
+    Void,
+    CastError,
     Int,
     Bool,
     Char,
@@ -29,6 +31,7 @@ enum Ty {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Atom {
+    CastError,
     Int,
     Bool,
     Char,
@@ -257,11 +260,26 @@ impl<'a> RecordTable<'a> {
 }
 
 impl Atom {
+    fn source_type(self) -> Type {
+        match self {
+            Self::CastError => Type::CastError,
+            Self::Int => Type::Int,
+            Self::Bool => Type::Bool,
+            Self::Float => Type::Float,
+            Self::Char => Type::Char,
+        }
+    }
+
+    fn scalar_cast_from(self, source: Atom) -> bool {
+        self.source_type().admits_cast_from(&source.source_type())
+    }
+
     fn from_type(kind: &Type) -> Option<Self> {
         match kind {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
             Type::Char => Some(Self::Char),
+            Type::CastError => Some(Self::CastError),
             Type::Float => Some(Self::Float),
             _ => None,
         }
@@ -274,12 +292,15 @@ impl Ty {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
             Type::Char if mode == Mode::Native => Some(Self::Char),
+            Type::CastError if mode == Mode::Native => Some(Self::CastError),
+            Type::Void if mode == Mode::Native => Some(Self::Void),
             Type::Float if mode == Mode::Native => Some(Self::Float),
             Type::Named(name) if mode == Mode::Native => {
                 Some(Self::Record(*records.ids.get(name.as_str())?))
             }
             Type::Array(item, len) if mode == Mode::Native && (1..=MAX_ARRAY_LEN).contains(len) => {
-                Some(Self::Array(Atom::from_type(item)?, *len))
+                let atom = Atom::from_type(item)?;
+                (atom != Atom::CastError).then_some(Self::Array(atom, *len))
             }
             kind if mode == Mode::Native => SumShape::from_type(kind).map(Self::Sum),
             _ => None,
@@ -291,6 +312,7 @@ impl Ty {
             Self::Int => Some(Atom::Int),
             Self::Bool => Some(Atom::Bool),
             Self::Char => Some(Atom::Char),
+            Self::CastError => Some(Atom::CastError),
             Self::Float => Some(Atom::Float),
             _ => None,
         }
@@ -301,6 +323,7 @@ impl Ty {
             Atom::Int => Self::Int,
             Atom::Bool => Self::Bool,
             Atom::Char => Self::Char,
+            Atom::CastError => Self::CastError,
             Atom::Float => Self::Float,
         }
     }
@@ -325,6 +348,12 @@ impl Ty {
             Self::Sum(_) if mode == Mode::Deterministic => Err(format!(
                 "tagged sum {context} are not allowed in deterministic IR"
             )),
+            Self::Void if mode == Mode::Deterministic => Err(format!(
+                "void {context} are not allowed in deterministic IR"
+            )),
+            Self::CastError if mode == Mode::Deterministic => Err(format!(
+                "CastError {context} are not allowed in deterministic IR"
+            )),
             Self::Char if mode == Mode::Deterministic => Err(format!(
                 "Char {context} are not allowed in deterministic IR"
             )),
@@ -338,6 +367,7 @@ impl Ty {
             Self::Array(..) if mode == Mode::Deterministic => Err(format!(
                 "array {context} are not allowed in deterministic IR"
             )),
+            Self::Array(Atom::CastError, _) => Err("CastError is not a fixed array element".into()),
             Self::Array(_, n) if !(1..=MAX_ARRAY_LEN).contains(&n) => {
                 Err("invalid IR array width".into())
             }
@@ -353,10 +383,14 @@ impl Ty {
 #[derive(Clone, Debug)]
 enum Op {
     Tick,
+    Unit,
+    DiscardUnit,
     Int(i64),
     Bool(bool),
     Char(char),
     CodePoint,
+    Cast(Atom),
+    CastError,
     Float(u64), // Exact IEEE binary64 bits, verified finite before emission.
     Read(Id),
     Write(Id),
@@ -722,7 +756,12 @@ fn lower(
     for (t, n) in &f.params {
         b.define(n, scalar(t, mode, records)?)?;
     }
-    b.body(&f.body, Some(entry), None)?;
+    if let Some(tail) = b.body(&f.body, Some(entry), None)? {
+        if f.ret == Type::Void {
+            b.g.blocks[tail].ops.push(Op::Unit);
+            b.g.blocks[tail].exit = Exit::Return;
+        }
+    }
     Ok(b.g)
 }
 fn compound_op(op: AssignOp) -> Option<Binary> {
@@ -869,6 +908,10 @@ impl Builder<'_> {
                         .ops
                         .push(Op::WriteIndexed(place, bin.is_some()));
                 }
+                Stmt::CallStatement(call) => {
+                    i = self.expr(i, call)?;
+                    self.g.blocks[i].ops.push(Op::DiscardUnit);
+                }
                 Stmt::Return(e) => {
                     i = self.expr(i, e)?;
                     self.g.blocks[i].exit = Exit::Return;
@@ -965,6 +1008,11 @@ impl Builder<'_> {
             Expr::Int(_) => Ok(Ty::Int),
             Expr::Bool(_) => Ok(Ty::Bool),
             Expr::Char(_) => Ok(Ty::Char),
+            Expr::CastError => Ok(Ty::CastError),
+            Expr::Cast(target, _) => {
+                let target = Atom::from_type(target).ok_or("unsupported IR cast target")?;
+                Ok(Ty::Sum(SumShape::Result(target, Atom::CastError)))
+            }
             Expr::Float(_) => Ok(Ty::Float),
             Expr::Array(items) => {
                 let first = items.first().ok_or("IR array literal cannot be empty")?;
@@ -1069,6 +1117,12 @@ impl Builder<'_> {
             Expr::Int(value) => Op::Int(*value),
             Expr::Bool(value) => Op::Bool(*value),
             Expr::Char(c) => Op::Char(*c),
+            Expr::CastError => Op::CastError,
+            Expr::Cast(target, operand) => {
+                i = self.expr(i, operand)?;
+                Op::Cast(Atom::from_type(target).ok_or("unsupported IR cast target")?)
+            }
+            Expr::Unit => Op::Unit,
             Expr::CodePoint(child) => {
                 i = self.expr(i, child)?;
                 Op::CodePoint
@@ -1386,11 +1440,35 @@ fn verify(
                         _ => {}
                     }
                 }
+                Op::Unit => {
+                    Ty::Void.check_mode(mode, "values", records)?;
+                    stack.push(Ty::Void);
+                }
+                Op::DiscardUnit => {
+                    Ty::Void.check_mode(mode, "procedure calls", records)?;
+                    pop(&mut stack, Ty::Void)?;
+                }
                 Op::Int(_) => stack.push(Ty::Int),
                 Op::Bool(_) => stack.push(Ty::Bool),
                 Op::Char(_) => {
                     Ty::Char.check_mode(mode, "constants", records)?;
                     stack.push(Ty::Char);
+                }
+                Op::CastError => {
+                    Ty::CastError.check_mode(mode, "constants", records)?;
+                    stack.push(Ty::CastError);
+                }
+                Op::Cast(target) => {
+                    let result = Ty::Sum(SumShape::Result(target, Atom::CastError));
+                    result.check_mode(mode, "casts", records)?;
+                    let source = stack
+                        .pop()
+                        .and_then(Ty::atom)
+                        .ok_or("IR cast requires a scalar operand")?;
+                    if !target.scalar_cast_from(source) {
+                        return Err("unsupported typed IR cast".into());
+                    }
+                    stack.push(result);
                 }
                 Op::CodePoint => {
                     Ty::Char.check_mode(mode, "conversions", records)?;
@@ -1472,6 +1550,9 @@ fn verify(
                     budget.charge(len)?;
                     let item = *stack.last().ok_or("missing IR array elements")?;
                     let atom = item.atom().ok_or("IR arrays require scalar elements")?;
+                    if atom == Atom::CastError {
+                        return Err("CastError is not a fixed array element".into());
+                    }
                     for _ in 0..len {
                         pop(&mut stack, item)?;
                     }

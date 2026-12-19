@@ -25,6 +25,8 @@ impl TextRange {
 pub enum Type {
     /// Source-only local placeholder; erased after normal type checking.
     Auto(usize),
+    Void,
+    CastError,
     Int,
     Float,
     IntVec,
@@ -84,6 +86,16 @@ pub(super) struct ClosedValueLayout {
 }
 
 impl Type {
+    pub(super) fn admits_cast_from(&self, source: &Self) -> bool {
+        matches!(
+            (self, source),
+            (Self::Int, Self::Int | Self::Float | Self::Char | Self::Bool)
+                | (Self::Float, Self::Int | Self::Float)
+                | (Self::Char, Self::Int | Self::Char)
+                | (Self::Bool, Self::Int | Self::Bool)
+        )
+    }
+
     pub(super) fn is_affine_byte_wrapper(&self) -> bool {
         matches!(self, Self::Option(_) | Self::Result(..))
             && self
@@ -98,6 +110,7 @@ impl Type {
                 | Self::Float
                 | Self::Bool
                 | Self::Char
+                | Self::CastError
                 | Self::Bytes
                 | Self::Text
                 | Self::Json
@@ -300,6 +313,7 @@ pub enum Stmt {
     },
     Return(Expr),
     Drop(Expr),
+    CallStatement(Expr),
     If {
         cond: Expr,
         yes: Vec<Stmt>,
@@ -335,6 +349,7 @@ pub(super) fn break_targets_current_loop(body: &[Stmt]) -> bool {
 
 #[derive(Debug, Clone)]
 pub enum Expr {
+    Unit,
     Int(i64),
     Float(f64),
     Bool(bool),
@@ -358,6 +373,8 @@ pub enum Expr {
     Deref(String, TextRange),
     Unary(Unary, Box<Expr>),
     CodePoint(Box<Expr>),
+    Cast(Type, Box<Expr>),
+    CastError,
     Try(Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),

@@ -395,7 +395,7 @@ impl Resolver<'_> {
             Type::Auto(_) if exposed => {
                 return Err("auto is only available for local bindings".into())
             }
-            Type::Auto(_) => {}
+            Type::Auto(_) | Type::Void | Type::CastError => {}
             Type::Param(_)
             | Type::Int
             | Type::Float
@@ -506,7 +506,8 @@ impl Resolver<'_> {
                 | Stmt::AssignDeref { value, .. }
                 | Stmt::AssignField { value, .. }
                 | Stmt::Return(value)
-                | Stmt::Drop(value) => {
+                | Stmt::Drop(value)
+                | Stmt::CallStatement(value) => {
                     self.expression(value)?;
                 }
 
@@ -548,10 +549,12 @@ impl Resolver<'_> {
 
     fn expression(&self, expression: &mut Expr) -> Result<(), String> {
         match expression {
-            Expr::Int(_)
+            Expr::Unit
+            | Expr::Int(_)
             | Expr::Float(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+            | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)
             | Expr::Move(..)
@@ -562,6 +565,7 @@ impl Resolver<'_> {
             | Expr::Deref(..) => {}
             Expr::Unary(_, operand)
             | Expr::CodePoint(operand)
+            | Expr::Cast(_, operand)
             | Expr::Try(operand)
             | Expr::Field(operand, _, _) => self.expression(operand)?,
             Expr::Binary(_, lhs, rhs) | Expr::Index(lhs, rhs) | Expr::ArrayGet(lhs, rhs) => {

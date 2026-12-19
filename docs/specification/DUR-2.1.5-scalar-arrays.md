@@ -49,6 +49,18 @@ indexes trap instead of reading. The entire array operand is evaluated
 before evaluating the index; its bounds check is later than either
 operand's evaluation or trap.
 
+### `DUR-ARRAY-GET`
+
+`array_get(array, index)` accepts a fixed `int`, `bool` or `float64`
+array and an `int` index. It returns `Some(item)` for a valid
+element position and `None` if the index is negative or at least the width.
+The operands evaluate once, array before index, including when invalid
+coordinates produce `None`. This is a read of a copied scalar and
+does not borrow, move, or allocate a host arena value. The checked
+trapping `array[index]` operator is unchanged. The resulting `Option`
+participates in ordinary matching and postfix propagation. Separate
+deterministic profiles and C/portable ABI array restrictions are unchanged.
+
 ### `DUR-ARRAY-ADMISSION`
 
 The ordinary frontend checks exact item/width rules before selecting a

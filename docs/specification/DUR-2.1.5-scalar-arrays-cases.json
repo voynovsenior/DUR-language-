@@ -28,6 +28,11 @@
     "DUR-ARRAY-MUTATION": [
       "check-reject",
       "native-run"
+    ],
+    "DUR-ARRAY-GET": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -576,6 +581,56 @@
         "exit": 0,
         "stdout": "8\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "array-get-returns-exact-option-type",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<bool> found=array_get([true],0);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "array-get-valid-missing-and-typed-success",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(array_get([false,true],1)){Option::Some(flag)=>{if(!flag){return -1;}},Option::None=>{return -2;}} match(array_get([5e-324],-9223372036854775808)){Option::Some(x)=>{return -3;},Option::None=>{}} match(array_get([42],0)){Option::Some(x)=>{return x;},Option::None=>{return -4;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "array-get-rejects-nonarray",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> x=array_get(42,0);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: array_get requires a fixed scalar array"
+      }
+    },
+    {
+      "id": "array-get-rejects-bool-index",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> x=array_get([1],true); return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in array_get index: expected Int, found Bool"
       }
     }
   ]

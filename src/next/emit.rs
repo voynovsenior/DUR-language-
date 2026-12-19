@@ -327,10 +327,14 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             }
             out.push(']');
         }
-        Expr::Index(array, index) => {
+        Expr::Index(array, index) | Expr::ArrayGet(array, index) => {
             // Rust evaluates these operands left-to-right; the array is copied
             // before evaluating its index, never held as a mutable borrow.
-            out.push_str("dur_index(");
+            out.push_str(if matches!(value, Expr::ArrayGet(..)) {
+                "dur_array_get("
+            } else {
+                "dur_index("
+            });
             expr(out, array, type_params, features);
             out.push_str(", ");
             expr(out, index, type_params, features);
@@ -682,6 +686,11 @@ fn dur_slot_set<T, const N: usize>(array: &mut [T; N], offset: usize, value: T) 
 
 fn dur_index<T: Copy, const N: usize>(array: [T; N], index: i64) -> T {
     dur_slot_value(&array, dur_offset(index, N))
+}
+
+fn dur_array_get<T: Copy, const N: usize>(array: [T; N], index: i64) -> Option<T> {
+    let index = usize::try_from(index).ok()?;
+    array.get(index).copied()
 }
 
 #[cold]

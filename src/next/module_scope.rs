@@ -560,7 +560,7 @@ impl Resolver<'_> {
             Expr::Unary(_, operand) | Expr::Try(operand) | Expr::Field(operand, _, _) => {
                 self.expression(operand)?
             }
-            Expr::Binary(_, lhs, rhs) | Expr::Index(lhs, rhs) => {
+            Expr::Binary(_, lhs, rhs) | Expr::Index(lhs, rhs) | Expr::ArrayGet(lhs, rhs) => {
                 self.expression(lhs)?;
                 self.expression(rhs)?;
             }

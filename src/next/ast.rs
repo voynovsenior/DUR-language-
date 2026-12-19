@@ -362,6 +362,7 @@ pub enum Expr {
     Field(Box<Expr>, String, TextRange),
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
+    ArrayGet(Box<Expr>, Box<Expr>),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unary {

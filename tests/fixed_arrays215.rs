@@ -319,3 +319,31 @@ fn projected_array_mutation_agrees_with_ast_for_values_and_bounds_priority() {
         }
     }
 }
+
+#[test]
+fn recoverable_array_lookup_uses_verified_options_and_preserves_operand_order() {
+    let dir = Fixture::new();
+    dir.put("scalar.dur", "Option<int> pick(int index){auto data=[0,41]; int found=array_get(data,index)?;return Option<int>::Some(found+1);}
+                           int main(){match(pick(-1)){Option::Some(x)=>{return -1;},Option::None=>{}}
+                           match(array_get([0,41],9223372036854775807)){Option::Some(x)=>{return -2;},Option::None=>{}}
+                           match(pick(1)){Option::Some(x)=>{return x;},Option::None=>{return -3;}}}");
+    let rendered = dir.rust("scalar.dur");
+    assert!(projects(&rendered, "pick"));
+    assert!(projects(&rendered, "main"));
+    for profile in ["debug", "speed", "size"] {
+        let out = dir.cli(&["run", "--profile", profile, "scalar.dur"], false);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    let rejected = dir.cli(&["check-deterministic", "scalar.dur"], true);
+    assert_eq!(rejected.status.code(), Some(1));
+
+    dir.put("effects.dur", "int[2] sample(mut ref int trace){*trace=*trace*10+1;return [0,42];}
+                           int position(mut ref int trace){*trace=*trace*10+2;return 1;}
+                           int main(){mut int trace=0; auto value=array_get(sample(mut ref trace),position(mut ref trace));
+                             if(trace!=12){return -1;}
+                             match(value){Option::Some(x)=>{return x;},Option::None=>{return -2;}}}");
+    let out = dir.cli(&["run", "effects.dur"], false);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+}

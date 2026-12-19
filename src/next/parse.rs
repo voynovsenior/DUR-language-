@@ -56,6 +56,7 @@ fn reserved(name: &str) -> bool {
     matches!(
         name,
         "int"
+            | "array_get"
             | "int64"
             | "bool"
             | "Bytes"
@@ -1683,6 +1684,18 @@ impl<'a> Parser<'a> {
                 self.expect(Token::Name("ref"), "'ref' after 'mut' in expression")?;
                 Measured::leaf(self.borrow_operand(start.byte, true)?)
             }
+            Token::Name("array_get") => {
+                self.sym("(")?;
+                let array = self.expr(1, recursion + 1)?;
+                self.sym(",")?;
+                let index = self.expr(1, recursion + 1)?;
+                self.sym(")")?;
+                Measured::new(
+                    Expr::ArrayGet(Box::new(array.expr), Box::new(index.expr)),
+                    array.depth.max(index.depth) + 1,
+                    start.byte,
+                )?
+            }
             Token::Name(name) if !reserved(name) => self.named_expr(name, start.byte, recursion)?,
             Token::Sym("*") => {
                 let name = self.ownership_operand()?;
@@ -2235,7 +2248,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         Expr::Unary(_, inner) | Expr::Try(inner) | Expr::Field(inner, _, _) => {
             substitute_calls(inner, concrete, tag);
         }
-        Expr::Binary(_, left, right) | Expr::Index(left, right) => {
+        Expr::Binary(_, left, right) | Expr::Index(left, right) | Expr::ArrayGet(left, right) => {
             substitute_calls(left, concrete, tag);
             substitute_calls(right, concrete, tag);
         }

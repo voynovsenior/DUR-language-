@@ -356,6 +356,7 @@ enum Op {
     MakeRecord(Id, Box<[usize]>), // Layout and literal field indices in source order.
     Field(Id),                    // Global field ID, checked against operand layout.
     Index,
+    ArrayGet,
     CheckIndex(ArrayPlace),
     ReadIndexed(ArrayPlace),
     WriteIndexed(ArrayPlace, bool),
@@ -950,6 +951,23 @@ impl Builder<'_> {
         match value {
             Expr::Name(name, _) => Ok(self.g.locals[self.lookup(name)?]),
             Expr::StdVariant(kind, ..) => scalar(kind, self.mode, self.records),
+            Expr::Int(_) => Ok(Ty::Int),
+            Expr::Bool(_) => Ok(Ty::Bool),
+            Expr::Float(_) => Ok(Ty::Float),
+            Expr::Array(items) => {
+                let first = items.first().ok_or("IR array literal cannot be empty")?;
+                let atom = self
+                    .tagged_expr_type(first)?
+                    .atom()
+                    .ok_or("IR array literal requires a scalar item")?;
+                Ok(Ty::Array(atom, items.len()))
+            }
+            Expr::ArrayGet(array, _) => {
+                let Ty::Array(atom, _) = self.tagged_expr_type(array)? else {
+                    return Err("IR array_get requires a scalar array".into());
+                };
+                Ok(Ty::Sum(SumShape::Option(atom)))
+            }
             Expr::Call(name, _) => self
                 .ids
                 .get(name.as_str())
@@ -1101,10 +1119,14 @@ impl Builder<'_> {
                         .ok_or("unknown IR field")?,
                 )
             }
-            Expr::Index(array, index) => {
+            Expr::Index(array, index) | Expr::ArrayGet(array, index) => {
                 i = self.expr(i, array)?;
                 i = self.expr(i, index)?;
-                Op::Index
+                if matches!(e, Expr::ArrayGet(..)) {
+                    Op::ArrayGet
+                } else {
+                    Op::Index
+                }
             }
             Expr::Unary(op, x) => {
                 i = self.expr(i, x)?;
@@ -1479,7 +1501,7 @@ fn verify(
                     }
                     stack.push(ty);
                 }
-                Op::Index => {
+                Op::Index | Op::ArrayGet => {
                     if mode == Mode::Deterministic {
                         return Err("array indexing is not allowed in deterministic IR".into());
                     }
@@ -1487,7 +1509,11 @@ fn verify(
                     let Some(Ty::Array(atom, _)) = stack.pop() else {
                         return Err("IR indexing requires an array".into());
                     };
-                    stack.push(Ty::from_atom(atom));
+                    stack.push(if matches!(op, Op::ArrayGet) {
+                        Ty::Sum(SumShape::Option(atom))
+                    } else {
+                        Ty::from_atom(atom)
+                    });
                 }
                 Op::CheckIndex(place) => {
                     indexed_element(g, &init, sig, records, mode, place, budget)?;
@@ -2073,6 +2099,19 @@ mod tests {
             &[]
         )
         .is_ok());
+        let optional = Ty::Sum(SumShape::Option(Atom::Int));
+        let other_option = Ty::Sum(SumShape::Option(Atom::Bool));
+        let recovery = [make.clone(), vec![Int(-1), Op::ArrayGet]].concat();
+        assert!(run(Mode::Native, vec![], optional, recovery.clone(), &[]).is_ok());
+        assert!(run(Mode::Native, vec![], other_option, recovery, &[]).is_err());
+        assert!(run(
+            Mode::Native,
+            vec![],
+            optional,
+            [make.clone(), vec![Bool(false), Op::ArrayGet]].concat(),
+            &[]
+        )
+        .is_err());
         for (ret, ops, reason) in [
             (int2, vec![MakeArray(0)], "invalid IR array width"),
             (int2, vec![MakeArray(65)], "invalid IR array width"),

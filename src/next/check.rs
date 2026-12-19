@@ -2,7 +2,7 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main array_get Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -809,6 +809,16 @@ impl<'a> Checker<'a> {
                 };
                 require(&self.expr(index)?, &Type::Int, "array index")?;
                 *item
+            }
+            Expr::ArrayGet(array, index) => {
+                let Type::Array(item, _) = self.expr(array)? else {
+                    return Err("array_get requires a fixed scalar array".into());
+                };
+                if !scalar(&item) {
+                    return Err("array_get requires int, float64 or bool array elements".into());
+                }
+                require(&self.expr(index)?, &Type::Int, "array_get index")?;
+                Type::Option(item)
             }
             Expr::Try(operand) => {
                 let found = self.expr(operand)?;

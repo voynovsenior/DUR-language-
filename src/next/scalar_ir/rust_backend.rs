@@ -254,14 +254,21 @@ pub(super) fn emit_function(
                     let field = &records.field_symbols[id];
                     push(out, &mut stack, i, format_args!("{record}.{field}"));
                 }
-                Op::Index => {
+                Op::Index | Op::ArrayGet => {
                     let index = pop(&mut stack);
                     let array = pop(&mut stack);
                     push(
                         out,
                         &mut stack,
                         i,
-                        format_args!("dur_index({array}, {index})"),
+                        format_args!(
+                            "{}({array}, {index})",
+                            if matches!(op, Op::ArrayGet) {
+                                "dur_array_get"
+                            } else {
+                                "dur_index"
+                            }
+                        ),
                     );
                 }
                 Op::CheckIndex(place) => {

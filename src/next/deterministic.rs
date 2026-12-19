@@ -169,7 +169,7 @@ impl Profile<'_> {
                 Ok(())
             }
             Expr::Field(value, _, _) if self.native => self.expression(value),
-            Expr::Index(array, index) if self.native => {
+            Expr::Index(array, index) | Expr::ArrayGet(array, index) if self.native => {
                 self.expression(array)?;
                 self.expression(index)
             }

@@ -374,7 +374,7 @@ impl<'a> Graph<'a> {
                 self.edge(branch, returns);
                 // Only the success edge stays on the continuing frontier.
             }
-            Expr::Index(a, b) => {
+            Expr::Index(a, b) | Expr::ArrayGet(a, b) => {
                 self.expr(a)?;
                 self.expr(b)?;
             }
@@ -826,9 +826,9 @@ fn ownership_expr(expr: &Expr) -> bool {
         Expr::Unary(_, value) | Expr::Field(value, _, _) | Expr::Try(value) => {
             ownership_expr(value)
         }
-        Expr::Binary(_, first, second) | Expr::Index(first, second) => {
-            ownership_expr(first) || ownership_expr(second)
-        }
+        Expr::Binary(_, first, second)
+        | Expr::Index(first, second)
+        | Expr::ArrayGet(first, second) => ownership_expr(first) || ownership_expr(second),
         Expr::Call(_, args) | Expr::Array(args) | Expr::Variant(_, _, args) => {
             args.iter().any(ownership_expr)
         }

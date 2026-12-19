@@ -225,7 +225,7 @@ fn visit_expr_calls(
         Expr::Unary(_, value) | Expr::Try(value) | Expr::Field(value, _, _) => {
             visit_expr_calls(value, visit)?;
         }
-        Expr::Binary(_, left, right) | Expr::Index(left, right) => {
+        Expr::Binary(_, left, right) | Expr::Index(left, right) | Expr::ArrayGet(left, right) => {
             visit_expr_calls(left, visit)?;
             visit_expr_calls(right, visit)?;
         }
@@ -469,7 +469,9 @@ impl<'a> Projections<'a> {
             Expr::Unary(_, child) | Expr::Try(child) | Expr::Field(child, _, _) => {
                 self.expr(child)?
             }
-            Expr::Index(left, right) | Expr::Binary(_, left, right) => {
+            Expr::Index(left, right)
+            | Expr::ArrayGet(left, right)
+            | Expr::Binary(_, left, right) => {
                 self.expr(left)?;
                 self.expr(right)?;
             }

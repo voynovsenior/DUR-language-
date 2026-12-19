@@ -481,6 +481,11 @@ fn stmt(
             )
             .unwrap();
         }
+        Stmt::Drop(value) => {
+            out.push_str("::core::mem::drop(");
+            expr(out, value, type_params, features);
+            out.push_str(");\n");
+        }
         Stmt::Return(value) => {
             if let Some(exclusive) = features.exclusive_return_origin {
                 // The checker proves the exact input place, including the

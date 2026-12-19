@@ -76,6 +76,7 @@ fn reserved(name: &str) -> bool {
             | "while"
             | "break"
             | "continue"
+            | "drop"
             | "import"
             | "module"
             | "pub"
@@ -1570,6 +1571,12 @@ impl<'a> Parser<'a> {
                 let body = self.block(depth + 1)?;
                 return Ok(Stmt::While { cond, body });
             }
+            Token::Name("drop") => {
+                self.take();
+                let value = self.condition()?;
+                self.sym(";")?;
+                return Ok(Stmt::Drop(value));
+            }
             Token::Name("return") => {
                 self.take();
                 let expr = self.expr(1, 0)?.expr;
@@ -2267,7 +2274,8 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
             Stmt::Assign { value, .. }
             | Stmt::AssignField { value, .. }
             | Stmt::AssignDeref { value, .. }
-            | Stmt::Return(value) => substitute_calls(value, concrete, tag),
+            | Stmt::Return(value)
+            | Stmt::Drop(value) => substitute_calls(value, concrete, tag),
             Stmt::AssignIndex { index, value, .. } => {
                 substitute_calls(index, concrete, tag);
                 substitute_calls(value, concrete, tag);

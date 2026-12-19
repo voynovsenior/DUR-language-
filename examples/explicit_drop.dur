@@ -1,0 +1,20 @@
+struct Pair { own Bytes left; own Bytes right; }
+
+pure int with_scope_return() {
+    own Bytes item=own_bytes(bytes_from_hex("01"));
+    return bytes_get(borrow_bytes(ref item),0);
+}
+
+int main() {
+    mut Pair packet=Pair{left:own_bytes(bytes_from_hex("14")),right:own_bytes(bytes_from_hex("15"))};
+    Bytes snapshot=borrow_bytes(ref packet.left);
+    ref Bytes preserved=ref packet.right;
+    drop(move packet.left);
+    int right=bytes_get(borrow_bytes(preserved),0);
+    packet.left=own_bytes(bytes_from_hex("ff"));
+    drop(move packet);
+    Option<own Bytes> maybe=Option<own Bytes>::Some(own_bytes(bytes_from_hex("00")));
+    drop(move maybe);
+    while(true){own Bytes item=own_bytes(bytes_from_hex("00"));break;}
+    return bytes_get(snapshot,0)+right+with_scope_return();
+}

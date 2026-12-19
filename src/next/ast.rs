@@ -299,6 +299,7 @@ pub enum Stmt {
         value: Expr,
     },
     Return(Expr),
+    Drop(Expr),
     If {
         cond: Expr,
         yes: Vec<Stmt>,

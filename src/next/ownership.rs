@@ -528,6 +528,11 @@ impl<'a> Graph<'a> {
                     self.step_at(Event::Init(array), *range)?;
                 }
             }
+            Stmt::Drop(value) => {
+                if self.expr(value)?.is_some() {
+                    return Err("DUR-O004: drop cannot consume a borrowed reference".into());
+                }
+            }
             Stmt::Return(e) => {
                 let value = self.expr(e)?;
                 if let Some(origin) = &self.returned_from {
@@ -843,6 +848,7 @@ fn needed(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
         Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } | Stmt::AssignField { .. } => true,
+        Stmt::Drop(_) => true,
         Stmt::Assign { value, .. } | Stmt::Return(value) => ownership_expr(value),
         Stmt::AssignIndex {
             path, index, value, ..

@@ -80,6 +80,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-OWN-DROP": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -1091,6 +1096,69 @@
         "stage": "ownership",
         "message": "bad: DUR-O005: returned reference does not originate from borrowed parameter 'caller' with the declared loan kind"
       }
+    },
+    {
+      "id": "drop-affine-fresh-value",
+      "rule": "DUR-OWN-DROP",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){drop(own_bytes(bytes_from_hex(\"2a\")));return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "drop-keeps-snapshot-and-independent-field",
+      "rule": "DUR-OWN-DROP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair { own Bytes left; own Bytes right; }\n\npure int with_scope_return() {\n    own Bytes item=own_bytes(bytes_from_hex(\"01\"));\n    return bytes_get(borrow_bytes(ref item),0);\n}\n\nint main() {\n    mut Pair packet=Pair{left:own_bytes(bytes_from_hex(\"14\")),right:own_bytes(bytes_from_hex(\"15\"))};\n    Bytes snapshot=borrow_bytes(ref packet.left);\n    ref Bytes preserved=ref packet.right;\n    drop(move packet.left);\n    int right=bytes_get(borrow_bytes(preserved),0);\n    packet.left=own_bytes(bytes_from_hex(\"ff\"));\n    drop(move packet);\n    Option<own Bytes> maybe=Option<own Bytes>::Some(own_bytes(bytes_from_hex(\"00\")));\n    drop(move maybe);\n    while(true){own Bytes item=own_bytes(bytes_from_hex(\"00\"));break;}\n    return bytes_get(snapshot,0)+right+with_scope_return();\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
+      }
+    },
+    {
+      "id": "drop-rejects-copy",
+      "rule": "DUR-OWN-DROP",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){drop(42);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: drop requires an affine owned value"
+      }
+    },
+    {
+      "id": "drop-rejects-second-consume",
+      "rule": "DUR-OWN-DROP",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){own Bytes x=own_bytes(bytes_from_hex(\"2a\"));drop(move x);drop(move x);return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'x'"
+      }
+    },
+    {
+      "id": "drop-rejects-overlapping-live-loan",
+      "rule": "DUR-OWN-DROP",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){own Bytes x=own_bytes(bytes_from_hex(\"2a\"));ref Bytes r=ref x;drop(move x);return bytes_get(borrow_bytes(r),0);}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'x'"
+      }
     }
   ],
   "conflict_ranges": {
@@ -1140,6 +1208,18 @@
         "file": "main.dur",
         "start": 356,
         "end": 373
+      }
+    },
+    "drop-rejects-overlapping-live-loan": {
+      "primary": {
+        "file": "main.dur",
+        "start": 78,
+        "end": 84
+      },
+      "related": {
+        "file": "main.dur",
+        "start": 67,
+        "end": 72
       }
     }
   }

@@ -184,7 +184,8 @@ fn visit_calls(
             | Stmt::Assign { value, .. }
             | Stmt::AssignField { value, .. }
             | Stmt::AssignDeref { value, .. }
-            | Stmt::Return(value) => visit_expr_calls(value, visit)?,
+            | Stmt::Return(value)
+            | Stmt::Drop(value) => visit_expr_calls(value, visit)?,
             Stmt::AssignIndex { index, value, .. } => {
                 visit_expr_calls(index, visit)?;
                 visit_expr_calls(value, visit)?;
@@ -440,7 +441,8 @@ impl<'a> Projections<'a> {
                 Stmt::Assign { value, .. }
                 | Stmt::AssignField { value, .. }
                 | Stmt::AssignDeref { value, .. }
-                | Stmt::Return(value) => self.expr(value)?,
+                | Stmt::Return(value)
+                | Stmt::Drop(value) => self.expr(value)?,
                 Stmt::AssignIndex { index, value, .. } => {
                     self.expr(index)?;
                     self.expr(value)?;

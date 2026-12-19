@@ -376,3 +376,91 @@ fn concrete_packet_rejects_partial_transfers_and_overlapping_loans() {
         "{checked:?}"
     );
 }
+
+#[test]
+fn explicit_drop_uses_ownership_flow_and_keeps_immutable_snapshots() {
+    let dir = Fixture::new();
+    let entry = dir.put("drop.dur", include_str!("../examples/explicit_drop.dur"));
+    let checked = dir.check(&entry);
+    assert!(checked.status.success(), "{checked:?}");
+    let (binary, built) = dir.build(&entry, "speed", true);
+    assert!(built.status.success(), "{built:?}");
+    let observed = Command::new(binary).output().unwrap();
+    assert!(observed.status.success(), "{observed:?}");
+    assert_eq!(observed.stdout, b"42\n");
+
+    for (program, expected) in [
+        ("int main(){drop(42);return 0;}", "drop requires an affine owned value"),
+        ("int main(){own Bytes x=own_bytes(bytes_from_hex(\"2a\"));drop(x);return 0;}", "requires move or an explicit borrow"),
+        ("int main(){own Bytes x=own_bytes(bytes_from_hex(\"2a\"));drop(move x);drop(move x);return 0;}", "DUR-E-OWNERSHIP"),
+        ("int main(){own Bytes x=own_bytes(bytes_from_hex(\"2a\"));ref Bytes r=ref x;drop(move x);return bytes_get(borrow_bytes(r),0);}", "DUR-E-OWNERSHIP"),
+    ] {
+        let path = dir.put("bad-drop.dur", program);
+        let report = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .arg("check-json").arg(path).env("PATH", &dir.0).output().unwrap();
+        assert_eq!(report.status.code(), Some(1), "{report:?}");
+        assert!(String::from_utf8_lossy(&report.stdout).contains(expected), "{program}: {report:?}");
+    }
+}
+
+#[test]
+fn generated_owner_values_drop_once_on_moves_and_normal_scope_exits() {
+    let dir = Fixture::new();
+    let source = dir.put("drops.dur", include_str!("../examples/explicit_drop.dur"));
+    let exported = dir.0.join("observer");
+    let export = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .arg("export-rust")
+        .arg(source)
+        .arg(&exported)
+        .output()
+        .unwrap();
+    assert!(export.status.success(), "{export:?}");
+    let path = exported.join("src/main.rs");
+    let original = fs::read_to_string(&path).unwrap();
+    let owner = "pub struct OwnBytes(Bytes);";
+    assert_eq!(original.matches(owner).count(), 1);
+    // Only the separately exported test program receives this observation.
+    // The production runtime keeps no instrumentation or observable drops.
+    let instrumented = original.replace(owner, r#"
+pub struct OwnBytes(Bytes);
+static MADE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static DROPPED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+impl Drop for OwnBytes {
+    fn drop(&mut self) { DROPPED.fetch_add(1, core::sync::atomic::Ordering::SeqCst); }
+}
+pub fn probe_counts() -> (usize,usize) {
+    (MADE.load(core::sync::atomic::Ordering::SeqCst), DROPPED.load(core::sync::atomic::Ordering::SeqCst))
+}
+"#);
+    let ctor = "    OwnBytes(value)\n}";
+    assert_eq!(instrumented.matches(ctor).count(), 1);
+    let instrumented = instrumented.replace(
+        ctor,
+        "    MADE.fetch_add(1, core::sync::atomic::Ordering::SeqCst);\n    OwnBytes(value)\n}",
+    );
+    let main = "fn main() { println!(\"{}\", dur_fn_6d61696e()); }";
+    assert_eq!(instrumented.matches(main).count(), 1);
+    fs::write(
+        path,
+        instrumented.replace(
+            main,
+            r#"fn main() {
+        let actual=dur_fn_6d61696e();
+        assert_eq!(dur_host::ownership::probe_counts(), (6,6));
+        println!("{}",actual);
+    }"#,
+        ),
+    )
+    .unwrap();
+    let execution = Command::new("cargo")
+        .current_dir(exported)
+        .args(["run", "--quiet", "--locked", "--offline"])
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .unwrap();
+    assert!(execution.status.success(), "{execution:?}");
+    assert_eq!(execution.stdout, b"42\n");
+}

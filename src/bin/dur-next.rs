@@ -27,7 +27,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | fmt [--check] FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | fmt [--check] FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -337,24 +337,68 @@ fn build_batch(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             existing_output_check(path)?;
             let generated = InputProfile::General.emit(Path::new(&pair[0]))?;
             let stage = Stage::new(&session.0)?;
-            let executable = if generated.contains("\nmod dur_host {\n") {
-                // A distinct, compiler-owned package target for each job
-                // prevents accidentally reusing another program's artifact.
-                // Locked registry dependencies are reusable by Cargo only
-                // within this private, one-profile invocation.
-                compile_with_host_target(
-                    &stage,
-                    &generated,
-                    profile,
-                    &target,
-                    &format!("dur_batch_{index:02}"),
-                )?
-            } else {
-                compile(&stage, &generated, profile)?
-            };
+            let executable =
+                compile_batch_item(&stage, &generated, profile, &target, index)?;
             publish_executable(&executable, path)
         })()
         .map_err(|error| format!("build-batch item {}: {error}", index + 1))?;
+    }
+    Ok(())
+}
+
+fn compile_batch_item(
+    stage: &Stage,
+    generated: &str,
+    profile: Profile,
+    target: &Path,
+    index: usize,
+) -> Result<PathBuf, Box<dyn Error>> {
+    if generated.contains("\nmod dur_host {\n") {
+        // A distinct, compiler-owned package target for each job prevents
+        // accidentally reusing another program's artifact. Cargo reuses
+        // pinned dependencies only inside this one private invocation.
+        compile_with_host_target(stage, generated, profile, target, &format!("dur_batch_{index:02}"))
+    } else {
+        compile(stage, generated, profile)
+    }
+}
+
+fn run_batch(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    const MAX_GENERATED_BYTES: usize = 64 * 1024 * 1024;
+    let (profile, sources) = Profile::select(args)?;
+    if sources.is_empty() || sources.len() > MAX_BATCH_BUILDS {
+        return Err("run-batch requires between 1 and 64 source files".into());
+    }
+    let session = Stage::new(&env::temp_dir())?;
+    let target = session.0.join("target");
+    let mut total = 0usize;
+    let mut stages = Vec::new();
+    for (index, path) in sources.iter().enumerate() {
+        (|| -> Result<(), Box<dyn Error>> {
+            let code = InputProfile::General.emit(Path::new(path))?;
+            total = total.checked_add(code.len())
+                .filter(|&size| size <= MAX_GENERATED_BYTES)
+                .ok_or("run-batch: generated source limit (64 MiB total)")?;
+            let stage = Stage::new(&session.0)?;
+            fs::write(stage.0.join("input.rs"), code)?;
+            stages.push(stage);
+            Ok(())
+        })()
+        .map_err(|error| format!("run-batch item {}: {error}", index + 1))?;
+    }
+    let mut executables = Vec::new();
+    for (index, stage) in stages.iter().enumerate() {
+        (|| -> Result<(), Box<dyn Error>> {
+            let code = fs::read_to_string(stage.0.join("input.rs"))?;
+            executables.push(compile_batch_item(stage, &code, profile, &target, index)?);
+            Ok(())
+        })()
+        .map_err(|error| format!("run-batch item {}: {error}", index + 1))?;
+    }
+    // Complete preparation before starting any program. Execute in the
+    // requested order, with fresh program-local runtime state and budgets.
+    for (index, executable) in executables.iter().enumerate() {
+        launch(executable).map_err(|error| format!("run-batch item {}: {error}", index + 1))?;
     }
     Ok(())
 }
@@ -367,6 +411,10 @@ fn execute(
     let generated = input_profile.emit(Path::new(source))?;
     let stage = Stage::new(&env::temp_dir())?;
     let executable = compile(&stage, &generated, profile)?;
+    launch(&executable)
+}
+
+fn launch(executable: &Path) -> Result<(), Box<dyn Error>> {
     let status = Command::new(executable).status()?;
     if !status.success() {
         // ExitStatus::Display says "exit code" on Windows and "exit
@@ -593,6 +641,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
         [cmd, rest @ ..] if cmd == "build-batch" => build_batch(rest)?,
+        [cmd, rest @ ..] if cmd == "run-batch" => run_batch(rest)?,
         [cmd, rest @ ..] if cmd == "build-c" => build_c(rest, false)?,
         [cmd, rest @ ..] if cmd == "build-c-records" => build_c(rest, true)?,
         [cmd, rest @ ..] if cmd == "build-freestanding" => freestanding214::build(rest)?,

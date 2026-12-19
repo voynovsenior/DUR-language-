@@ -494,6 +494,7 @@ enum Op {
     Tick,
     Unit,
     DiscardUnit,
+    DiscardAtom(Atom),
     Int(i64),
     UInt(u64),
     Narrow(NarrowInt, i64),
@@ -1229,7 +1230,29 @@ impl Builder<'_> {
         let i = self.expr(i, value)?;
         let mut matched = [None; 2];
         let mut tails = [None; 2];
-        for arm in arms {
+        for (arm_index, arm) in arms.iter().enumerate() {
+            if arm.wildcard() {
+                if arm_index + 1 != arms.len() || !arm.bindings.is_empty() {
+                    return Err("invalid IR wildcard position or binding".into());
+                }
+                // The profile requires a typed arm, so there is exactly one
+                // residual case. Its real payload type comes from the sum.
+                let [case] = Case::ALL
+                    .into_iter()
+                    .filter(|case| matched[*case as usize].is_none())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .map_err(|_| "IR wildcard must cover the one unmatched case")?;
+                let index = case as usize;
+                let target = self.block();
+                matched[index] = Some(target);
+                if let Some(payload) = sum.payload(case) {
+                    let atom = payload.atom().ok_or("IR wildcard payload must be scalar")?;
+                    self.g.blocks[target].ops.push(Op::DiscardAtom(atom));
+                }
+                tails[index] = self.body(&arm.body, Some(target), loops)?;
+                continue;
+            }
             if arm.enum_name != sum.name() {
                 return Err("wrong sum family in IR match".into());
             }
@@ -1242,13 +1265,12 @@ impl Builder<'_> {
             matched[index] = Some(target);
             self.scopes.push(BTreeMap::new());
             match (sum.payload(case), arm.bindings.as_slice()) {
+                (Some(ty), [binding]) if binding == "_" => {
+                    let atom = ty.atom().ok_or("IR wildcard payload must be scalar")?;
+                    self.g.blocks[target].ops.push(Op::DiscardAtom(atom));
+                }
                 (Some(ty), [binding]) => {
-                    let name = if binding == "_" {
-                        std::borrow::Cow::Owned(format!("@pattern-discard-{target}"))
-                    } else {
-                        std::borrow::Cow::Borrowed(binding.as_str())
-                    };
-                    let slot = self.define(&name, ty)?;
+                    let slot = self.define(binding, ty)?;
                     self.g.blocks[target].ops.push(Op::Write(slot));
                 }
                 (None, []) => {}
@@ -1646,6 +1668,12 @@ fn verify(
                 Op::DiscardUnit => {
                     Ty::Void.check_mode(mode, "procedure calls", records)?;
                     pop(&mut stack, Ty::Void)?;
+                }
+                Op::DiscardAtom(atom) => {
+                    if mode == Mode::Deterministic {
+                        return Err("IR payload discard requires native mode".into());
+                    }
+                    pop(&mut stack, Ty::from_atom(atom))?;
                 }
                 Op::Int(_) => stack.push(Ty::Int),
                 Op::Uint256(..) => {

@@ -46,13 +46,11 @@ fn nonbinding_wildcards_work_in_copy_enum_and_verified_scalar_sum_patterns() {
         .split("fn dur_fn_7363616c6172(")
         .nth(1)
         .expect("scalar symbol");
-    assert!(
-        scalar
-            .split("\n}")
-            .next()
-            .unwrap()
-            .contains("enum DurBlock")
-    );
+    assert!(scalar
+        .split("\n}")
+        .next()
+        .unwrap()
+        .contains("enum DurBlock"));
     let dir = Temp::new();
     let main = dir.0.join("main.dur");
     let helper = dir.0.join("helper.dur");
@@ -108,4 +106,48 @@ fn validates_binding_exhaustiveness_and_affine_discard() {
         let error = check(input).unwrap_err();
         assert!(error.contains(message), "{error:?} lacked {message:?}");
     }
+}
+
+#[test]
+fn residual_copy_sum_cases_use_verified_payload_drops_and_preserve_joins() {
+    let source = r#"
+        int residual(Option<int> x){
+            mut int result=0;
+            match(x){Option::None=>{result=2;},_=>{result=40;}}
+            return result;
+        }
+        int errors(Result<int,bool> x){
+            match(x){Result::Ok(value)=>{return value;},_=>{return 2;}}
+        }
+        int main(){
+            int a=residual(Option<int>::Some(1));
+            int b=errors(Result<int,bool>::Err(true));
+            return a+b+residual(Option<int>::None)-2;
+        }
+    "#;
+    let generated = emit_rust(source).unwrap();
+    for symbol in ["dur_fn_726573696475616c", "dur_fn_6572726f7273"] {
+        let piece = generated
+            .split_once(&format!("fn {symbol}("))
+            .unwrap()
+            .1
+            .split("\n}")
+            .next()
+            .unwrap();
+        assert!(piece.contains("enum DurBlock"), "{piece}");
+        assert!(piece.contains("let _ = "), "{piece}");
+    }
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    fs::write(&main, source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .args(["run", "--profile", "speed"])
+        .arg(&main)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout).replace("\r\n", "\n"),
+        "42\n"
+    );
 }

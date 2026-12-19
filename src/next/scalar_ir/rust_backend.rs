@@ -224,6 +224,10 @@ pub(super) fn emit_function(
                 Op::DiscardUnit => {
                     let _ = pop(&mut stack);
                 }
+                Op::DiscardAtom(_) => {
+                    let value = pop(&mut stack);
+                    writeln!(out, "                let _ = {value};").unwrap();
+                }
                 Op::Int(i64::MIN) => push(out, &mut stack, i, format_args!("i64::MIN")),
                 Op::Int(n) => push(out, &mut stack, i, format_args!("{n}i64")),
                 Op::Bool(b) => push(out, &mut stack, i, format_args!("{b}")),

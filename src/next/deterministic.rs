@@ -115,7 +115,9 @@ impl Profile<'_> {
                     if self.native
                         && arms
                             .iter()
-                            .all(|arm| matches!(arm.enum_name.as_str(), "Option" | "Result")) =>
+                            .all(|arm| arm.wildcard()
+                                || matches!(arm.enum_name.as_str(), "Option" | "Result"))
+                        && arms.iter().any(|arm| !arm.wildcard()) =>
                 {
                     self.expression(value)?;
                     for arm in arms {

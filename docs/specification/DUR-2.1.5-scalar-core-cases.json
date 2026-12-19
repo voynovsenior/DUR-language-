@@ -1993,6 +1993,73 @@
         "stdout": "",
         "stderr": "DUR: arithmetic trap: left shift overflow\n"
       }
+    },
+    {
+      "id": "uint64-context-local-width",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint max(){return (0xffff_ffff_ffff_ffff);} int main(){uint64 x=18_446_744_073_709_551_615;if(x==max()){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uint64-context-array-width",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint64[2] edges(){return [0x8000000000000000, (0b1)];} int main(){uint[2] z=[0,1];uint[2] edge=edges();if(edge[0]!=z[0]&&edge[1]==z[1]){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uint64-context-local-overflow",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 x=18446744073709551616;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 20: integer literal out of uint64 range"
+      }
+    },
+    {
+      "id": "uint64-context-array-overflow",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64[1] x=[(18446744073709551616)];return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 25: integer literal out of uint64 range"
+      }
+    },
+    {
+      "id": "uint64-context-auto-remains-signed",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){auto x=18446744073709551615;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 18: integer literal out of int64 range"
+      }
     }
   ]
 }

@@ -139,7 +139,7 @@ impl Profile<'_> {
     fn expression(&self, expression: &Expr) -> Result<(), String> {
         match expression {
             Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
-            Expr::Float(_) | Expr::Char(_) | Expr::Unit | Expr::CastError if self.native => Ok(()),
+            Expr::Float(_) | Expr::Char(_) | Expr::UInt(_) | Expr::Unit | Expr::CastError if self.native => Ok(()),
             Expr::Cast(target, value) if self.native => {
                 self.scalar(target, "cast target")?;
                 self.expression(value)

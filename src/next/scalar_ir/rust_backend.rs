@@ -223,6 +223,7 @@ pub(super) fn emit_function(
                     i,
                     format_args!("f64::from_bits(0x{bits:016x}u64)"),
                 ),
+                Op::UInt(value) => push(out, &mut stack, i, format_args!("{value}u64")),
                 Op::Read(slot) => push(out, &mut stack, i, format_args!("dur_slot_{slot}")),
                 Op::Write(slot) => {
                     let value = pop(&mut stack);

@@ -355,6 +355,7 @@ pub(super) fn break_targets_current_loop(body: &[Stmt]) -> bool {
 pub enum Expr {
     Unit,
     Int(i64),
+    UInt(u64),
     Float(f64),
     Bool(bool),
     Char(char),

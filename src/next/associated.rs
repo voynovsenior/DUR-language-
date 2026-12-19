@@ -250,6 +250,7 @@ fn visit_expr_calls(
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Char(_)
+        | Expr::UInt(_)
         | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
@@ -531,6 +532,7 @@ impl<'a> Projections<'a> {
             | Expr::Float(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+            | Expr::UInt(_)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)

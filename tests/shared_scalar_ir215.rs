@@ -1782,3 +1782,47 @@ fn unsigned_width_preserves_maximum_checked_casts_and_native_parity() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(expected),"{out:?}");
     }
 }
+
+#[test]
+fn contextual_uint_literals_preserve_full_width_and_reject_bad_contexts() {
+    let dir = Temp::new();
+    let main = dir.0.join("uint_literals.dur");
+    let source = r#"
+        uint max() { return ((0xffff_ffff_ffff_ffff)); }
+        uint[3] edges() { return [0, (0x8000000000000000), max()]; }
+        int main() {
+            uint low=0;
+            uint64 limit=18_446_744_073_709_551_615;
+            uint64[3] local=[(0),0b1, limit];
+            uint64[3] received=edges();
+            if (received[0]!=low || received[2]!=limit || local[2]!=max()) {return 1;}
+            match(cast<int>(received[1])){
+                Result::Ok(v)=>{return 2;}, Result::Err(e)=>{return 42;}
+            }
+        }
+    "#;
+    fs::write(&main,source).unwrap();
+    let actual=cli("run",Some("speed"),&main);
+    assert!(actual.status.success(),"{actual:?}");
+    assert_eq!(actual.stdout,b"42\n");
+    let code=cli("emit-rust",None,&main);
+    assert!(code.status.success(),"{code:?}");
+    let rendered=String::from_utf8(code.stdout).unwrap();
+    assert!(rendered.contains("18446744073709551615u64"));
+    assert!(rust_body(&rendered,"dur_fn_6d6178").contains("enum DurBlock"));
+    for (source,expected) in [
+        ("int main(){uint64 v=18446744073709551616;return 0;}","integer literal out of uint64 range"),
+        ("uint64 value(){return ((18446744073709551616));} int main(){return 0;}","integer literal out of uint64 range"),
+        ("int main(){uint64[1] v=[18446744073709551616];return 0;}","integer literal out of uint64 range"),
+        ("int main(){int v=18446744073709551615;return 0;}","integer literal out of int64 range"),
+        ("int main(){auto v=9223372036854775808;return 0;}","integer literal out of int64 range"),
+        ("int main(){uint64 v=-1;return 0;}","initializer v"),
+        ("int main(){uint64 v=1+2;return 0;}","initializer v"),
+        ("int main(){uint64 v=1;v=2;return 0;}","immutable binding"),
+    ] {
+        fs::write(&main,source).unwrap();
+        let rejected=cli("check",None,&main);
+        assert!(!rejected.status.success(),"{rejected:?} {source}");
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(expected),"{rejected:?} {source}");
+    }
+}

@@ -146,6 +146,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         // Embed the binary64 representation decided by the front end, not
         // source text or a new decimal spelling. This preserves signed zero
         // and subnormals, and never permits a non-finite value into DUR.
+        Expr::UInt(value) => write!(out, "{value}u64").unwrap(),
         Expr::Float(value) if value.is_finite() => {
             write!(out, "f64::from_bits(0x{:016x}u64)", value.to_bits()).unwrap()
         }

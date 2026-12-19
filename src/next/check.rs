@@ -738,6 +738,7 @@ impl<'a> Checker<'a> {
         Ok(match exp {
             Expr::Unit => Type::Void,
             Expr::Int(_) => Type::Int,
+            Expr::UInt(_) => Type::UInt,
             Expr::Float(value) if value.is_finite() => Type::Float,
             Expr::Float(_) => return Err("float64 literal must be finite".into()),
             Expr::Bool(_) => Type::Bool,

@@ -402,6 +402,7 @@ enum Op {
     Unit,
     DiscardUnit,
     Int(i64),
+    UInt(u64),
     Bool(bool),
     Char(char),
     CodePoint,
@@ -1043,6 +1044,7 @@ impl Builder<'_> {
             Expr::Int(_) => Ok(Ty::Int),
             Expr::Bool(_) => Ok(Ty::Bool),
             Expr::Char(_) => Ok(Ty::Char),
+            Expr::UInt(_) => Ok(Ty::UInt),
             Expr::CastError => Ok(Ty::CastError),
             Expr::Cast(target, _) => {
                 let target = Atom::from_type(target).ok_or("unsupported IR cast target")?;
@@ -1152,6 +1154,7 @@ impl Builder<'_> {
             Expr::Int(value) => Op::Int(*value),
             Expr::Bool(value) => Op::Bool(*value),
             Expr::Char(c) => Op::Char(*c),
+            Expr::UInt(value) => Op::UInt(*value),
             Expr::CastError => Op::CastError,
             Expr::Cast(target, operand) => {
                 i = self.expr(i, operand)?;
@@ -1501,6 +1504,10 @@ fn verify(
                     pop(&mut stack, Ty::Void)?;
                 }
                 Op::Int(_) => stack.push(Ty::Int),
+                Op::UInt(_) => {
+                    Ty::UInt.check_mode(mode, "literals", records)?;
+                    stack.push(Ty::UInt);
+                }
                 Op::Bool(_) => stack.push(Ty::Bool),
                 Op::Char(_) => {
                     Ty::Char.check_mode(mode, "constants", records)?;

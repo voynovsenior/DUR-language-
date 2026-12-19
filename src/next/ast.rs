@@ -422,6 +422,20 @@ pub enum AssignOp {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitXor,
+    BitOr,
+    Shl,
+    Shr,
+}
+
+impl AssignOp {
+    pub(super) fn integer_only(self) -> bool {
+        matches!(
+            self,
+            Self::BitAnd | Self::BitXor | Self::BitOr | Self::Shl | Self::Shr
+        )
+    }
 }
 
 /// An associated type belongs to a trait, not to the ambient type namespace.

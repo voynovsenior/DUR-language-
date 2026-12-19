@@ -174,6 +174,15 @@ int checked_add(int a) { return a + 1; }
 int checked_shl(int a, int n) { return a << n; }
 int checked_shr(int a, int n) { return a >> n; }
 int bit_mix(int a, int b) { return (a & ~b) | (a ^ b); }
+int compound_bits(int a, int n) {
+    mut int value=a;
+    value <<= n;
+    value >>= 1;
+    value |= 2;
+    value ^= 1;
+    value &= 42;
+    return value;
+}
 int loop_value(int x) {loop {return x;}}
 int loop_fuel(){loop {}}
 int with_calls(int x) { return quotient(checked_add(x), checked_neg(-1)); }
@@ -225,6 +234,12 @@ int main(void) {
     assert(r.status == DUR_ABI_V1_ARITHMETIC && r.value == 0);
     r = dur_abi_v1_demo_bit_mix(42, 0);
     assert(r.status == DUR_ABI_V1_OK && r.value == 42);
+    r = dur_abi_v1_demo_compound_bits(5, 4);
+    assert(r.status == DUR_ABI_V1_OK && r.value == 42);
+    r = dur_abi_v1_demo_compound_bits(1, 63);
+    assert(r.status == DUR_ABI_V1_ARITHMETIC && r.value == 0);
+    r = dur_abi_v1_demo_compound_bits(0, 64);
+    assert(r.status == DUR_ABI_V1_ARITHMETIC && r.value == 0);
     r = dur_abi_v1_demo_loop_value(42);
     assert(r.status == DUR_ABI_V1_OK && r.value == 42);
     r = dur_abi_v1_demo_loop_fuel();

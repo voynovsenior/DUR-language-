@@ -667,6 +667,34 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
                     AssignOp::Mul => Some("checked_mul"),
                     AssignOp::Div => Some("checked_div"),
                     AssignOp::Rem => Some("checked_rem"),
+                    AssignOp::BitAnd
+                    | AssignOp::BitXor
+                    | AssignOp::BitOr
+                    | AssignOp::Shl
+                    | AssignOp::Shr => {
+                        let shift = match op {
+                            AssignOp::Shl => Some("dur_shl"),
+                            AssignOp::Shr => Some("dur_shr"),
+                            _ => None,
+                        };
+                        if let Some(helper) = shift {
+                            write!(out, "{helper}({dst}, ").unwrap();
+                        } else {
+                            let symbol = match op {
+                                AssignOp::BitAnd => "&",
+                                AssignOp::BitXor => "^",
+                                AssignOp::BitOr => "|",
+                                _ => unreachable!(),
+                            };
+                            write!(out, "{dst} {symbol} ").unwrap();
+                        }
+                        emit_expr(out, value)?;
+                        if shift.is_some() {
+                            out.push_str(")?");
+                        }
+                        out.push_str(";\n");
+                        continue;
+                    }
                 };
                 if let Some(method) = checked {
                     write!(out, "{dst}.{method}(").unwrap();

@@ -451,7 +451,9 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
             if matches!(pair, Some(b"++" | b"--")) {
                 return Err(error(start, "increment and decrement are not supported"));
             }
-            if matches!(
+            if matches!(bytes.get(pos..pos + 3), Some(b"<<=" | b">>=")) {
+                pos += 3;
+            } else if matches!(
                 pair,
                 Some(
                     b".."
@@ -467,6 +469,9 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
                         | b"*="
                         | b"/="
                         | b"%="
+                        | b"&="
+                        | b"^="
+                        | b"|="
                 )
             ) {
                 pos += 2;
@@ -2208,6 +2213,11 @@ fn assignment(token: Token<'_>) -> Option<AssignOp> {
         Token::Sym("*=") => AssignOp::Mul,
         Token::Sym("/=") => AssignOp::Div,
         Token::Sym("%=") => AssignOp::Rem,
+        Token::Sym("&=") => AssignOp::BitAnd,
+        Token::Sym("^=") => AssignOp::BitXor,
+        Token::Sym("|=") => AssignOp::BitOr,
+        Token::Sym("<<=") => AssignOp::Shl,
+        Token::Sym(">>=") => AssignOp::Shr,
         _ => return None,
     })
 }

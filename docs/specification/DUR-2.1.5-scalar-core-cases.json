@@ -1825,6 +1825,62 @@
         "stage": "type",
         "message": "halt: not all paths provably return (a while loop alone does not count)"
       }
+    },
+    {
+      "id": "bits-compound-assign-local-field-array",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int n; int[1] v;} int main(){mut int x=5;x<<=3;x|=3;x^=1;mut Leaf a=Leaf{n:84,v:[46]};a.n>>=1;a.v[0]&=42;if(x!=42||a.n!=42){return -1;}return a.v[0];}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "bits-compound-assign-shift-count-invalid",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int x=0;x>>=64;return x;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: shift count out of range\n"
+      }
+    },
+    {
+      "id": "bits-compound-assign-left-overflow",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int x=1;x<<=63;return x;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: left shift overflow\n"
+      }
+    },
+    {
+      "id": "bits-compound-assign-rhs-traps-before-shift",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int x=1;x<<=1/0;return x;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
     }
   ]
 }

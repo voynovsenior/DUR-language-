@@ -15,7 +15,8 @@ statement     = declaration | constant | assignment | return | procedure-call | 
 declaration   = [ "mut" ], (scalar-type | "auto"), identifier, "=", expression, ";" ;
 constant      = "const", scalar-type, identifier, "=", expression, ";" ;
 assignment    = identifier, assign-op, expression, ";" ;
-assign-op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+assign-op     = "=" | "+=" | "-=" | "*=" | "/=" | "%="
+                | "&=" | "^=" | "|=" | "<<=" | ">>=" ;
 return        = "return", [ expression ], ";" ;
 procedure-call = call, ";" ;
 conditional   = "if", "(", expression, ")", block,

@@ -778,6 +778,11 @@ fn compound_op(op: AssignOp) -> Option<Binary> {
         AssignOp::Mul => Some(Binary::Mul),
         AssignOp::Div => Some(Binary::Div),
         AssignOp::Rem => Some(Binary::Rem),
+        AssignOp::BitAnd => Some(Binary::BitAnd),
+        AssignOp::BitXor => Some(Binary::BitXor),
+        AssignOp::BitOr => Some(Binary::BitOr),
+        AssignOp::Shl => Some(Binary::Shl),
+        AssignOp::Shr => Some(Binary::Shr),
     }
 }
 

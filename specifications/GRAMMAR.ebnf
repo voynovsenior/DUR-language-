@@ -21,7 +21,7 @@ conditional = "if", "(", expression, ")", block, [ "else", (block | conditional)
 while = "while", "(", expression, ")", block ;
 for = "for", "(", type, identifier, "in", expression, "..", expression, ")", block ;
 loop = "loop", block ;
-assignment = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+assignment = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "^=" | "|=" | "<<=" | ">>=" ;
 expression = logical_or ;
 logical_or = logical_and, { "||", logical_and } ;
 logical_and = bit_or, { "&&", bit_or } ;

@@ -373,6 +373,11 @@ fn assignment_helper(op: &AssignOp) -> Option<&'static str> {
         AssignOp::Mul => Some("dur_mul"),
         AssignOp::Div => Some("dur_div"),
         AssignOp::Rem => Some("dur_rem"),
+        AssignOp::BitAnd => Some("dur_bit_and"),
+        AssignOp::BitXor => Some("dur_bit_xor"),
+        AssignOp::BitOr => Some("dur_bit_or"),
+        AssignOp::Shl => Some("dur_shl"),
+        AssignOp::Shr => Some("dur_shr"),
     }
 }
 
@@ -780,6 +785,9 @@ fn dur_rem<T: DurNumber>(a: T, b: T) -> T {
 // Identical core-only arithmetic is shared by native, C ABI and no-OS
 // outputs. The C ABI maps each invalid outcome to its existing status.
 pub(super) const CHECKED_SHIFT_CORE: &str = r#"
+fn dur_bit_and(a: i64, b: i64) -> i64 { a & b }
+fn dur_bit_xor(a: i64, b: i64) -> i64 { a ^ b }
+fn dur_bit_or(a: i64, b: i64) -> i64 { a | b }
 fn dur_shift_count(count: i64) -> Option<u32> {
     if (0..64).contains(&count) { Some(count as u32) } else { None }
 }

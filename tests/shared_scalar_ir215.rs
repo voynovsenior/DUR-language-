@@ -1662,3 +1662,60 @@ fn never_calls_have_verified_terminators_and_preserve_budget_traps() {
         );
     }
 }
+
+#[test]
+fn compound_bit_assignment_agrees_with_ordinary_fallback_and_profile_checks() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let fallback = dir.0.join("fallback.dur");
+    let bad = dir.0.join("bad.dur");
+    let decl = "struct Leaf{int n; int[1] values;}";
+    for (tail, expected, trap) in [
+        (
+            "mut Leaf a=Leaf{n:84,values:[46]};a.n>>=1;a.values[0]&=a.n;return a.values[0];",
+            Some(42),
+            "",
+        ),
+        (
+            "mut Leaf a=Leaf{n:0,values:[1]};a.values[1]<<=1/0;return 0;",
+            None,
+            "index out of bounds",
+        ),
+        ("mut int n=1;n<<=63;return n;", None, "left shift overflow"),
+    ] {
+        fs::write(&main, format!("{decl} int main(){{{tail}}}")).unwrap();
+        fs::write(&fallback,format!("{decl} struct Guard{{bool ok;Option<Option<int>> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<Option<int>>::None}}).ok){{{tail}}}return 0;}}")).unwrap();
+        let ir = cli("run", Some("speed"), &main);
+        let ast = cli("run", Some("speed"), &fallback);
+        assert_eq!(ir.status, ast.status, "{ir:?} {ast:?}");
+        assert_eq!(ir.stdout, ast.stdout);
+        assert_eq!(ir.stderr, ast.stderr);
+        if let Some(value) = expected {
+            assert!(ir.status.success(), "{ir:?}");
+            assert_eq!(ir.stdout, format!("{value}\n").as_bytes());
+        } else {
+            assert_eq!(ir.status.code(), Some(1), "{ir:?}");
+            assert!(String::from_utf8_lossy(&ir.stderr).contains(trap), "{ir:?}");
+        }
+    }
+    for (body, diagnostic) in [
+        (
+            "mut float64 n=1.0; n|=2.0; return 0;",
+            "compound assignment",
+        ),
+        (
+            "mut bool n=true; n&=false; return 0;",
+            "compound assignment",
+        ),
+        ("int n=1; n^=2; return n;", "immutable binding"),
+        ("mut int n=1; n >>= true; return n;", "assignment to n"),
+    ] {
+        fs::write(&bad, format!("int main(){{{body}}}")).unwrap();
+        let result = cli("check", None, &bad);
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(diagnostic),
+            "{result:?}"
+        );
+    }
+}

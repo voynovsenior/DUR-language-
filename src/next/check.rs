@@ -64,6 +64,14 @@ fn require_numeric(t: &Type, at: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn require_compound(op: AssignOp, ty: &Type, context: &str) -> Result<(), String> {
+    if op.integer_only() {
+        require(ty, &Type::Int, context)
+    } else {
+        require_numeric(ty, context)
+    }
+}
+
 fn variant<'a>(def: &'a EnumDef, name: &str) -> Result<&'a [Type], String> {
     def.variants
         .iter()
@@ -1215,7 +1223,7 @@ impl<'a> Checker<'a> {
                         return Err(format!("assignment to immutable binding: {name}"));
                     }
                     if *op != AssignOp::Set {
-                        require_numeric(&var.ty, "compound assignment")?;
+                        require_compound(*op, &var.ty, "compound assignment")?;
                     }
                     require(
                         &self.expr(value)?,
@@ -1246,7 +1254,7 @@ impl<'a> Checker<'a> {
                             require(ty, &Type::OwnBytes, "field assignment target")?;
                         }
                     } else if *op != AssignOp::Set {
-                        require_numeric(ty, "compound field assignment")?;
+                        require_compound(*op, ty, "compound field assignment")?;
                     } else if !scalar(ty)
                         && !matches!(ty, Type::Named(_))
                         && scalar_array_cells(ty).is_none()
@@ -1299,7 +1307,7 @@ impl<'a> Checker<'a> {
                     };
                     require(&self.expr(index)?, &Type::Int, "array index")?;
                     if *op != AssignOp::Set {
-                        require_numeric(item, "compound assignment")?;
+                        require_compound(*op, item, "compound assignment")?;
                     }
                     require(&self.expr(value)?, item, "array assignment")?;
                     false

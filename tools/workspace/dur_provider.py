@@ -22,13 +22,17 @@ TARGETS = {
     "linux-aarch64-gnu": ("aarch64", 183, "aarch64-unknown-linux-gnu"),
     "macos-arm64": ("arm64", 0x0100000C, "aarch64-apple-darwin"),
     "macos-x64": ("x86_64", 0x01000007, "x86_64-apple-darwin"),
+    "windows-x64-msvc": ("x86_64", 0x8664, "x86_64-pc-windows-msvc"),
 }
 NATIVE_TARGETS = {
     ("linux", "x86_64"): "linux-x86_64-gnu",
     ("linux", "aarch64"): "linux-aarch64-gnu",
     ("darwin", "arm64"): "macos-arm64",
     ("darwin", "x86_64"): "macos-x64",
+    ("win32", "AMD64"): "windows-x64-msvc",
+    ("win32", "x86_64"): "windows-x64-msvc",
 }
+MSVC = "windows-x64-msvc"
 MACH_SUBTYPES = {"macos-arm64": 0, "macos-x64": 3}
 LIMITS = {"module.duri": 24 * 1024, "module.h": 64 * 1024,
           "module.o": 8 * 1024 * 1024, "receipt.json": 4096}
@@ -48,7 +52,8 @@ def command(args, work, expected=None):
             f"{Path(args[0]).name} failed ({value.returncode}): "
             + value.stderr.decode("utf-8", errors="replace").strip())
     if expected is not None:
-        require(value.stdout == expected and not value.stderr, "unexpected contract verifier response")
+        require(value.stdout in (expected, expected.replace(b"\n", b"\r\n")) and not value.stderr,
+                "unexpected contract verifier response")
     return value.stdout
 
 
@@ -64,7 +69,7 @@ def build(args):
     contract = read(args.expected, LIMITS["module.duri"])
     with tempfile.TemporaryDirectory(prefix="dur-compile-provider-") as directory:
         work = Path(directory)
-        compiler = work / "dur-next"
+        compiler = work / ("dur-next.exe" if os.name == "nt" else "dur-next")
         compiler.write_bytes(compiler_data)
         compiler.chmod(0o700)
         (work / "provider.dur").write_bytes(source)
@@ -151,19 +156,34 @@ def compile_dur(driver, work, target, linker, objects, symbols=()):
     retain = "link-arg=-Wl,-u,_" if target in MACH_SUBTYPES else "link-arg=-Wl,--undefined="
     if symbols:
         link_args.extend(arg for symbol in symbols for arg in ("-C", retain + symbol))
-    if target not in MACH_SUBTYPES:
+    if target == MSVC:
+        link_args.extend(("-C", "link-arg=/MACHINE:X64", "-C", "link-arg=/INCREMENTAL:NO"))
+    elif target not in MACH_SUBTYPES:
         link_args.extend(("-C", "link-arg=-Wl,-z,noexecstack"))
     command([*common, "--crate-name", "dur_consumer", "lowered/consumer.rs",
              "--extern", "dur_provider_bridge=libdur_provider_bridge.rlib",
-             *link_args, "-o", "program"], work)
+             *link_args, "-o", "program.exe" if target == MSVC else "program"], work)
 
 
 def publish_program(work, output, target):
-    program = work / "program"
+    program = work / ("program.exe" if target == MSVC else "program")
     require(program.is_file() and 64 <= program.stat().st_size <= MAX_NATIVE, "missing or oversized linker result")
     with program.open("rb") as file:
         header = file.read(64)
-    if target in MACH_SUBTYPES:
+    if target == MSVC:
+        require(len(header) == 64 and header.startswith(b"MZ"), "linked program is not a PE32+ executable")
+        offset = struct.unpack_from("<I", header, 60)[0]
+        require(64 <= offset <= min(1024 * 1024, program.stat().st_size - 26), "invalid linked PE header offset")
+        with program.open("rb") as file:
+            file.seek(offset)
+            pe = file.read(26)
+        require(len(pe) == 26 and pe.startswith(b"PE\0\0")
+                and struct.unpack_from("<H", pe, 4)[0] == TARGETS[target][1]
+                and struct.unpack_from("<H", pe, 20)[0] >= 112
+                and struct.unpack_from("<H", pe, 22)[0] & 0x2002 == 0x0002
+                and struct.unpack_from("<H", pe, 24)[0] == 0x20B,
+                "linked PE32+ executable does not match the requested AMD64 target")
+    elif target in MACH_SUBTYPES:
         require(len(header) == 64 and struct.unpack_from("<4I", header) == (0xFEEDFACF, TARGETS[target][1], MACH_SUBTYPES[target], 2),
                 "linked Mach-O executable does not match the requested macOS target")
     else:
@@ -179,6 +199,14 @@ def publish_program(work, output, target):
 def linker_for(args, work):
     arch = TARGETS[args.target][0]
     native = native_target()
+    if args.target == MSVC:
+        require(native == MSVC, "MSVC linking requires native Windows x64; cross COFF inspection is available")
+        require(os.environ.get("VSCMD_ARG_TGT_ARCH", "").lower() == "x64",
+                "MSVC linking requires the Visual Studio x64 developer prompt")
+        selected = shutil.which(os.fspath(args.linker or "link.exe"))
+        require(selected is not None and Path(selected).name.lower() == "link.exe",
+                "trusted MSVC x64 link.exe not found")
+        return Path(selected).absolute()
     require(args.target == native or (sys.platform == "linux" and args.target not in MACH_SUBTYPES),
             "macOS linking requires a matching native Mac host and SDK; cross-object inspection is available")
     name = args.linker or ("cc" if args.target == native else arch + "-linux-gnu-gcc")
@@ -204,6 +232,9 @@ def link(args):
     # Resolve trusted tools before changing cwd to the private build directory.
     compiler = executable(args.compiler)
     dur = args.action == "link-dur"
+    if args.target == MSVC:
+        require(dur, "Windows MSVC currently supports only single-provider link-dur")
+        require(args.output.suffix.lower() == ".exe", "Windows MSVC output must end in .exe")
     expected = read(args.expected, LIMITS["module.duri"])
     consumer = args.consumer.absolute() if dur else read(args.consumer, MAX_SOURCE)
     files = verified_members(args.artifact, args.artifact_pin, expected, args.target, args.namespace)
@@ -219,7 +250,10 @@ def link(args):
         driver = rust_driver() if dur else linker
         if dur:
             command([compiler, "emit-provider-consumer", consumer, "module.duri", args.namespace, "lowered"], work)
-            compile_dur(driver, work, args.target, linker, ["module.o"])
+            obj = "module.obj" if args.target == MSVC else "module.o"
+            if args.target == MSVC:
+                (work / "module.o").rename(work / obj)
+            compile_dur(driver, work, args.target, linker, [obj])
         else:
             (work / "consumer.c").write_bytes(consumer)
             command([driver, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIE", "-c",
@@ -272,6 +306,7 @@ def confirm_symbols(nm, work, expected, target):
 
 
 def link_many(args):
+    require(args.target != MSVC, "Windows MSVC currently supports only single-provider link-dur")
     require(not os.path.lexists(args.output), "link destination already exists")
     require(2 <= len(args.provider) <= MAX_PROVIDERS, "provide 2..=16 separately pinned providers")
     compiler, driver = executable(args.compiler), rust_driver()
@@ -356,7 +391,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.action != "inspect":
         native = native_target()
-        require(native is not None, "provider builds require Linux GNU x86-64/AArch64 or macOS arm64/x86-64")
+        require(native is not None, "provider builds require a supported Linux GNU, macOS, or Windows x64 MSVC host")
         args.target = args.target or native
     action = {"build": build, "link": link, "link-dur": link,
               "link-dur-many": link_many, "inspect": inspect_artifact}[args.action]

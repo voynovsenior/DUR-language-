@@ -424,7 +424,7 @@ fn shallow_sums_stay_out_of_deterministic_and_linked_provider_profiles() {
 }
 
 #[test]
-fn nested_sums_and_payload_propagation_keep_checked_ast() {
+fn nested_sums_stay_on_ast_while_shallow_propagation_verifies() {
     let d = Fixture::new();
     d.put(
         "main.dur",
@@ -442,7 +442,7 @@ int main(){
     );
     let rendered = d.render();
     assert!(projects(&rendered, "empty"));
-    assert!(!projects(&rendered, "tries"));
+    assert!(projects(&rendered, "tries"));
     assert!(!projects(&rendered, "nested"));
     assert!(!projects(&rendered, "main"));
     d.native_42_in_all_profiles();
@@ -488,6 +488,198 @@ fn shallow_sum_record_materialization_counts_at_the_exact_projection_limit() {
     // An Option uses two cells; each of the 85 declarations accounts for
     // the sum constructor, record constructor, and its initialized local.
     // The unused parameters take the sums from 510 to 512 and 514.
+    assert!(projects(&rendered, "exact"));
+    assert!(!projects(&rendered, "over"));
+    assert!(projects(&rendered, "main"));
+    dir.native_42_in_all_profiles();
+}
+
+#[test]
+fn verified_propagation_preserves_error_identity_argument_prefix_and_short_circuit() {
+    let a = Fixture::new();
+    let b = Fixture::new();
+    let program = r#"
+struct Packet{Result<int,float64> value;}
+int combine(int a,int b,int c){/* backend */return a+b+c;}
+float64 either(int a,int b){/* backend */return 1.0;}
+Result<bool,float64> relay(Packet p,bool live){
+    /* backend */
+    if (!live || p.value? > 0) {return Result<bool,float64>::Ok(true);}
+    return Result<bool,float64>::Ok(false);
+}
+Option<float64> widen(Option<int> v){
+    /* backend */
+    return Option<float64>::Some(either(v?,1 / 0));
+}
+Option<int> sum(Option<int> v){
+    /* backend */
+    return Option<int>::Some(combine(1,v?,2));
+}
+int main(){
+    /* backend */
+    Packet error=Packet{value:Result<int,float64>::Err(5e-324)};
+    match(relay(error,false)){
+        Result::Ok(value)=>{if(!value){return 1;}},
+        Result::Err(wrong)=>{return 2;},
+    }
+    match(relay(error,true)){
+        Result::Ok(wrong)=>{return 3;},
+        Result::Err(exact)=>{if(exact != 5e-324){return 4;}},
+    }
+    match(widen(Option<int>::None)){
+        Option::Some(wrong)=>{return 5;},
+        Option::None=>{},
+    }
+    match(sum(Option<int>::Some(39))){
+        Option::Some(value)=>{return value;},
+        Option::None=>{return 6;},
+    }
+}
+"#;
+    a.put("main.dur", program);
+    b.put("main.dur", &force_ast(program));
+    let actual = a.render();
+    let reference = b.render();
+    for function in ["either", "combine", "relay", "widen", "sum", "main"] {
+        assert!(projects(&actual, function), "{function}");
+        assert!(!projects(&reference, function), "{function}");
+    }
+    assert!(actual.contains(
+        "::std::result::Result::Err(dur_error) => return ::std::result::Result::Err(dur_error)"
+    ));
+    assert!(actual.contains("::std::option::Option::None => return ::std::option::Option::None"));
+    compare_profiles(&a, &b, 0, b"42\n", b"");
+}
+
+#[test]
+fn propagation_inside_composed_compound_write_precedes_rhs_and_never_completes_aborted_assignment()
+{
+    let a = Fixture::new();
+    let b = Fixture::new();
+    for (position, payload, divisor, status, stdout, stderr) in [
+        ("None", "Some(39)", 0, 0, &b"42\n"[..], &b""[..]),
+        (
+            "Some(2)",
+            "None",
+            0,
+            1,
+            &b""[..],
+            &b"DUR: execution trap: index out of bounds\n"[..],
+        ),
+        ("Some(1)", "None", 0, 0, &b"42\n"[..], &b""[..]),
+        ("Some(1)", "Some(39)", 1, 0, &b"42\n"[..], &b""[..]),
+        (
+            "Some(1)",
+            "Some(39)",
+            0,
+            1,
+            &b""[..],
+            &b"DUR: arithmetic trap: division by zero\n"[..],
+        ),
+    ] {
+        let program = format!(
+            r#"
+struct Outer{{Inner leaf;}}
+struct Inner{{int[2] values;}}
+Option<int> mutate(Option<int> pos,Option<int> rhs,int divisor){{
+    /* backend */
+    mut Outer out=Outer{{leaf:Inner{{values:[1,2]}}}};
+    Outer previous=out;
+    out.leaf.values[pos?] += rhs? + 1 / divisor;
+    if(previous.leaf.values[1]!=2){{return Option<int>::Some(0);}}
+    return Option<int>::Some(out.leaf.values[1]);
+}}
+int main(){{
+    /* backend */
+    match(mutate(Option<int>::{position},Option<int>::{payload},{divisor})){{
+        Option::Some(n)=>{{return n;}},
+        Option::None=>{{return 42;}},
+    }}
+}}
+"#
+        );
+        a.put("main.dur", &program);
+        b.put("main.dur", &force_ast(&program));
+        assert!(projects(&a.render(), "mutate"));
+        assert!(!projects(&b.render(), "mutate"));
+        compare_profiles(&a, &b, status, stdout, stderr);
+    }
+}
+
+#[test]
+fn verified_propagation_success_and_failure_preserve_exact_fuel() {
+    let a = Fixture::new();
+    let b = Fixture::new();
+    for (input, value) in [("None", &b"42\n"[..]), ("Some(0)", &b"499996\n"[..])] {
+        for (tail, status, stderr) in [
+            ("return Option<int>::Some(v?+n);", 0, &b""[..]),
+            (
+                "{return Option<int>::Some(v?+n);}",
+                1,
+                &b"DUR: execution limit: statement and loop budget exhausted\n"[..],
+            ),
+        ] {
+            let program = format!(
+                r#"
+Option<int> walk(Option<int> v){{
+    mut int n=0;
+    while(n<499996){{n+=1;}}
+    {tail}
+}}
+int main(){{
+    match(walk(Option<int>::{input})){{Option::None=>{{return 42;}},Option::Some(x)=>{{return x;}}}}
+}}
+"#
+            );
+            let reference = format!(
+                "struct Guard{{bool ok;Option<Option<int>> ast_only;}} {}",
+                program.replace(
+                    "n<499996",
+                    "(Guard{ok:true,ast_only:Option<Option<int>>::None}).ok && n<499996"
+                )
+            );
+            a.put("main.dur", &program);
+            b.put("main.dur", &reference);
+            assert!(projects(&a.render(), "walk"));
+            assert!(!projects(&b.render(), "walk"));
+            compare_profiles(
+                &a,
+                &b,
+                status,
+                if status == 0 { value } else { b"" },
+                stderr,
+            );
+        }
+    }
+}
+
+#[test]
+fn propagation_includes_implicit_residual_at_exact_projection_limit() {
+    let dir = Fixture::new();
+    let locals = (0..126)
+        .map(|i| format!("Option<int> local{i}=Option<int>::None;"))
+        .collect::<String>();
+    let program = format!(
+        r#"
+Option<int> exact(Option<int> x){{{locals} return Option<int>::Some(x?+1);}}
+Option<int> over(Option<int> x,Option<int> unused){{{locals} return Option<int>::Some(x?+1);}}
+int main(){{
+    match(exact(Option<int>::Some(20))){{
+        Option::None=>{{return 1;}},
+        Option::Some(a)=>{{
+            match(over(Option<int>::Some(20),Option<int>::None)){{
+                Option::Some(b)=>{{return a+b;}},
+                Option::None=>{{return 2;}},
+            }}
+        }},
+    }}
+}}
+"#
+    );
+    dir.put("main.dur", &program);
+    let rendered = dir.render();
+    // 126 calls to the sum constructor and storing their locals: 504 cells.
+    // Read x, parameter x, implicit failure and explicit success: add 8.
     assert!(projects(&rendered, "exact"));
     assert!(!projects(&rendered, "over"));
     assert!(projects(&rendered, "main"));

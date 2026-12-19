@@ -5,8 +5,8 @@ verified control flow when every payload is one of `int`, `bool` and
 `float64`. A supported sum is a Copy value: whole locals, arguments,
 returns, and fields of otherwise eligible Copy records keep their exact
 type and tag. This does not admit nested sums or payloads with ownership,
-references, user-defined sums, or the `?` operator. These keep their
-existing checked source behavior; no new source syntax is introduced.
+references or user-defined sums. These keep their existing checked source
+behavior. ADR 0124 separately extends this IR to shallow scalar `?`.
 
 A constructor evaluates its payload once before constructing the tagged
 value. A match evaluates its scrutinee once, chooses exactly one of its

@@ -1,0 +1,52 @@
+name: DUR Windows MSVC x64 COFF native provider run
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-msvc-x64.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-msvc-x64.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  native-msvc-x64:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    env:
+      CARGO_BUILD_JOBS: "2"
+      RUST_TEST_THREADS: "1"
+      DUR_TEST_REQUIRE_NATIVE_MSVC_X64: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust x64 MSVC
+        run: |
+          rustup toolchain install 1.100.1-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build, link, and directly execute a native AMD64 DUR program
+        shell: cmd
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-msvc
+          DUR_TEST_COMPILER: ${{ github.workspace }}/target/release/dur-next.exe
+        run: |
+          if /I not "%RUNNER_ARCH%"=="X64" exit /b 1
+          "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > "%RUNNER_TEMP%\dur-provider-msvc.txt"
+          if errorlevel 1 exit /b 1
+          set "DUR_MSVC="
+          set /p DUR_MSVC=<"%RUNNER_TEMP%\dur-provider-msvc.txt"
+          if not defined DUR_MSVC exit /b 1
+          call "%DUR_MSVC%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" exit /b 1
+          where link.exe || exit /b 1
+          rustc -vV | findstr /C:"host: x86_64-pc-windows-msvc" || exit /b 1
+          cargo build --locked --release --bin dur-next || exit /b 1
+          python tools/workspace/test_provider_objects.py WindowsProviderObjects.test_native_msvc_x64_provider_links_and_runs_real_dur

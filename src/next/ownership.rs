@@ -209,7 +209,10 @@ impl<'a> Graph<'a> {
             }
         } else {
             // Accessing a computed record evaluates its expression once.
-            self.expr(value)?;
+            // A whole-record return can itself lend the base of this read.
+            if let Some(loan) = self.expr(value)? {
+                self.step(Event::Use(vec![loan]))?;
+            }
         }
         Ok(())
     }
@@ -251,6 +254,8 @@ impl<'a> Graph<'a> {
         Ok(())
     }
     fn call(&mut self, callee: &str, args: &'a [Expr]) -> Result<Option<Id>, String> {
+        let callee =
+            super::associated::explicit_call_parts(callee).map_or(callee, |(name, _)| name);
         let contract = self.call_origins.get(callee).copied();
         let mut origin = None;
         let mut inputs = Vec::new();
@@ -611,7 +616,7 @@ impl<'a> Graph<'a> {
                         g.returned_from = Some(ReturnOrigin {
                             owner: projected,
                             name: f.return_borrow.as_deref().unwrap_or(n),
-                            exclusive: f.ret.reference().is_some_and(|(_, exclusive)| exclusive),
+                            exclusive: f.ret.exclusive_loan(),
                         });
                     }
                     Binding::Ref(g.issue(owner, exclusive, None, TextRange::default())?)
@@ -867,7 +872,7 @@ pub(super) fn check(p: &Program) -> Result<(), OwnershipFailure> {
                     f.name.as_str(),
                     CallOrigin {
                         parameter,
-                        exclusive: f.ret.reference().is_some_and(|(_, exclusive)| exclusive),
+                        exclusive: f.ret.exclusive_loan(),
                         projection: f.return_borrow_projection(),
                     },
                 )

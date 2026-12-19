@@ -20,6 +20,11 @@ pub(crate) struct LoopStmt {
 pub(crate) enum LoopKind {
     Local(Local, bool),
     Temporary(Local),
+    BooleanTemporary {
+        name: String,
+        value: LoopCondition,
+        offset: usize,
+    },
     Assign(String, ExprId),
     Return(ExprId),
     If {
@@ -47,6 +52,27 @@ impl Parser<'_> {
             let token = self.peek()?.clone();
             let kind = match token.kind {
                 Kind::Symbol(b'{') => LoopKind::Block(self.loop_body(depth + 1)?),
+                Kind::Name(ref name)
+                    if name == "let"
+                        && self.allow_calls
+                        && matches!(self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                            Some(Kind::Name(ty)) if ty == "bool") =>
+                {
+                    self.word("let")?;
+                    self.word("bool")?;
+                    let local = self.take()?;
+                    let Kind::Name(name) = local.kind else {
+                        return Err(Error::new(local.offset, "expected Boolean local name"));
+                    };
+                    self.sym(b'=')?;
+                    let value = self.boolean_initializer()?;
+                    self.sym(b';')?;
+                    LoopKind::BooleanTemporary {
+                        name,
+                        value,
+                        offset: local.offset,
+                    }
+                }
                 Kind::Name(ref name)
                     if name == "int"
                         || name == "int64"

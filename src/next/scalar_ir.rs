@@ -83,6 +83,32 @@ impl SumShape {
             .ok_or_else(|| format!("unknown IR tag {}::{tag}", self.name()))
     }
 
+    fn success_case(self) -> Case {
+        match self {
+            Self::Option(_) => Case::Second,
+            Self::Result(..) => Case::First,
+        }
+    }
+
+    fn failure_case(self) -> Case {
+        match self.success_case() {
+            Case::First => Case::Second,
+            Case::Second => Case::First,
+        }
+    }
+
+    fn propagation_payload(self, enclosing: Ty) -> R<Ty> {
+        match (self, enclosing) {
+            (Self::Option(item), Ty::Sum(Self::Option(_))) => Ok(Ty::from_atom(item)),
+            (Self::Result(item, error), Ty::Sum(Self::Result(_, expected)))
+                if error == expected =>
+            {
+                Ok(Ty::from_atom(item))
+            }
+            _ => Err("IR propagation requires the same sum family and exact error type".into()),
+        }
+    }
+
     fn payload(self, case: Case) -> Option<Ty> {
         match (self, case) {
             (Self::Option(_), Case::First) => None,
@@ -343,6 +369,7 @@ enum Exit {
     Jump(Id),
     If(Id, Id),
     Match(SumShape, [Id; 2]),
+    Try(SumShape, Id), // Success edge; failure returns its residual from the function.
     Return,
 }
 #[derive(Debug)]
@@ -620,6 +647,11 @@ impl VerifiedFunction {
                     Op::Call(id) => signatures[id].ret.aggregate_cells(records),
                     _ => 0,
                 };
+            }
+            if let Exit::Try(sum, _) = block.exit {
+                // Both compatible shallow families have the same residual
+                // width as the source, even with a different success atom.
+                cells += Ty::Sum(sum).aggregate_cells(records);
             }
             if cells > MAX_AGGREGATE_CELLS {
                 return false;
@@ -986,6 +1018,15 @@ impl Builder<'_> {
                     i = self.expr(i, item)?;
                 }
                 Op::MakeArray(items.len())
+            }
+            Expr::Try(value) => {
+                let Ty::Sum(sum) = self.tagged_expr_type(value)? else {
+                    return Err("IR propagation requires a standard scalar sum".into());
+                };
+                i = self.expr(i, value)?;
+                let success = self.block();
+                self.g.blocks[i].exit = Exit::Try(sum, success);
+                return Ok(success);
             }
             Expr::StdVariant(kind, tag, args) => {
                 let Ty::Sum(sum) = scalar(kind, self.mode, self.records)? else {
@@ -1498,6 +1539,14 @@ fn verify(
                 pop(&mut stack, Ty::Bool)?;
                 [Some((t, None)), Some((f, None))]
             }
+            Exit::Try(sum, success) => {
+                Ty::Sum(sum).check_mode(mode, "propagation operands", records)?;
+                pop(&mut stack, Ty::Sum(sum))?;
+                // Failure returns a checked compatible Copy residual
+                // directly. Only success carries the preceding operands.
+                stack.push(sum.propagation_payload(sig.ret)?);
+                [Some((success, None)), None]
+            }
             Exit::Match(sum, [first, second]) => {
                 Ty::Sum(sum).check_mode(mode, "match operands", records)?;
                 pop(&mut stack, Ty::Sum(sum))?;
@@ -1571,7 +1620,7 @@ fn verify_metering(g: &Graph) -> R<()> {
         .map(|b| !b.ops.iter().any(|op| matches!(op, Op::Tick)))
         .collect();
     let targets = |id: Id| match g.blocks[id].exit {
-        Exit::Jump(j) => [Some(j), None],
+        Exit::Jump(j) | Exit::Try(_, j) => [Some(j), None],
         Exit::If(t, f) | Exit::Match(_, [t, f]) => [Some(t), Some(f)],
         Exit::End | Exit::Return => [None, None],
     };
@@ -1712,6 +1761,107 @@ mod tests {
         assert!(check(Mode::Native, vec![Ty::Bool], cycle)
             .unwrap_err()
             .contains("unmetered control-flow cycle"));
+    }
+
+    #[test]
+    fn propagation_verifier_checks_exact_residual_and_preserves_prefix_only_on_success() {
+        let input = SumShape::Result(Atom::Int, Atom::Bool);
+        let output = SumShape::Result(Atom::Bool, Atom::Bool);
+        let result = |input_ty, branch, enclosing, continuation| {
+            let sig = Signature {
+                params: vec![Ty::Sum(input_ty)],
+                ret: enclosing,
+            };
+            verify(
+                &Graph {
+                    record_writes: RecordWrites::default(),
+                    locals: sig.params.clone(),
+                    blocks: vec![
+                        block(vec![Op::Tick, Op::Int(41), Op::Read(0)], branch),
+                        continuation,
+                    ],
+                },
+                &sig,
+                &[],
+                &RecordTable::default(),
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map_err(VerifyError::diagnostic)
+        };
+        let success = || {
+            block(
+                vec![
+                    Op::Binary(Binary::Add),
+                    Op::Int(42),
+                    Op::Binary(Binary::Eq),
+                    Op::MakeSum(output, Case::First),
+                ],
+                Exit::Return,
+            )
+        };
+        let good = result(input, Exit::Try(input, 1), Ty::Sum(output), success()).unwrap();
+        assert_eq!(good.block_stacks[1], vec![Ty::Int, Ty::Int]);
+        for (enclosing, reason) in [
+            (
+                Ty::Sum(SumShape::Result(Atom::Bool, Atom::Int)),
+                "exact error type",
+            ),
+            (Ty::Sum(SumShape::Option(Atom::Bool)), "same sum family"),
+            (Ty::Bool, "same sum family"),
+        ] {
+            assert!(result(input, Exit::Try(input, 1), enclosing, success())
+                .unwrap_err()
+                .contains(reason));
+        }
+        assert!(result(
+            input,
+            Exit::Try(SumShape::Result(Atom::Bool, Atom::Bool), 1),
+            Ty::Sum(output),
+            success()
+        )
+        .unwrap_err()
+        .contains("expected Sum"));
+        assert!(
+            result(input, Exit::Try(input, 2), Ty::Sum(output), success())
+                .unwrap_err()
+                .contains("branch target outside function")
+        );
+        let bad_stack = block(vec![Op::MakeSum(output, Case::Second)], Exit::Return);
+        assert!(
+            result(input, Exit::Try(input, 1), Ty::Sum(output), bad_stack)
+                .unwrap_err()
+                .contains("expected Bool")
+        );
+
+        // The success edge is part of the unmetered-cycle check, even
+        // though failure would directly terminate this function.
+        let option = SumShape::Option(Atom::Bool);
+        let sig = Signature {
+            params: vec![Ty::Sum(option)],
+            ret: Ty::Sum(option),
+        };
+        let loop_graph = Graph {
+            record_writes: RecordWrites::default(),
+            locals: vec![Ty::Sum(option), Ty::Bool],
+            blocks: vec![
+                block(vec![Op::Tick, Op::Read(0)], Exit::Try(option, 1)),
+                block(vec![Op::Write(1), Op::Read(0)], Exit::Try(option, 1)),
+            ],
+        };
+        assert_eq!(
+            verify(
+                &loop_graph,
+                &sig,
+                &[],
+                &RecordTable::default(),
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .unwrap_err()
+            .diagnostic(),
+            "unmetered control-flow cycle"
+        );
     }
 
     #[test]

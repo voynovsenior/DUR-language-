@@ -866,18 +866,22 @@ impl<'a> Checker<'a> {
                 if let Some((owner, method)) = inferred_method(name) {
                     return self.inferred_call(owner, method, args);
                 }
+                let (name, explicit) = super::associated::explicit_call_parts(name)
+                    .map_or((name.as_str(), None), |(callee, signature)| {
+                        (callee, Some(signature))
+                    });
                 if name == "main" {
                     return Err("main is the entry point, not a callable function".into());
                 }
-                if self
-                    .scopes
-                    .iter()
-                    .rev()
-                    .any(|s| s.contains_key(name.as_str()))
-                {
+                if self.scopes.iter().rev().any(|s| s.contains_key(name)) {
                     return Err(format!("local binding is not callable: {name}"));
                 }
                 if let Some(builtin) = builtins::resolve(name) {
+                    if explicit.is_some() {
+                        return Err(format!(
+                            "{name}: explicit type arguments require a generic function"
+                        ));
+                    }
                     if let (Some(f), Some(effect)) = (self.current, builtin.external_effect) {
                         self.external_effects
                             .borrow_mut()
@@ -898,7 +902,7 @@ impl<'a> Checker<'a> {
                 }
                 let f = *self
                     .funcs
-                    .get(name.as_str())
+                    .get(name)
                     .ok_or_else(|| format!("unknown function: {name}"))?;
                 if args.len() != f.params.len() {
                     return Err(format!(
@@ -911,6 +915,24 @@ impl<'a> Checker<'a> {
                     self.calls.borrow_mut().insert((&caller.name, &f.name));
                 }
                 let mut inferred = BTreeMap::<&str, Type>::new();
+                if let Some(signature) = explicit {
+                    if f.type_params.is_empty() {
+                        return Err(format!(
+                            "{name}: explicit type arguments require a generic function"
+                        ));
+                    }
+                    let tags = signature.split(',');
+                    let count = tags.clone().count();
+                    if count != f.type_params.len() {
+                        return Err(format!("{name}: wrong number of explicit type arguments: expected {}, found {count}", f.type_params.len()));
+                    }
+                    for (parameter, tag) in f.type_params.iter().zip(tags) {
+                        let ty = super::associated::explicit_scalar(tag).ok_or_else(|| {
+                            format!("{name}: unnormalized explicit type argument")
+                        })?;
+                        inferred.insert(parameter.as_str(), ty);
+                    }
+                }
                 for (arg, (formal, arg_name)) in args.iter().zip(&f.params) {
                     let actual = self.expr(arg)?;
                     let at = format!("{name} argument {arg_name}");
@@ -1739,10 +1761,24 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err(format!("associated bound allows at most {MAX_ASSOC_EQUALITIES} scalar equalities"));
                 }
             }
-            if matches!(f.ret, Type::RecordRef(..)) {
-                return Err("a record reference cannot be returned as a whole value".into());
-            }
-            if let Some(path) = f.return_borrow_projection() {
+            if let Type::RecordRef(record, exclusive) = &f.ret {
+                let origin = f.return_borrow.as_deref().ok_or(
+                    "returning a record reference requires 'from PARAMETER'",
+                )?;
+                if f.return_borrow_projection().is_some() {
+                    return Err("a whole-record reference result requires an unprojected 'from PARAMETER'".into());
+                }
+                let input = f.return_borrow_parameter().map(|index| &f.params[index].0);
+                let Some(Type::RecordRef(input_record, input_exclusive)) = input else {
+                    return Err(format!("record return lifetime origin '{origin}' must name a borrowed record parameter"));
+                };
+                if input_record != record {
+                    return Err(format!("record return lifetime origin '{origin}' must have the same nominal record type as the result"));
+                }
+                if *exclusive && !input_exclusive {
+                    return Err("an exclusive record result requires an exclusive record parameter".into());
+                }
+            } else if let Some(path) = f.return_borrow_projection() {
                 let Some((Referent::Scalar(scalar), exclusive)) = f.ret.reference() else {
                     return Err("a projected lifetime origin requires an int or bool reference result".into());
                 };

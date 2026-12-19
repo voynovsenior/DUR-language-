@@ -50,6 +50,13 @@ pub(super) fn emit(program: &VerifiedProgram) -> (String, Option<String>) {
     (out, bridge.map(super::provider_bridge::finish))
 }
 
+fn sum_path(sum: SumShape) -> &'static str {
+    match sum {
+        SumShape::Option(_) => "::std::option::Option",
+        SumShape::Result(..) => "::std::result::Result",
+    }
+}
+
 fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
     match t {
         Ty::Int => "i64".into(),
@@ -321,14 +328,34 @@ pub(super) fn emit_function(
                 target(out, no, &stack);
                 out.push_str(" };\n");
             }
+            Exit::Try(sum, success) => {
+                let value = pop(&mut stack);
+                let path = sum_path(sum);
+                let ok = sum.tag(sum.success_case());
+                let failed = sum.failure_case();
+                let tag = sum.tag(failed);
+                writeln!(out, "                dur_next = match {value} {{").unwrap();
+                write!(out, "                    {path}::{ok}(dur_payload) => ").unwrap();
+                stack.push("dur_payload".into());
+                target(out, success, &stack);
+                out.push_str(",\n");
+                let residual = if sum.payload(failed).is_some() {
+                    "(dur_error)"
+                } else {
+                    ""
+                };
+                writeln!(
+                    out,
+                    "                    {path}::{tag}{residual} => return {path}::{tag}{residual},"
+                )
+                .unwrap();
+                out.push_str("                };\n");
+            }
             Exit::Match(sum, targets) => {
                 let value = pop(&mut stack);
                 writeln!(out, "                dur_next = match {value} {{").unwrap();
                 for (case, to) in Case::ALL.into_iter().zip(targets) {
-                    let path = match sum {
-                        SumShape::Option(_) => "::std::option::Option",
-                        SumShape::Result(..) => "::std::result::Result",
-                    };
+                    let path = sum_path(sum);
                     let tag = sum.tag(case);
                     write!(out, "                    {path}::{tag}").unwrap();
                     if sum.payload(case).is_some() {

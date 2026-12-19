@@ -294,6 +294,15 @@ impl Resolver<'_> {
     }
 
     fn call(&self, name: &str) -> Result<String, String> {
+        if let Some((callee, signature)) = super::associated::explicit_call_parts(name) {
+            let callee = self.call(callee)?;
+            let signature =
+                super::associated::map_call_type_args(signature, |tag, owner, member| {
+                    let owner = self.trait_name(owner, false)?;
+                    Ok(super::associated::projection_name(tag, &owner, member))
+                })?;
+            return Ok(super::associated::explicit_call_name(&callee, &signature));
+        }
         if name.starts_with('@') {
             return self.static_method(name);
         }

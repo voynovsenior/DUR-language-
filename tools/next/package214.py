@@ -447,6 +447,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0110-native-aarch64-provider-ci.md",
                      "docs/adr/0115-apple-silicon-provider-objects.md",
                      "docs/adr/0120-intel-macos-provider-objects.md",
+                     "docs/adr/0125-windows-coff-provider-objects.md",
                      "tools/workspace/dur_provider.py",
                      "examples/separate_provider215/math.dur",
                      "examples/separate_provider215/main.dur",

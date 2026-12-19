@@ -425,10 +425,52 @@ def verify(previous, candidate):
                      "acyclic helper exhausted after a staged write without atomic rollback")
                 seen.append((success, failure))
             need(seen[0] == seen[1], "baseline and candidate acyclic-helper replay disagree")
+        # Older compilers may not parse this new typed local, but all VMs
+        # must agree on its wire, exactly metered short circuit, and rollback.
+        bool_source = root / "typed-bool.dur"
+        bool_source.write_text(
+            "int main(mut int mark,int delta){mark=mark+1;let bool guard=delta<0;"
+            "let bool alias=guard;if(alias&&1/0){return 1;}return mark;}", encoding="utf-8")
+        bool_wire = root / "typed-bool.durb"
+        need(call(tools[1], "build-transaction", bool_source, bool_wire) == ""
+             and bool_wire.read_bytes()[:8] == b"DUR3\x02\0\0\0",
+             "typed Boolean local changed framing or transaction arity")
+        for index, value in enumerate((-(1 << 63), -1, 0, (1 << 63) - 1)):
+            initial = root / f"bool-seed-{index}.d3s"
+            seed = state(41, value)
+            initial.write_bytes(seed)
+            seen = []
+            for vm_index, vm in enumerate(tools):
+                after = root / f"bool-out-{index}-{vm_index}.d3s"
+                result = call(vm, "run-dur3-v1", bool_wire, initial, after)
+                seen.append(result)
+                if value < 0:
+                    need(parse(result) == {"profile": "dur3-transaction-v1", "outcome": "rolled_back",
+                                           "trap": 3, "pc": 53, "offset": 469, "fuel_used": 54}
+                         and not after.exists(), "true guard failed to roll back the evaluated operand")
+                else:
+                    need(parse(result) == {"profile": "dur3-transaction-v1", "outcome": "committed",
+                                           "value": 42, "fuel_used": 53}
+                         and after.read_bytes() == state(42, value),
+                         "false guard evaluated or metered its skipped operand")
+                need(initial.read_bytes() == seed, "typed Boolean local altered input snapshot")
+            need(seen[0] == seen[1], "baseline and candidate typed Boolean replay disagree")
+
+        if prior_features.get("dur3_source_conditions") == 1:
+            prior_logic = root / "previous-bool-literals.dur"
+            prior_logic.write_text(
+                "int main(int a){if(true && !(a == 0)){return 1;}return 0;}", encoding="utf-8")
+            prior_logic_wires = []
+            for vm_index, vm in enumerate(tools):
+                compiled = root / f"previous-bool-literals-{vm_index}.durb"
+                need(call(vm, "build-transaction", prior_logic, compiled) == "",
+                     "prior Boolean literal condition rejected")
+                prior_logic_wires.append(compiled.read_bytes())
+            need(prior_logic_wires[0] == prior_logic_wires[1], "prior Boolean literal condition changed bytes")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
             "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
-            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "dur3_argument_cases": args_case_count, "dur3_batch_argument_cases": 3, "dur3_helper_chain_cases": 3, "stable_release_verified": False}
+            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "dur3_argument_cases": args_case_count, "dur3_batch_argument_cases": 3, "dur3_helper_chain_cases": 3, "dur3_bool_local_cases": 4, "stable_release_verified": False}
 
 
 def main():

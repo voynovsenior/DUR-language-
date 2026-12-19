@@ -1,0 +1,608 @@
+{
+  "schema": "shallow-scalar-sums-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-ISUM-SHAPE": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-ISUM-ADMISSION": [
+      "check-accept",
+      "native-run"
+    ],
+    "DUR-ISUM-CONSTRUCT": [
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-ISUM-MATCH": [
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-ISUM-COPY": [
+      "native-run"
+    ],
+    "DUR-ISUM-ORDER": [
+      "native-run"
+    ],
+    "DUR-ISUM-BUDGET": [
+      "check-accept",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "scalar-sum-option-i64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int probe(Option<int> s){match(s){Option::None=>{return 2;},Option::Some(x)=>{if(x==-9223372036854775808){return 40;}return 0;}}} int main(){if(probe(Option<int>::Some(-9223372036854775808))!=40){return 0;}if(probe(Option<int>::None)!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-option-bool",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int probe(Option<bool> s){match(s){Option::None=>{return 2;},Option::Some(x)=>{if(x==false){return 40;}return 0;}}} int main(){if(probe(Option<bool>::Some(false))!=40){return 0;}if(probe(Option<bool>::None)!=2){return 0;}return 42;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-option-f64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int probe(Option<float64> s){match(s){Option::None=>{return 2;},Option::Some(x)=>{if(x==5e-324){return 40;}return 0;}}} int main(){if(probe(Option<float64>::Some(5e-324))!=40){return 0;}if(probe(Option<float64>::None)!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-i64-i64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int probe(Result<int,int> s){match(s){Result::Err(x)=>{if(x==-9223372036854775808){return 2;}return 0;},Result::Ok(x)=>{if(x==-9223372036854775808){return 40;}return 0;}}} int main(){if(probe(Result<int,int>::Ok(-9223372036854775808))!=40){return 0;}if(probe(Result<int,int>::Err(-9223372036854775808))!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-i64-bool",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int probe(Result<int,bool> s){match(s){Result::Ok(x)=>{if(x==-9223372036854775808){return 40;}return 0;},Result::Err(x)=>{if(x==false){return 2;}return 0;}}} int main(){if(probe(Result<int,bool>::Ok(-9223372036854775808))!=40){return 0;}if(probe(Result<int,bool>::Err(false))!=2){return 0;}return 42;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-i64-f64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int probe(Result<int,float64> s){match(s){Result::Err(x)=>{if(x==5e-324){return 2;}return 0;},Result::Ok(x)=>{if(x==-9223372036854775808){return 40;}return 0;}}} int main(){if(probe(Result<int,float64>::Ok(-9223372036854775808))!=40){return 0;}if(probe(Result<int,float64>::Err(5e-324))!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-bool-i64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int probe(Result<bool,int> s){match(s){Result::Ok(x)=>{if(x==false){return 40;}return 0;},Result::Err(x)=>{if(x==-9223372036854775808){return 2;}return 0;}}} int main(){if(probe(Result<bool,int>::Ok(false))!=40){return 0;}if(probe(Result<bool,int>::Err(-9223372036854775808))!=2){return 0;}return 42;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-bool-bool",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int probe(Result<bool,bool> s){match(s){Result::Err(x)=>{if(x==false){return 2;}return 0;},Result::Ok(x)=>{if(x==false){return 40;}return 0;}}} int main(){if(probe(Result<bool,bool>::Ok(false))!=40){return 0;}if(probe(Result<bool,bool>::Err(false))!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-bool-f64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int probe(Result<bool,float64> s){match(s){Result::Ok(x)=>{if(x==false){return 40;}return 0;},Result::Err(x)=>{if(x==5e-324){return 2;}return 0;}}} int main(){if(probe(Result<bool,float64>::Ok(false))!=40){return 0;}if(probe(Result<bool,float64>::Err(5e-324))!=2){return 0;}return 42;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-f64-i64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int probe(Result<float64,int> s){match(s){Result::Err(x)=>{if(x==-9223372036854775808){return 2;}return 0;},Result::Ok(x)=>{if(x==5e-324){return 40;}return 0;}}} int main(){if(probe(Result<float64,int>::Ok(5e-324))!=40){return 0;}if(probe(Result<float64,int>::Err(-9223372036854775808))!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-f64-bool",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int probe(Result<float64,bool> s){match(s){Result::Ok(x)=>{if(x==5e-324){return 40;}return 0;},Result::Err(x)=>{if(x==false){return 2;}return 0;}}} int main(){if(probe(Result<float64,bool>::Ok(5e-324))!=40){return 0;}if(probe(Result<float64,bool>::Err(false))!=2){return 0;}return 42;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-result-f64-f64",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int probe(Result<float64,float64> s){match(s){Result::Err(x)=>{if(x==5e-324){return 2;}return 0;},Result::Ok(x)=>{if(x==5e-324){return 40;}return 0;}}} int main(){if(probe(Result<float64,float64>::Ok(5e-324))!=40){return 0;}if(probe(Result<float64,float64>::Err(5e-324))!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-alias-concrete-payload",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "Option<int64> answer(Option<int> x){return x;} int main(){Option<int> s=answer(Option<int64>::Some(42));return 0;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "scalar-sum-nested-sum-remains-accepted",
+      "rule": "DUR-ISUM-ADMISSION",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<Option<int>> s=Option<Option<int>>::Some(Option<int>::Some(42));return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "scalar-sum-nominal-payload-remains-accepted",
+      "rule": "DUR-ISUM-ADMISSION",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{int n;} int main(){Result<P,int> s=Result<P,int>::Ok(P{n:42});return 0;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "scalar-sum-distinct-option-instantiation",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> tag=Option<bool>::None;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer tag: expected Option(Int), found Option(Bool)"
+      }
+    },
+    {
+      "id": "scalar-sum-distinct-result-error-instantiation",
+      "rule": "DUR-ISUM-SHAPE",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> tag=Result<int,float64>::Ok(42);return 0;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer tag: expected Result(Int, Bool), found Result(Int, Float)"
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-none-unit",
+      "rule": "DUR-ISUM-CONSTRUCT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> tag=Option<int>::None(42);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong payload arity for Option::None: expected 0, got 1"
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-err-type",
+      "rule": "DUR-ISUM-CONSTRUCT",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> tag=Result<int,bool>::Err(42);return 0;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in payload of Result::Err: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-some-type",
+      "rule": "DUR-ISUM-CONSTRUCT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> tag=Option<int>::Some(42.0);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in payload of Option::Some: expected Int, found Float"
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-ok-type",
+      "rule": "DUR-ISUM-CONSTRUCT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<float64,bool> tag=Result<float64,bool>::Ok(42);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in payload of Result::Ok: expected Float, found Int"
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-not-an-option-tag",
+      "rule": "DUR-ISUM-CONSTRUCT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> tag=Option<int>::Ok(42);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variant Option::Ok"
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-payload-required",
+      "rule": "DUR-ISUM-CONSTRUCT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> tag=Result<int,bool>::Err;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong payload arity for Result::Err: expected 1, got 0"
+      }
+    },
+    {
+      "id": "scalar-sum-match-non-exhaustive",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Result::Ok(v)=>{return v;}}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: non-exhaustive match for Result: missing Err"
+      }
+    },
+    {
+      "id": "scalar-sum-match-duplicate",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Result::Err(a)=>{},Result::Err(b)=>{},Result::Ok(v)=>{return v;}}return 0;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate match arm Result::Err"
+      }
+    },
+    {
+      "id": "scalar-sum-match-wrong-family",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Option::Some(v)=>{return v;},Result::Err(e)=>{return 0;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong enum in match pattern: expected Result, got Option"
+      }
+    },
+    {
+      "id": "scalar-sum-match-unknown-tag",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Result::Gone(v)=>{return v;},Result::Err(b)=>{return 0;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variant Result::Gone"
+      }
+    },
+    {
+      "id": "scalar-sum-match-payload-arity",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Result::Ok=>{return 42;},Result::Err(v)=>{return 0;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong match payload arity for Result::Ok: expected 1, got 0"
+      }
+    },
+    {
+      "id": "scalar-sum-match-payload-immutable",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Result::Ok(v)=>{v=42;return v;},Result::Err(v)=>{return 0;}}}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: v"
+      }
+    },
+    {
+      "id": "scalar-sum-match-payload-does-not-escape",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Result::Ok(v)=>{},Result::Err(v)=>{}}return v;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: v"
+      }
+    },
+    {
+      "id": "scalar-sum-match-bool-not-int",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> s=Result<int,bool>::Ok(42);match(s){Result::Ok(v)=>{return v;},Result::Err(v)=>{return v;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in return: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-returned-by-call",
+      "rule": "DUR-ISUM-CONSTRUCT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "Result<int,bool> ok(int x){return Result<int,bool>::Ok(x);} int main(){match(ok(42)){Result::Err(x)=>{return 0;},Result::Ok(x)=>{return x;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-shadow-does-not-overwrite-copy",
+      "rule": "DUR-ISUM-COPY",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet{Option<int> field;} int main(){mut Packet p=Packet{field:Option<int>::Some(20)};Packet copy=p;p=Packet{field:Option<int>::Some(22)};mut int n=0;match(copy.field){Option::Some(x)=>{n=x;},Option::None=>{return 0;}}match(p.field){Option::Some(n)=>{if(n!=22){return 0;}},Option::None=>{return 0;}}return n+22;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-scoped-return-of-result-field",
+      "rule": "DUR-ISUM-COPY",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "module app scoped; import api; int main(){api.P p=api.make();match(p.tag){Result::Err(e)=>{return 0;},Result::Ok(n)=>{return n;}}}",
+        "api.dur": "module api;pub struct P{Result<int,bool> tag;}pub P make(){return P{tag:Result<int,bool>::Ok(42)};}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-constructor-priority",
+      "rule": "DUR-ISUM-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int payload(){return 1/0;} int main(){match(Result<int,bool>::Ok(payload())){Result::Err(e)=>{return 1%0;},Result::Ok(v)=>{return 9223372036854775807*v;}}}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "scalar-sum-selected-err-priority",
+      "rule": "DUR-ISUM-ORDER",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){match(Result<int,int>::Err(42)){Result::Ok(v)=>{return 1/0;},Result::Err(e)=>{return 9223372036854775807*e;}}}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: multiplication overflow\n"
+      }
+    },
+    {
+      "id": "scalar-sum-unselected-none-does-not-evaluate",
+      "rule": "DUR-ISUM-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Option<int>::Some(42)){Option::None=>{return 1/0;},Option::Some(v)=>{return v;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-unselected-some-does-not-evaluate",
+      "rule": "DUR-ISUM-ORDER",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){match(Option<int>::None){Option::Some(v)=>{return 1/0;},Option::None=>{return 42;}}}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-match-loop-and-join",
+      "rule": "DUR-ISUM-MATCH",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){mut int selected=0;mut int i=0;while(i<5){i+=1;match(Result<int,int>::Ok(i)){Result::Err(v)=>{selected=0;},Result::Ok(v)=>{if(v<2){continue;}selected+=v;if(v==4){break;}}}}return selected+33;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-nested-checked-runtime",
+      "rule": "DUR-ISUM-ADMISSION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Option<Option<int>>::Some(Option<int>::Some(42))){Option::Some(v)=>{match(v){Option::Some(x)=>{return x;},Option::None=>{return 0;}}},Option::None=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scalar-sum-layout-256",
+      "rule": "DUR-ISUM-BUDGET",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct Leaf{Result<int,bool> c0;Result<int,bool> c1;Result<int,bool> c2;Result<int,bool> c3;Result<int,bool> c4;Result<int,bool> c5;Result<int,bool> c6;Result<int,bool> c7;Result<int,bool> c8;Result<int,bool> c9;Result<int,bool> c10;Result<int,bool> c11;Result<int,bool> c12;Result<int,bool> c13;Result<int,bool> c14;Result<int,bool> c15;Result<int,bool> c16;Result<int,bool> c17;Result<int,bool> c18;Result<int,bool> c19;Result<int,bool> c20;Result<int,bool> c21;Result<int,bool> c22;Result<int,bool> c23;Result<int,bool> c24;Result<int,bool> c25;Result<int,bool> c26;Result<int,bool> c27;Result<int,bool> c28;Result<int,bool> c29;Result<int,bool> c30;Result<int,bool> c31;}struct Frame{Leaf a;Leaf b;Leaf c;Leaf d;}int main(){return 0;}",
+        "dur.project": "name=shallow_sum_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "scalar-sum-layout-257",
+      "rule": "DUR-ISUM-BUDGET",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{Result<int,bool> c0;Result<int,bool> c1;Result<int,bool> c2;Result<int,bool> c3;Result<int,bool> c4;Result<int,bool> c5;Result<int,bool> c6;Result<int,bool> c7;Result<int,bool> c8;Result<int,bool> c9;Result<int,bool> c10;Result<int,bool> c11;Result<int,bool> c12;Result<int,bool> c13;Result<int,bool> c14;Result<int,bool> c15;Result<int,bool> c16;Result<int,bool> c17;Result<int,bool> c18;Result<int,bool> c19;Result<int,bool> c20;Result<int,bool> c21;Result<int,bool> c22;Result<int,bool> c23;Result<int,bool> c24;Result<int,bool> c25;Result<int,bool> c26;Result<int,bool> c27;Result<int,bool> c28;Result<int,bool> c29;Result<int,bool> c30;Result<int,bool> c31;}struct Frame{Leaf a;Leaf b;Leaf c;Leaf d;int extra;}int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "structure Frame exceeds 256 transitive scalar cells"
+      }
+    }
+  ]
+}

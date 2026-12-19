@@ -144,7 +144,7 @@ fn checker_rejects_wrong_path_and_unsound_caller_reborrows_without_backend() {
         ("mut ref int bad(ref Pair p) from p.left.value {return mut ref p.left.value;}", "return 0;", "exclusive projected result requires an exclusive record parameter"),
         ("int bad(ref Pair p){mut ref int x=mut ref p.left.value;return *x;}", "return 0;", "cannot borrow a field mutably"),
         ("int bad(ref Pair p){return measure(mut ref p,mut ref p.left.value);}", "return 0;", "cannot reborrow a shared record reference exclusively"),
-        ("ref Pair bad(ref Pair p){return p;}", "return 0;", "cannot be returned as a whole value"),
+        ("ref Pair bad(ref Pair p){return p;}", "return 0;", "returning a record reference requires"),
         ("struct Other { own Bytes b; } int bad(ref Other p){return 0;}", "return 0;", "requires a declared record or concrete generic record of int/bool leaves"),
         ("", "mut Pair p=example();ref int x=pick(ref p);mut ref int r=mut ref p.right.value;*r=1;return *x;", "DUR-O002"),
         ("", "mut Pair p=example();ref int x=direct(pick(ref p));p=example();return *x;", "DUR-O002"),
@@ -584,7 +584,7 @@ fn tools_free_record_alias_checks_keep_lexical_origins_and_conflict_footprints()
         (
             "ref Pair bad(ref Pair p){ref Pair alias=p;return alias;}",
             "return 0;",
-            "a record reference cannot be returned as a whole value",
+            "returning a record reference requires",
         ),
     ] {
         let entry = dir.put(
@@ -608,4 +608,125 @@ fn tools_free_record_alias_checks_keep_lexical_origins_and_conflict_footprints()
             assert!(!binary.exists());
         }
     }
+}
+
+#[test]
+fn scoped_native_whole_record_returns_compose_with_fields_and_exactly_once_effects() {
+    let dir = Fixture::new();
+    dir.put(
+        "wire.dur",
+        r#"
+        module wire;
+        pub struct Slot<A,B> { A item; B flag; }
+        mut ref Slot<int64,bool> edit(mut ref Slot<int,bool> p,mut ref int audit) from p {
+            *audit=*audit+1;
+            mut ref Slot<int,bool> child=p;
+            if(child.flag){return child;}
+            return mut ref p;
+        }
+        pub mut ref Slot<int,bool> relay(mut ref Slot<int64,bool> p,mut ref int audit) from p {
+            return edit(p,mut ref audit);
+        }
+        pub ref Slot<int,bool> read(ref Slot<int64,bool> p) from p {return p;}
+        pub ref Slot<int,bool> observe(mut ref Slot<int,bool> p,ref Slot<int,bool> other) from p {
+            ref Slot<int,bool> view=ref p;
+            if(other.flag){return read(view);}
+            return view;
+        }
+        pub ref int project(ref Slot<int,bool> p) from p.item {
+            ref Slot<int,bool> result=read(p);
+            return ref result.item;
+        }
+        "#,
+    );
+    let entry = dir.put(
+        "main.dur",
+        r#"
+        module app scoped;import wire;
+        int main(){
+            mut wire.Slot<int,bool> p=wire.Slot<int,bool>{item:20,flag:true};
+            mut wire.Slot<int,bool> independent=wire.Slot<int,bool>{item:20,flag:false};
+            mut int audit=0;
+            mut ref wire.Slot<int,bool> alias=wire.relay(mut ref p,mut ref audit);
+            audit+=1;
+            mut ref int cell=mut ref alias.item;
+            *cell=*cell+1;
+            if(audit!=2){return 1;}
+            ref wire.Slot<int,bool> snapshot=wire.observe(mut ref alias,ref independent);
+            independent.item=21;
+            if(wire.read(snapshot).item!=21){return 2;}
+            ref int selected=wire.project(snapshot);
+            int n=*selected;
+            p.item=0;
+            return n+independent.item+p.item;
+        }
+        "#,
+    );
+    let checked = dir.check(&entry);
+    assert!(checked.status.success(), "{checked:?}");
+    let portable = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .arg("check-deterministic")
+        .arg(&entry)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap();
+    assert_eq!(portable.status.code(), Some(1), "{portable:?}");
+    for profile in ["debug", "speed"] {
+        let (binary, built) = dir.build(&entry, profile, true);
+        assert!(built.status.success(), "{built:?}");
+        let ran = Command::new(binary).output().unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert_eq!(ran.stdout, b"42\n");
+    }
+}
+
+#[test]
+fn tools_free_whole_record_loans_reject_wrong_identity_escape_upgrade_and_live_conflicts() {
+    let dir = Fixture::new();
+    let pre = r#"
+ref Pair first(ref Pair p) from p {return ref p;}
+ref Pair second(ref Pair p,ref Pair q) from q {return q;}
+mut ref Pair loan(mut ref Pair p) from p {return p;}
+ref Pair observe(mut ref Pair p) from p {return ref p;}
+"#;
+    for (extra,body,expected) in [
+        ("ref Pair no(ref Pair p,ref Pair q) from p {return second(p,q);}", "return 0;", "DUR-O005"),
+        ("ref Pair no(ref Pair p) from p {Pair local=example();return first(ref local);}", "return 0;", "DUR-O005"),
+        ("ref Pair no(ref Pair p) from p {{Pair p=example();return first(ref p);}}", "return 0;", "DUR-O005"),
+        ("ref Pair no(ref Pair p,ref Pair q) from p {if(p.left.flag){return first(p);}return first(q);}", "return 0;", "DUR-O005"),
+        ("ref Pair no(ref Pair p) from p.left {return first(p);}", "return 0;", "requires an unprojected"),
+        ("ref Pair no(Pair p) from p {return first(ref p);}", "return 0;", "must name a borrowed record parameter"),
+        ("ref Pair no(ref Pair p) from missing {return p;}", "return 0;", "must name a borrowed record parameter"),
+        ("mut ref Pair no(ref Pair p) from p {return mut ref p;}", "return 0;", "requires an exclusive record parameter"),
+        ("ref Pair no(mut ref Pair p) from p {return p;}", "return 0;", "type mismatch in return"),
+        ("struct Other{Entry left;Entry right;} ref Pair no(ref Other p) from p {return p;}", "return 0;", "same nominal record type"),
+        ("struct Slot<T>{T item;} ref Slot<int> no(ref Slot<bool> p) from p {return p;}", "return 0;", "same nominal record type"),
+        ("struct W{int[2] a;} ref W no(ref W p) from p {return p;}", "return 0;", "requires a declared record or concrete generic record of int/bool leaves"),
+        ("pure mut ref Pair no(mut ref Pair p) from p {return p;}", "return 0;", "exclusive reference parameter"),
+        ("", "mut Pair p=example();ref Pair alias=first(ref p);p.right.value=0;return alias.left.value;", "DUR-O002"),
+        ("", "mut Pair p=example();ref Pair alias=observe(mut ref p);return p.right.value+alias.left.value;", "DUR-O002"),
+        ("", "mut Pair p=example();mut ref Pair alias=loan(mut ref p);mut ref int cell=mut ref alias.left.value;p=example();return *cell;", "DUR-O002"),
+    ] {
+        let entry=dir.put("main.dur",&format!("{SOURCE}\n{pre}\n{extra}\nint main(){{{body}}}"));
+        let checked=dir.check(&entry);
+        let doc=String::from_utf8_lossy(&checked.stdout);
+        assert!(checked.status.code()==Some(1) && doc.contains(expected), "{extra} {body}: {doc}");
+        if expected=="DUR-O002" {
+            assert!(doc.contains(r#""primary":"#) && doc.contains(r#""related":"#), "{doc}");
+            let (binary,built)=dir.build(&entry,"debug",false);
+            assert_eq!(built.status.code(),Some(1),"{built:?}");
+            assert!(String::from_utf8_lossy(&built.stderr).contains(expected));
+            assert!(!binary.exists());
+        }
+    }
+
+    dir.put("a.dur", "module a;pub struct Box<T>{T item;}");
+    dir.put("b.dur", "module b;pub struct Box<T>{T item;}");
+    let entry=dir.put("main.dur","module app scoped;import a;import b;ref a.Box<int> bad(ref b.Box<int> p) from p{return p;}int main(){return 0;}");
+    let checked = dir.check(&entry);
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout).contains("same nominal record type"),
+        "{checked:?}"
+    );
 }

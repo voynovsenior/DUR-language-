@@ -404,6 +404,58 @@ class ProviderObjects(unittest.TestCase):
         self.native_macos_provider("macos-x64", "x86_64", 0x01000007, 3)
         print("Native Intel macOS: x86-64 Mach-O executable, two providers, direct DUR result 42")
 
+    @unittest.skipUnless(sys.platform == "linux" and os.environ.get("DUR_TEST_MSVC_CROSS") == "1",
+                         "enable the installed MSVC Rust target to verify genuine cross-built COFF")
+    def test_cross_built_msvc_provider_checks_coff_symbols_and_real_relocations(self):
+        target = ("--target", "windows-x64-msvc")
+        provider = self.root / "provider.dur"
+        branchy = "".join(f"if(out=={i}){{out+=2;}}" for i in range(1, 28))
+        provider.write_text("module lib.math; int helper(int v){ mut int out=v; "
+                            + branchy + "return out; } pub pure int answer(int value,bool enabled){ "
+                            "if(enabled){return helper(value)+helper(value-1);}return 0;}")
+        archives = [self.root / name for name in ("provider-coff.zip", "provider-coff-again.zip")]
+        pins = [self.run_tool("build", provider, self.interface, "math", archive, *target)
+                for archive in archives]
+        self.assertEqual(pins[0], pins[1])
+        self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
+        with ZipFile(archives[0]) as bundle:
+            native = bundle.read("module.o")
+            machine, nsections, timestamp, symbols_at, symbols, optional, flags = struct.unpack_from("<HHIIIHH", native)
+            self.assertEqual((machine, timestamp, optional, flags), (0x8664, 0, 0, 0))
+            self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], "windows-x64-msvc")
+        inspected = subprocess.check_output([sys.executable, TOOL, "inspect", self.interface, "math", archives[0],
+                                             *target, "--artifact-pin", pins[0], "--compiler", self.compiler],
+                                            env=dict(os.environ, PATH=""), timeout=30)
+        self.assertEqual(json.loads(inspected)["object_pin"], "sha256:" + hashlib.sha256(native).hexdigest())
+        first_relocs = [offset for i in range(nsections)
+                        for offset, count in [struct.unpack_from("<IxxxxH", native, 20 + i * 40 + 24)]
+                        if count]
+        self.assertTrue(first_relocs, "the real LLVM provider must retain relocation records")
+        symbol = 0
+        while symbol < symbols and native[symbols_at + 18 * symbol + 16] != 2:
+            symbol += 1 + native[symbols_at + 18 * symbol + 17]
+        self.assertLess(symbol, symbols)
+
+        for fmt, offset, number, diagnostic in [
+            ("<H", 0, 0xAA64, "AMD64 COFF"),
+            ("<h", symbols_at + 18 * symbol + 12, 0, "undefined symbol"),
+            ("<H", first_relocs[0] + 8, 0xFFFF, "unsupported COFF provider relocation kind"),
+            ("<I", first_relocs[0] + 4, symbols, "relocation outside"),
+            ("<I", first_relocs[0], 0xFFFFFFFF, "relocation outside"),
+        ]:
+            altered = bytearray(native)
+            struct.pack_into(fmt, altered, offset, number)
+            obj = self.root / "mutation.obj"
+            obj.write_bytes(altered)
+            failed = subprocess.run([self.compiler, "verify-interface-object", *target, self.interface, "math", obj],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn(diagnostic, failed.stderr)
+        self.run_tool("link-dur", self.interface, "math", archives[0], EXAMPLE / "main.dur",
+                      self.root / "not-linked.exe", *target, "--artifact-pin", pins[0],
+                      error="requires native Windows x64")
+        self.assertFalse((self.root / "not-linked.exe").exists())
+
     def test_wrong_interface_object_and_artifact_cannot_be_substituted(self):
         provider = self.root / "other.dur"
         provider.write_bytes(b"module lib.math; pub pure bool answer(int x,bool enabled){return enabled;}\n")
@@ -442,6 +494,68 @@ class ProviderObjects(unittest.TestCase):
         self.assertFalse(untouched.exists())
 
 
+@unittest.skipUnless(sys.platform == "win32" and HOST_ARCH in ("AMD64", "x86_64") and COMPILER,
+                     "requires native Windows x64 MSVC and DUR_TEST_COMPILER")
+class WindowsProviderObjects(unittest.TestCase):
+    def test_native_msvc_x64_provider_links_and_runs_real_dur(self):
+        compiler = str(Path(COMPILER).resolve())
+        target = "windows-x64-msvc"
+        self.assertEqual(os.environ.get("VSCMD_ARG_TGT_ARCH", "").lower(), "x64")
+
+        def run(*args, expected_error=None):
+            value = subprocess.run([sys.executable, TOOL, *args, "--compiler", compiler],
+                                   capture_output=True, text=True, timeout=220)
+            if expected_error is None:
+                self.assertEqual(value.returncode, 0, value.stderr)
+            else:
+                self.assertNotEqual(value.returncode, 0, value.stdout)
+                self.assertIn(expected_error, value.stderr)
+            return value.stdout.strip()
+
+        def pe_machine(path):
+            binary = Path(path).read_bytes()
+            self.assertEqual(binary[:2], b"MZ")
+            at = struct.unpack_from("<I", binary, 60)[0]
+            self.assertEqual(binary[at:at+4], b"PE\0\0")
+            self.assertEqual(struct.unpack_from("<H", binary, at + 24)[0], 0x20B)
+            return struct.unpack_from("<H", binary, at + 4)[0]
+
+        self.assertEqual(pe_machine(compiler), 0x8664)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            provider = root / "provider.dur"
+            provider.write_bytes(b"module lib.math; pub pure int answer(int divisor,bool enabled){"
+                                 b"if(enabled){return 252/divisor;}return 0;}")
+            contract = EXAMPLE / "math.duri"
+            archive = root / "provider.zip"
+            pin = run("build", provider, contract, "math", archive)
+            provider.unlink()
+            with ZipFile(archive) as bundle:
+                native = bundle.read("module.o")
+                self.assertEqual(struct.unpack_from("<H", native)[0], 0x8664)
+                self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], target)
+            proof = json.loads(run("inspect", contract, "math", archive, "--target", target, "--artifact-pin", pin))
+            self.assertEqual(proof["object_pin"], "sha256:" + hashlib.sha256(native).hexdigest())
+            entry = root / "main.dur"
+            entry.write_bytes(b"module app scoped; import lib.math; pure int main(){return lib.math.answer(6,true);}")
+            program = root / "app.exe"
+            run("link-dur", contract, "math", archive, entry, program, "--artifact-pin", pin)
+            self.assertEqual(pe_machine(program), 0x8664)
+            self.assertEqual(subprocess.check_output([program], text=True, timeout=30).strip(), "42")
+            entry.write_bytes(entry.read_bytes().replace(b"answer(6,true)", b"answer(0,true)"))
+            trap = root / "trap.exe"
+            run("link-dur", contract, "math", archive, entry, trap, "--artifact-pin", pin)
+            failed = subprocess.run([trap], capture_output=True, text=True, timeout=30)
+            self.assertEqual(failed.returncode, 1)
+            self.assertEqual(failed.stdout, "")
+            self.assertIn("provider trap: arithmetic", failed.stderr)
+            absent = root / "not-linked.exe"
+            run("link-dur", contract, "math", archive, entry, absent, "--artifact-pin", "sha256:"+"0"*64,
+                expected_error="provider artifact pin mismatch")
+            self.assertFalse(absent.exists())
+        print("Native MSVC x64: COFF provider and AMD64 PE32+ executable, direct DUR result 42")
+
+
 if __name__ == "__main__":
     if os.environ.get("DUR_TEST_REQUIRE_NATIVE_ARM64") == "1":
         if not (SUPPORTED and HOST_ARCH == "aarch64" and COMPILER
@@ -455,4 +569,9 @@ if __name__ == "__main__":
         if not (SUPPORTED and MAC and HOST_ARCH == "x86_64" and COMPILER
                 and Path(COMPILER).is_file() and shutil.which("nm")):
             sys.exit("required native Intel macOS provider lane is unavailable")
+    if os.environ.get("DUR_TEST_REQUIRE_NATIVE_MSVC_X64") == "1":
+        if not (sys.platform == "win32" and HOST_ARCH in ("AMD64", "x86_64")
+                and COMPILER and Path(COMPILER).is_file()
+                and os.environ.get("VSCMD_ARG_TGT_ARCH", "").lower() == "x64"):
+            sys.exit("required native Windows x64 MSVC provider lane is unavailable")
     unittest.main(verbosity=2)

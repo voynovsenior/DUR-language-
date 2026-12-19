@@ -577,6 +577,22 @@ impl<'a> Parser<'a> {
     }
 
     fn nominal_application(&mut self, name: &str) -> Result<String, String> {
+        let (signature, pending) = self.scalar_type_arguments(
+            generic_records::MAX_PARAMS,
+            "maximum two generic type arguments",
+        )?;
+        Ok(if pending {
+            super::associated::pending_nominal(name, &signature)
+        } else {
+            generic_records::application(name, &signature)
+        })
+    }
+
+    fn scalar_type_arguments(
+        &mut self,
+        maximum: usize,
+        limit: &str,
+    ) -> Result<(String, bool), String> {
         self.sym("<")?;
         use std::borrow::Cow;
         let mut args = Vec::new();
@@ -602,15 +618,10 @@ impl<'a> Parser<'a> {
             };
             args.push(arg);
             if self.accept(Token::Sym(">")) {
-                let signature = args.join(",");
-                return Ok(if pending {
-                    super::associated::pending_nominal(name, &signature)
-                } else {
-                    generic_records::application(name, &signature)
-                });
+                return Ok((args.join(","), pending));
             }
-            if args.len() == generic_records::MAX_PARAMS {
-                return Err(self.fail("maximum two generic type arguments"));
+            if args.len() == maximum {
+                return Err(self.fail(limit));
             }
             self.sym(",")?;
         }
@@ -1595,32 +1606,52 @@ impl<'a> Parser<'a> {
         let qualified;
         let name = if self.accept(Token::Sym(":")) {
             self.sym(":")?;
-            let inferred = self.accept(Token::Name("auto"));
-            let ty = if inferred { None } else { Some(self.ty()?) };
-            if !self.accept(Token::Sym(":")) {
-                let Some(Type::Named(variant)) = ty else {
-                    return Err(self.fail("expected named enum variant or qualified trait call"));
+            if self.peek() == Token::Sym("<") {
+                if self.in_default {
+                    return Err(
+                        self.fail("explicit generic calls are not supported in trait defaults")
+                    );
+                }
+                let (signature, _) = self.scalar_type_arguments(
+                    super::associated::MAX_EXPLICIT_TYPE_ARGS,
+                    "maximum eight explicit generic type arguments",
+                )?;
+                if self.peek() != Token::Sym("(") {
+                    return Err(self.fail("expected explicit generic call arguments"));
+                }
+                qualified = super::associated::explicit_call_name(name, &signature);
+            } else {
+                let inferred = self.accept(Token::Name("auto"));
+                let ty = if inferred { None } else { Some(self.ty()?) };
+                if !self.accept(Token::Sym(":")) {
+                    let Some(Type::Named(variant)) = ty else {
+                        return Err(
+                            self.fail("expected named enum variant or qualified trait call")
+                        );
+                    };
+                    if self.in_default && name == "Self" {
+                        return Err(self.fail("Self cannot construct an enum in a scalar default"));
+                    }
+                    if variant.contains('.')
+                        || generic_records::split_application(&variant).is_some()
+                    {
+                        return Err(self.fail("enum variant must be an unqualified identifier"));
+                    }
+                    return self.user_variant(name.into(), variant, byte, recursion);
+                }
+                self.sym(":")?;
+                let method = self.name()?;
+                qualified = match ty {
+                    None => format!("@{name}::auto::{method}"),
+                    Some(Type::Named(t)) if self.in_default && t == "Self" => {
+                        format!("@{name}::Self::{method}")
+                    }
+                    Some(ty) => method_symbol(name, &ty, &method)
+                        .ok_or_else(|| self.fail("static call requires scalar target"))?,
                 };
-                if self.in_default && name == "Self" {
-                    return Err(self.fail("Self cannot construct an enum in a scalar default"));
+                if self.peek() != Token::Sym("(") {
+                    return Err(self.fail("expected static method call arguments"));
                 }
-                if variant.contains('.') || generic_records::split_application(&variant).is_some() {
-                    return Err(self.fail("enum variant must be an unqualified identifier"));
-                }
-                return self.user_variant(name.into(), variant, byte, recursion);
-            }
-            self.sym(":")?;
-            let method = self.name()?;
-            qualified = match ty {
-                None => format!("@{name}::auto::{method}"),
-                Some(Type::Named(t)) if self.in_default && t == "Self" => {
-                    format!("@{name}::Self::{method}")
-                }
-                Some(ty) => method_symbol(name, &ty, &method)
-                    .ok_or_else(|| self.fail("static call requires scalar target"))?,
-            };
-            if self.peek() != Token::Sym("(") {
-                return Err(self.fail("expected static method call arguments"));
             }
             qualified.as_str()
         } else {

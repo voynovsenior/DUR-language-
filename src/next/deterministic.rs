@@ -154,6 +154,7 @@ impl Profile<'_> {
                 }
                 Ok(())
             }
+            Expr::Try(value) if self.native => self.expression(value),
             Expr::StdVariant(kind, _, args) if self.native => {
                 self.scalar(kind, "constructor type")?;
                 for arg in args {

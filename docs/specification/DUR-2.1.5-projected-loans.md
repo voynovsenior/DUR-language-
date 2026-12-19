@@ -3,7 +3,9 @@
 Partial executable inventory for
 [ADR 0102](../adr/0102-shared-record-projection-lifetimes.md) and
 the concrete generic record extension in [ADR 0112](../adr/0112-concrete-generic-record-projection-loans.md).
-The local alias cases also exercise [ADR 0117](../adr/0117-local-named-record-reference-aliases.md).
+The local alias and whole-record result cases also exercise
+[ADR 0117](../adr/0117-local-named-record-reference-aliases.md) and
+[ADR 0122](../adr/0122-whole-record-source-bound-returns.md).
 It specifies shared int/bool loans returned from named shared record
 parameters in the ordinary native profile. It does not specify exclusive
 projected return rules, arbitrary region inference, abstract generic
@@ -15,8 +17,9 @@ An ordinary function can take a shared `ref Record` parameter when
 the named record or concrete generic record contains only int/int64 or bool leaves,
 possibly nested. The parameter permits read-only field access. A caller
 may lend a named whole record binding or forward a matching shared record
-parameter. It does not store a record reference in an aggregate, return a
-whole record reference, or infer it as a generic type.
+parameter. It does not store a record reference in an aggregate or infer
+it as a generic type. Whole-record reference results require the specific
+origin contract below.
 
 ### `DUR-PROVENANCE-INSTANCES`
 
@@ -41,6 +44,20 @@ and an exclusive ancestor's whole-record guard is not bypassed by making
 a shared alias. A scalar result that outlives the alias still inherits the
 original loan. Bindings cannot be reassigned, shared loans cannot be
 upgraded, and local owners cannot escape through a borrowed scalar result.
+
+### `DUR-PROVENANCE-WHOLE`
+
+A whole-record reference result requires `from parameter` with no
+projection. The parameter must be a borrowed reference to the same exact
+nominal record, including its materialized arguments and declaring module.
+Shared results can originate from shared or exclusive inputs, but they
+must be returned as shared loans. An exclusive result requires an
+exclusive input. Every return, including a relay through aliases and
+calls, must preserve the matching input root. The whole guard continues
+through callers and their derived field loans until last use, without
+holding unrelated arguments after the call. A call or trap in the
+original return expression is evaluated once even when the returned
+reference's identity is known statically.
 
 ### `DUR-PROVENANCE-PATH`
 

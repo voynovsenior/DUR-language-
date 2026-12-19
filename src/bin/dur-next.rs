@@ -3,12 +3,14 @@
 mod c_abi214;
 #[path = "support/freestanding214.rs"]
 mod freestanding214;
-#[path = "support/provider_object.rs"]
-mod provider_object;
-#[path = "support/provider_macho.rs"]
-mod provider_macho;
 #[path = "support/profile214.rs"]
 mod profile214;
+#[path = "support/provider_coff.rs"]
+mod provider_coff;
+#[path = "support/provider_macho.rs"]
+mod provider_macho;
+#[path = "support/provider_object.rs"]
+mod provider_object;
 use profile214::Profile;
 use std::{
     env,
@@ -361,8 +363,12 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
         [cmd, rest @ ..] if cmd == "build-interface-object" => provider_object::build(rest)?,
         [cmd, rest @ ..] if cmd == "verify-interface-object" => provider_object::verify(rest)?,
-        [cmd, rest @ ..] if cmd == "emit-provider-consumer" => provider_object::emit_consumer(rest)?,
-        [cmd, rest @ ..] if cmd == "emit-provider-consumer-set" => provider_object::emit_consumer_set(rest)?,
+        [cmd, rest @ ..] if cmd == "emit-provider-consumer" => {
+            provider_object::emit_consumer(rest)?
+        }
+        [cmd, rest @ ..] if cmd == "emit-provider-consumer-set" => {
+            provider_object::emit_consumer_set(rest)?
+        }
         [cmd, provider] if cmd == "emit-interface" => {
             let artifact = durc::next::emit_interface(Path::new(provider))?;
             io::stdout().write_all(artifact.as_bytes())?;

@@ -45,6 +45,10 @@
     "DUR-PROVENANCE-ALIASES": [
       "check-reject",
       "native-run"
+    ],
+    "DUR-PROVENANCE-WHOLE": [
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -142,16 +146,69 @@
       }
     },
     {
-      "id": "loan-domain-not-a-whole-value-result",
-      "rule": "DUR-PROVENANCE-DOMAIN",
+      "id": "loan-whole-result-requires-from-parameter",
+      "rule": "DUR-PROVENANCE-WHOLE",
       "operation": "check-reject",
       "entry": "source",
       "files": {
-        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} ref Pair no(ref Pair p){return p;} int main(){return 0;}"
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} ref Pair no(ref Pair p){return p;} int main(){return 0;}"
       },
       "expected": {
         "stage": "type",
-        "message": "no: a record reference cannot be returned as a whole value"
+        "message": "no: returning a record reference requires 'from PARAMETER'"
+      }
+    },
+    {
+      "id": "loan-whole-result-preserves-guard-and-effects",
+      "rule": "DUR-PROVENANCE-WHOLE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} mut ref Pair bump(mut ref Pair p,mut ref int audit) from p{*audit=*audit+1;return p;} ref Pair share(mut ref Pair p,mut ref int audit) from p {mut ref Pair alias=bump(p,mut ref audit);return ref alias;} int main(){mut Pair q=make();mut int n=0;ref Pair seen=share(mut ref q,mut ref n);n+=1;int observed=seen.left;q.right=20;return observed+q.right+n;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-whole-result-rejects-other-input",
+      "rule": "DUR-PROVENANCE-WHOLE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} ref Pair no(ref Pair p,ref Pair q) from p{ref Pair alias=q;return alias;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'p' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-whole-result-protects-input-after-downgrade",
+      "rule": "DUR-PROVENANCE-WHOLE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} ref Pair share(mut ref Pair p) from p{return ref p;} int main(){mut Pair p=make();ref Pair held=share(mut ref p);p=make();return held.left;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p'"
+      }
+    },
+    {
+      "id": "loan-whole-result-is-not-a-projected-record",
+      "rule": "DUR-PROVENANCE-WHOLE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} struct Boxed { Pair child; } ref Pair no(ref Boxed p) from p.child {return ref p;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: a whole-record reference result requires an unprojected 'from PARAMETER'"
       }
     },
     {

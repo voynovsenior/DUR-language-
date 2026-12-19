@@ -257,6 +257,29 @@ fn visit_expr_calls(
 // Source names cannot contain '@', '$', ':', or ','.
 const PROJECTION: &str = "@associated-projection$";
 const PENDING_NOMINAL: &str = "@pending-projected-nominal:";
+const EXPLICIT_CALL: &str = "@explicit-generic-call:";
+pub(super) const MAX_EXPLICIT_TYPE_ARGS: usize = 8;
+
+pub(super) fn explicit_call_name(callee: &str, signature: &str) -> String {
+    format!("{EXPLICIT_CALL}{signature}:{callee}")
+}
+
+pub(super) fn explicit_call_parts(name: &str) -> Option<(&str, &str)> {
+    let (signature, callee) = name.strip_prefix(EXPLICIT_CALL)?.split_once(':')?;
+    if callee.is_empty() || callee.contains([':', '@', '$']) {
+        return None;
+    }
+    Some((callee, signature))
+}
+
+pub(super) fn explicit_scalar(tag: &str) -> Option<Type> {
+    match tag {
+        "int" => Some(Type::Int),
+        "bool" => Some(Type::Bool),
+        "float64" => Some(Type::Float),
+        _ => None,
+    }
+}
 
 pub(super) fn projection_name(tag: &str, owner: &str, member: &str) -> String {
     format!("{PROJECTION}{tag}${owner}${member}")
@@ -290,13 +313,34 @@ pub(super) fn pending_nominal_parts(name: &str) -> Option<(&str, &str)> {
 
 pub(super) fn map_pending_args(
     signature: &str,
+    on_projection: impl FnMut(&str, &str, &str) -> Result<String, String>,
+) -> Result<String, String> {
+    map_projection_args(
+        signature,
+        super::generic_records::MAX_PARAMS,
+        true,
+        on_projection,
+    )
+}
+
+pub(super) fn map_call_type_args(
+    signature: &str,
+    on_projection: impl FnMut(&str, &str, &str) -> Result<String, String>,
+) -> Result<String, String> {
+    map_projection_args(signature, MAX_EXPLICIT_TYPE_ARGS, false, on_projection)
+}
+
+fn map_projection_args(
+    signature: &str,
+    maximum: usize,
+    require_projection: bool,
     mut on_projection: impl FnMut(&str, &str, &str) -> Result<String, String>,
 ) -> Result<String, String> {
     let mut args = Vec::new();
     let mut projected = false;
     for arg in signature.split(',') {
-        if args.len() == super::generic_records::MAX_PARAMS {
-            return Err("too many pending projected nominal arguments".into());
+        if args.len() == maximum {
+            return Err("too many concrete type arguments".into());
         }
         let mapped = if let Some((tag, owner, member)) = projection_parts(arg) {
             projected = true;
@@ -304,11 +348,11 @@ pub(super) fn map_pending_args(
         } else if matches!(arg, "int" | "bool" | "float64") {
             arg.to_owned()
         } else {
-            return Err("invalid pending projected nominal argument".into());
+            return Err("invalid concrete type argument".into());
         };
         args.push(mapped);
     }
-    if !projected {
+    if require_projection && !projected {
         return Err("pending nominal application has no associated projection".into());
     }
     Ok(args.join(","))
@@ -447,7 +491,22 @@ impl<'a> Projections<'a> {
                     self.expr(arg)?;
                 }
             }
-            Expr::Call(_, args) | Expr::Array(args) => {
+            Expr::Call(name, args) => {
+                if let Some((callee, signature)) = explicit_call_parts(name) {
+                    let signature = map_call_type_args(signature, |tag, owner, member| {
+                        scalar_tag(self.resolve_projection(tag, owner, member)?)
+                            .map(str::to_owned)
+                            .ok_or_else(|| {
+                                format!("explicit argument {owner}::{member} is not scalar")
+                            })
+                    })?;
+                    *name = explicit_call_name(callee, &signature);
+                }
+                for arg in args {
+                    self.expr(arg)?;
+                }
+            }
+            Expr::Array(args) => {
                 for arg in args {
                     self.expr(arg)?;
                 }

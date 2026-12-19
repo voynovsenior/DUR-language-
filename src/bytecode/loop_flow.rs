@@ -117,6 +117,7 @@ fn ordinal(code: &[u8], pos: &mut usize) -> Result<usize, Error> {
 enum Binding {
     Slot { slot: Slot, mutable: bool },
     Temporary(Register),
+    Boolean(Register),
 }
 
 struct LoopHead {
@@ -183,6 +184,9 @@ impl<'a> Lower<'a> {
                 Expr::Name(name) => match self.name(name, at)? {
                     Binding::Slot { slot, .. } => self.add(Step::Load(slot), at)?,
                     Binding::Temporary(value) => value,
+                    Binding::Boolean(_) => {
+                        return Err(Error::new(at, "Boolean local is not an integer expression"))
+                    }
                 },
                 Expr::Neg(value) => {
                     self.add(Step::Value(Operation::Negate(self.reg(*value, at)?)), at)?
@@ -357,10 +361,113 @@ impl<'a> Lower<'a> {
         Ok(composed)
     }
 
+    fn boolean_name(&mut self, root: ExprId) -> Result<Option<Register>, Error> {
+        if root != self.regs.len() {
+            return Ok(None);
+        }
+        let Some(Node {
+            expr: Expr::Name(name),
+            offset,
+        }) = self.nodes.get(root)
+        else {
+            return Ok(None);
+        };
+        let Binding::Boolean(value) = self.name(name, *offset)? else {
+            return Ok(None);
+        };
+        self.regs.push(value);
+        Ok(Some(value))
+    }
+
+    /// The caller bounds d away from i64::MIN so d and -d are representable.
+    /// Returns (one iff d < 0, one iff d == 0), using only existing opcodes.
+    fn relation_bits(
+        &mut self,
+        d: Register,
+        two: Register,
+        one: Register,
+        at: usize,
+    ) -> Result<(Register, Register), Error> {
+        let nonnegative = self.not_negative(d, two, one, at)?;
+        let nonnegative = self.arithmetic(Binary::Div, nonnegative, two, at)?;
+        let negated = self.add(Step::Value(Operation::Negate(d)), at)?;
+        let negated_nonnegative = self.not_negative(negated, two, one, at)?;
+        let negated_nonnegative = self.arithmetic(Binary::Div, negated_nonnegative, two, at)?;
+        let equal = self.arithmetic(Binary::Mul, nonnegative, negated_nonnegative, at)?;
+        let less = self.arithmetic(Binary::Sub, one, nonnegative, at)?;
+        Ok((less, equal))
+    }
+
+    fn comparison_value(
+        &mut self,
+        lhs: ExprId,
+        op: Relation,
+        rhs: ExprId,
+        at: usize,
+    ) -> Result<Register, Error> {
+        let lhs = self.expr(lhs)?;
+        let rhs = self.expr(rhs)?;
+        let (left, right) = if matches!(op, Relation::Gt | Relation::Le) {
+            (rhs, lhs)
+        } else {
+            (lhs, rhs)
+        };
+        let two = self.add(Step::Value(Operation::Int(2)), at)?;
+        let one = self.add(Step::Value(Operation::Int(1)), at)?;
+        let q_left = self.arithmetic(Binary::Div, left, two, at)?;
+        let q_right = self.arithmetic(Binary::Div, right, two, at)?;
+        let high = self.arithmetic(Binary::Sub, q_left, q_right, at)?;
+        let r_left = self.arithmetic(Binary::Rem, left, two, at)?;
+        let r_right = self.arithmetic(Binary::Rem, right, two, at)?;
+        let low = self.arithmetic(Binary::Sub, r_left, r_right, at)?;
+        let (high_less, high_equal) = self.relation_bits(high, two, one, at)?;
+        let (low_less, low_equal) = self.relation_bits(low, two, one, at)?;
+        let value = if matches!(op, Relation::Eq | Relation::Ne) {
+            self.arithmetic(Binary::Mul, high_equal, low_equal, at)?
+        } else {
+            // high_less and high_equal are mutually exclusive.
+            let low_wins = self.arithmetic(Binary::Mul, high_equal, low_less, at)?;
+            self.arithmetic(Binary::Add, high_less, low_wins, at)?
+        };
+        if matches!(op, Relation::Ge | Relation::Le | Relation::Ne) {
+            self.arithmetic(Binary::Sub, one, value, at)
+        } else {
+            Ok(value)
+        }
+    }
+
+    fn boolean_initializer(&mut self, value: &LoopCondition, at: usize) -> Result<Register, Error> {
+        match *value {
+            LoopCondition::BooleanLiteral(root) => self.expr(root),
+            LoopCondition::NonZero(root) => self.boolean_name(root)?.ok_or(Error::new(
+                at,
+                "Boolean initializer requires a Boolean local, literal, or comparison",
+            )),
+            LoopCondition::Compare {
+                lhs,
+                op,
+                rhs,
+                offset,
+            } => self.comparison_value(lhs, op, rhs, offset),
+            LoopCondition::Not(ref value) => {
+                let value = self.boolean_initializer(value, at)?;
+                let one = self.add(Step::Value(Operation::Int(1)), at)?;
+                self.arithmetic(Binary::Sub, one, value, at)
+            }
+            LoopCondition::All(_) | LoopCondition::Any(_) => Err(Error::new(
+                at,
+                "Boolean initializer does not support && or ||",
+            )),
+        }
+    }
+
     fn condition(&mut self, test: &LoopCondition, at: usize) -> Result<BranchEdges, Error> {
         let (lhs, rhs, op, at) = match *test {
-            LoopCondition::NonZero(root) => {
-                let reg = self.expr(root)?;
+            LoopCondition::NonZero(root) | LoopCondition::BooleanLiteral(root) => {
+                let reg = match self.boolean_name(root)? {
+                    Some(value) => value,
+                    None => self.expr(root)?,
+                };
                 return Ok(BranchEdges {
                     yes: Vec::new(),
                     no: vec![self.add(Step::IfZero(reg, 0), at)?],
@@ -438,6 +545,31 @@ impl<'a> Lower<'a> {
         Ok(falls)
     }
 
+    fn check_temporary(&self, name: &str, name_offset: usize, at: usize) -> Result<(), Error> {
+        if self.allow_local_slots {
+            return Err(Error::new(at, "let locals require transaction source"));
+        }
+        if self.temporaries >= MAX_TRANSACTION_LOCALS {
+            return Err(Error::new(at, "transaction local declaration limit"));
+        }
+        let scope = self.scopes.last().expect("local scope");
+        if RESERVED.split_whitespace().any(|reserved| reserved == name)
+            || self.helpers.iter().any(|helper| helper.name == name)
+            || scope.contains_key(name)
+        {
+            return Err(Error::new(name_offset, "reserved or duplicate name"));
+        }
+        Ok(())
+    }
+
+    fn bind_temporary(&mut self, name: &'a str, value: Binding) {
+        self.scopes
+            .last_mut()
+            .expect("local scope")
+            .insert(name, value);
+        self.temporaries += 1;
+    }
+
     fn statement(&mut self, statement: &'a LoopStmt) -> Result<bool, Error> {
         let at = statement.offset;
         Ok(match &statement.kind {
@@ -471,27 +603,21 @@ impl<'a> Lower<'a> {
                 true
             }
             LoopKind::Temporary(local) => {
-                if self.allow_local_slots {
-                    return Err(Error::new(at, "let locals require transaction source"));
-                }
-                if self.temporaries >= MAX_TRANSACTION_LOCALS {
-                    return Err(Error::new(at, "transaction local declaration limit"));
-                }
-                let scope = self.scopes.last().expect("local scope");
-                if RESERVED.split_whitespace().any(|name| name == local.name)
-                    || self.helpers.iter().any(|helper| helper.name == local.name)
-                    || scope.contains_key(local.name.as_str())
-                {
-                    return Err(Error::new(local.offset, "reserved or duplicate name"));
-                }
+                self.check_temporary(&local.name, local.offset, at)?;
                 // Evaluate before introducing the binding; aliases retain
                 // the existing dominating value register.
                 let reg = self.expr(local.value)?;
-                self.scopes
-                    .last_mut()
-                    .expect("local scope")
-                    .insert(&local.name, Binding::Temporary(reg));
-                self.temporaries += 1;
+                self.bind_temporary(&local.name, Binding::Temporary(reg));
+                true
+            }
+            LoopKind::BooleanTemporary {
+                name,
+                value,
+                offset,
+            } => {
+                self.check_temporary(name, *offset, at)?;
+                let value = self.boolean_initializer(value, at)?;
+                self.bind_temporary(name, Binding::Boolean(value));
                 true
             }
             LoopKind::Assign(name, root) => {

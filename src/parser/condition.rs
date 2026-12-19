@@ -5,6 +5,7 @@ use crate::lexer::{Logic, Relation};
 
 pub(crate) enum LoopCondition {
     NonZero(ExprId),
+    BooleanLiteral(ExprId),
     Compare {
         lhs: ExprId,
         op: Relation,
@@ -44,6 +45,24 @@ impl Parser<'_> {
             return self.compose_condition(self.pos, end, 0);
         }
         self.condition_leaf()
+    }
+
+    pub(super) fn boolean_initializer(&mut self) -> Result<LoopCondition, Error> {
+        let start = self.pos;
+        let mut depth = 0_usize;
+        for (index, token) in self.tokens.iter().enumerate().skip(start) {
+            match token.kind {
+                Kind::Symbol(b'(') => depth += 1,
+                Kind::Symbol(b')') if depth > 0 => depth -= 1,
+                Kind::Symbol(b';') if depth == 0 => return self.compose_condition(start, index, 0),
+                Kind::Symbol(b')' | b';' | b'{' | b'}') | Kind::Eof => break,
+                _ => {}
+            }
+        }
+        Err(Error::new(
+            self.peek()?.offset,
+            "malformed Boolean initializer",
+        ))
     }
 
     fn condition_leaf(&mut self) -> Result<LoopCondition, Error> {
@@ -140,7 +159,7 @@ impl Parser<'_> {
                 if name == "true" || name == "false" {
                     let root = self.node(Expr::Int(i64::from(name == "true")), first.offset);
                     self.pos = end;
-                    return Ok(LoopCondition::NonZero(root));
+                    return Ok(LoopCondition::BooleanLiteral(root));
                 }
             }
         }

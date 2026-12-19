@@ -17,6 +17,7 @@ enum Target {
     Arm64,
     MacArm64,
     MacX64,
+    WinX64,
 }
 impl Target {
     fn parse(name: &OsStr) -> Result<Self, Box<dyn Error>> {
@@ -25,15 +26,14 @@ impl Target {
             Some("linux-aarch64-gnu") => Ok(Self::Arm64),
             Some("macos-arm64") => Ok(Self::MacArm64),
             Some("macos-x64") => Ok(Self::MacX64),
-            _ => Err(
-                "expected linux-x86_64-gnu, linux-aarch64-gnu, macos-arm64 or macos-x64 provider target"
-                    .into(),
-            ),
+            Some("windows-x64-msvc") => Ok(Self::WinX64),
+            _ => Err("expected Linux GNU, macOS, or windows-x64-msvc provider target".into()),
         }
     }
 
     fn validate(self, bytes: &[u8], symbols: &[String]) -> Result<(), &'static str> {
         match self {
+            Self::WinX64 => super::provider_coff::validate(bytes, symbols),
             Self::X64 => super::freestanding214::validate(bytes, 62, symbols),
             Self::Arm64 => super::freestanding214::validate(bytes, 183, symbols),
             Self::MacArm64 => {
@@ -51,6 +51,7 @@ impl Target {
             Self::Arm64 => "aarch64-unknown-none",
             Self::MacArm64 => "aarch64-apple-darwin",
             Self::MacX64 => "x86_64-apple-darwin",
+            Self::WinX64 => "x86_64-pc-windows-msvc",
         }
     }
 }
@@ -72,8 +73,14 @@ fn host() -> Result<Target, Box<dyn Error>> {
         Ok(Target::MacArm64)
     } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         Ok(Target::MacX64)
+    } else if cfg!(all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        target_env = "msvc"
+    )) {
+        Ok(Target::WinX64)
     } else {
-        Err("provider builds require Linux GNU x86-64/AArch64 or macOS arm64/x86-64".into())
+        Err("provider builds require a supported Linux GNU, macOS, or Windows x64 MSVC host".into())
     }
 }
 

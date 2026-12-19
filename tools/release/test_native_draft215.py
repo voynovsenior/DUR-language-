@@ -102,6 +102,21 @@ class NativeTranches(unittest.TestCase):
             self.assertEqual({row["expected"]["exit"] for row in rows
                               if row["rule"] == rule and row["operation"] == "native-run"}, {0, 1})
 
+    def test_shallow_sums_require_each_concrete_scalar_shape_and_both_cli_entries(self):
+        key = "shallow-scalar-sums"
+        doc, definition = read(key)
+        rows = d.tranche(key, doc, definition)["cases"]
+        atoms = ("i64", "bool", "f64")
+        shapes = {f"scalar-sum-option-{a}" for a in atoms}
+        shapes |= {f"scalar-sum-result-{a}-{b}" for a in atoms for b in atoms}
+        self.assertEqual(shapes, {row["id"] for row in rows
+                                  if row["rule"] == "DUR-ISUM-SHAPE" and row["operation"] == "native-run"})
+        self.assertEqual({row["entry"] for row in rows}, {"source", "package"})
+        doc["cases"] = [row for row in rows if row["rule"] != "DUR-ISUM-MATCH"
+                        or row["operation"] != "check-reject"]
+        with self.assertRaises(ValueError):
+            d.tranche(key, doc, definition)
+
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")
         with self.assertRaises(ValueError):

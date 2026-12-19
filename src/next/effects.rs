@@ -13,10 +13,7 @@ pub(super) fn check<'a>(
         return Ok(());
     }
     for f in &program.functions {
-        if f.params
-            .iter()
-            .any(|(t, _)| t.reference().is_some_and(|(_, exclusive)| exclusive))
-        {
+        if f.params.iter().any(|(t, _)| t.exclusive_loan()) {
             direct
                 .entry(f.name.as_str())
                 .or_insert("exclusive reference parameter");

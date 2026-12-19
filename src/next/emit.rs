@@ -227,15 +227,26 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             }
         }
         Expr::Call(name, args) => {
-            let target = if let Some((owner, method)) = inferred_method(name) {
-                format!(
-                    "<_ as {}>::{}",
-                    marker_trait(owner),
-                    dispatch_method(method)
-                )
-            } else {
-                builtins::resolve(name).map_or_else(|| function(name), |b| b.rust.into())
-            };
+            let target =
+                if let Some((callee, signature)) = super::associated::explicit_call_parts(name) {
+                    let types: Vec<_> = signature
+                        .split(',')
+                        .map(|tag| {
+                            let scalar = super::associated::explicit_scalar(tag)
+                                .expect("checked explicit generic scalar");
+                            ty(&scalar, &[], features)
+                        })
+                        .collect();
+                    format!("{}::<{}>", function(callee), types.join(", "))
+                } else if let Some((owner, method)) = inferred_method(name) {
+                    format!(
+                        "<_ as {}>::{}",
+                        marker_trait(owner),
+                        dispatch_method(method)
+                    )
+                } else {
+                    builtins::resolve(name).map_or_else(|| function(name), |b| b.rust.into())
+                };
             features.ownership |= target.starts_with(OWNERSHIP_PATH);
             write!(out, "{target}(").unwrap();
             for (i, arg) in args.iter().enumerate() {
@@ -456,7 +467,7 @@ fn stmt(
         Stmt::Return(value) => {
             if let Some(exclusive) = features.exclusive_return_origin {
                 // The checker proves the exact input place, including the
-                // path for a projected shared result. Evaluate the
+                // path for a projected result. Evaluate the
                 // source expression once (including any call, effect or
                 // trap), then end its temporary reborrow before the Rust
                 // return. This avoids forcing a conditional/loop reborrow
@@ -1012,8 +1023,7 @@ enum {} {{",
             )
         )
         .unwrap();
-        features.exclusive_return_origin =
-            borrow_origin.and_then(|_| fun.ret.reference().map(|(_, exclusive)| exclusive));
+        features.exclusive_return_origin = borrow_origin.map(|_| fun.ret.exclusive_loan());
         features.return_projection = fun
             .return_borrow_projection()
             .map_or_else(Vec::new, |path| {

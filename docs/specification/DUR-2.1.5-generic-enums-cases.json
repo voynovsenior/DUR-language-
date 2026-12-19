@@ -292,7 +292,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "main.dur: byte 42: generic type arguments must be int, bool or float64"
+        "message": "main.dur: byte 42: generic type arguments must be int, bool, float64, uint64 or char"
       }
     },
     {

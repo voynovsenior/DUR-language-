@@ -255,6 +255,8 @@ impl Type {
 
 #[derive(Debug, Clone)]
 pub struct Program {
+    pub(super) record_templates: Vec<String>,
+    pub(super) enum_templates: Vec<String>,
     pub traits: Vec<String>,
     pub trait_parents: Vec<(String, String)>,
     pub static_methods: Vec<StaticSignature>,

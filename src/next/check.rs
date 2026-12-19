@@ -1640,6 +1640,8 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
         loops: 0,
         frame_cells: 0,
     };
+    c.record_templates.extend(p.record_templates.iter().map(String::as_str));
+    c.enum_templates.extend(p.enum_templates.iter().map(String::as_str));
     for name in &p.traits {
         name_ok(name, false)?;
         if builtins::resolve(name).is_some() {

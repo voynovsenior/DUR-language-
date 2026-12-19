@@ -56,7 +56,7 @@ fn value_receivers_and_generics_produce_the_same_unsigned_and_unicode_results() 
     for (input, message) in [
         ("trait A{} impl A for uint{} impl A for uint64{} int main(){return 0;}","duplicate"),
         ("T same<T>(T x){return x;} int main(){return same::<char>(42);}","argument"),
-        ("struct Pair<T>{T x;} int main(){Pair<char> p=Pair<char>{x:'A'};return 0;}","generic type arguments"),
+        ("struct Pair<T>{T x;} int main(){Pair<Bytes> p=Pair<Bytes>{x:bytes_from_hex(\"\")};return 0;}","generic type arguments"),
     ] {
         let error=check(input).unwrap_err();
         assert!(error.contains(message),"{error:?} lacked {message:?}");

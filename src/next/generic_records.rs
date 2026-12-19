@@ -1,17 +1,20 @@
 //! Bounded nominal monomorphization before ordinary record/enum checking.
 //! Concrete instances reuse the existing layout, ownership and Rust paths.
 use super::{ast::*, check::name_ok};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const MAX_PARAMS: usize = 2;
 const MAX_TEMPLATES: usize = 32;
+const MAX_INSTANCES: usize = 576; // old full 32 × 9 expansion of each nominal kind
 // Keep the existing record symbol spelling. The resolved base is unique
 // across both nominal kinds; source identifiers cannot forge this prefix.
 const PREFIX: &str = "@record:";
-const SCALARS: [(&str, Type); 3] = [
+const SCALARS: [(&str, Type); 5] = [
     ("int", Type::Int),
     ("bool", Type::Bool),
     ("float64", Type::Float),
+    ("uint64", Type::UInt),
+    ("char", Type::Char),
 ];
 
 pub(super) fn application(name: &str, signature: &str) -> String {
@@ -73,6 +76,24 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
                 .map(|def| def.name.as_str()),
         )
         .collect();
+    let mut requested = Requests::default();
+    requested.program(program);
+    let candidates = program
+        .structs
+        .iter()
+        .map(|def| (&def.name, def.type_params.len()))
+        .chain(
+            program
+                .enums
+                .iter()
+                .map(|def| (&def.name, def.type_params.len())),
+        )
+        .filter(|(_, params)| *params != 0)
+        .map(|(name, params)| requested.count(name, params))
+        .sum::<usize>();
+    if candidates > MAX_INSTANCES {
+        return Err(format!("generic nominal instance limit ({MAX_INSTANCES})"));
+    }
     let mut record_instances = Vec::new();
     for def in program
         .structs
@@ -84,7 +105,7 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
             return Err(format!("duplicate generic record declaration {}", def.name));
         }
         validate_record(def)?;
-        for_each_instance(def.type_params.len(), |signature, values| {
+        requested.visit(&def.name, def.type_params.len(), |signature, values| {
             record_instances.push(StructDef {
                 name: application(&def.name, signature),
                 type_params: Vec::new(),
@@ -108,7 +129,7 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
             return Err(format!("duplicate generic enum declaration {}", def.name));
         }
         validate_enum(def)?;
-        for_each_instance(def.type_params.len(), |signature, values| {
+        requested.visit(&def.name, def.type_params.len(), |signature, values| {
             enum_instances.push(EnumDef {
                 name: application(&def.name, signature),
                 type_params: Vec::new(),
@@ -127,6 +148,22 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
             });
         });
     }
+    // Keep declaration identity even when no concrete specialization is needed:
+    // an ordinary binding may not shadow an unused nominal template.
+    program.record_templates.extend(
+        program
+            .structs
+            .iter()
+            .filter(|def| !def.type_params.is_empty())
+            .map(|def| def.name.clone()),
+    );
+    program.enum_templates.extend(
+        program
+            .enums
+            .iter()
+            .filter(|def| !def.type_params.is_empty())
+            .map(|def| def.name.clone()),
+    );
     program.structs.retain(|def| def.type_params.is_empty());
     program.structs.extend(record_instances);
     program.enums.retain(|def| def.type_params.is_empty());
@@ -134,14 +171,184 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
     Ok(())
 }
 
-fn for_each_instance(params: usize, mut insert: impl FnMut(&str, &[&Type])) {
-    for (first_tag, first) in &SCALARS {
-        if params == 1 {
-            insert(first_tag, &[first]);
-        } else {
-            for (second_tag, second) in &SCALARS {
-                let signature = format!("{first_tag},{second_tag}");
-                insert(&signature, &[first, second]);
+#[derive(Default)]
+struct Requests(BTreeMap<String, BTreeSet<String>>);
+
+impl Requests {
+    fn add(&mut self, symbol: &str) {
+        if let Some((base, signature)) = split_application(symbol) {
+            self.0
+                .entry(base.to_owned())
+                .or_default()
+                .insert(signature.to_owned());
+        }
+    }
+
+    fn count(&self, name: &str, params: usize) -> usize {
+        self.0
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|signature| signature.split(',').count() == params)
+            .count()
+    }
+
+    fn visit(&self, name: &str, params: usize, mut insert: impl FnMut(&str, &[&Type])) {
+        if let Some(signatures) = self.0.get(name) {
+            for signature in signatures {
+                let values = signature
+                    .split(',')
+                    .map(|tag| {
+                        &SCALARS
+                            .iter()
+                            .find(|(t, _)| *t == tag)
+                            .expect("known nominal scalar tag")
+                            .1
+                    })
+                    .collect::<Vec<_>>();
+                if values.len() == params {
+                    insert(signature, &values);
+                }
+            }
+        }
+    }
+
+    fn ty(&mut self, t: &Type) {
+        match t {
+            Type::Named(symbol) | Type::RecordRef(symbol, _) => self.add(symbol),
+            Type::Array(inner, _) | Type::Option(inner) => self.ty(inner),
+            Type::Result(first, second) => {
+                self.ty(first);
+                self.ty(second);
+            }
+            _ => {}
+        }
+    }
+
+    fn static_ty(&mut self, t: &StaticType) {
+        if let StaticType::Concrete(t) = t {
+            self.ty(t);
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match e {
+            Expr::Record(name, fields) => {
+                self.add(name);
+                for (_, e) in fields {
+                    self.expr(e);
+                }
+            }
+            Expr::Variant(name, _, items) => {
+                self.add(name);
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            Expr::StdVariant(t, _, args) => {
+                self.ty(t);
+                for item in args {
+                    self.expr(item);
+                }
+            }
+            Expr::Call(_, items) | Expr::Array(items) | Expr::VectorOp(_, items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            Expr::Cast(t, item) => {
+                self.ty(t);
+                self.expr(item);
+            }
+            Expr::Unary(_, item)
+            | Expr::Try(item)
+            | Expr::Field(item, _, _)
+            | Expr::CodePoint(item) => self.expr(item),
+            Expr::Binary(_, left, right)
+            | Expr::Index(left, right)
+            | Expr::ArrayGet(left, right) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            _ => {}
+        }
+    }
+
+    fn body(&mut self, body: &[Stmt]) {
+        for statement in body {
+            match statement {
+                Stmt::Let { ty, value, .. } => {
+                    self.ty(ty);
+                    self.expr(value);
+                }
+                Stmt::Assign { value, .. }
+                | Stmt::AssignField { value, .. }
+                | Stmt::AssignDeref { value, .. }
+                | Stmt::Return(value)
+                | Stmt::Drop(value)
+                | Stmt::CallStatement(value) => self.expr(value),
+                Stmt::AssignIndex { index, value, .. } => {
+                    self.expr(index);
+                    self.expr(value);
+                }
+                Stmt::If { cond, yes, no } => {
+                    self.expr(cond);
+                    self.body(yes);
+                    self.body(no);
+                }
+                Stmt::While { cond, body } => {
+                    self.expr(cond);
+                    self.body(body);
+                }
+                Stmt::Block(nested) | Stmt::Loop(nested) => self.body(nested),
+                Stmt::Match { value, arms } => {
+                    self.expr(value);
+                    for arm in arms {
+                        self.add(&arm.enum_name);
+                        self.body(&arm.body);
+                    }
+                }
+                Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
+            }
+        }
+    }
+
+    fn program(&mut self, program: &Program) {
+        for record in &program.structs {
+            for (field, _) in &record.fields {
+                self.ty(field);
+            }
+        }
+        for item in &program.enums {
+            for (_, payloads) in &item.variants {
+                for payload in payloads {
+                    self.ty(payload);
+                }
+            }
+        }
+        for function in &program.functions {
+            self.ty(&function.ret);
+            for (param, _) in &function.params {
+                self.ty(param);
+            }
+            for equality in &function.bound_equalities {
+                self.ty(&equality.ty);
+            }
+            self.body(&function.body);
+        }
+        for method in &program.static_methods {
+            self.static_ty(&method.ret);
+            for (param, _) in &method.params {
+                self.static_ty(param);
+            }
+            if let Some(body) = &method.default_body {
+                self.body(body);
+            }
+        }
+        for implementation in &program.impls {
+            self.ty(&implementation.ty);
+            for (_, binding) in &implementation.associated_types {
+                self.ty(binding);
             }
         }
     }
@@ -249,7 +456,10 @@ fn validate_enum(def: &EnumDef) -> Result<(), String> {
                 .iter()
                 .any(|ty| !admissible(ty, &params, &mut used, 0))
         {
-            return Err(format!("generic enum payload {}::{tag} requires up to {MAX_PAYLOADS} bounded Copy payloads with declared type parameters", def.name));
+            return Err(format!(
+                "generic enum payload {}::{tag} requires up to {MAX_PAYLOADS} bounded Copy payloads with declared type parameters",
+                def.name
+            ));
         }
     }
     require_used("enum", &def.name, &params, &used)

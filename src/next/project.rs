@@ -573,6 +573,8 @@ fn load_project(
         c_abi,
         units: Vec::new(),
         program: Program {
+            record_templates: Vec::new(),
+            enum_templates: Vec::new(),
             traits: Vec::new(),
             trait_parents: Vec::new(),
             static_methods: Vec::new(),

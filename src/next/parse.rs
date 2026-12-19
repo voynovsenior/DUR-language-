@@ -923,7 +923,6 @@ impl<'a> Parser<'a> {
         let (signature, pending) = self.scalar_type_arguments(
             generic_records::MAX_PARAMS,
             "maximum two generic type arguments",
-            false,
         )?;
         Ok(if pending {
             super::associated::pending_nominal(name, &signature)
@@ -936,7 +935,6 @@ impl<'a> Parser<'a> {
         &mut self,
         maximum: usize,
         limit: &str,
-        extended: bool,
     ) -> Result<(String, bool), String> {
         self.sym("<")?;
         use std::borrow::Cow;
@@ -944,26 +942,22 @@ impl<'a> Parser<'a> {
         let mut pending = false;
         loop {
             let byte = self.cursor().byte;
-            let scalar = || error(byte, if extended {
-                "generic function arguments must be int, bool, float64, uint64 or char"
-            } else {
-                "generic type arguments must be int, bool or float64"
-            });
+            let scalar = || error(byte, "generic type arguments must be int, bool, float64, uint64 or char");
             let arg = if self.peek() == Token::Sym("<") {
                 let ty = self.projected_type()?;
                 if let Type::Named(encoded) = ty {
                     pending = true;
                     Cow::Owned(encoded)
                 } else {
-                    Cow::Borrowed(scalar_tag(&ty).filter(|tag| extended || !matches!(*tag, "uint64" | "char")).ok_or_else(scalar)?)
+                    Cow::Borrowed(scalar_tag(&ty).ok_or_else(scalar)?)
                 }
             } else {
                 Cow::Borrowed(match self.take().token {
                     Token::Name("int" | "int64") => "int",
                     Token::Name("bool") => "bool",
                     Token::Name("float64") => "float64",
-                    Token::Name("uint" | "uint64") if extended => "uint64",
-                    Token::Name("char") if extended => "char",
+                    Token::Name("uint" | "uint64") => "uint64",
+                    Token::Name("char") => "char",
                     _ => return Err(scalar()),
                 })
             };
@@ -1341,6 +1335,8 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(Program {
+            record_templates: Vec::new(),
+            enum_templates: Vec::new(),
             structs,
             enums,
             static_methods,
@@ -2146,7 +2142,7 @@ impl<'a> Parser<'a> {
             return false;
         }
         match self.tokens.get(pos + 1).map(|s| s.token) {
-            Some(Token::Name("int" | "int64" | "bool" | "float64")) => true,
+            Some(Token::Name("int" | "int64" | "bool" | "float64" | "uint" | "uint64" | "char")) => true,
             Some(Token::Sym("<")) => {
                 matches!(
                     self.tokens.get(pos + 2).map(|s| s.token),
@@ -2277,7 +2273,6 @@ impl<'a> Parser<'a> {
                 let (signature, _) = self.scalar_type_arguments(
                     super::associated::MAX_EXPLICIT_TYPE_ARGS,
                     "maximum eight explicit generic type arguments",
-                    true,
                 )?;
                 if self.peek() != Token::Sym("(") {
                     return Err(self.fail("expected explicit generic call arguments"));

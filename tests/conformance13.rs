@@ -5,6 +5,7 @@ use std::{
     env, fs,
     path::PathBuf,
     process::{self, Command},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -15,9 +16,19 @@ impl Fixture {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = env::temp_dir().join(format!("dur-conformance13-{}-{nonce}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let suffix = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = env::temp_dir().join(format!(
+                "dur-conformance13-{}-{nonce}-{suffix}",
+                process::id()
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("cannot create conformance fixture: {e}"),
+            }
+        }
     }
 }
 impl Drop for Fixture {

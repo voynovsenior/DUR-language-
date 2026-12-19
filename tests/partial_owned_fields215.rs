@@ -130,3 +130,115 @@ fn rejects_whole_affine_values_nested_owners_and_non_owned_destinations() {
         "{out:?}"
     );
 }
+
+#[test]
+fn whole_local_transfers_native_and_control_flow() {
+    // Bindings are recreated on loop re-entry. Partial moves plus a complete
+    // repair allow a whole transfer; an ended loan is not a permanent ban.
+    let dir = Fixture::new();
+    let source = format!(
+        r#"{PRE}
+        int calc(bool a){{
+            mut int i=0;
+            mut int sum=0;
+            while(i<2){{
+                {INITIAL}
+                if(a){{own Bytes saved=move p.left; p.left=move saved;}}
+                ref Bytes last=ref p.right;
+                int first=read(last);
+                Packet q=move p;
+                {{Packet r=move q; sum+=take(move r.left)+first;}}
+                i+=1;
+            }}
+            return sum;
+        }}
+        int main(){{return calc(true)+calc(false);}}"#
+    );
+    let path = dir.put(&source);
+    let checked = dir.without_tools("check-json", &path);
+    assert!(checked.status.success(), "{checked:?}");
+    let out = cli("run", &path).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"168\n");
+}
+
+#[test]
+fn whole_local_transfers_reject_every_moved_or_borrowed_path_without_backend() {
+    let dir = Fixture::new();
+    for (body, reason) in [
+        ("Packet q=move p; Packet z=move p; return 0;", "DUR-O001"),
+        ("Packet q=move p; return p.tag;", "DUR-O001"),
+        ("Packet q=move p; return read(ref p.right);", "DUR-O001"),
+        ("Packet q=move p; return take(move p.right);", "DUR-O001"),
+        (
+            "Packet q=move p; p.right=own_bytes(bytes_from_hex(\"00\")); return 0;",
+            "DUR-O001",
+        ),
+        (
+            "int n=take(move p.left); Packet q=move p; return 0;",
+            "DUR-O001",
+        ),
+        (
+            "if (true){int n=take(move p.right);} Packet q=move p; return 0;",
+            "DUR-O001",
+        ),
+        ("if (true){Packet q=move p;} return p.tag;", "DUR-O001"),
+        (
+            "ref Bytes r=ref p.right; Packet q=move p; return read(r);",
+            "DUR-O002",
+        ),
+        (
+            "mut ref int r=mut ref p.tag; Packet q=move p; return *r;",
+            "DUR-O002",
+        ),
+        ("Packet q=p; return 0;", "local record initializer"),
+        ("int a=1; Packet q=move a; return 0;", "initializer q"),
+    ] {
+        let path = dir.put(&format!("{PRE} int main(){{{INITIAL}{body}}}"));
+        let checked = dir.without_tools("check-json", &path);
+        let doc = String::from_utf8_lossy(&checked.stdout);
+        assert!(
+            checked.status.code() == Some(1) && doc.contains(reason),
+            "{body}: {doc}"
+        );
+        if reason == "DUR-O002" {
+            assert!(
+                doc.contains(r#""primary":"#) && doc.contains(r#""related":"#),
+                "{doc}"
+            );
+        }
+    }
+}
+
+#[test]
+fn joins_require_each_field_on_every_continuing_path() {
+    // Independent finite state model: bits 0/1 indicate moved left/right.
+    // 4 × 4 incoming-mask pairs; 4 post-join repair masks.
+    fn consume(mask: u8) -> String {
+        [(1, "left"), (2, "right")]
+            .into_iter()
+            .filter(|(bit, _)| mask & bit != 0)
+            .map(|(_, f)| format!("own Bytes prev_{f}=move p.{f};"))
+            .collect()
+    }
+    fn repair(mask: u8) -> String {
+        [(1, "left"), (2, "right")]
+            .into_iter()
+            .filter(|(bit, _)| mask & bit != 0)
+            .map(|(_, f)| format!("p.{f}={NEW};"))
+            .collect()
+    }
+    for a in 0..4 {
+        for b in 0..4 {
+            for fix in 0..4 {
+                let src=format!("{PRE} int f(bool cond){{{INITIAL} if(cond){{{}}}else{{{}}} {} Packet final_packet=move p; return final_packet.tag;}} int main(){{return f(true);}}",consume(a), consume(b), repair(fix));
+                let actual = durc::next::check(&src);
+                let ready = (a | b) & !fix == 0;
+                assert_eq!(actual.is_ok(), ready, "a={a} b={b} fix={fix}: {actual:?}");
+                if let Err(msg) = actual {
+                    assert!(msg.contains("DUR-O001"), "{msg}");
+                }
+            }
+        }
+    }
+}

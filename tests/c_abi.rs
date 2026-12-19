@@ -103,9 +103,9 @@ fn with_path(prefix: &str, path: &Path) -> std::ffi::OsString {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn link_c_caller(lib: &Path, harness: &Path, exe: &Path) {
-    let archive = lib.join("libdur_abi_v1_demo.a");
-    let response = lib.join("dur_abi_v1_demo.link.rsp");
+fn link_c_caller(lib: &Path, harness: &Path, exe: &Path, stem: &str) {
+    let archive = lib.join(format!("lib{stem}.a"));
+    let response = lib.join(format!("{stem}.link.rsp"));
     assert!(response.is_file(), "missing native linker response file");
     success(
         c_compiler(&archive)
@@ -122,14 +122,14 @@ fn link_c_caller(lib: &Path, harness: &Path, exe: &Path) {
 }
 
 #[cfg(target_os = "windows")]
-fn link_c_caller(lib: &Path, harness: &Path, exe: &Path) {
-    let archive = lib.join("dur_abi_v1_demo.lib");
-    let response = lib.join("dur_abi_v1_demo.link.rsp");
+fn link_c_caller(lib: &Path, harness: &Path, exe: &Path, stem: &str) {
+    let archive = lib.join(format!("{stem}.lib"));
+    let response = lib.join(format!("{stem}.link.rsp"));
     assert!(
         archive.is_file() && response.is_file(),
         "missing native linker artifacts"
     );
-    assert!(!lib.join("libdur_abi_v1_demo.a").exists());
+    assert!(!lib.join(format!("lib{stem}.a")).exists());
     let object = lib.join("harness native.obj");
     success(
         Command::new("cl.exe")
@@ -149,7 +149,7 @@ fn link_c_caller(lib: &Path, harness: &Path, exe: &Path) {
             .arg(with_path("/OUT:", exe))
             .arg(object)
             .arg(archive)
-            .arg("@dur_abi_v1_demo.link.rsp")
+            .arg(format!("@{stem}.link.rsp"))
             .output()
             .expect("MSVC link.exe is required for the ABI integration test"),
     );
@@ -275,7 +275,7 @@ fn c_harness_links_and_matches_native_with_scoped_traps() {
         let exe = dir
             .0
             .join(format!("linked-{profile}{}", env::consts::EXE_SUFFIX));
-        link_c_caller(&lib, &harness, &exe);
+        link_c_caller(&lib, &harness, &exe, "dur_abi_v1_demo");
         let actual = success(Command::new(exe).output().unwrap());
         assert_eq!(
             actual.lines().collect::<Vec<_>>(),
@@ -386,5 +386,168 @@ fn rejects_statically_deep_or_oversized_exports() {
             "{res:?}"
         );
         assert!(!out.exists());
+    }
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "requires an x64 MSVC developer prompt"
+)]
+fn native_integer_records_cross_the_abi_by_value() {
+    let dir = Fixture::new();
+    let source = dir.put(
+        "records.dur",
+        r#"
+struct Pair { int left; int right; }
+struct Wide { int a; int b; int c; int d; }
+int combine(bool take, Pair p, int extra, Wide w, Pair q) {
+    if (take) { return p.left - p.right + extra + w.a - w.b + w.c - w.d + q.right; }
+    return q.left;
+}
+int forward(Wide w, Pair p) { return combine(true,p,11,w,p); }
+int main() { return forward(Wide { a: 101, b: -3, c: 47, d: 60 }, Pair { left: -39, right: 12 }); }
+"#,
+    );
+    let native = success(dur().arg("run").arg(&source).output().unwrap());
+    assert_eq!(native.trim(), "63");
+    let lib = dir.0.join("record outputs");
+    let stem = "dur_record_abi_v1_demo";
+    success(
+        dur()
+            .arg("build-c-records")
+            .arg(&source)
+            .arg("demo")
+            .arg(&lib)
+            .output()
+            .unwrap(),
+    );
+    let json = fs::read_to_string(lib.join(format!("{stem}.abi.json"))).unwrap();
+    assert!(json.contains("\"format\":\"dur-c-record-abi-layout-v1\""));
+    assert!(json.contains(
+        "\"name\":\"Wide\",\"tag\":\"dur_record_abi_v1_demo_record_Wide\",\"size\":32,\"align\":8"
+    ));
+    assert!(json.contains("\"name\":\"d\",\"member\":\"dur_d\",\"offset\":24"));
+    assert!(json.contains("\"symbol\":\"dur_record_abi_v1_demo_forward\",\"parameters\":[\"struct dur_record_abi_v1_demo_record_Wide\",\"struct dur_record_abi_v1_demo_record_Pair\"]"));
+
+    let caller = dir.put(
+        "records.c",
+        r#"
+#include "dur_record_abi_v1_demo.h"
+#include <assert.h>
+#include <stddef.h>
+#include <inttypes.h>
+#include <stdio.h>
+typedef struct dur_record_abi_v1_demo_record_Pair Pair;
+typedef struct dur_record_abi_v1_demo_record_Wide Wide;
+_Static_assert(sizeof(Pair)==16 && _Alignof(Pair)==8, "pair layout");
+_Static_assert(offsetof(Pair,dur_right)==8, "pair member order");
+_Static_assert(sizeof(Wide)==32 && _Alignof(Wide)==8, "wide layout");
+_Static_assert(offsetof(Wide,dur_d)==24, "wide member order");
+int main(void) {
+    Pair p={-39,12}, q={17,-11};
+    Wide w={101,-3,47,60};
+    dur_record_abi_v1_result r = dur_record_abi_v1_demo_forward(w,p);
+    assert(r.status==DUR_RECORD_ABI_V1_OK);
+    printf("%" PRId64 "\n",r.value);
+    r=dur_record_abi_v1_demo_combine(0,p,11,w,q);
+    assert(r.status==DUR_RECORD_ABI_V1_OK && r.value==17);
+    r=dur_record_abi_v1_demo_combine(1,p,11,w,q);
+    assert(r.status==DUR_RECORD_ABI_V1_OK && r.value==40);
+    r=dur_record_abi_v1_demo_combine(2,p,11,w,q);
+    assert(r.status==DUR_RECORD_ABI_V1_INPUT && r.value==0);
+    p.dur_left=INT64_MIN;
+    r=dur_record_abi_v1_demo_combine(1,p,11,w,q);
+    assert(r.status==DUR_RECORD_ABI_V1_ARITHMETIC && r.value==0);
+    return 0;
+}
+"#,
+    );
+    let exe = dir.0.join(format!("foreign{}", env::consts::EXE_SUFFIX));
+    link_c_caller(&lib, &caller, &exe, stem);
+    assert_eq!(
+        success(Command::new(exe).output().unwrap()).trim(),
+        native.trim()
+    );
+    // A caller built under nondefault packing must fail at compile time, not
+    // silently call the library with an incompatible aggregate convention.
+    let packed = dir.put(
+        "packed.c",
+        "#pragma pack(push,1)\n#include \"dur_record_abi_v1_demo.h\"\n#pragma pack(pop)\n",
+    );
+    #[cfg(target_os = "windows")]
+    let result = Command::new("cl.exe")
+        .args(["/nologo", "/TC", "/std:c11", "/Zs", "/I"])
+        .arg(&lib)
+        .arg(&packed)
+        .output()
+        .unwrap();
+    #[cfg(not(target_os = "windows"))]
+    let result = c_compiler(&lib.join(format!("lib{stem}.a")))
+        .args(["-std=c11", "-fsyntax-only", "-I"])
+        .arg(&lib)
+        .arg(&packed)
+        .output()
+        .unwrap();
+    assert!(
+        !result.status.success(),
+        "packed translation unit unexpectedly compiled"
+    );
+    let diagnostics = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(diagnostics.contains("layout mismatch"), "{diagnostics}");
+
+    let scalar = dir.0.join("scalar unchanged");
+    let out = dur()
+        .arg("build-c")
+        .arg(&source)
+        .arg("demo")
+        .arg(&scalar)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(!scalar.exists());
+}
+
+#[test]
+fn record_abi_rejects_unsupported_layouts_and_record_returns_without_output() {
+    let dir = Fixture::new();
+    let lib = dir.0.join("never published");
+    for (code, hint) in [
+        ("int f(int x){return x;}", "1..=16"),
+        (
+            "struct Bad { bool x; } int f(Bad b){return 1;}",
+            "flat record",
+        ),
+        (
+            "struct Big { int a;int b;int c;int d;int e; } int f(Big b){return b.a;}",
+            "flat record",
+        ),
+        (
+            "struct A { int x; } struct B { A a; } int f(B b){return b.a.x;}",
+            "flat record",
+        ),
+        (
+            "struct A { int x; } A f(A a){return a;}",
+            "exports other than",
+        ),
+    ] {
+        let src = dir.put("bad.dur", code);
+        let out = dur()
+            .arg("build-c-records")
+            .arg(&src)
+            .arg("demo")
+            .arg(&lib)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(hint),
+            "{code}: {out:?}"
+        );
+        assert!(!lib.exists());
     }
 }

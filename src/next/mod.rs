@@ -8,6 +8,7 @@ pub use c_abi::CAbi;
 mod check;
 mod deterministic;
 mod diagnostics;
+mod effects;
 mod emit;
 mod generic_records;
 mod manifest;
@@ -91,6 +92,11 @@ pub fn emit_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
     c_abi::emit(&abi_program(entry, "build-c")?, namespace)
 }
 
+/// Generate the hosted integer-record input ABI and its C header.
+pub fn emit_record_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
+    c_abi::emit_records(&abi_program(entry, "build-c-records")?, namespace)
+}
+
 /// Lower the bounded scalar subset to a freestanding no_std C-ABI object source.
 /// Also returns the exact function symbols the object must expose. The native
 /// CLI selects and checks the target after compiling the generated source.
@@ -107,6 +113,7 @@ fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, Stri
         // The ordinary front end currently requires an entry, but a C library
         // does not. This checker-only entry is not callable or exported.
         program.functions.push(ast::Function {
+            pure: false,
             name: "main".into(),
             type_params: Vec::new(),
             type_bounds: Vec::new(),

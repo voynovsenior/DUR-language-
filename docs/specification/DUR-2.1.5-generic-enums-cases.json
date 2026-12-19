@@ -1,0 +1,516 @@
+{
+  "schema": "generic-enums-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-GENUM-TEMPLATE": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-GENUM-BOUNDARY": [
+      "check-reject",
+      "check-accept"
+    ],
+    "DUR-GENUM-IDENTITY": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-GENUM-CONSTRUCTOR": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-GENUM-MATCH": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-GENUM-BINDINGS": [
+      "native-run",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "genum-two-parameters-and-concrete-slot",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Pair<A,B>{Both(B,A,int64),First(A),Nil,} enum Other<X>{First(X)} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-unused-parameter",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Pair<A,B>{Value(A)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "unused generic enum type parameter B in Pair"
+      }
+    },
+    {
+      "id": "genum-duplicate-tag",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Pair<A>{Value(A),Value(int)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "duplicate enum variant Pair::Value"
+      }
+    },
+    {
+      "id": "genum-nested-payload",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Deep<A>{Value(Option<A>)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "generic enum payload Deep::Value requires up to 8 scalar or declared type parameters"
+      }
+    },
+    {
+      "id": "genum-owned-payload",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Deep<A>{Value(A,own Bytes)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "generic enum payload Deep::Value requires up to 8 scalar or declared type parameters"
+      }
+    },
+    {
+      "id": "genum-third-parameter",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Trio<A,B,C>{V(A,B,C)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 16: generic enums accept one or two unbounded type parameters"
+      }
+    },
+    {
+      "id": "genum-repeated-type-parameter",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Pair<A,A>{V(A)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 12: duplicate type parameter 'A'"
+      }
+    },
+    {
+      "id": "genum-bounded-template-parameter",
+      "rule": "DUR-GENUM-TEMPLATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T: Marker>{Full(T)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 19: generic enums accept one or two unbounded type parameters"
+      }
+    },
+    {
+      "id": "genum-no-variants",
+      "rule": "DUR-GENUM-BOUNDARY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Void<T>{} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 13: expected identifier"
+      }
+    },
+    {
+      "id": "genum-templates-at-limit",
+      "rule": "DUR-GENUM-BOUNDARY",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E0<T>{V(T)} enum E1<T>{V(T)} enum E2<T>{V(T)} enum E3<T>{V(T)} enum E4<T>{V(T)} enum E5<T>{V(T)} enum E6<T>{V(T)} enum E7<T>{V(T)} enum E8<T>{V(T)} enum E9<T>{V(T)} enum E10<T>{V(T)} enum E11<T>{V(T)} enum E12<T>{V(T)} enum E13<T>{V(T)} enum E14<T>{V(T)} enum E15<T>{V(T)} enum E16<T>{V(T)} enum E17<T>{V(T)} enum E18<T>{V(T)} enum E19<T>{V(T)} enum E20<T>{V(T)} enum E21<T>{V(T)} enum E22<T>{V(T)} enum E23<T>{V(T)} enum E24<T>{V(T)} enum E25<T>{V(T)} enum E26<T>{V(T)} enum E27<T>{V(T)} enum E28<T>{V(T)} enum E29<T>{V(T)} enum E30<T>{V(T)} enum E31<T>{V(T)} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-templates-over-limit",
+      "rule": "DUR-GENUM-BOUNDARY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E0<T>{V(T)} enum E1<T>{V(T)} enum E2<T>{V(T)} enum E3<T>{V(T)} enum E4<T>{V(T)} enum E5<T>{V(T)} enum E6<T>{V(T)} enum E7<T>{V(T)} enum E8<T>{V(T)} enum E9<T>{V(T)} enum E10<T>{V(T)} enum E11<T>{V(T)} enum E12<T>{V(T)} enum E13<T>{V(T)} enum E14<T>{V(T)} enum E15<T>{V(T)} enum E16<T>{V(T)} enum E17<T>{V(T)} enum E18<T>{V(T)} enum E19<T>{V(T)} enum E20<T>{V(T)} enum E21<T>{V(T)} enum E22<T>{V(T)} enum E23<T>{V(T)} enum E24<T>{V(T)} enum E25<T>{V(T)} enum E26<T>{V(T)} enum E27<T>{V(T)} enum E28<T>{V(T)} enum E29<T>{V(T)} enum E30<T>{V(T)} enum E31<T>{V(T)} enum E32<T>{V(T)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "generic enum template limit (32)"
+      }
+    },
+    {
+      "id": "genum-variants-at-limit",
+      "rule": "DUR-GENUM-BOUNDARY",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide<T>{Payload(T),V1,V2,V3,V4,V5,V6,V7,V8,V9,V10,V11,V12,V13,V14,V15,V16,V17,V18,V19,V20,V21,V22,V23,V24,V25,V26,V27,V28,V29,V30,V31} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-variants-over-limit",
+      "rule": "DUR-GENUM-BOUNDARY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide<T>{Payload(T),V1,V2,V3,V4,V5,V6,V7,V8,V9,V10,V11,V12,V13,V14,V15,V16,V17,V18,V19,V20,V21,V22,V23,V24,V25,V26,V27,V28,V29,V30,V31,V32} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 139: too many enum variants (max 32)"
+      }
+    },
+    {
+      "id": "genum-payloads-at-limit",
+      "rule": "DUR-GENUM-BOUNDARY",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide<T>{Payload(T,T,T,T,T,T,T,T)} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-payloads-over-limit",
+      "rule": "DUR-GENUM-BOUNDARY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide<T>{Payload(T,T,T,T,T,T,T,T,T)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 37: too many enum payload types (max 8)"
+      }
+    },
+    {
+      "id": "genum-qualified-return-alias",
+      "rule": "DUR-GENUM-IDENTITY",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=enum_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "api.dur": "module api; pub enum E<T>{Hit(T)} pub E<int64> answer(){return E<int>::Hit(31);}",
+        "main.dur": "module app scoped; import api; int main(){api.E<int> y=api.answer(); match(y){api.E<int64>::Hit(n)=>{return n;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "31\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "genum-int64-float-bool-coexist",
+      "rule": "DUR-GENUM-IDENTITY",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int64> i=Box<int>::Full(1); Box<bool> b=Box<bool>::Full(true); Box<float64> f=Box<float64>::Full(1.0);return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-different-instance",
+      "rule": "DUR-GENUM-IDENTITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<bool>::Empty;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer x: expected Named(\"@record:int:Box\"), found Named(\"@record:bool:Box\")"
+      }
+    },
+    {
+      "id": "genum-different-template",
+      "rule": "DUR-GENUM-IDENTITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum A<T>{V(T)} enum B<T>{V(T)} int main(){A<int> x=B<int>::V(1);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer x: expected Named(\"@record:int:A\"), found Named(\"@record:int:B\")"
+      }
+    },
+    {
+      "id": "genum-swapping-arguments-changes-identity",
+      "rule": "DUR-GENUM-IDENTITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T,U>{V(T,U)} int main(){E<int,bool> x=E<bool,int>::V(true,1);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer x: expected Named(\"@record:int,bool:E\"), found Named(\"@record:bool,int:E\")"
+      }
+    },
+    {
+      "id": "genum-not-scalar-instance",
+      "rule": "DUR-GENUM-IDENTITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<string> y=Box<string>::Empty;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 42: generic type arguments must be int, bool or float64"
+      }
+    },
+    {
+      "id": "genum-unit-and-value",
+      "rule": "DUR-GENUM-CONSTRUCTOR",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> a=Box<int>::Empty;Box<int> b=Box<int>::Full(91);return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-unknown-tag",
+      "rule": "DUR-GENUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Gone;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variant @record:int:Box::Gone"
+      }
+    },
+    {
+      "id": "genum-missing-argument",
+      "rule": "DUR-GENUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong payload arity for @record:int:Box::Full: expected 1, got 0"
+      }
+    },
+    {
+      "id": "genum-unexpected-unit-argument",
+      "rule": "DUR-GENUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Empty(7);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong payload arity for @record:int:Box::Empty: expected 0, got 1"
+      }
+    },
+    {
+      "id": "genum-wrong-argument-type",
+      "rule": "DUR-GENUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(true);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in payload of @record:int:Box::Full: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "genum-tag-and-payload-roundtrip",
+      "rule": "DUR-GENUM-CONSTRUCTOR",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T>{L(T),R(T)} E<int> copy(E<int> v){return v;} int code(E<int> v){match(v){E<int>::R(n)=>{return n+1;},E<int>::L(n)=>{return n;}}} int main(){E<int> x=E<int>::R(20);E<int> y=x;return code(copy(x))+code(y)+code(E<int>::L(10));}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "52\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "genum-constructor-arg-order",
+      "rule": "DUR-GENUM-CONSTRUCTOR",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T>{Pair(T,T)} int tick(mut ref int n){*n=*n+1;return *n;} int main(){mut int n=0;E<int> pair=E<int>::Pair(tick(mut ref n),tick(mut ref n));match(pair){E<int>::Pair(a,b)=>{return a*100+b*10+n;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "122\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "genum-exhaustive-in-reverse-order",
+      "rule": "DUR-GENUM-MATCH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(5);match(x){Box<int>::Full(n)=>{},Box<int>::Empty=>{},}return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-missing-unused-tag",
+      "rule": "DUR-GENUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(5);match(x){Box<int>::Full(n)=>{}}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: non-exhaustive match for @record:int:Box: missing Empty"
+      }
+    },
+    {
+      "id": "genum-duplicate-tag-in-match",
+      "rule": "DUR-GENUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(5);match(x){Box<int>::Empty=>{},Box<int>::Empty=>{},Box<int>::Full(n)=>{}}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate match arm @record:int:Box::Empty"
+      }
+    },
+    {
+      "id": "genum-wrong-pattern-instance",
+      "rule": "DUR-GENUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(5);match(x){Box<bool>::Empty=>{},Box<int>::Full(n)=>{}}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong enum in match pattern: expected @record:int:Box, got @record:bool:Box"
+      }
+    },
+    {
+      "id": "genum-short-pattern",
+      "rule": "DUR-GENUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(5);match(x){Box<int>::Empty=>{},Box<int>::Full=>{}}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong match payload arity for @record:int:Box::Full: expected 1, got 0"
+      }
+    },
+    {
+      "id": "genum-scrutinee-once",
+      "rule": "DUR-GENUM-MATCH",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} Box<int> next(mut ref int v){*v=*v+1;return Box<int>::Full(*v);} int main(){mut int count=2;mut int n=0;match(next(mut ref count)){Box<int>::Full(v)=>{n=v;},Box<int>::Empty=>{n=8;}} return count*10+n;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "33\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "genum-binding-order",
+      "rule": "DUR-GENUM-BINDINGS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T>{A(T,T),B(T,T)} int code(E<int> e){match(e){E<int>::A(x,y)=>{return x*10+y;},E<int>::B(x,y)=>{return y*10+x;}}} int main(){return code(E<int>::A(1,2))+code(E<int>::B(5,3));}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "47\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "genum-duplicate-binding",
+      "rule": "DUR-GENUM-BINDINGS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T>{V(T,T)} int main(){match(E<int>::V(1,2)){E<int>::V(x,x)=>{return x;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate local or parameter: x"
+      }
+    },
+    {
+      "id": "genum-immutable-binding",
+      "rule": "DUR-GENUM-BINDINGS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(5);match(x){Box<int>::Empty=>{},Box<int>::Full(n)=>{n=2;}}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: n"
+      }
+    },
+    {
+      "id": "genum-binding-escape",
+      "rule": "DUR-GENUM-BINDINGS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Box<T>{Empty,Full(T)} int main(){Box<int> x=Box<int>::Full(5);match(x){Box<int>::Empty=>{},Box<int>::Full(n)=>{}}return n;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: n"
+      }
+    }
+  ]
+}

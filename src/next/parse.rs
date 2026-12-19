@@ -682,6 +682,7 @@ impl<'a> Parser<'a> {
                         _ => unreachable!("impl signature parser accepts only concrete types"),
                     };
                     functions.push(Function {
+                        pure: false,
                         name,
                         type_params: Vec::new(),
                         type_bounds: Vec::new(),
@@ -736,6 +737,7 @@ impl<'a> Parser<'a> {
                     fields,
                 });
             } else {
+                let pure = self.accept(Token::Name("pure"));
                 let ret = self.ty()?;
                 let name = self.name()?;
                 if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
@@ -763,6 +765,7 @@ impl<'a> Parser<'a> {
                 };
                 let body = self.block(0)?;
                 functions.push(Function {
+                    pure,
                     name,
                     type_params,
                     type_bounds,
@@ -1534,6 +1537,7 @@ pub(super) fn materialize_defaults(program: &mut Program) {
                 .expect("only defaults in map");
             substitute_block(&mut body, &implementation.ty, tag);
             program.functions.push(Function {
+                pure: false,
                 name: format!("@{name}::{tag}::{method}"),
                 type_params: Vec::new(),
                 type_bounds: Vec::new(),

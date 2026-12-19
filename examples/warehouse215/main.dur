@@ -1,0 +1,20 @@
+module app scoped;
+import lib.stock;
+
+int main() {
+    mut int stock = 12;
+    stock = lib.stock.apply(stock, lib.stock.receive(stock, 30));
+    stock = lib.stock.apply(stock, lib.stock.ship(stock, 7));
+
+    lib.stock.Change overdraw = lib.stock.ship(stock, 40);
+    stock = lib.stock.apply(stock, overdraw);
+    if (stock != 35 || lib.stock.rejection(overdraw) != 2) { return -1; }
+
+    lib.stock.Change overfill = lib.stock.receive(stock, 9223372036854775807);
+    stock = lib.stock.apply(stock, overfill);
+    if (stock != 35 || lib.stock.rejection(overfill) != 1) { return -2; }
+
+    if (lib.stock.apply(9999, lib.stock.receive(9999, 1)) != 10000) { return -3; }
+    if (lib.stock.apply(1, lib.stock.ship(1, 1)) != 0) { return -4; }
+    return stock;
+}

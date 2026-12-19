@@ -1,0 +1,33 @@
+module lib.stock;
+
+pub enum Change { Received(int), Shipped(int), Rejected(int) }
+
+pub Change receive(int current, int units) {
+    if (units <= 0 || current < 0 || current > 10000 || units > 10000 - current) {
+        return Change::Rejected(1);
+    }
+    return Change::Received(current + units);
+}
+
+pub Change ship(int current, int units) {
+    if (units <= 0 || current < 0 || current > 10000 || units > current) {
+        return Change::Rejected(2);
+    }
+    return Change::Shipped(current - units);
+}
+
+pub int apply(int old_stock, Change change) {
+    match (change) {
+        Change::Received(updated) => { return updated; },
+        Change::Shipped(updated) => { return updated; },
+        Change::Rejected(reason) => { return old_stock; },
+    }
+}
+
+pub int rejection(Change change) {
+    match (change) {
+        Change::Received(updated) => { return 0; },
+        Change::Shipped(updated) => { return 0; },
+        Change::Rejected(reason) => { return reason; },
+    }
+}

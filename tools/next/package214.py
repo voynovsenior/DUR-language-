@@ -25,6 +25,9 @@ NESTED_LOANS = "examples/nested-record-loans214.dur"
 EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215.dur",
                 "examples/generic_enums215.dur", "examples/deferred-owner215.dur",
                 "examples/partial-owned-fields215.dur")
+WAREHOUSE_215 = "examples/warehouse215"
+WAREHOUSE_215_FILES = tuple(f"{WAREHOUSE_215}/{name}" for name in
+                            ("README.md", "dur.project", "main.dur", "lib/stock.dur"))
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
 PORTABLE_LOOP = "examples/portable_loop.dur"
@@ -101,6 +104,17 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
         for example in EXAMPLES_215:
             check([cli, "check", folder / example], work, sans, "OK")
             check([cli, "run", folder / example], work, env, "42", timeout=600)
+        warehouse = folder / WAREHOUSE_215
+        check([cli, "package", "check", warehouse], work, sans, "OK")
+        for profile in ("debug", "speed"):
+            output = work / f"warehouse-{profile}{'.exe' if os.name == 'nt' else ''}"
+            built = run([cli, "package", "build", "--profile", profile, warehouse, output],
+                        work, env, timeout=600)
+            if built.returncode != 0 or not output.is_file():
+                raise ValueError(f"warehouse {profile} build failed: {built!r}")
+            built_output = run([output], work, sans)
+            if built_output.returncode != 0 or built_output.stdout != "35\n" or built_output.stderr:
+                raise ValueError(f"warehouse {profile} returned unexpected result: {built_output!r}")
     check([cli, "check", folder / "examples/byte-loop-return214.dur"], work, sans, "OK")
     check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
@@ -293,7 +307,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
         sources["README-RU.md"] = ROOT / "tools/next/README-215-ZIP-RU.md"
         sources["docs/stability-gates-2.1.5.json"] = ROOT / "docs/stability-gates-2.1.5.json"
         sources["docs/DUR-2.1.5-READINESS-RU.md"] = ROOT / "docs/DUR-2.1.5-READINESS-RU.md"
-        for name in (*EXAMPLES_215, "docs/adr/0044-scalar-trait-associated-types.md",
+        for name in (*EXAMPLES_215, *WAREHOUSE_215_FILES, "docs/adr/0044-scalar-trait-associated-types.md",
                      "docs/adr/0045-ownership-diagnostic-ranges.md",
                      "docs/adr/0046-signed-minimum-literal.md",
                      "docs/adr/0047-concrete-generic-records.md",
@@ -304,6 +318,12 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0054-owned-byte-record-field-moves.md",
                      "docs/adr/0055-c-abi-layout-manifest.md",
                      "docs/adr/0056-cli-protocol-discovery.md",
+                     "docs/adr/0057-local-affine-record-transfers.md",
+                     "docs/adr/0058-transitive-pure-functions.md",
+                     "docs/adr/0060-pinned-offline-package-sources.md",
+                     "docs/adr/0061-hosted-record-abi.md",
+                     "docs/adr/0064-scalar-verifier-budget.md",
+                     "docs/specification/DUR-2.1.5-generic-enums.md",
                      "docs/specification/DUR-2.1.5-scalar-core.md",
                      "docs/specification/DUR-2.1.5-scalar-core.ebnf",
                      "docs/specification/DUR-2.1.5-named-ownership.md"):

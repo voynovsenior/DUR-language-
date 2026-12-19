@@ -30,7 +30,7 @@ python3 tools/workspace/dur_workspace.py check examples/workspace214 --compiler 
 python3 tools/workspace/dur_workspace.py run examples/workspace214 --compiler ./dur-next
 ```
 
-В PowerShell используйте `python` и `--compiler .\dur-next.exe`. Ожидаемые ответы по порядку: `verified`, `OK`, `214`. Менеджер проверяет версии и содержимое перечисленных локальных зависимостей; он не разрешает пакеты из сети. Документ об ограничениях языка и статусе готовности: [DUR 2.1.5-dev](docs/DUR-2.1.5-READINESS-RU.md). Поставка CLI не включает IDE, Rust, внешние SDK и не означает поддержку системного ядра или Android.
+В PowerShell используйте `python` и `--compiler .\dur-next.exe`. Ожидаемые ответы по порядку: `verified`, `OK`, `214`. Менеджер проверяет версии и содержимое локальных зависимостей и поддерживает закреплённые внешние исходники в автономном кэше. Запросов к сетевому реестру нет. Документ об ограничениях языка и статусе готовности: [DUR 2.1.5-dev](docs/DUR-2.1.5-READINESS-RU.md). Поставка CLI не включает IDE, Rust, внешние SDK и не означает поддержку системного ядра или Android.
 
 Рядом с архивом находится файл `.zip.sha256`. Перед распаковкой можно сверить контрольную сумму ZIP через `shasum -a 256` (macOS), `sha256sum` (Linux) или `Get-FileHash -Algorithm SHA256` (PowerShell). Контрольная сумма позволяет проверить полученные байты, но не заменяет цифровую подпись издателя.
 
@@ -42,3 +42,6 @@ python3 tools/workspace/dur_workspace.py run examples/workspace214 --compiler ./
 без Rust. С установленным Rust команда `run` печатает `42`. Ссылки на
 скалярные поля в разных ветвях вложенной записи не конфликтуют; одновременный
 доступ к заимствованному полю через саму запись проверяется компилятором.
+
+Пакетный пример `examples/warehouse215` проверяется через `package check` без Rust.
+С установленным Rust выполните `package run --profile speed examples/warehouse215`: ожидаемый остаток — `35`.

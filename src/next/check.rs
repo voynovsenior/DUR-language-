@@ -36,6 +36,7 @@ struct Checker<'a> {
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     current: Option<&'a Function>,
     calls: RefCell<BTreeSet<(&'a str, &'a str)>>,
+    external_effects: RefCell<BTreeMap<&'a str, &'static str>>,
     instance_calls: RefCell<InstanceCalls<'a>>,
     loops: usize,
     frame_cells: usize,
@@ -664,6 +665,12 @@ impl<'a> Checker<'a> {
                     return Err(format!("local binding is not callable: {name}"));
                 }
                 if let Some(builtin) = builtins::resolve(name) {
+                    if let (Some(f), Some(effect)) = (self.current, builtin.external_effect) {
+                        self.external_effects
+                            .borrow_mut()
+                            .entry(&f.name)
+                            .or_insert(effect);
+                    }
                     if args.len() != builtin.args.len() {
                         return Err(format!(
                             "wrong number of arguments for {name}: expected {}, found {}",
@@ -878,13 +885,16 @@ impl<'a> Checker<'a> {
                 } => {
                     let ty = self.local_type(ty)?;
                     let actual = if self.affine_record(&ty) {
-                        let Expr::Record(record, fields) = value else {
-                            return Err(
-                                "a record with owned Bytes requires a local record initializer"
-                                    .into(),
-                            );
-                        };
-                        self.record_literal(record, fields)?
+                        match value {
+                            Expr::Record(record, fields) => self.record_literal(record, fields)?,
+                            // Whole affine transfers are restricted to this initializer.
+                            // The normal expression checker still rejects using an affine
+                            // record as a call argument, return, or temporary.
+                            Expr::Move(source, _) => self.lookup(source)?.ty.clone(),
+                            _ => return Err(
+                                "a record with owned Bytes requires a local record initializer or explicit move".into()
+                            ),
+                        }
                     } else {
                         self.expr(value)?
                     };
@@ -1141,6 +1151,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         scopes: Vec::new(),
         current: None,
         calls: RefCell::default(),
+        external_effects: RefCell::default(),
         instance_calls: RefCell::default(),
         loops: 0,
         frame_cells: 0,
@@ -1413,7 +1424,9 @@ pub fn check(p: &Program) -> Result<(), String> {
         })()
         .map_err(|msg: String| format!("{}: {msg}", f.name))?;
     }
-    reject_generic_cycles(p, &c.calls.into_inner())?;
+    let calls = c.calls.into_inner();
+    reject_generic_cycles(p, &calls)?;
+    super::effects::check(p, &calls, c.external_effects.into_inner())?;
     bound_instances(p, &c.instance_calls.into_inner())
 }
 
@@ -1434,6 +1447,7 @@ mod tests {
             scopes: vec![BTreeMap::new()],
             current: None,
             calls: RefCell::default(),
+            external_effects: RefCell::default(),
             instance_calls: RefCell::default(),
             loops: 0,
             frame_cells: 0,
@@ -1581,6 +1595,7 @@ mod tests {
                         scopes: vec![BTreeMap::new()],
                         current: None,
                         calls: RefCell::default(),
+                        external_effects: RefCell::default(),
                         instance_calls: RefCell::default(),
                         loops: 0,
                         frame_cells: 0,

@@ -278,7 +278,7 @@ impl<'a> Graph<'a> {
                 _ => {}
             },
             Expr::Move(n, range) => {
-                let Binding::Owner(root) = self.lookup(n)? else {
+                let (Binding::Owner(root) | Binding::Place(root)) = self.lookup(n)? else {
                     return Err("DUR-O004: expected owner".into());
                 };
                 self.step_at(Event::Move(root), *range)?;
@@ -397,7 +397,7 @@ impl<'a> Graph<'a> {
                     }
                     Type::Named(_) => {
                         let place = self.owner(name);
-                        if matches!(value, Expr::Record(..)) {
+                        if matches!(value, Expr::Record(..) | Expr::Move(..)) {
                             self.step(Event::Init(place))?;
                         }
                         Binding::Place(place)
@@ -698,9 +698,15 @@ impl<'a> Graph<'a> {
             {
                 continue;
             }
-            if matches!(n.ev, Event::Move(v) if v == id)
-                || matches!(n.ev, Event::Issue(loan) if self.loans[loan].owner == id)
-            {
+            let accessed = match n.ev {
+                Event::Move(v) | Event::Read(v) | Event::Init(v) => Some(v),
+                Event::Issue(loan) => Some(self.loans[loan].owner),
+                _ => None,
+            };
+            // Init of the missing place (or of an ancestor) killed this
+            // fact above. A write to a descendant of a wholly moved local
+            // cannot initialize an individual field of that consumed record.
+            if accessed.is_some_and(|v| self.owners[id].overlaps(&self.owners[v])) {
                 let reason = match why {
                     Absent::Deferred => "DUR-O006: use before definite initialization",
                     Absent::Moved => "DUR-O001: use after move",

@@ -1,4 +1,6 @@
 """CLI tests: python3 tools/workspace/test_workspace.py [DUR_TEST_COMPILER=... via env]."""
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -182,6 +184,98 @@ class WorkspaceTest(unittest.TestCase):
         self.invoke("bundle", str(absent), error="dur.lock is stale")
         self.assertFalse(absent.exists())
         self.assertFalse(list(Path(self.temp.name).glob(".dur-bundle-*")))
+
+    def pin_package(self, name):
+        cache = self.root / ".dur-cache"
+        cache.mkdir(exist_ok=True)
+        pin = self.invoke("cache-package", name, str(cache))
+        version = json.loads((self.root / "dur.workspace.json").read_text())["packages"][name]["version"]
+        def replace(cfg):
+            cfg["format"] = 2
+            cfg["packages"][name] = {"version": version, "pin": pin}
+        self.config(replace)
+        shutil.rmtree(self.root / name)
+        self.invoke("lock")
+        return cache / (pin.split(":")[1] + ".json"), pin
+
+    def test_external_transitive_sources_are_offline_portable_and_canonical(self):
+        cache, base_pin = self.pin_package("base")
+        _, calc_pin = self.pin_package("calc")
+        lock = json.loads((self.root / "dur.lock").read_text())
+        self.assertEqual(lock["format"], 2)
+        self.assertEqual(lock["packages"]["base"]["pin"], base_pin)
+        self.assertEqual(lock["packages"]["calc"]["dependencies"], {"base": "1.0.0"})
+        self.assertEqual(self.invoke("cache-package", "calc", str(cache.parent)), calc_pin)
+        self.assertEqual(self.invoke("verify"), "verified")
+        if "DUR_TEST_COMPILER" in os.environ:
+            self.assertEqual(self.invoke("check", "--compiler", os.environ["DUR_TEST_COMPILER"]), "OK")
+            self.assertEqual(self.invoke("run", "--compiler", os.environ["DUR_TEST_COMPILER"]), "214")
+        first, second = [Path(self.temp.name) / n for n in ("pinned.zip", "relocated.zip")]
+        self.invoke("bundle", str(first))
+        with ZipFile(first) as archive:
+            self.assertIn(".dur-cache/" + cache.name, archive.namelist())
+            self.assertNotIn("base/lib.dur", archive.namelist())
+            self.root = Path(self.temp.name) / "offline-relocated"
+            archive.extractall(self.root)
+        self.assertEqual(self.invoke("verify"), "verified")
+        self.invoke("bundle", str(second))
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+
+    def test_pins_never_fall_back_to_local_update_or_overwrite(self):
+        cache, pin = self.pin_package("base")
+        original = cache.read_bytes()
+        (self.root / "base").mkdir()
+        cache.unlink()
+        self.invoke("lock", error=cache.name)
+        cache.write_bytes(original + b" ")
+        self.invoke("verify", error="source pin mismatch")
+        self.invoke("lock", error="source pin mismatch")
+        self.assertEqual(json.loads((self.root / "dur.lock").read_text())["packages"]["base"]["pin"], pin)
+        cache.write_bytes(original)
+        self.config(lambda c: c["packages"]["base"].update(pin="sha256:../x"))
+        self.invoke("lock", error="exact lowercase")
+        self.config(lambda c: c["packages"]["base"].update(pin=pin, path="base"))
+        self.invoke("lock", error="invalid fields")
+        self.config(lambda c: c["packages"]["base"].pop("path"))
+        self.config(lambda c: c.update(format=1))
+        self.invoke("lock", error="invalid fields")
+
+    def test_external_object_identity_members_graph_and_no_clobber(self):
+        cache, pin = self.pin_package("base")
+        valid = json.loads(cache.read_bytes())
+        def attempt(edit, error):
+            obj = json.loads(json.dumps(valid))
+            edit(obj)
+            data = (json.dumps(obj, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            h = hashlib.sha256(data).hexdigest()
+            (cache.parent / (h + ".json")).write_bytes(data)
+            self.config(lambda c: c["packages"]["base"].update(pin="sha256:" + h))
+            self.invoke("lock", error=error)
+        attempt(lambda o: o.update(name="calc"), "identity/version mismatch")
+        attempt(lambda o: o.update(version="2.0.0"), "identity/version mismatch")
+        attempt(lambda o: o["sources"].update({"../lib.dur": ""}), "nonportable")
+        attempt(lambda o: o["sources"].update({"other.dur": "////"}), "utf-8")
+        attempt(lambda o: o["sources"].update({"other.dur": "/x=="}), "noncanonical")
+        attempt(lambda o: o["sources"].update({"other.dur": base64.b64encode(b"a" * 65537).decode()}), "oversize")
+        attempt(lambda o: o["dependencies"].update(calc="1.0.0"), "dependency cycle")
+        self.config(lambda c: c["packages"]["base"].update(pin=pin))
+        bad_cache = Path(self.temp.name) / "other-cache"
+        bad_cache.mkdir()
+        (bad_cache / cache.name).write_bytes(b"keep")
+        self.invoke("cache-package", "base", str(bad_cache), error="existing cache object differs")
+        self.assertEqual((bad_cache / cache.name).read_bytes(), b"keep")
+
+    def test_cache_publication_requires_a_valid_lock_and_root_is_local(self):
+        cache = self.root / ".dur-cache"
+        cache.mkdir()
+        self.invoke("cache-package", "unused", str(cache), error="unknown package")
+        app_pin = self.invoke("cache-package", "app", str(cache))
+        (self.root / "app/main.dur").write_bytes(b"")
+        self.invoke("cache-package", "base", str(cache), error="dur.lock is stale")
+        self.assertEqual(len(list(cache.iterdir())), 1)
+        self.config(lambda c: c.update(format=2))
+        self.config(lambda c: c["packages"].update(app={"pin": app_pin, "version": "2.1.4"}))
+        self.invoke("lock", error="root must be local")
 
     @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
     def test_check_build_run_real_compiler_and_exclude_unlisted_files(self):

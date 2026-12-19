@@ -19,7 +19,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -220,13 +220,14 @@ fn execute(
     Ok(())
 }
 
-fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+fn build_c(args: &[OsString], records: bool) -> Result<(), Box<dyn Error>> {
     let (profile, rest) = Profile::select(args)?;
     let [source, namespace, output] = rest else {
         return Err(USAGE.into());
     };
-    let target = c_abi214::Target::host()
-        .ok_or("C ABI v1 currently targets Linux x86_64 GNU, macOS ARM64/x86_64, and Windows x64 MSVC")?;
+    let target = c_abi214::Target::host().ok_or(
+        "C ABI v1 currently targets Linux x86_64 GNU, macOS ARM64/x86_64, and Windows x64 MSVC",
+    )?;
     let namespace = namespace
         .to_str()
         .ok_or("C ABI v1 namespace must be ASCII")?;
@@ -234,7 +235,11 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if fs::symlink_metadata(output).is_ok() {
         return Err("build-c requires a new output directory (not overwritten)".into());
     }
-    let library = durc::next::emit_c_abi_file(Path::new(source), namespace)?;
+    let library = if records {
+        durc::next::emit_record_c_abi_file(Path::new(source), namespace)?
+    } else {
+        durc::next::emit_c_abi_file(Path::new(source), namespace)?
+    };
     let stage = Stage::new(&env::temp_dir())?;
     let input = stage.0.join("library.rs");
     let response_name = format!("{}.link.rsp", library.stem);
@@ -343,7 +348,10 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [cmd] if cmd == "--version" => println!("DUR Next {}", durc::SUITE_VERSION),
         [cmd] if cmd == "--suite-version" => println!("{}", durc::SUITE_VERSION),
         [cmd] if cmd == "--protocol-json" => {
-            println!("{}", durc::protocol::describe(durc::protocol::CliTool::Next));
+            println!(
+                "{}",
+                durc::protocol::describe(durc::protocol::CliTool::Next)
+            );
         }
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
         [cmd, file] if cmd == "check-deterministic" => {
@@ -393,7 +401,8 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             io::stdout().write_all(checked.as_bytes())?;
         }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
-        [cmd, rest @ ..] if cmd == "build-c" => build_c(rest)?,
+        [cmd, rest @ ..] if cmd == "build-c" => build_c(rest, false)?,
+        [cmd, rest @ ..] if cmd == "build-c-records" => build_c(rest, true)?,
         [cmd, rest @ ..] if cmd == "build-freestanding" => freestanding214::build(rest)?,
         [cmd, rest @ ..] if is_native_op(cmd) => native_command(cmd, rest, false)?,
         _ => return Err(USAGE.into()),

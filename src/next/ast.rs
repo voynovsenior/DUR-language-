@@ -155,6 +155,7 @@ pub struct MatchArm {
 
 #[derive(Debug)]
 pub struct Function {
+    pub pure: bool,
     pub name: String,
     pub type_params: Vec<String>,
     pub type_bounds: Vec<(String, String)>,

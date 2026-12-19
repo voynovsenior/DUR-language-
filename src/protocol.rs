@@ -16,7 +16,7 @@ pub fn describe(tool: CliTool) -> String {
             crate::SUITE_VERSION,
             concat!(
                 r#"{"check_json":1,"package_check_json":1,"deterministic_native":1,"#,
-                r#""c_abi":1,"freestanding_scalar":1}"#
+                r#""c_abi":1,"c_record_abi":1,"freestanding_scalar":1}"#
             ),
         ),
         CliTool::Portable => (

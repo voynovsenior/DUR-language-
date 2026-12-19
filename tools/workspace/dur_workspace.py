@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""DUR local source workspace v1. See docs/adr/0009-local-workspace-lock.md."""
+"""DUR local and content-pinned source workspaces. See ADR 0009 and ADR 0060."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -99,52 +100,113 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def snapshot(root, *, portable=None):
+PIN = re.compile(r"sha256:([a-f0-9]{64})\Z")
+CACHE = ".dur-cache"
+MAX_OBJECT = 2 * 1024 * 1024
+
+
+def canonical(obj):
+    return (json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
+
+
+def external_package(root, name, version, pin):
+    match = PIN.fullmatch(pin) if isinstance(pin, str) else None
+    require(match, "expected exact lowercase SHA-256 pin: " + name)
+    filename = match[1] + ".json"
+    raw = read(directory(root, [CACHE]) / filename, MAX_OBJECT)
+    require(digest(raw) == match[1], "source pin mismatch: " + name)
+    obj = json.loads(raw.decode("ascii"), object_pairs_hook=object_pairs)
+    keys(obj, "format name version dependencies manifest sources", "external source object")
+    require(obj["format"] == "dur-source-v1" and obj["name"] == name and obj["version"] == version,
+            "external package identity/version mismatch: " + name)
+    require(isinstance(obj["sources"], dict) and 1 <= len(obj["sources"]) <= MAX_FILES,
+            "invalid external source inventory")
+    require(canonical(obj) == raw, "noncanonical external source object")
+    return obj, filename, raw
+
+
+def decode_member(encoded, limit):
+    require(isinstance(encoded, str) and len(encoded) <= (limit + 2) // 3 * 4,
+            "invalid/oversize external source member")
+    data = base64.b64decode(encoded, validate=True)
+    require(len(data) <= limit and base64.b64encode(data).decode("ascii") == encoded,
+            "noncanonical/oversize external source member")
+    return data
+
+
+def source_object(name, version, deps, manifest, sources):
+    def b64(data):
+        return base64.b64encode(data).decode("ascii")
+    return canonical(dict(format="dur-source-v1", name=name, version=version, dependencies=deps,
+                          manifest=b64(manifest), sources={path: b64(data) for path, data in sources.items()}))
+
+
+def snapshot(root, *, portable=None, export_name=None, exported=None):
     cfg = json.loads(read(root / "dur.workspace.json", 65536).decode("utf-8"), object_pairs_hook=object_pairs)
     keys(cfg, "format root packages", "dur.workspace.json")
-    require(type(cfg["format"]) is int and cfg["format"] == 1, "unsupported workspace format")
+    fmt = cfg["format"]
+    require(type(fmt) is int and fmt in (1, 2), "unsupported workspace format")
     pkgs, app = cfg["packages"], cfg["root"]
     require(isinstance(pkgs, dict) and 1 <= len(pkgs) <= 64, "invalid package count")
     require(identifier(app) and app in pkgs, "unknown root package")
+    if export_name is not None:
+        require(identifier(export_name) and export_name in pkgs, "unknown package to export")
     records, staged, roots = {}, {}, []
     count = total = 0
     for name, pkg in sorted(pkgs.items()):
         require(identifier(name), "invalid package name: " + name)
-        keys(pkg, "path version sources dependencies", name)
-        path, version, srcs, deps = pkg["path"], pkg["version"], pkg["sources"], pkg["dependencies"]
+        pinned = fmt == 2 and isinstance(pkg, dict) and "pin" in pkg
+        keys(pkg, "pin version" if pinned else "path version sources dependencies", name)
+        version = pkg["version"]
         require(isinstance(version, str) and VERSION.fullmatch(version), "invalid exact version: " + name)
-        path_parts = parts(path)
-        require(not any(path_parts[:len(p)] == p or p[:len(path_parts)] == path_parts for p in roots),
-                "overlapping package paths: " + path)
-        roots.append(path_parts)
-        folder = directory(root, path_parts)
+        if pinned:
+            require(name != app, "workspace root must be local")
+            obj, filename, raw_obj = external_package(root, name, version, pkg["pin"])
+            srcs, deps = sorted(obj["sources"]), obj["dependencies"]
+            manifest = decode_member(obj["manifest"], 8192)
+            location = {"pin": pkg["pin"]}
+            if portable is not None:
+                portable[CACHE + "/" + filename] = raw_obj
+        else:
+            path, srcs, deps = pkg["path"], pkg["sources"], pkg["dependencies"]
+            path_parts = parts(path)
+            require(not any(path_parts[:len(p)] == p or p[:len(path_parts)] == path_parts for p in roots),
+                    "overlapping package paths: " + path)
+            roots.append(path_parts)
+            folder = directory(root, path_parts)
+            manifest = read(folder / "dur.project", 8192)
+            location = {"path": path}
+            if portable is not None:
+                portable[path + "/dur.project"] = manifest
         require(isinstance(srcs, list) and 1 <= len(srcs) <= MAX_FILES, "invalid source count: " + name)
-        require(isinstance(deps, dict), "invalid dependencies for " + name)
+        require(isinstance(deps, dict) and len(deps) <= 64, "invalid dependencies for " + name)
         for dep, ver in deps.items():
             require(identifier(dep) and isinstance(ver, str) and VERSION.fullmatch(ver), "invalid dependency: " + dep)
-        manifest = read(folder / "dur.project", 8192)
         entry = package_entry(manifest, name, version)
         require(entry in srcs, "entry missing from declared sources: " + name)
         if name == app:
             staged["dur.project"] = manifest
-        if portable is not None:
-            portable[path + "/dur.project"] = manifest
-        hashes = {}
+        hashes, export_files = {}, {}
         for src in srcs:
             fs = parts(src, True)
             require(src not in hashes, "duplicate source: " + src)
             count += 1
             require(count <= MAX_FILES, "workspace source count exceeds 64")
-            raw = read(directory(folder, fs[:-1]) / fs[-1], 65536)
+            raw = (decode_member(obj["sources"][src], 65536) if pinned
+                   else read(directory(folder, fs[:-1]) / fs[-1], 65536))
             total += len(raw)
             require(total <= MAX_BYTES, "workspace sources exceed 1 MiB")
             raw.decode("utf-8")
             hashes[src] = digest(raw)
             target = src if name == app else "vendor/" + name + "/" + src
             staged[target] = raw
-            if portable is not None:
+            if portable is not None and not pinned:
                 portable[path + "/" + src] = raw
-        records[name] = dict(path=path, version=version, dependencies=deps, sources=hashes, manifest_sha256=digest(manifest))
+            if name == export_name:
+                export_files[src] = raw
+        records[name] = dict(version=version, dependencies=deps, sources=hashes, manifest_sha256=digest(manifest), **location)
+        if name == export_name:
+            exported.append(source_object(name, version, deps, manifest, export_files))
 
     done, stack = set(), []
     def visit(name):
@@ -159,13 +221,15 @@ def snapshot(root, *, portable=None):
         done.add(name)
     visit(app)
     require(len(done) == len(records), "unreachable workspace packages: " + ", ".join(sorted(set(records) - done)))
-    content = json.dumps(dict(format=1, root=app, packages=records), indent=2, sort_keys=True) + "\n"
+    content = json.dumps(dict(format=fmt, root=app, packages=records), indent=2, sort_keys=True) + "\n"
     canonical_lock = content.encode("ascii")
+    require(len(canonical_lock) <= MAX_OBJECT, "workspace lock exceeds 2 MiB")
     if portable is not None:
-        packages = {name: {"path": row["path"], "version": row["version"],
-                           "sources": sorted(row["sources"]), "dependencies": row["dependencies"]}
+        packages = {name: ({"pin": row["pin"], "version": row["version"]} if "pin" in row else
+                           {"path": row["path"], "version": row["version"],
+                           "sources": sorted(row["sources"]), "dependencies": row["dependencies"]})
                     for name, row in records.items()}
-        canonical_config = json.dumps({"format": 1, "root": app, "packages": packages},
+        canonical_config = json.dumps({"format": fmt, "root": app, "packages": packages},
                                       indent=2, sort_keys=True) + "\n"
         portable["dur.workspace.json"] = canonical_config.encode("ascii")
         portable["dur.lock"] = canonical_lock
@@ -214,12 +278,37 @@ def create_bundle(path, files):
             temp.unlink(missing_ok=True)
 
 
+def publish_object(cache_dir, data):
+    node(cache_dir, True)
+    hexdigest = digest(data)
+    path = cache_dir / (hexdigest + ".json")
+    # Same-directory no-clobber publication, including under concurrent exporters.
+    with tempfile.NamedTemporaryFile(dir=cache_dir, prefix=".dur-object-", delete=False) as out:
+        temp = Path(out.name)
+        try:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+            out.close()
+            try:
+                os.link(temp, path)
+            except FileExistsError:
+                require(read(path, MAX_OBJECT) == data, "existing cache object differs")
+        finally:
+            out.close()
+            temp.unlink(missing_ok=True)
+    return "sha256:" + hexdigest
+
+
 def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("lock", "verify", "check", "run", "build", "bundle"):
+    for name in ("lock", "verify", "check", "run", "build", "bundle", "cache-package"):
         cmd = sub.add_parser(name)
         cmd.add_argument("directory", type=Path)
+        if name == "cache-package":
+            cmd.add_argument("name")
+            cmd.add_argument("cache_directory", type=Path)
         if name in ("build", "bundle"):
             cmd.add_argument("output", type=Path)
         if name in ("check", "run", "build"):
@@ -229,12 +318,16 @@ def cli(argv=None):
     root = args.directory.resolve(strict=True)
     lock = root / "dur.lock"
     portable = {} if args.action == "bundle" else None
-    expected, files = snapshot(root, portable=portable)
+    exported = []
+    expected, files = snapshot(root, portable=portable, export_name=getattr(args, "name", None), exported=exported)
     if args.action == "lock":
         publish(lock, expected)
         print("locked")
         return 0
     require(read(lock, 2 * 1024 * 1024) == expected, "dur.lock is stale; review changes, then explicitly run lock")
+    if args.action == "cache-package":
+        print(publish_object(args.cache_directory, exported[0]))
+        return 0
     if args.action == "verify":
         print("verified")
         return 0

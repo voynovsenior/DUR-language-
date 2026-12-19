@@ -1,6 +1,7 @@
 //! Versioned scalar C ABI. Unlike the native executable backend, defined DUR
 //! traps return status values; no C pointer is accepted or dereferenced.
 use super::{ast::*, builtins};
+mod records;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -24,7 +25,7 @@ const STATUS_CODES: [(&str, i64); 5] = [
 
 struct Export {
     symbol: String,
-    parameters: Vec<&'static str>,
+    parameters: Vec<String>,
     bool_result: bool,
 }
 
@@ -34,6 +35,7 @@ pub struct CAbi {
     pub stem: String,
     prefix: &'static str,
     exports: Vec<Export>,
+    records: Vec<records::Record>,
 }
 
 fn json_text(out: &mut String, value: &str) {
@@ -60,7 +62,12 @@ impl CAbi {
         header: &str,
         response: &str,
     ) -> String {
-        let mut out = String::from("{\n  \"format\":\"dur-c-abi-layout-v1\",\n  \"abi\":");
+        let format = if self.records.is_empty() {
+            "dur-c-abi-layout-v1"
+        } else {
+            "dur-c-record-abi-layout-v1"
+        };
+        let mut out = format!("{{\n  \"format\":\"{format}\",\n  \"abi\":");
         json_text(&mut out, self.prefix);
         out.push_str(",\n  \"target\":");
         json_text(&mut out, target);
@@ -83,7 +90,18 @@ impl CAbi {
             }
             write!(out, "\"{}\":{value}", name.to_ascii_lowercase()).unwrap();
         }
-        out.push_str("},\n  \"exports\":[\n");
+        out.push_str("},\n");
+        if !self.records.is_empty() {
+            out.push_str("  \"records\":[");
+            for (i, record) in self.records.iter().enumerate() {
+                if i != 0 {
+                    out.push(',');
+                }
+                record.describe(&mut out);
+            }
+            out.push_str("],\n");
+        }
+        out.push_str("  \"exports\":[\n");
         for (i, export) in self.exports.iter().enumerate() {
             if i != 0 {
                 out.push_str(",\n");
@@ -114,6 +132,7 @@ impl CAbi {
 }
 
 struct Admission<'p> {
+    record_inputs: bool,
     nodes: usize,
     allowed: &'p BTreeMap<&'p str, usize>,
     calls: BTreeSet<usize>,
@@ -143,6 +162,7 @@ impl Admission<'_> {
         match e {
             Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => {}
             Expr::Unary(_, inner) => self.expr(inner)?,
+            Expr::Field(base, _, _) if self.record_inputs => self.expr(base)?,
             Expr::Binary(_, a, b) => {
                 self.expr(a)?;
                 self.expr(b)?;
@@ -220,14 +240,14 @@ fn safe_c_name(name: &str) -> bool {
 }
 
 pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
-    emit_for(program, namespace, false)
+    emit_for(program, namespace, AbiMode::Scalar)
 }
 
 pub(super) fn emit_freestanding(
     program: &Program,
     namespace: &str,
 ) -> Result<(CAbi, Vec<String>), String> {
-    let abi = emit_for(program, namespace, true)?;
+    let abi = emit_for(program, namespace, AbiMode::Freestanding)?;
     let names = abi
         .exports
         .iter()
@@ -236,7 +256,20 @@ pub(super) fn emit_freestanding(
     Ok((abi, names))
 }
 
-fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CAbi, String> {
+#[derive(PartialEq, Eq)]
+enum AbiMode {
+    Scalar,
+    Records,
+    Freestanding,
+}
+
+pub(super) fn emit_records(program: &Program, namespace: &str) -> Result<CAbi, String> {
+    emit_for(program, namespace, AbiMode::Records)
+}
+
+fn emit_for(program: &Program, namespace: &str, mode: AbiMode) -> Result<CAbi, String> {
+    let freestanding = mode == AbiMode::Freestanding;
+    let record_inputs = mode == AbiMode::Records;
     let n = namespace.as_bytes();
     if !(1..=24).contains(&n.len())
         || !n[0].is_ascii_lowercase()
@@ -246,7 +279,7 @@ fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CA
     {
         return Err("C ABI v1 namespace must match [a-z][a-z0-9]{0,23}".into());
     }
-    if !program.structs.is_empty()
+    if (!record_inputs && !program.structs.is_empty())
         || !program.enums.is_empty()
         || !program.traits.is_empty()
         || !program.static_methods.is_empty()
@@ -254,6 +287,17 @@ fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CA
     {
         return Err(unavailable("records, enums, and traits"));
     }
+    let prefix = match mode {
+        AbiMode::Scalar => "dur_abi_v1",
+        AbiMode::Records => "dur_record_abi_v1",
+        AbiMode::Freestanding => "dur_freestanding_v1",
+    };
+    let stem = format!("{prefix}_{namespace}");
+    let records = if record_inputs {
+        records::collect(program, &stem)?
+    } else {
+        Vec::new()
+    };
     // A standard CLI main can coexist with exports, but never becomes reachable
     // from a wrapper: only the checked functions below enter the closed graph.
     let functions: Vec<_> = program
@@ -288,10 +332,16 @@ fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CA
                 f.name
             ));
         }
-        if !scalar(&f.ret) || f.params.iter().any(|(t, _)| !scalar(t)) {
+        if !scalar(&f.ret)
+            || f.params.iter().any(|(t, _)| {
+                !scalar(t)
+                    && !matches!(t, Type::Named(name) if records.iter().any(|r| r.name == *name))
+            })
+        {
             return Err(unavailable("exports other than int/int64 and bool"));
         }
         let mut pass = Admission {
+            record_inputs,
             nodes: 0,
             allowed: &allowed,
             calls: BTreeSet::new(),
@@ -305,12 +355,6 @@ fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CA
         depth(i, &calls, &mut marks)?;
     }
 
-    let prefix = if freestanding {
-        "dur_freestanding_v1"
-    } else {
-        "dur_abi_v1"
-    };
-    let stem = format!("{prefix}_{namespace}");
     let upper = stem.to_ascii_uppercase();
     let mut rust = String::new();
     if freestanding {
@@ -346,7 +390,21 @@ fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CA
     for (name, status) in STATUS_CODES {
         writeln!(header, "#define {macros}_{name} {status}").unwrap();
     }
-    header.push_str("#endif\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+    header.push_str("#endif\n");
+    if record_inputs {
+        header.push_str("#include <stddef.h>\n");
+    }
+    header.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+    if record_inputs {
+        header.push_str("#ifdef __cplusplus\n#define DUR_RECORD_ABI_V1_LAYOUT_ASSERT static_assert\n#define DUR_RECORD_ABI_V1_LAYOUT_ALIGN alignof\n#else\n#define DUR_RECORD_ABI_V1_LAYOUT_ASSERT _Static_assert\n#define DUR_RECORD_ABI_V1_LAYOUT_ALIGN _Alignof\n#endif\n");
+        writeln!(header, "DUR_RECORD_ABI_V1_LAYOUT_ASSERT(sizeof({prefix}_result) == {RESULT_SIZE} && DUR_RECORD_ABI_V1_LAYOUT_ALIGN({prefix}_result) == {RESULT_ALIGN} && offsetof({prefix}_result, value) == {VALUE_OFFSET} && offsetof({prefix}_result, status) == {STATUS_OFFSET}, \"DUR result layout mismatch\");").unwrap();
+        for record in &records {
+            record.declare(&mut rust, &mut header);
+        }
+        header.push_str(
+            "#undef DUR_RECORD_ABI_V1_LAYOUT_ASSERT\n#undef DUR_RECORD_ABI_V1_LAYOUT_ALIGN\n",
+        );
+    }
     let mut exports = Vec::new();
     for f in functions {
         write!(rust, "fn {}(", encoded("dur_impl_", &f.name)).unwrap();
@@ -379,10 +437,17 @@ fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CA
             if i != 0 {
                 header.push_str(", ");
             }
-            let (wire, c) = if *t == Type::Int {
-                ("i64", "int64_t")
-            } else {
-                ("u8", "uint8_t")
+            let (wire, c) = match t {
+                Type::Int => ("i64".into(), "int64_t".into()),
+                Type::Bool => ("u8".into(), "uint8_t".into()),
+                Type::Named(name) => {
+                    let r = records
+                        .iter()
+                        .find(|r| r.name == *name)
+                        .ok_or_else(|| unavailable("unknown record"))?;
+                    (rust_type(t), format!("struct {}", r.tag))
+                }
+                _ => return Err(unavailable("non-ABI parameter")),
             };
             writeln!(rust, "    arg{i}: {wire},").unwrap();
             write!(header, "{c} arg{i}").unwrap();
@@ -425,6 +490,7 @@ fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CA
         stem,
         prefix,
         exports,
+        records,
     })
 }
 
@@ -436,10 +502,11 @@ fn encoded(prefix: &str, name: &str) -> String {
     out
 }
 
-fn rust_type(t: &Type) -> &'static str {
+fn rust_type(t: &Type) -> String {
     match t {
-        Type::Int => "i64",
-        Type::Bool => "bool",
+        Type::Int => "i64".into(),
+        Type::Bool => "bool".into(),
+        Type::Named(name) => encoded("DurRecord", name),
         _ => unreachable!("types admitted before emission"),
     }
 }
@@ -461,6 +528,11 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
         Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
         Expr::Name(name, _) => out.push_str(&encoded("dur_bind_", name)),
+        Expr::Field(base, field, _) => {
+            out.push('(');
+            emit_expr(out, base)?;
+            write!(out, ").dur_{field}").unwrap();
+        }
         Expr::Unary(op, inner) => {
             out.push('(');
             if *op == Unary::Not {

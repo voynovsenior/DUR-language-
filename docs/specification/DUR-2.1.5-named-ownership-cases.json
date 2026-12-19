@@ -35,6 +35,11 @@
     ],
     "DUR-OWN-BYTE-BOUNDS": [
       "host-runtime"
+    ],
+    "DUR-OWN-AFFINE-RECORD-TRANSFER": [
+      "host-runtime",
+      "check-accept",
+      "check-reject"
     ]
   },
   "cases": [
@@ -518,6 +523,82 @@
         "stdout": "",
         "stderr": "DUR runtime error: bytes slice out of bounds\n"
       }
+    },
+    {
+      "id": "restored-record-moves-as-one-value",
+      "rule": "DUR-OWN-AFFINE-RECORD-TRANSFER",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { own Bytes body; int tag; }\nint main() { mut Packet p=Packet{body:own_bytes(bytes_from_hex(\"15\")),tag:21}; own Bytes saved=move p.body; p.body=move saved; Packet q=move p; return q.tag+bytes_get(borrow_bytes(ref q.body),0); }\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-transfer-chain",
+      "rule": "DUR-OWN-AFFINE-RECORD-TRANSFER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { own Bytes body; int tag; }\nint main() { mut Packet p=Packet{body:own_bytes(bytes_from_hex(\"15\")),tag:21}; Packet q=move p; Packet z=move q; return z.tag; }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "record-transfer-after-path-dependent-partial-move",
+      "rule": "DUR-OWN-AFFINE-RECORD-TRANSFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { own Bytes body; int tag; }\nint main() { mut Packet p=Packet{body:own_bytes(bytes_from_hex(\"15\")),tag:21}; if(true){own Bytes saved=move p.body;} Packet q=move p; return q.tag; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'p.body'"
+      }
+    },
+    {
+      "id": "whole-transfer-consumes-scalar-fields",
+      "rule": "DUR-OWN-AFFINE-RECORD-TRANSFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { own Bytes body; int tag; }\nint main() { mut Packet p=Packet{body:own_bytes(bytes_from_hex(\"15\")),tag:21}; Packet q=move p; return p.tag; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'p'"
+      }
+    },
+    {
+      "id": "field-assignment-cannot-resurrect-whole-record",
+      "rule": "DUR-OWN-AFFINE-RECORD-TRANSFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { own Bytes body; int tag; }\nint main() { mut Packet p=Packet{body:own_bytes(bytes_from_hex(\"15\")),tag:21}; Packet q=move p; p.body=own_bytes(bytes_from_hex(\"00\")); return q.tag; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'p'"
+      }
+    },
+    {
+      "id": "whole-transfer-conflicts-with-live-shared-field-loan",
+      "rule": "DUR-OWN-AFFINE-RECORD-TRANSFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { own Bytes body; int tag; }\nint main() { mut Packet p=Packet{body:own_bytes(bytes_from_hex(\"15\")),tag:21}; ref int old=ref p.tag; Packet q=move p; return *old; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p'"
+      }
     }
   ],
   "conflict_ranges": {
@@ -543,6 +624,18 @@
         "file": "main.dur",
         "start": 185,
         "end": 209
+      }
+    },
+    "whole-transfer-conflicts-with-live-shared-field-loan": {
+      "primary": {
+        "file": "main.dur",
+        "start": 154,
+        "end": 160
+      },
+      "related": {
+        "file": "main.dur",
+        "start": 134,
+        "end": 143
       }
     }
   }

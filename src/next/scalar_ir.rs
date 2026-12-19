@@ -1,7 +1,7 @@
 //! Typed control-flow IR for the deterministic scalar native profile.
 //! Native emission uses the same verified artifact as source admission.
 use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace as Ty, Stmt, Type, Unary};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 mod rust_backend;
 
@@ -84,14 +84,15 @@ pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
     if !signature.params.is_empty() || signature.ret != Ty::Int {
         return Err("invalid main signature".into());
     }
+    let mut budget = VerifyBudget(MAX_VERIFY_WORK);
     let functions = p
         .functions
         .iter()
         .zip(&sigs)
         .map(|(f, sig)| {
-            let build = || {
+            let mut build = || {
                 let graph = lower(f, &ids)?;
-                let block_stacks = verify(&graph, sig, &sigs)?;
+                let block_stacks = verify(&graph, sig, &sigs, &mut budget)?;
                 Ok(VerifiedFunction {
                     graph,
                     block_stacks,
@@ -302,21 +303,53 @@ fn pop(stack: &mut Vec<Ty>, ty: Ty) -> R<()> {
     }
 }
 
-fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<Vec<Vec<Ty>>> {
+// Compile-time fixed-point accounting; independent of runtime fuel (ADR 0064).
+const MAX_VERIFY_WORK: usize = 1 << 20;
+struct VerifyBudget(usize);
+impl VerifyBudget {
+    fn charge(&mut self, units: usize) -> R<()> {
+        self.0 = self
+            .0
+            .checked_sub(units)
+            .ok_or_else(|| format!("scalar verification work limit ({MAX_VERIFY_WORK})"))?;
+        Ok(())
+    }
+}
+
+fn verify(
+    g: &Graph,
+    sig: &Signature,
+    sigs: &[Signature],
+    budget: &mut VerifyBudget,
+) -> R<Vec<Vec<Ty>>> {
+    let words = g.locals.len().div_ceil(64);
+    budget.charge(g.blocks.len())?;
+    budget.charge(words)?;
+    budget.charge(sig.params.len())?;
     if !g.locals.starts_with(&sig.params) {
         return Err("parameter slot type mismatch".into());
     }
     // Incoming stacks must agree exactly; a local is initialized at a join
     // only if every incoming path initialized it. The bit set can only
     // shrink on revisits, so back-edges reach a finite fixed point.
-    let mut entry_init = vec![false; g.locals.len()];
-    entry_init[..sig.params.len()].fill(true);
+    let mut entry_init = vec![0u64; words];
+    for id in 0..sig.params.len() {
+        entry_init[id / 64] |= 1u64 << (id % 64);
+    }
     let mut incoming = vec![None; g.blocks.len()];
     *incoming.first_mut().ok_or("missing entry")? = Some((Vec::new(), entry_init));
-    let mut work = vec![0];
-    while let Some(i) = work.pop() {
-        let (mut stack, mut init) = incoming[i].clone().expect("queued block");
+    let mut queued = vec![false; g.blocks.len()];
+    queued[0] = true;
+    let mut work = VecDeque::from([0usize]);
+    while let Some(i) = work.pop_front() {
+        queued[i] = false;
         let block = &g.blocks[i];
+        let saved = incoming[i].as_ref().expect("queued block");
+        budget.charge(1)?;
+        budget.charge(saved.0.len())?;
+        budget.charge(words)?;
+        budget.charge(block.ops.len())?;
+        let (mut stack, mut init) = saved.clone();
         for op in &block.ops {
             match *op {
                 Op::Tick => (),
@@ -324,7 +357,7 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<Vec<Vec<Ty>>> {
                 Op::Bool(_) => stack.push(Ty::Bool),
                 Op::Read(id) => {
                     let ty = *g.locals.get(id).ok_or("unknown local slot")?;
-                    if !init[id] {
+                    if (init[id / 64] & (1u64 << (id % 64))) == 0 {
                         return Err(format!("read of uninitialized slot {id}"));
                     }
                     stack.push(ty);
@@ -334,7 +367,7 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<Vec<Vec<Ty>>> {
                         return Err("cannot write parameter slot".into());
                     }
                     pop(&mut stack, *g.locals.get(id).ok_or("unknown local slot")?)?;
-                    init[id] = true;
+                    init[id / 64] |= 1u64 << (id % 64);
                 }
                 Op::Unary(u) => {
                     let ty = if u == Unary::Neg { Ty::Int } else { Ty::Bool };
@@ -355,6 +388,7 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<Vec<Vec<Ty>>> {
                 }
                 Op::Call(id) => {
                     let f = sigs.get(id).ok_or("unknown callee")?;
+                    budget.charge(f.params.len())?;
                     for t in f.params.iter().rev() {
                         pop(&mut stack, *t)?
                     }
@@ -381,26 +415,30 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<Vec<Vec<Ty>>> {
             let slot = incoming
                 .get_mut(j)
                 .ok_or("branch target outside function")?;
-            match slot {
+            budget.charge(1)?;
+            budget.charge(stack.len())?;
+            budget.charge(words)?;
+            let changed = match slot {
                 Some((prev, _)) if prev != &stack => {
                     return Err("unequal stack at control-flow join".into())
                 }
                 Some((_, prev_init)) => {
                     let mut changed = false;
                     for (prev, new) in prev_init.iter_mut().zip(&init) {
-                        if *prev && !*new {
-                            *prev = false;
-                            changed = true;
-                        }
+                        let intersection = *prev & *new;
+                        changed |= intersection != *prev;
+                        *prev = intersection;
                     }
-                    if changed {
-                        work.push(j);
-                    }
+                    changed
                 }
                 None => {
                     *slot = Some((stack.clone(), init.clone()));
-                    work.push(j)
+                    true
                 }
+            };
+            if changed && !queued[j] {
+                queued[j] = true;
+                work.push_back(j);
             }
         }
     }
@@ -478,6 +516,7 @@ mod tests {
                 params: vec![Ty::Bool, Ty::Int],
                 ret: Ty::Int,
             }],
+            &mut VerifyBudget(MAX_VERIFY_WORK),
         )
         .map(|_| ())
     }
@@ -537,13 +576,15 @@ mod tests {
     fn checks_definite_initialization_even_when_later_path_weakens_a_join() {
         use Exit::*;
         use Op::*;
-        // LIFO explores block 2 first; revisiting 3 must invalidate its read.
-        let make = |left| {
+        // FIFO reaches 3 via 1 before the longer path 2 -> 4 -> 3.
+        // Revisiting 3 must invalidate its read when the latter path weakens it.
+        let make = |late| {
             vec![
                 block(vec![Bool(false)], If(1, 2)),
-                block(left, Jump(3)),
                 block(vec![Int(1), Write(0)], Jump(3)),
+                block(vec![], Jump(4)),
                 block(vec![Read(0)], Return),
+                block(late, Jump(3)),
             ]
         };
         assert!(test_graph(make(vec![]))
@@ -551,6 +592,30 @@ mod tests {
             .contains("uninitialized slot"));
         test_graph(make(vec![Int(1), Write(0)])).unwrap();
     }
+    #[test]
+    fn initialization_mask_preserves_adjacent_word_boundaries() {
+        let sig = Signature {
+            params: vec![Ty::Int; 64],
+            ret: Ty::Int,
+        };
+        for (reads, error) in [
+            (vec![Op::Read(63)], false),
+            (vec![Op::Read(64)], true),
+            (vec![Op::Int(1), Op::Write(64), Op::Read(64)], false),
+            (vec![Op::Int(1), Op::Write(64), Op::Read(127)], true),
+            (vec![Op::Int(1), Op::Write(127), Op::Read(127)], false),
+        ] {
+            let g = Graph {
+                locals: vec![Ty::Int; 128],
+                blocks: vec![block(reads, Exit::Return)],
+            };
+            assert_eq!(
+                verify(&g, &sig, &[], &mut VerifyBudget(MAX_VERIFY_WORK)).is_err(),
+                error
+            );
+        }
+    }
+
     #[test]
     fn rejects_parameter_writes_at_the_ir_boundary() {
         let sig = Signature {
@@ -565,7 +630,7 @@ mod tests {
             )],
         };
         assert_eq!(
-            verify(&graph, &sig, &[]).unwrap_err(),
+            verify(&graph, &sig, &[], &mut VerifyBudget(MAX_VERIFY_WORK)).unwrap_err(),
             "cannot write parameter slot"
         );
     }

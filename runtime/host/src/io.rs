@@ -380,12 +380,40 @@ fn tcp_error(e: io::Error) -> IoFailure {
 
 fn send_receive(bytes: Bytes) -> Result<Vec<u8>, IoFailure> {
     claim(&TCP_LEFT, "TCP call limit (64)")?;
-    let addr = endpoint()?;
+    send_receive_at(endpoint()?, bytes)
+}
+
+fn send_receive_at(addr: SocketAddr, bytes: Bytes) -> Result<Vec<u8>, IoFailure> {
     let request = read_bytes(bytes);
     if request.len() > MAX_PAYLOAD {
         return Err(failure(LIMIT, "TCP request exceeds 1 MiB"));
     }
     exchange(addr, &request, TCP_TIMEOUT).map_err(tcp_error)
+}
+
+/// Opaque thread-local authority to the configured actual loopback peer only.
+#[derive(Clone, Copy)]
+pub struct LoopbackTcpCap {
+    peer: SocketAddr,
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+fn loopback_authority(peer: SocketAddr) -> Option<LoopbackTcpCap> {
+    (peer.port() != 0 && peer.ip().is_loopback()).then_some(LoopbackTcpCap {
+        peer,
+        _thread: std::marker::PhantomData,
+    })
+}
+
+pub fn tcp_loopback_cap() -> Option<LoopbackTcpCap> {
+    endpoint().ok().and_then(loopback_authority)
+}
+
+pub fn tcp_exchange_with(capability: LoopbackTcpCap, bytes: Bytes) -> BytesResult {
+    recover_bytes(
+        claim(&TCP_LEFT, "TCP call limit (64)")
+            .and_then(|()| send_receive_at(capability.peer, bytes)),
+    )
 }
 
 pub fn tcp_exchange(bytes: Bytes) -> Bytes {
@@ -427,6 +455,16 @@ mod io_tests {
             err.contains("DUR runtime error") && err.contains(expected),
             "{err}"
         );
+    }
+
+    #[test]
+    fn loopback_authority_denies_other_addresses_without_opening_a_socket() {
+        for addr in ["127.0.0.1:42", "[::1]:42"] {
+            assert!(loopback_authority(addr.parse().unwrap()).is_some(), "{addr}");
+        }
+        for addr in ["192.0.2.1:42", "0.0.0.0:42", "127.0.0.1:0", "[::ffff:127.0.0.1]:42"] {
+            assert!(loopback_authority(addr.parse().unwrap()).is_none(), "{addr}");
+        }
     }
 
     #[test]

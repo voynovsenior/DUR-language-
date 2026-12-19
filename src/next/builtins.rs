@@ -128,6 +128,18 @@ pub fn resolve(name: &str) -> Option<Builtin> {
             &[Text],
             BytesResult,
         ),
+        "tcp_loopback_cap" => (
+            Some("loopback TCP authority acquisition (tcp_loopback_cap)"),
+            "dur_host::cap_io::tcp_loopback_cap",
+            &[],
+            Type::Option(Box::new(Type::LoopbackTcpCap)),
+        ),
+        "tcp_exchange_with" => (
+            Some("loopback network I/O (tcp_exchange_with)"),
+            "dur_host::cap_io::tcp_exchange_with",
+            &[Type::LoopbackTcpCap, Bytes],
+            BytesResult,
+        ),
         "try_tcp_exchange" => (
             Some("network I/O (try_tcp_exchange)"),
             "dur_host::cap_io::try_tcp_exchange",

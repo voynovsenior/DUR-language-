@@ -70,6 +70,7 @@ fn reserved(name: &str) -> bool {
             | "cast"
             | "CastError"
             | "StorageReadCap"
+            | "LoopbackTcpCap"
             | "int64"
             | "bool"
             | "Bytes"
@@ -922,6 +923,8 @@ impl<'a> Parser<'a> {
             Type::Float
         } else if self.accept(Token::Name("bool")) {
             Type::Bool
+        } else if self.accept(Token::Name("LoopbackTcpCap")) {
+            Type::LoopbackTcpCap
         } else if self.accept(Token::Name("StorageReadCap")) {
             Type::StorageReadCap
         } else if self.accept(Token::Name("CastError")) {

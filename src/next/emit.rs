@@ -116,6 +116,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::Never => "!".into(),
         Type::CastError => "DurCastError".into(),
         Type::StorageReadCap => "dur_host::cap_io::StorageReadCap".into(),
+        Type::LoopbackTcpCap => "dur_host::cap_io::LoopbackTcpCap".into(),
         Type::Bytes => "dur_host::Bytes".into(),
         Type::Text => "dur_host::Text".into(),
         Type::Json => "dur_host::Json".into(),

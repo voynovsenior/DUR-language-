@@ -29,6 +29,7 @@ pub enum Type {
     Never,
     CastError,
     StorageReadCap,
+    LoopbackTcpCap,
     Int,
     UInt,
     Narrow(NarrowInt),
@@ -237,6 +238,7 @@ impl Type {
                 | Self::Char
                 | Self::CastError
                 | Self::StorageReadCap
+                | Self::LoopbackTcpCap
                 | Self::Bytes
                 | Self::Text
                 | Self::Json

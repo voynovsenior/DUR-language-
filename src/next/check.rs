@@ -2,7 +2,7 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError StorageReadCap Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -206,6 +206,7 @@ impl Argument {
             | Type::Never
             | Type::CastError
             | Type::StorageReadCap
+            | Type::LoopbackTcpCap
             | Type::Vector(_)
             | Type::Narrow(_)
             | Type::Float32

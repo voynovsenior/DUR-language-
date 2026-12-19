@@ -395,7 +395,8 @@ impl Resolver<'_> {
             Type::Auto(_) if exposed => {
                 return Err("auto is only available for local bindings".into())
             }
-            Type::Auto(_) | Type::Void | Type::Never | Type::CastError | Type::StorageReadCap => {}
+            Type::Auto(_) | Type::Void | Type::Never | Type::CastError
+                | Type::StorageReadCap | Type::LoopbackTcpCap => {}
             Type::Param(_)
             | Type::Int
             | Type::Float

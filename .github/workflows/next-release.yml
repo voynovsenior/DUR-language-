@@ -1,0 +1,87 @@
+name: DUR Next native compiler release
+on:
+  push:
+    branches: [release/dur-next-v0.2.0-alpha.1]
+permissions:
+  contents: read
+concurrency:
+  group: dur-next-v0.2.0-alpha.1
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'voynovsenior/DUR-language-'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            variant: macOS-arm64
+            binary: target/release/dur-next
+          - os: macos-15-intel
+            variant: macOS-x64
+            binary: target/release/dur-next
+          - os: windows-latest
+            variant: Windows-x64
+            binary: target/release/dur-next.exe
+          - os: ubuntu-latest
+            variant: Linux-x64
+            binary: target/release/dur-next
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: rustc --version
+      - run: cargo test --all-targets
+      - run: cargo build --release --bin dur-next
+      - run: python tools/next/package.py ${{ matrix.variant }} ${{ matrix.binary }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dur-next-checked-${{ matrix.variant }}
+          path: dist-next/DUR-Next-0.2.0-alpha.1-${{ matrix.variant }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish verified compiler archives
+    needs: package
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/dur-next-v0.2.0-alpha.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: dur-next-checked-*
+          path: assets
+          merge-multiple: true
+      - name: Publish all verified ZIPs without overwriting existing releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: dur-next-v0.2.0-alpha.1
+        run: |
+          set -euo pipefail
+          cd assets
+          archives=(DUR-Next-0.2.0-alpha.1-{macOS-arm64,macOS-x64,Windows-x64,Linux-x64}.zip)
+          for archive in "${archives[@]}"; do
+            test -s "$archive"
+            unzip -tq "$archive" >/dev/null
+          done
+          sha256sum "${archives[@]}" > SHA256SUMS.txt
+          cat > "${RUNNER_TEMP}/notes.md" <<'NOTES'
+          **DUR Next 0.2.0 Alpha 1** — отдельный нативный компилятор на базе Rust.
+
+          Выберите подходящий ZIP в **Assets** и распакуйте целиком. На Mac с чипом Apple (включая M5) скачивайте `macOS-arm64`; для Intel Mac — `macOS-x64`. Для `build` и `run` нужен установленный `rustc`. Команды и пример находятся в архиве.
+
+          Попробуйте `./dur-next run ledger_batch.dur` или `.\dur-next.exe run ledger_batch.dur` в PowerShell. Тест в каждом распакованном архиве проверяет, что нативная программа выводит 910. Это пример обработки пакета списаний, не блокчейн. Старый `.durb` и DUR Studio не менялись.
+
+          В этой альфе есть функции, типы `int` и `bool`, структуры, фиксированные массивы, `if/else` и `while`. Сетевых, дисковых и криптографических API пока нет. macOS CLI не нотарифицирован Apple; Windows CLI не подписан издательским сертификатом.
+          NOTES
+          gh release create "$TAG" "${archives[@]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "DUR Next 0.2.0 Alpha 1" --notes-file "${RUNNER_TEMP}/notes.md"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft

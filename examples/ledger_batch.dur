@@ -1,0 +1,39 @@
+// A local teaching example: no signatures, storage, network or consensus.
+struct Account {
+    int balance;
+    int nonce;
+}
+
+struct Batch {
+    int[3] amounts;
+    int[3] nonces;
+}
+
+bool valid_debit(Account account, int debit, int nonce) {
+    return debit > 0 && debit <= account.balance && nonce == account.nonce;
+}
+
+Account apply_debit(Account account, int debit, int nonce) {
+    if (!valid_debit(account, debit, nonce)) {
+        return account;
+    }
+    return Account { balance: account.balance - debit, nonce: account.nonce + 1 };
+}
+
+Account process_batch(Account initial, Batch batch) {
+    mut Account account = initial;
+    mut int i = 0;
+    while (i < 3) {
+        account = apply_debit(account, batch.amounts[i], batch.nonces[i]);
+        i += 1;
+    }
+    return account;
+}
+
+int main() {
+    Account initial = Account { balance: 1000, nonce: 0 };
+    // Two accepted debits; the final operation repeats nonce 1 and is rejected.
+    Batch batch = Batch { amounts: [30, 60, 60], nonces: [0, 1, 1] };
+    Account result = process_batch(initial, batch);
+    return result.balance;
+}

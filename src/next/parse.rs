@@ -1,0 +1,872 @@
+use super::ast::*;
+
+const MAX_SOURCE: usize = 65_536;
+const MAX_TOKENS: usize = 10_000;
+const MAX_DEPTH: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Token<'a> {
+    Name(&'a str),
+    Int(i64),
+    Text(&'a str),
+    Sym(&'a str),
+    Eof,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Spanned<'a> {
+    token: Token<'a>,
+    byte: usize,
+}
+
+fn error(byte: usize, context: impl std::fmt::Display) -> String {
+    format!("byte {byte}: {context}")
+}
+
+fn start_name(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_'
+}
+
+fn continue_name(byte: u8) -> bool {
+    start_name(byte) || byte.is_ascii_digit()
+}
+
+fn reserved(name: &str) -> bool {
+    matches!(
+        name,
+        "int"
+            | "int64"
+            | "bool"
+            | "Bytes"
+            | "Json"
+            | "true"
+            | "false"
+            | "mut"
+            | "struct"
+            | "return"
+            | "if"
+            | "else"
+            | "while"
+            | "break"
+            | "continue"
+            | "import"
+            | "module"
+            | "pub"
+            | "private"
+            | "const"
+            | "auto"
+            | "static"
+            | "enum"
+            | "trait"
+            | "impl"
+            | "match"
+            | "for"
+            | "loop"
+            | "void"
+            | "never"
+            | "own"
+            | "ref"
+            | "move"
+            | "async"
+            | "await"
+            | "spawn"
+            | "extern"
+            | "unsafe"
+            | "pure"
+            | "deterministic"
+            | "contract"
+            | "state"
+            | "type"
+            | "as"
+            | "in"
+            | "where"
+            | "self"
+            | "super"
+            | "uint"
+            | "char"
+            | "string"
+            | "byte"
+            | "int8"
+            | "int16"
+            | "int32"
+            | "int128"
+            | "uint8"
+            | "uint16"
+            | "uint32"
+            | "uint64"
+            | "uint128"
+            | "uint256"
+            | "float32"
+            | "float64"
+    )
+}
+
+fn text_literal(raw: &str, at: usize) -> Result<String, String> {
+    let mut chars = raw.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let escaped = match chars.next() {
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('t') => '\t',
+            Some('0') => '\0',
+            Some('"') => '"',
+            Some('\\') => '\\',
+            _ => return Err(error(at, "unsupported string escape")),
+        };
+        out.push(escaped);
+    }
+    Ok(out)
+}
+
+fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
+    if source.len() > MAX_SOURCE {
+        return Err(error(0, "source limit (65536 bytes)"));
+    }
+
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    let mut pos = 0;
+    while let Some(&head) = bytes.get(pos) {
+        let start = pos;
+        if head.is_ascii_whitespace() {
+            pos += 1;
+            continue;
+        }
+        let pair = bytes.get(pos..pos + 2);
+        if pair == Some(b"//") {
+            pos += 2;
+            while bytes.get(pos).is_some_and(|b| *b != b'\n') {
+                pos += 1;
+            }
+            continue;
+        }
+        if pair == Some(b"/*") {
+            pos += 2;
+            while pos < bytes.len() && bytes.get(pos..pos + 2) != Some(b"*/") {
+                pos += 1;
+            }
+            if pos == bytes.len() {
+                return Err(error(start, "unterminated block comment"));
+            }
+            pos += 2;
+            continue;
+        }
+        if tokens.len() == MAX_TOKENS {
+            return Err(error(start, "token limit (10000)"));
+        }
+
+        let token = if start_name(head) {
+            pos += 1;
+            while bytes.get(pos).is_some_and(|b| continue_name(*b)) {
+                pos += 1;
+            }
+            Token::Name(&source[start..pos])
+        } else if head.is_ascii_digit() {
+            pos += 1;
+            while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
+                pos += 1;
+            }
+            if bytes.get(pos).is_some_and(|b| start_name(*b)) {
+                return Err(error(
+                    start,
+                    "only decimal integers without suffixes or separators are supported",
+                ));
+            }
+            let value = source[start..pos]
+                .parse()
+                .map_err(|_| error(start, "integer literal out of int64 range"))?;
+            Token::Int(value)
+        } else if head == b'"' {
+            pos += 1;
+            let payload = pos;
+            loop {
+                match bytes.get(pos).copied() {
+                    Some(b'"') => break,
+                    Some(b'\\') => {
+                        pos += 1;
+                        match bytes.get(pos).copied() {
+                            Some(b'n' | b'r' | b't' | b'0' | b'"' | b'\\') => pos += 1,
+                            _ => return Err(error(pos, "unsupported string escape")),
+                        }
+                    }
+                    Some(0..=31 | 127) => return Err(error(pos, "unescaped control in string")),
+                    Some(_) => pos += 1,
+                    None => return Err(error(start, "unterminated string")),
+                }
+            }
+            let raw = &source[payload..pos];
+            pos += 1;
+            Token::Text(raw)
+        } else {
+            if matches!(pair, Some(b"++" | b"--")) {
+                return Err(error(start, "increment and decrement are not supported"));
+            }
+            if matches!(
+                pair,
+                Some(
+                    b"=="
+                        | b"!="
+                        | b"<="
+                        | b">="
+                        | b"&&"
+                        | b"||"
+                        | b"+="
+                        | b"-="
+                        | b"*="
+                        | b"/="
+                        | b"%="
+                )
+            ) {
+                pos += 2;
+            } else if b"{}[](),.;:=+-*/%!<>".contains(&head) {
+                pos += 1;
+            } else {
+                return Err(error(start, "unsupported character"));
+            }
+            Token::Sym(&source[start..pos])
+        };
+        tokens.push(Spanned { token, byte: start });
+    }
+    tokens.push(Spanned {
+        token: Token::Eof,
+        byte: source.len(),
+    });
+    Ok(tokens)
+}
+
+struct Parser<'a> {
+    tokens: Vec<Spanned<'a>>,
+    pos: usize,
+}
+
+struct Measured {
+    expr: Expr,
+    depth: usize,
+}
+
+impl Measured {
+    fn new(expr: Expr, depth: usize, byte: usize) -> Result<Self, String> {
+        if depth > MAX_DEPTH {
+            return Err(error(byte, "expression tree depth limit (64)"));
+        }
+        Ok(Self { expr, depth })
+    }
+
+    fn leaf(expr: Expr) -> Self {
+        Self { expr, depth: 1 }
+    }
+}
+
+impl<'a> Parser<'a> {
+    fn cursor(&self) -> Spanned<'a> {
+        // The end token is never consumed, so repeated failed lookahead is safe.
+        self.tokens[self.pos]
+    }
+
+    fn peek(&self) -> Token<'a> {
+        self.cursor().token
+    }
+
+    fn next_token(&self) -> Token<'a> {
+        self.tokens
+            .get(self.pos + 1)
+            .map_or(Token::Eof, |spanned| spanned.token)
+    }
+
+    fn take(&mut self) -> Spanned<'a> {
+        let spanned = self.cursor();
+        if spanned.token != Token::Eof {
+            self.pos += 1;
+        }
+        spanned
+    }
+
+    fn fail(&self, message: impl std::fmt::Display) -> String {
+        error(self.cursor().byte, message)
+    }
+
+    fn accept(&mut self, token: Token<'_>) -> bool {
+        if self.peek() == token {
+            self.take();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, token: Token<'_>, what: &str) -> Result<(), String> {
+        if self.accept(token) {
+            Ok(())
+        } else {
+            Err(self.fail(format!("expected {what}")))
+        }
+    }
+
+    fn sym(&mut self, sym: &str) -> Result<(), String> {
+        self.expect(Token::Sym(sym), &format!("'{sym}'"))
+    }
+
+    fn name(&mut self) -> Result<String, String> {
+        let spanned = self.take();
+        match spanned.token {
+            Token::Name(name) if !reserved(name) => Ok(name.into()),
+            Token::Name(name) => Err(error(
+                spanned.byte,
+                format!("reserved word '{name}' is not an identifier"),
+            )),
+            _ => Err(error(spanned.byte, "expected identifier")),
+        }
+    }
+
+    fn ty(&mut self) -> Result<Type, String> {
+        let element = if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
+            Type::Int
+        } else if self.accept(Token::Name("bool")) {
+            Type::Bool
+        } else if self.accept(Token::Name("Bytes")) {
+            Type::Bytes
+        } else if self.accept(Token::Name("string")) {
+            Type::Text
+        } else if self.accept(Token::Name("Json")) {
+            Type::Json
+        } else {
+            Type::Named(self.name()?)
+        };
+        if !self.accept(Token::Sym("[")) {
+            return Ok(element);
+        }
+        let length = self.take();
+        match length.token {
+            Token::Int(n) if (1..=64).contains(&n) => {
+                self.sym("]")?;
+                Ok(Type::Array(Box::new(element), n as usize))
+            }
+            _ => Err(error(
+                length.byte,
+                "array length must be a decimal integer in 1..=64",
+            )),
+        }
+    }
+
+    fn looks_like_index_assignment(&self) -> bool {
+        if !matches!(self.peek(), Token::Name(name) if !reserved(name))
+            || self.next_token() != Token::Sym("[")
+        {
+            return false;
+        }
+        let mut depth = 1_usize;
+        for (i, item) in self.tokens.iter().enumerate().skip(self.pos + 2) {
+            match item.token {
+                Token::Sym("[") => depth += 1,
+                Token::Sym("]") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self
+                            .tokens
+                            .get(i + 1)
+                            .and_then(|next| assignment(next.token))
+                            .is_some();
+                    }
+                }
+                Token::Sym(";") | Token::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn program(&mut self) -> Result<Program, String> {
+        let mut structs = Vec::new();
+        let mut functions = Vec::new();
+        while self.peek() != Token::Eof {
+            if self.accept(Token::Name("struct")) {
+                let name = self.name()?;
+                self.sym("{")?;
+                let mut fields = Vec::new();
+                while !self.accept(Token::Sym("}")) {
+                    let ty = self.ty()?;
+                    let field = self.name()?;
+                    self.sym(";")?;
+                    fields.push((ty, field));
+                }
+                structs.push(StructDef { name, fields });
+            } else {
+                let ret = self.ty()?;
+                let name = self.name()?;
+                self.sym("(")?;
+                let mut params = Vec::new();
+                if self.peek() != Token::Sym(")") {
+                    loop {
+                        params.push((self.ty()?, self.name()?));
+                        if !self.accept(Token::Sym(",")) {
+                            break;
+                        }
+                    }
+                }
+                self.sym(")")?;
+                let body = self.block(0)?;
+                functions.push(Function {
+                    name,
+                    params,
+                    ret,
+                    body,
+                });
+            }
+        }
+        Ok(Program { structs, functions })
+    }
+
+    fn guard_depth(&self, depth: usize, what: &str) -> Result<(), String> {
+        if depth >= MAX_DEPTH {
+            return Err(self.fail(format!("{what} nesting limit (64)")));
+        }
+        Ok(())
+    }
+
+    fn block(&mut self, depth: usize) -> Result<Vec<Stmt>, String> {
+        self.guard_depth(depth, "block")?;
+        self.sym("{")?;
+        let mut body = Vec::new();
+        while !self.accept(Token::Sym("}")) {
+            if self.peek() == Token::Eof {
+                return Err(self.fail("expected '}' to close block"));
+            }
+            body.push(self.statement(depth)?);
+        }
+        Ok(body)
+    }
+
+    fn condition(&mut self) -> Result<Expr, String> {
+        self.sym("(")?;
+        let cond = self.expr(1, 0)?.expr;
+        self.sym(")")?;
+        Ok(cond)
+    }
+
+    fn if_after_keyword(&mut self, depth: usize) -> Result<Stmt, String> {
+        self.guard_depth(depth, "if")?;
+        let cond = self.condition()?;
+        let yes = self.block(depth + 1)?;
+        let no = if self.accept(Token::Name("else")) {
+            if self.accept(Token::Name("if")) {
+                vec![self.if_after_keyword(depth + 1)?]
+            } else {
+                self.block(depth + 1)?
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(Stmt::If { cond, yes, no })
+    }
+
+    fn statement(&mut self, depth: usize) -> Result<Stmt, String> {
+        match self.peek() {
+            Token::Sym("{") => return Ok(Stmt::Block(self.block(depth + 1)?)),
+            Token::Name("if") => {
+                self.take();
+                return self.if_after_keyword(depth);
+            }
+            Token::Name("while") => {
+                self.take();
+                let cond = self.condition()?;
+                let body = self.block(depth + 1)?;
+                return Ok(Stmt::While { cond, body });
+            }
+            Token::Name("return") => {
+                self.take();
+                let expr = self.expr(1, 0)?.expr;
+                self.sym(";")?;
+                return Ok(Stmt::Return(expr));
+            }
+            Token::Name("break" | "continue") => {
+                let is_break = self.take().token == Token::Name("break");
+                self.sym(";")?;
+                return Ok(if is_break {
+                    Stmt::Break
+                } else {
+                    Stmt::Continue
+                });
+            }
+            _ => {}
+        }
+
+        if self.looks_like_index_assignment() {
+            let name = self.name()?;
+            self.sym("[")?;
+            let index = self.expr(1, 0)?.expr;
+            self.sym("]")?;
+            let operator = self.take();
+            let op = assignment(operator.token)
+                .ok_or_else(|| error(operator.byte, "expected assignment operator"))?;
+            let value = self.expr(1, 0)?.expr;
+            self.sym(";")?;
+            return Ok(Stmt::AssignIndex {
+                name,
+                index,
+                op,
+                value,
+            });
+        }
+
+        if let Some(op) = assignment(self.next_token()) {
+            let name = self.name()?;
+            self.take();
+            let value = self.expr(1, 0)?.expr;
+            self.sym(";")?;
+            return Ok(Stmt::Assign { name, op, value });
+        }
+
+        let mutable = self.accept(Token::Name("mut"));
+        let ty = self.ty()?;
+        let name = self.name()?;
+        self.sym("=")?;
+        let value = self.expr(1, 0)?.expr;
+        self.sym(";")?;
+        Ok(Stmt::Let {
+            mutable,
+            ty,
+            name,
+            value,
+        })
+    }
+
+    fn expr(&mut self, min: u8, recursion: usize) -> Result<Measured, String> {
+        self.guard_depth(recursion, "expression")?;
+        let start = self.take();
+        let mut left = match start.token {
+            Token::Int(value) => Measured::leaf(Expr::Int(value)),
+            Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte)?)),
+            Token::Name("true") => Measured::leaf(Expr::Bool(true)),
+            Token::Name("false") => Measured::leaf(Expr::Bool(false)),
+            Token::Name(name) if !reserved(name) => self.named_expr(name, start.byte, recursion)?,
+            Token::Sym("-" | "!") => {
+                let kind = if start.token == Token::Sym("-") {
+                    Unary::Neg
+                } else {
+                    Unary::Not
+                };
+                let child = self.expr(7, recursion + 1)?;
+                Measured::new(
+                    Expr::Unary(kind, Box::new(child.expr)),
+                    child.depth + 1,
+                    start.byte,
+                )?
+            }
+            Token::Sym("[") => self.array_literal(start.byte, recursion)?,
+            Token::Sym("(") => {
+                let measured = self.expr(1, recursion + 1)?;
+                self.sym(")")?;
+                measured
+            }
+            _ => return Err(error(start.byte, "expected expression")),
+        };
+
+        // Postfix member access and indexing bind more tightly than unary
+        // and infix expressions; allow them to chain left to right.
+        loop {
+            let pos = self.cursor().byte;
+            if self.accept(Token::Sym(".")) {
+                let name = self.name()?;
+                left = Measured::new(Expr::Field(Box::new(left.expr), name), left.depth + 1, pos)?;
+            } else if self.accept(Token::Sym("[")) {
+                let idx = self.expr(1, recursion + 1)?;
+                self.sym("]")?;
+                left = Measured::new(
+                    Expr::Index(Box::new(left.expr), Box::new(idx.expr)),
+                    left.depth.max(idx.depth) + 1,
+                    pos,
+                )?;
+            } else {
+                break;
+            }
+        }
+
+        while let Some((precedence, kind)) = binary(self.peek()) {
+            if precedence < min {
+                break;
+            }
+            let pos = self.take().byte;
+            let right = self.expr(precedence + 1, recursion + 1)?;
+            left = Measured::new(
+                Expr::Binary(kind, Box::new(left.expr), Box::new(right.expr)),
+                left.depth.max(right.depth) + 1,
+                pos,
+            )?;
+        }
+        Ok(left)
+    }
+
+    fn array_literal(&mut self, byte: usize, recursion: usize) -> Result<Measured, String> {
+        let mut items = Vec::new();
+        let mut depth = 1;
+        if self.peek() == Token::Sym("]") {
+            return Err(error(byte, "array literal cannot be empty"));
+        }
+        loop {
+            if items.len() == 64 {
+                return Err(self.fail("array literal length exceeds 64"));
+            }
+            let item = self.expr(1, recursion + 1)?;
+            items.push(item.expr);
+            depth = depth.max(item.depth + 1);
+            if !self.accept(Token::Sym(",")) || self.peek() == Token::Sym("]") {
+                break;
+            }
+        }
+        self.sym("]")?;
+        Measured::new(Expr::Array(items), depth, byte)
+    }
+
+    fn named_expr(
+        &mut self,
+        name: &str,
+        byte: usize,
+        recursion: usize,
+    ) -> Result<Measured, String> {
+        if self.accept(Token::Sym("(")) {
+            let mut args = Vec::new();
+            let mut depth = 1;
+            if self.peek() != Token::Sym(")") {
+                loop {
+                    let arg = self.expr(1, recursion + 1)?;
+                    depth = depth.max(arg.depth + 1);
+                    args.push(arg.expr);
+                    if !self.accept(Token::Sym(",")) {
+                        break;
+                    }
+                }
+            }
+            self.sym(")")?;
+            Measured::new(Expr::Call(name.into(), args), depth, byte)
+        } else if self.accept(Token::Sym("{")) {
+            let mut fields = Vec::new();
+            let mut depth = 1;
+            while self.peek() != Token::Sym("}") {
+                let field = self.name()?;
+                self.sym(":")?;
+                let value = self.expr(1, recursion + 1)?;
+                depth = depth.max(value.depth + 1);
+                fields.push((field, value.expr));
+                if !self.accept(Token::Sym(",")) {
+                    break;
+                }
+            }
+            self.sym("}")?;
+            Measured::new(Expr::Record(name.into(), fields), depth, byte)
+        } else {
+            Ok(Measured::leaf(Expr::Name(name.into())))
+        }
+    }
+}
+
+fn binary(token: Token<'_>) -> Option<(u8, Binary)> {
+    Some(match token {
+        Token::Sym("||") => (1, Binary::Or),
+        Token::Sym("&&") => (2, Binary::And),
+        Token::Sym("==") => (3, Binary::Eq),
+        Token::Sym("!=") => (3, Binary::Ne),
+        Token::Sym("<") => (4, Binary::Lt),
+        Token::Sym("<=") => (4, Binary::Le),
+        Token::Sym(">") => (4, Binary::Gt),
+        Token::Sym(">=") => (4, Binary::Ge),
+        Token::Sym("+") => (5, Binary::Add),
+        Token::Sym("-") => (5, Binary::Sub),
+        Token::Sym("*") => (6, Binary::Mul),
+        Token::Sym("/") => (6, Binary::Div),
+        Token::Sym("%") => (6, Binary::Rem),
+        _ => return None,
+    })
+}
+
+fn assignment(token: Token<'_>) -> Option<AssignOp> {
+    Some(match token {
+        Token::Sym("=") => AssignOp::Set,
+        Token::Sym("+=") => AssignOp::Add,
+        Token::Sym("-=") => AssignOp::Sub,
+        Token::Sym("*=") => AssignOp::Mul,
+        Token::Sym("/=") => AssignOp::Div,
+        Token::Sym("%=") => AssignOp::Rem,
+        _ => return None,
+    })
+}
+
+pub fn parse(source: &str) -> Result<Program, String> {
+    Parser {
+        tokens: lex(source)?,
+        pos: 0,
+    }
+    .program()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_struct_function_and_control_flow() {
+        let program = parse(
+            "/* unicode: пример */ struct Point { int64 x; bool known; }
+            int pick(Point p, int fallback) {
+                if (p.known && p.x >= 0) { return p.x; }
+                else if (fallback == 0) { return -1; }
+                else { return fallback; }
+            }
+            int main() {
+                mut int count = 0;
+                Point p = Point { x: 2, known: true, };
+                while (count < 12) {
+                    count += pick(p, 0);
+                    if (count < 10) { continue; }
+                    { break; }
+                }
+                return count;
+            }",
+        )
+        .expect("valid program");
+        assert_eq!(program.structs.len(), 1);
+        assert_eq!(program.functions.len(), 2);
+        assert!(matches!(
+            program.functions[1].body[0],
+            Stmt::Let { mutable: true, .. }
+        ));
+        assert!(matches!(program.functions[1].body[2], Stmt::While { .. }));
+    }
+
+    #[test]
+    fn left_associative_and_unary_postfix() {
+        let program = parse("int main() { return -p.x - 3 - 4 * 5; }").expect("valid syntax");
+        let Stmt::Return(Expr::Binary(Binary::Sub, ref left, ref right)) =
+            program.functions[0].body[0]
+        else {
+            panic!("expected subtract");
+        };
+        assert!(matches!(right.as_ref(), Expr::Binary(Binary::Mul, ..)));
+        let Expr::Binary(Binary::Sub, unary, _) = left.as_ref() else {
+            panic!("expected left grouping");
+        };
+        assert!(
+            matches!(unary.as_ref(), Expr::Unary(Unary::Neg, inner) if matches!(inner.as_ref(), Expr::Field(..)))
+        );
+    }
+
+    #[test]
+    fn rejects_future_features_with_offsets() {
+        for program in [
+            "import std.io; int main() { return 0; }",
+            "int main() { return 0x10; }",
+            "int main() { return 1_000; }",
+            "int main() { mut int a = 0; ++a; return a; }",
+            "int main() { return --1; }",
+            "int main() { if true { return 1; } return 0; }",
+            "int main() { return x.a = 1; }",
+            "int main() { return 0; } /* not closed",
+            "int main() { return 9223372036854775808; }",
+        ] {
+            let message = parse(program).expect_err(program);
+            assert!(message.starts_with("byte "), "{message}");
+        }
+    }
+
+    #[test]
+    fn parses_arrays_in_signatures_records_and_assignments() {
+        let program = parse(
+            "struct Batch { bool[2] ready; int64[3] vals; }
+             int[3] copy(int[3] data) { return data; }
+             int main() {
+                 mut int[3] vals = [1, 2, 3,];
+                 int[1] order = [0];
+                 vals[order[0]] += 2;
+                 Batch batch = Batch { ready: [true, false], vals: copy(vals) };
+                 if (batch.ready[0]) { return -batch.vals[1] * 2; }
+                 return 0;
+             }",
+        )
+        .expect("valid array syntax");
+        assert!(
+            matches!(program.structs[0].fields[0].0, Type::Array(ref ty, 2) if matches!(ty.as_ref(), Type::Bool))
+        );
+        assert!(
+            matches!(program.functions[0].ret, Type::Array(ref ty, 3) if matches!(ty.as_ref(), Type::Int))
+        );
+        assert!(
+            matches!(program.functions[1].body[0], Stmt::Let { value: Expr::Array(ref items), .. } if items.len() == 3)
+        );
+        assert!(matches!(
+            program.functions[1].body[2],
+            Stmt::AssignIndex {
+                index: Expr::Index(..),
+                op: AssignOp::Add,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn rejects_bad_arrays_and_bounds_index_chains() {
+        for program in [
+            "int main() { int[0] a = [1]; return 0; }",
+            "int main() { int[65] a = [1]; return 0; }",
+            "int main() { int[-1] a = [1]; return 0; }",
+            "int main() { int[n] a = [1]; return 0; }",
+            "int main() { int[3][2] a = [1]; return 0; }",
+            "int main() { int[3] a = []; return 0; }",
+            "int main() { mut int[3] a = [1,2,3]; a[1][0] = 4; return 0; }",
+        ] {
+            assert!(parse(program).is_err(), "{program}");
+        }
+        let multiple = format!("int main() {{ return [{}1][0]; }}", "1,".repeat(64));
+        assert!(parse(&multiple).err().unwrap().contains("exceeds 64"));
+        let deep = format!("int main() {{ return a{}; }}", "[0]".repeat(MAX_DEPTH));
+        assert!(parse(&deep).err().unwrap().contains("tree depth"));
+        let rec = format!(
+            "int main() {{ return {}0{}; }}",
+            "a[".repeat(MAX_DEPTH),
+            "]".repeat(MAX_DEPTH)
+        );
+        assert!(parse(&rec).err().unwrap().contains("nesting limit"));
+    }
+
+    #[test]
+    fn enforces_source_and_token_limits() {
+        let bytes = " ".repeat(MAX_SOURCE + 1);
+        assert!(parse(&bytes)
+            .expect_err("too large")
+            .contains("source limit"));
+        let tokens = format!("int main() {{ {} return 0; }}", "int x = 0;".repeat(2200));
+        assert!(parse(&tokens)
+            .expect_err("too many tokens")
+            .contains("token limit"));
+    }
+
+    #[test]
+    fn limits_left_associative_field_and_recursive_depth() {
+        let left = format!("int main() {{ return 1{}; }}", "+1".repeat(MAX_DEPTH));
+        assert!(parse(&left).expect_err("too deep").contains("tree depth"));
+        let fields = format!("int main() {{ return p{}; }}", ".x".repeat(MAX_DEPTH));
+        assert!(parse(&fields).expect_err("too deep").contains("tree depth"));
+        let unary = format!("int main() {{ return {}1; }}", "- ".repeat(MAX_DEPTH));
+        assert!(parse(&unary)
+            .expect_err("too nested")
+            .contains("nesting limit"));
+        let blocks = format!(
+            "int main() {{{}return 0;{}}}",
+            "{".repeat(MAX_DEPTH),
+            "}".repeat(MAX_DEPTH)
+        );
+        assert!(parse(&blocks)
+            .expect_err("too many blocks")
+            .contains("block nesting limit"));
+        let branches = format!(
+            "int main() {{ if (false) {{}} {} return 0; }}",
+            "else if (false) {} ".repeat(MAX_DEPTH)
+        );
+        assert!(parse(&branches)
+            .expect_err("too many branches")
+            .contains("nesting limit"));
+    }
+}

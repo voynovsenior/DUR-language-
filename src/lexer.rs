@@ -1,0 +1,43 @@
+use crate::diagnostic::Error;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind { Int(i64), Name(String), Symbol(u8), Eof }
+#[derive(Debug, Clone)]
+pub struct Token { pub kind: Kind, pub offset: usize }
+pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
+    if source.len() > 65536 { return Err(Error::new(0, "source limit")); }
+    let b = source.as_bytes();
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < b.len() {
+        let start = i;
+        let c = b[i];
+        if c.is_ascii_whitespace() { i += 1; continue; }
+        if b.get(i..i+2) == Some(b"//") {
+            i += 2;
+            while i < b.len() && b[i] != b'\n' { i += 1; }
+            continue;
+        }
+        if b.get(i..i+2) == Some(b"/*") {
+            i += 2;
+            while i < b.len() && b.get(i..i+2) != Some(b"*/") { i += 1; }
+            if i == b.len() { return Err(Error::new(start, "unterminated comment")); }
+            i += 2;
+            continue;
+        }
+        let kind = if c.is_ascii_digit() {
+            i += 1;
+            while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+            Kind::Int(source[start..i].parse().map_err(|_| Error::new(start, "integer range"))?)
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            i += 1;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') { i += 1; }
+            Kind::Name(source[start..i].to_owned())
+        } else if b"{}();=+-*/%".contains(&c) {
+            i += 1; Kind::Symbol(c)
+        } else { return Err(Error::new(start, "unsupported character")); };
+        if out.len() >= 10000 { return Err(Error::new(start, "token limit")); }
+        out.push(Token { kind, offset: start });
+    }
+    out.push(Token { kind: Kind::Eof, offset: source.len() });
+    Ok(out)
+}

@@ -28,6 +28,27 @@ int main() {
 ## Try the existing alpha
 ```sh
 cargo test
-cargo run -- examples/main.dur
+cargo run --bin durc -- examples/main.dur
 ```
 Expected output: 42. The existing Rust implementation is a small interpreter, not a complete compiler. Most documented features are proposed, not implemented. No security audit has been completed.
+
+## DUR Studio · графический редактор
+
+[Инструкция по установке](docs/DUR-STUDIO-RU.md).
+
+[Открыть GitHub Releases](https://github.com/voynovsenior/DUR-language-/releases) → **Assets**.
+Для Mac с Apple Silicon (M1–M5) нужен ZIP `macOS-arm64`, для Mac с Intel — `macOS-x64`, для Windows на Intel/AMD — `Windows-x64`. Распакуйте архив целиком и откройте **DUR Studio.app** или **DUR Studio.exe**. Не отделяйте EXE от остальных распакованных файлов. Rust и Node.js устанавливать не нужно.
+
+В редакторе можно открыть папку проекта и файлы `.dur`, переключаться между вкладками, сохранять код и запускать его из редактора. Чтобы проверить поставку, откройте `example/hello.dur` и нажмите **Запустить**: в консоли должно появиться число `42`.
+
+DUR Studio поставляется с байт-кодовым компилятором для текущего подмножества DUR: это не полный компилятор языка или аналог всех возможностей PyCharm. Альфа-сборки не нотарифицированы Apple и не подписаны издательским сертификатом Windows; на некоторых компьютерах политика безопасности может блокировать запуск.
+
+## DUR Next · экспериментальный нативный компилятор
+
+[Установка и команды](docs/DUR-NEXT-RU.md) · [Что именно реализовано](docs/adr/0004-dur-next-native-slice.md) · [Пример пакетного расчёта](examples/ledger_batch.dur).
+
+DUR Next добавляет отдельную команду `dur-next`. Она использует установленный Rust для создания нативного исполняемого файла. Исходная байт-кодовая команда `dur` и DUR Studio не заменены.
+
+## Build 3 · хост-библиотеки DUR Next
+
+[Руководство на русском](docs/DUR-BUILD3-RU.md) · [Модель разрешений и типов](docs/adr/0005-build3-host-capabilities.md). Появились неизменяемые байтовые буферы и строки, JSON, SHA‑256, проверка Ed25519, ограниченные файловые и TCP-вызовы. Эта сборка не заменяет DUR Studio и не является библиотекой обучения моделей или блокчейн-узлом.

@@ -1,0 +1,645 @@
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::io::{self as stdio, Write};
+
+pub const BLOB_LIMIT: usize = 1 << 20;
+const ARENA_LIMIT: usize = 16 << 20;
+const HANDLE_LIMIT: usize = 4096;
+const JSON_DEPTH_LIMIT: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bytes(usize);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Text(usize);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Json(usize);
+
+enum Item {
+    Bytes(Box<[u8]>),
+    Text(Box<str>),
+    Json(Value),
+}
+
+#[derive(Default)]
+struct Arena {
+    items: Vec<Item>,
+    charge: usize,
+}
+
+thread_local! {
+    static ARENA: RefCell<Arena> = RefCell::new(Arena::default());
+}
+
+pub fn trap(message: &str) -> ! {
+    let _ = writeln!(stdio::stderr().lock(), "DUR runtime error: {message}");
+    std::process::exit(1);
+}
+
+fn bounded(len: usize) {
+    if len > BLOB_LIMIT {
+        trap("value exceeds 1 MiB");
+    }
+}
+
+fn save(item: Item, charge: usize) -> usize {
+    ARENA.with(|arena| {
+        let mut arena = arena.borrow_mut();
+        let budget = arena
+            .charge
+            .checked_add(charge)
+            .and_then(|n| n.checked_add(64))
+            .unwrap_or_else(|| trap("runtime arena limit"));
+        if arena.items.len() >= HANDLE_LIMIT || budget > ARENA_LIMIT {
+            trap("runtime arena limit");
+        }
+        let id = arena.items.len();
+        arena.items.push(item);
+        arena.charge = budget;
+        id
+    })
+}
+
+pub fn make_bytes(data: Vec<u8>) -> Bytes {
+    bounded(data.len());
+    let len = data.len();
+    Bytes(save(Item::Bytes(data.into_boxed_slice()), len))
+}
+
+pub fn make_text(data: String) -> Text {
+    bounded(data.len());
+    let len = data.len();
+    Text(save(Item::Text(data.into_boxed_str()), len))
+}
+
+pub fn text_literal(data: &str) -> Text {
+    bounded(data.len());
+    make_text(data.to_owned())
+}
+
+fn with_bytes<R>(handle: Bytes, f: impl FnOnce(&[u8]) -> R) -> R {
+    ARENA.with(|arena| {
+        let arena = arena.borrow();
+        match arena.items.get(handle.0) {
+            Some(Item::Bytes(value)) => f(value),
+            _ => trap("invalid bytes handle"),
+        }
+    })
+}
+
+fn with_text<R>(handle: Text, f: impl FnOnce(&str) -> R) -> R {
+    ARENA.with(|arena| {
+        let arena = arena.borrow();
+        match arena.items.get(handle.0) {
+            Some(Item::Text(value)) => f(value),
+            _ => trap("invalid text handle"),
+        }
+    })
+}
+
+pub fn read_bytes(handle: Bytes) -> Vec<u8> {
+    with_bytes(handle, |data| data.to_vec())
+}
+
+pub fn read_text(handle: Text) -> String {
+    with_text(handle, |data| data.to_owned())
+}
+
+pub fn bytes_len(value: Bytes) -> i64 {
+    with_bytes(value, |data| data.len() as i64)
+}
+
+fn index(index: i64) -> usize {
+    usize::try_from(index).unwrap_or_else(|_| trap("bytes index out of bounds"))
+}
+
+pub fn bytes_get(value: Bytes, at: i64) -> i64 {
+    with_bytes(value, |data| match data.get(index(at)) {
+        Some(&byte) => i64::from(byte),
+        None => trap("bytes index out of bounds"),
+    })
+}
+
+pub fn bytes_slice(value: Bytes, start: i64, end: i64) -> Bytes {
+    let copied = with_bytes(value, |data| match data.get(index(start)..index(end)) {
+        Some(slice) => slice.to_vec(),
+        None => trap("bytes slice out of bounds"),
+    });
+    make_bytes(copied)
+}
+
+pub fn bytes_concat(left: Bytes, right: Bytes) -> Bytes {
+    let copied = with_bytes(left, |left| {
+        with_bytes(right, |right| {
+            let len = left
+                .len()
+                .checked_add(right.len())
+                .unwrap_or_else(|| trap("value exceeds 1 MiB"));
+            bounded(len);
+            let mut out = Vec::with_capacity(len);
+            out.extend_from_slice(left);
+            out.extend_from_slice(right);
+            out
+        })
+    });
+    make_bytes(copied)
+}
+
+fn nibble(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub fn bytes_from_hex(text: Text) -> Bytes {
+    let bytes = with_text(text, |text| {
+        if text.len() % 2 != 0 {
+            trap("hex text must contain an even number of digits");
+        }
+        text.as_bytes()
+            .chunks(2)
+            .map(|pair| {
+                let hi = nibble(pair[0]).unwrap_or_else(|| trap("invalid hex digit"));
+                let lo = nibble(pair[1]).unwrap_or_else(|| trap("invalid hex digit"));
+                hi << 4 | lo
+            })
+            .collect()
+    });
+    make_bytes(bytes)
+}
+
+pub fn bytes_to_hex(bytes: Bytes) -> Text {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let text = with_bytes(bytes, |bytes| {
+        let len = bytes
+            .len()
+            .checked_mul(2)
+            .unwrap_or_else(|| trap("value exceeds 1 MiB"));
+        bounded(len);
+        let mut out = String::with_capacity(len);
+        for &byte in bytes {
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+        out
+    });
+    make_text(text)
+}
+
+pub fn bytes_from_utf8(text: Text) -> Bytes {
+    make_bytes(with_text(text, |value| value.as_bytes().to_vec()))
+}
+
+pub fn bytes_to_utf8(value: Bytes) -> Text {
+    let text =
+        String::from_utf8(read_bytes(value)).unwrap_or_else(|_| trap("bytes are not valid UTF-8"));
+    make_text(text)
+}
+
+pub fn text_len(value: Text) -> i64 {
+    with_text(value, |text| text.len() as i64)
+}
+
+pub fn text_eq(left: Text, right: Text) -> bool {
+    with_text(left, |left| with_text(right, |right| left == right))
+}
+
+pub fn print_text(value: Text) -> i64 {
+    let result = with_text(value, |value| {
+        let stdout = stdio::stdout();
+        let mut lock = stdout.lock();
+        writeln!(lock, "{value}")
+    });
+    if result.is_err() {
+        trap("could not write stdout");
+    }
+    0
+}
+
+fn json_charge(value: &Value, depth: usize) -> usize {
+    if depth >= JSON_DEPTH_LIMIT {
+        trap("JSON nesting limit");
+    }
+    let payload = match value {
+        Value::String(s) => s.capacity(),
+        Value::Array(values) => values
+            .iter()
+            .fold(values.capacity().saturating_mul(64), |sum, value| {
+                sum.saturating_add(json_charge(value, depth + 1))
+            }),
+        Value::Object(object) => object.iter().fold(0_usize, |sum, (key, value)| {
+            sum.saturating_add(128)
+                .saturating_add(key.capacity())
+                .saturating_add(json_charge(value, depth + 1))
+        }),
+        _ => 0,
+    };
+    let charge = payload.saturating_add(64);
+    bounded(charge);
+    charge
+}
+
+fn make_json(value: Value) -> Json {
+    let charge = json_charge(&value, 0);
+    Json(save(Item::Json(value), charge))
+}
+
+fn with_json<R>(handle: Json, f: impl FnOnce(&Value) -> R) -> R {
+    ARENA.with(|arena| {
+        let arena = arena.borrow();
+        match arena.items.get(handle.0) {
+            Some(Item::Json(value)) => f(value),
+            _ => trap("invalid JSON handle"),
+        }
+    })
+}
+
+pub fn json_object() -> Json {
+    make_json(Value::Object(Map::new()))
+}
+
+fn set_field(handle: Json, name: Text, value: Value) -> Json {
+    let key = read_text(name);
+    let mut object = with_json(handle, |json| {
+        json.as_object()
+            .unwrap_or_else(|| trap("JSON value is not an object"))
+            .clone()
+    });
+    object.insert(key, value);
+    make_json(Value::Object(object))
+}
+
+pub fn json_set_int(handle: Json, name: Text, value: i64) -> Json {
+    set_field(handle, name, Value::from(value))
+}
+
+pub fn json_set_text(handle: Json, name: Text, value: Text) -> Json {
+    set_field(handle, name, Value::String(read_text(value)))
+}
+
+fn with_field<R>(handle: Json, key: Text, f: impl FnOnce(&Value) -> R) -> R {
+    with_text(key, |key| {
+        with_json(handle, |value| {
+            let object = value
+                .as_object()
+                .unwrap_or_else(|| trap("JSON value is not an object"));
+            f(object
+                .get(key)
+                .unwrap_or_else(|| trap("missing JSON field")))
+        })
+    })
+}
+
+pub fn json_get_int(handle: Json, key: Text) -> i64 {
+    with_field(handle, key, |field| {
+        field
+            .as_i64()
+            .unwrap_or_else(|| trap("JSON field is not an int64"))
+    })
+}
+
+pub fn json_get_text(handle: Json, key: Text) -> Text {
+    let value = with_field(handle, key, |field| {
+        field
+            .as_str()
+            .unwrap_or_else(|| trap("JSON field is not text"))
+            .to_owned()
+    });
+    make_text(value)
+}
+
+struct BoundedWriter(Vec<u8>);
+
+impl Write for BoundedWriter {
+    fn write(&mut self, data: &[u8]) -> stdio::Result<usize> {
+        if self.0.len().saturating_add(data.len()) > BLOB_LIMIT {
+            return Err(stdio::Error::other("JSON text exceeds 1 MiB"));
+        }
+        self.0.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> stdio::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn json_encode(handle: Json) -> Text {
+    let mut out = BoundedWriter(Vec::new());
+    with_json(handle, |value| {
+        serde_json::to_writer(&mut out, value)
+            .unwrap_or_else(|_| trap("could not encode JSON within runtime limits"));
+    });
+    make_text(String::from_utf8(out.0).unwrap_or_else(|_| trap("invalid JSON encoding")))
+}
+
+// Use serde's JSON parser for the grammar, escapes and numbers. Charge values as
+// they are parsed: a short JSON array of scalars can otherwise allocate a much
+// larger temporary Value before its arena charge is checked. An object key
+// denotes exactly one field, including after unescaping (no last-key-wins).
+mod decoding {
+    use super::{Map, Value, BLOB_LIMIT, JSON_DEPTH_LIMIT};
+    use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+    use std::{cell::Cell, fmt};
+
+    #[derive(Copy, Clone)]
+    struct Seed<'a> {
+        left: &'a Cell<usize>,
+        depth: usize,
+    }
+
+    impl Seed<'_> {
+        fn take<E: de::Error>(&self, amount: usize) -> Result<(), E> {
+            let next = self
+                .left
+                .get()
+                .checked_sub(amount)
+                .ok_or_else(|| E::custom("JSON value budget exceeded"))?;
+            self.left.set(next);
+            Ok(())
+        }
+        fn child(self) -> Self {
+            Self {
+                depth: self.depth + 1,
+                ..self
+            }
+        }
+    }
+
+    impl<'de> DeserializeSeed<'de> for Seed<'_> {
+        type Value = Value;
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+            if self.depth >= JSON_DEPTH_LIMIT {
+                return Err(de::Error::custom("JSON nesting limit"));
+            }
+            self.take(64)?;
+            deserializer.deserialize_any(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for Seed<'_> {
+        type Value = Value;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a bounded JSON value with unique object keys")
+        }
+        fn visit_bool<E: de::Error>(self, v: bool) -> Result<Value, E> {
+            Ok(v.into())
+        }
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Value, E> {
+            Ok(v.into())
+        }
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Value, E> {
+            Ok(v.into())
+        }
+        fn visit_f64<E: de::Error>(self, v: f64) -> Result<Value, E> {
+            serde_json::Number::from_f64(v)
+                .map(Value::Number)
+                .ok_or_else(|| E::custom("non-finite JSON number"))
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Value, E> {
+            Ok(Value::Null)
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Value, E> {
+            self.take(v.len())?;
+            Ok(Value::String(v.to_owned()))
+        }
+        fn visit_string<E: de::Error>(self, v: String) -> Result<Value, E> {
+            self.take(v.len())?;
+            Ok(Value::String(v))
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(value) = a.next_element_seed(self.child())? {
+                self.take(64)?;
+                out.push(value);
+            }
+            Ok(Value::Array(out))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+            let mut out = Map::new();
+            while let Some(key) = a.next_key::<String>()? {
+                self.take(128)?;
+                self.take(key.len())?;
+                if out.contains_key(&key) {
+                    return Err(de::Error::custom("duplicate JSON object key"));
+                }
+                let value = a.next_value_seed(self.child())?;
+                out.insert(key, value);
+            }
+            Ok(Value::Object(out))
+        }
+    }
+
+    pub(super) fn parse(text: &str) -> Result<Value, serde_json::Error> {
+        let left = Cell::new(BLOB_LIMIT);
+        let mut deserializer = serde_json::Deserializer::from_str(text);
+        let value = Seed {
+            left: &left,
+            depth: 0,
+        }
+        .deserialize(&mut deserializer)?;
+        deserializer.end()?;
+        Ok(value)
+    }
+}
+
+pub fn json_decode(value: Text) -> Json {
+    let parsed = with_text(value, |data| {
+        decoding::parse(data)
+            .unwrap_or_else(|_| trap("invalid JSON, duplicate key, or decoding limit"))
+    });
+    make_json(parsed)
+}
+
+pub fn sha256(value: Bytes) -> Bytes {
+    let hashed = with_bytes(value, |value| Sha256::digest(value).to_vec());
+    make_bytes(hashed)
+}
+
+pub fn ed25519_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> bool {
+    with_bytes(public_key, |public_key| {
+        with_bytes(signature, |signature| {
+            let Ok(key_bytes) = <&[u8; 32]>::try_from(public_key) else {
+                return false;
+            };
+            let Ok(key) = VerifyingKey::from_bytes(key_bytes) else {
+                return false;
+            };
+            let Ok(signature) = Signature::from_slice(signature) else {
+                return false;
+            };
+            with_bytes(message, |message| {
+                key.verify_strict(message, &signature).is_ok()
+            })
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn bytes_utf8_and_slice() {
+        let greeting = text_literal("é!");
+        assert_eq!(text_len(greeting), 3);
+        let bytes = bytes_from_utf8(greeting);
+        assert_eq!(bytes_len(bytes), 3);
+        assert_eq!(bytes_get(bytes, 2), 33);
+        let removed = bytes_slice(bytes, 0, 2);
+        let joined = bytes_concat(removed, bytes_from_hex(text_literal("21")));
+        assert!(text_eq(bytes_to_utf8(joined), greeting));
+        assert_eq!(
+            read_text(bytes_to_hex(bytes_from_hex(text_literal("AaFf")))),
+            "aaff"
+        );
+    }
+
+    #[test]
+    fn json_roundtrip_and_persistent_objects() {
+        let key = text_literal("items");
+        let text_key = text_literal("label");
+        let first = json_set_int(json_object(), key, 42);
+        let changed = json_set_int(first, key, -7);
+        let row = json_set_text(changed, text_key, text_literal("пример"));
+        let encoded = json_encode(row);
+        let decoded = json_decode(encoded);
+        assert_eq!(json_get_int(decoded, key), -7);
+        assert_eq!(read_text(json_get_text(decoded, text_key)), "пример");
+        assert_eq!(json_get_int(first, key), 42);
+        assert_eq!(
+            read_text(json_encode(json_decode(text_literal("[1,true,null]")))),
+            "[1,true,null]"
+        );
+    }
+
+    #[test]
+    fn json_parser_bounds_and_unique_keys() {
+        assert_eq!(
+            decoding::parse("[-1,2.5,null,true,7]")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert!(decoding::parse(r#"{"nice":1,"\u006eice":2}"#)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate"));
+        assert!(decoding::parse("{}{}").is_err());
+        let depth_ok = format!(
+            "{}0{}",
+            "[".repeat(JSON_DEPTH_LIMIT - 1),
+            "]".repeat(JSON_DEPTH_LIMIT - 1)
+        );
+        assert!(decoding::parse(&depth_ok).is_ok());
+        assert!(decoding::parse(&format!("[{depth_ok}]")).is_err());
+        let dense = format!("[{}0]", "0,".repeat(BLOB_LIMIT / 128));
+        assert!(decoding::parse(&dense)
+            .unwrap_err()
+            .to_string()
+            .contains("budget"));
+    }
+
+    #[test]
+    fn sha256_known_abc() {
+        let abc = bytes_from_utf8(text_literal("abc"));
+        assert_eq!(
+            read_text(bytes_to_hex(sha256(abc))),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn ed25519_rfc8032_test_1() {
+        // RFC 8032 §7.1, TEST 1 (empty message), no private-key operations.
+        let public = bytes_from_hex(text_literal(
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        ));
+        let signature = bytes_from_hex(text_literal(concat!(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155",
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        )));
+        assert!(ed25519_verify(public, make_bytes(Vec::new()), signature));
+        assert!(!ed25519_verify(public, make_bytes(vec![1]), signature));
+        assert!(!ed25519_verify(
+            public,
+            make_bytes(Vec::new()),
+            make_bytes(vec![1])
+        ));
+    }
+
+    #[test]
+    fn trap_case_entry() {
+        match std::env::var("DUR_CORE_TRAP_CASE").as_deref() {
+            Ok("utf8") => {
+                bytes_to_utf8(make_bytes(vec![0xff]));
+            }
+            Ok("json") => {
+                json_decode(text_literal("{broken"));
+            }
+            Ok("missing") => {
+                json_get_int(json_object(), text_literal("absent"));
+            }
+            Ok("wrong-type") => {
+                json_get_int(
+                    json_set_text(json_object(), text_literal("x"), text_literal("1")),
+                    text_literal("x"),
+                );
+            }
+            Ok("slice") => {
+                bytes_slice(make_bytes(vec![0]), 1, 0);
+            }
+            Ok("limit") => {
+                make_bytes(vec![0; BLOB_LIMIT + 1]);
+            }
+            Ok("arena-limit") => {
+                for _ in 0..16 {
+                    make_bytes(vec![0; BLOB_LIMIT]);
+                }
+            }
+            Ok("handle-limit") => {
+                for _ in 0..=HANDLE_LIMIT {
+                    make_bytes(Vec::new());
+                }
+            }
+            _ => return,
+        }
+        panic!("test case should exit with trap");
+    }
+
+    #[test]
+    fn invalid_inputs_have_runtime_exit_one() {
+        let exe = std::env::current_exe().unwrap();
+        for (case, expected) in [
+            ("utf8", "valid UTF-8"),
+            ("json", "invalid JSON"),
+            ("missing", "missing JSON field"),
+            ("wrong-type", "not an int64"),
+            ("slice", "slice out of bounds"),
+            ("limit", "exceeds 1 MiB"),
+            ("handle-limit", "runtime arena limit"),
+            ("arena-limit", "runtime arena limit"),
+        ] {
+            let out = Command::new(&exe)
+                .arg("trap_case_entry")
+                .env("DUR_CORE_TRAP_CASE", case)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{case}: {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains("DUR runtime error") && err.contains(expected),
+                "{case}: {err}"
+            );
+        }
+    }
+}

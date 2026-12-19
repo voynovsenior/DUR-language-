@@ -1,0 +1,10 @@
+{
+  "name": "dur-studio",
+  "productName": "DUR Studio",
+  "version": "0.1.0",
+  "description": "A desktop editor and bytecode workbench for DUR",
+  "private": true,
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": { "test": "node --test test/*.test.cjs" }
+}

@@ -1,0 +1,39 @@
+use super::ast::Type;
+use Type::{Bool, Bytes, Int, Json, Text};
+
+pub struct Builtin {
+    pub rust: &'static str,
+    pub args: &'static [Type],
+    pub out: Type,
+}
+
+pub fn resolve(name: &str) -> Option<Builtin> {
+    let (rust, args, out): (&'static str, &'static [Type], Type) = match name {
+        "bytes_len" => ("dur_host::bytes_len", &[Bytes], Int),
+        "bytes_get" => ("dur_host::bytes_get", &[Bytes, Int], Int),
+        "bytes_slice" => ("dur_host::bytes_slice", &[Bytes, Int, Int], Bytes),
+        "bytes_concat" => ("dur_host::bytes_concat", &[Bytes, Bytes], Bytes),
+        "bytes_from_hex" => ("dur_host::bytes_from_hex", &[Text], Bytes),
+        "bytes_to_hex" => ("dur_host::bytes_to_hex", &[Bytes], Text),
+        "bytes_from_utf8" => ("dur_host::bytes_from_utf8", &[Text], Bytes),
+        "bytes_to_utf8" => ("dur_host::bytes_to_utf8", &[Bytes], Text),
+        "text_len" => ("dur_host::text_len", &[Text], Int),
+        "text_eq" => ("dur_host::text_eq", &[Text, Text], Bool),
+        "print_text" => ("dur_host::print_text", &[Text], Int),
+        "json_object" => ("dur_host::json_object", &[], Json),
+        "json_set_int" => ("dur_host::json_set_int", &[Json, Text, Int], Json),
+        "json_set_text" => ("dur_host::json_set_text", &[Json, Text, Text], Json),
+        "json_get_int" => ("dur_host::json_get_int", &[Json, Text], Int),
+        "json_get_text" => ("dur_host::json_get_text", &[Json, Text], Text),
+        "json_encode" => ("dur_host::json_encode", &[Json], Text),
+        "json_decode" => ("dur_host::json_decode", &[Text], Json),
+        "sha256" => ("dur_host::sha256", &[Bytes], Bytes),
+        "ed25519_verify" => ("dur_host::ed25519_verify", &[Bytes, Bytes, Bytes], Bool),
+        "store_exists" => ("dur_host::cap_io::store_exists", &[Text], Bool),
+        "store_read" => ("dur_host::cap_io::store_read", &[Text], Bytes),
+        "store_write_new" => ("dur_host::cap_io::store_write_new", &[Text, Bytes], Bool),
+        "tcp_exchange" => ("dur_host::cap_io::tcp_exchange", &[Bytes], Bytes),
+        _ => return None,
+    };
+    Some(Builtin { rust, args, out })
+}

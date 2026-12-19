@@ -1,0 +1,35 @@
+name: DUR cross-platform packages
+on:
+  push:
+    branches: [dev/compiler-frontend]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --target ${{ matrix.target }}
+      - run: cargo build --release --bins --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DUR-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/dur
+            target/${{ matrix.target }}/release/dur.exe
+            target/${{ matrix.target }}/release/durc
+            target/${{ matrix.target }}/release/durc.exe
+            LICENSE
+          if-no-files-found: error

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>DUR Studio</title>
+<link rel="stylesheet" href="theme.css"><script defer src="renderer.js"></script></head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="i-tree" viewBox="0 0 24 24"><path d="M4 5h6l2 3h8v11H4z"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v5h5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+<symbol id="i-run" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+<symbol id="i-console" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7M13 18h7"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18"/></symbol>
+</defs></svg>
+<header>
+<div class="brand"><span class="mark">D<span>/</span></span><b>DUR <em>Studio</em></b></div>
+<span class="modeTag">WORKBENCH</span><div class="grow"></div>
+<button id="check" title="Проверить синтаксис"><svg><use href="#i-check"/></svg>Проверить</button>
+<button id="run" class="primary" title="Запустить активный файл (F5)"><svg><use href="#i-run"/></svg>Запустить <kbd>F5</kbd></button>
+</header>
+<div id="workspace">
+<aside>
+<div class="section"><span>ПРОЕКТ</span><button id="folder" class="icon" title="Открыть папку проекта" aria-label="Открыть папку проекта"><svg><use href="#i-tree"/></svg></button></div>
+<div class="sideactions"><button id="new" title="Новый файл"><svg><use href="#i-plus"/></svg>Новый</button><button id="open" title="Открыть файл"><svg><use href="#i-file"/></svg>Открыть</button></div>
+<div class="rootname"><svg><use href="#i-tree"/></svg><strong id="projectName">Рабочая область</strong></div>
+<div id="tree"></div>
+<div class="sidefooter"><span class="mini-mark">D/</span><span>DUR toolchain<br><small>Байт-код · локальный запуск</small></span></div>
+</aside>
+<main>
+<div id="tabs" aria-label="Открытые файлы"></div>
+<div class="breadcrumbs"><svg><use href="#i-code"/></svg><span id="crumb">main.dur</span><div class="grow"></div><button id="save" class="icon" aria-label="Сохранить файл" title="Сохранить (Ctrl / ⌘ + S)"><svg><use href="#i-save"/></svg></button></div>
+<div id="editArea"><div id="gutter" aria-hidden="true"><pre id="numbers"></pre></div><div class="codebox"><pre id="colour" aria-hidden="true"></pre><textarea id="source" maxlength="65536" wrap="off" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Исходный код DUR"></textarea></div></div>
+<section class="output"><div class="outhead"><div class="outlabel"><svg><use href="#i-console"/></svg>Консоль</div><span id="task">ОЖИДАНИЕ</span><div class="grow"></div><button id="clear" class="quiet" title="Очистить консоль">Очистить</button></div>
+<div class="outbody" id="console" role="log" aria-live="polite"></div></section>
+</main></div>
+<footer><span class="dot"></span><span id="state">Готово</span><div class="grow"></div><span id="position">Стр 1 : 1</span><span class="sep">UTF-8</span><strong>DUR</strong></footer>
+</body></html>

@@ -1,0 +1,393 @@
+//! Translate an already-checked DUR Next program to stable, safe Rust.
+use super::{ast::*, builtins};
+use std::fmt::Write as _;
+
+// Only compiler-owned, disjoint namespaces enter Rust syntax. Encode bytes
+// injectively, including Unicode; never interpolate untrusted identifiers raw.
+fn identifier(prefix: &str, name: &str) -> String {
+    let mut result = String::with_capacity(prefix.len() + name.len() * 2);
+    result.push_str(prefix);
+    for byte in name.bytes() {
+        write!(result, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    result
+}
+
+fn local(name: &str) -> String {
+    identifier("dur_v_", name)
+}
+fn function(name: &str) -> String {
+    identifier("dur_fn_", name)
+}
+fn record(name: &str) -> String {
+    identifier("dur_ty_", name)
+}
+fn field(name: &str) -> String {
+    identifier("dur_field_", name)
+}
+
+fn ty(value: &Type) -> String {
+    match value {
+        Type::Int => "i64".into(),
+        Type::Bool => "bool".into(),
+        Type::Bytes => "dur_host::Bytes".into(),
+        Type::Text => "dur_host::Text".into(),
+        Type::Json => "dur_host::Json".into(),
+        Type::Named(name) => record(name),
+        Type::Array(inner, len) => format!("[{}; {len}]", ty(inner)),
+    }
+}
+
+fn expr(out: &mut String, value: &Expr) {
+    match value {
+        Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
+        Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
+        Expr::Bool(b) => write!(out, "{b}").unwrap(),
+        Expr::Text(s) => write!(out, "dur_host::text_literal({s:?})").unwrap(),
+        Expr::Name(name) => out.push_str(&local(name)),
+        Expr::Unary(Unary::Neg, inner) => {
+            out.push_str("dur_neg(");
+            expr(out, inner);
+            out.push(')');
+        }
+        Expr::Unary(Unary::Not, inner) => {
+            out.push_str("(!(");
+            expr(out, inner);
+            out.push_str("))");
+        }
+        Expr::Binary(operator, lhs, rhs) => {
+            let lower = match operator {
+                Binary::Add => Ok("dur_add"),
+                Binary::Sub => Ok("dur_sub"),
+                Binary::Mul => Ok("dur_mul"),
+                Binary::Div => Ok("dur_div"),
+                Binary::Rem => Ok("dur_rem"),
+                Binary::Eq => Err("=="),
+                Binary::Ne => Err("!="),
+                Binary::Lt => Err("<"),
+                Binary::Le => Err("<="),
+                Binary::Gt => Err(">"),
+                Binary::Ge => Err(">="),
+                Binary::And => Err("&&"),
+                Binary::Or => Err("||"),
+            };
+            match lower {
+                Ok(call) => {
+                    write!(out, "{call}(").unwrap();
+                    expr(out, lhs);
+                    out.push_str(", ");
+                    expr(out, rhs);
+                    out.push(')');
+                }
+                Err(infix) => {
+                    out.push('(');
+                    expr(out, lhs);
+                    write!(out, " {infix} ").unwrap();
+                    expr(out, rhs);
+                    out.push(')');
+                }
+            }
+        }
+        Expr::Call(name, args) => {
+            let target = builtins::resolve(name).map_or_else(|| function(name), |b| b.rust.into());
+            write!(out, "{target}(").unwrap();
+            for (i, arg) in args.iter().enumerate() {
+                if i != 0 {
+                    out.push_str(", ");
+                }
+                expr(out, arg);
+            }
+            out.push(')');
+        }
+        Expr::Record(name, entries) => {
+            // Temporary values enforce source order independently of field order.
+            // Every literal creates a new scope; these names cannot match a local.
+            out.push_str("({ ");
+            for (i, (_, value)) in entries.iter().enumerate() {
+                write!(out, "let dur_init_{i} = ").unwrap();
+                expr(out, value);
+                out.push_str("; ");
+            }
+            write!(out, "{} {{ ", record(name)).unwrap();
+            for (i, (name, _)) in entries.iter().enumerate() {
+                write!(out, "{}: dur_init_{i}, ", field(name)).unwrap();
+            }
+            out.push_str("} })");
+        }
+        Expr::Array(entries) => {
+            out.push('[');
+            for item in entries {
+                expr(out, item);
+                out.push_str(", ");
+            }
+            out.push(']');
+        }
+        Expr::Index(array, index) => {
+            // Rust evaluates these operands left-to-right; the array is copied
+            // before evaluating its index, never held as a mutable borrow.
+            out.push_str("dur_index(");
+            expr(out, array);
+            out.push_str(", ");
+            expr(out, index);
+            out.push(')');
+        }
+        Expr::Field(base, name) => {
+            out.push('(');
+            expr(out, base);
+            write!(out, ").{}", field(name)).unwrap();
+        }
+    }
+}
+
+fn assignment_helper(op: &AssignOp) -> Option<&'static str> {
+    match op {
+        AssignOp::Set => None,
+        AssignOp::Add => Some("dur_add"),
+        AssignOp::Sub => Some("dur_sub"),
+        AssignOp::Mul => Some("dur_mul"),
+        AssignOp::Div => Some("dur_div"),
+        AssignOp::Rem => Some("dur_rem"),
+    }
+}
+
+fn stmt(out: &mut String, statement: &Stmt, depth: usize) {
+    for _ in 0..depth {
+        out.push_str("    ");
+    }
+    out.push_str("dur_tick();\n");
+    for _ in 0..depth {
+        out.push_str("    ");
+    }
+    match statement {
+        Stmt::Let {
+            mutable,
+            ty: kind,
+            name,
+            value,
+        } => {
+            write!(
+                out,
+                "let {}{}: {} = ",
+                if *mutable { "mut " } else { "" },
+                local(name),
+                ty(kind)
+            )
+            .unwrap();
+            expr(out, value);
+            out.push_str(";\n");
+        }
+        Stmt::Assign { name, op, value } => {
+            let dst = local(name);
+            write!(out, "{dst} = ").unwrap();
+            let call = assignment_helper(op);
+            if let Some(call) = call {
+                write!(out, "{call}({dst}, ").unwrap();
+            }
+            expr(out, value);
+            if call.is_some() {
+                out.push(')');
+            }
+            out.push_str(";\n");
+        }
+        Stmt::AssignIndex {
+            name,
+            index,
+            op,
+            value,
+        } => {
+            let dst = local(name);
+            out.push_str("{ let dur_idx_value = ");
+            expr(out, index);
+            write!(out, "; let dur_idx_slot = dur_offset(dur_idx_value, {dst}.len()); let dur_idx_result = ").unwrap();
+            let call = assignment_helper(op);
+            if let Some(call) = call {
+                // Capture the old element before evaluating the RHS, but do
+                // not hold a mutable borrow while RHS may read this array.
+                write!(out, "{call}(dur_slot_value(&{dst}, dur_idx_slot), ").unwrap();
+            }
+            expr(out, value);
+            if call.is_some() {
+                out.push(')');
+            }
+            writeln!(
+                out,
+                "; dur_slot_set(&mut {dst}, dur_idx_slot, dur_idx_result); }}"
+            )
+            .unwrap();
+        }
+        Stmt::Return(value) => {
+            out.push_str("return ");
+            expr(out, value);
+            out.push_str(";\n");
+        }
+        Stmt::If { cond, yes, no } => {
+            out.push_str("if ");
+            expr(out, cond);
+            out.push(' ');
+            block(out, yes, depth);
+            if !no.is_empty() {
+                out.push_str(" else ");
+                block(out, no, depth);
+            }
+            out.push('\n');
+        }
+        Stmt::While { cond, body } => {
+            out.push_str("while { dur_tick(); ");
+            expr(out, cond);
+            out.push_str(" } ");
+            block(out, body, depth);
+            out.push('\n');
+        }
+        Stmt::Block(body) => {
+            block(out, body, depth);
+            out.push('\n');
+        }
+        Stmt::Break => out.push_str("break;\n"),
+        Stmt::Continue => out.push_str("continue;\n"),
+    }
+}
+
+fn block(out: &mut String, body: &[Stmt], depth: usize) {
+    out.push_str("{\n");
+    for statement in body {
+        stmt(out, statement, depth + 1);
+    }
+    for _ in 0..depth {
+        out.push_str("    ");
+    }
+    out.push('}');
+}
+
+fn function_body(out: &mut String, body: &[Stmt]) {
+    out.push_str("{\n    let _dur_depth = dur_enter();\n");
+    for statement in body {
+        stmt(out, statement, 1);
+    }
+    out.push('}');
+}
+
+const PRELUDE: &str = r#"#![forbid(unsafe_code)]
+#![allow(dead_code, non_camel_case_types, unused_parens, unused_variables, unused_mut)]
+
+std::thread_local! {
+    static DUR_FUEL: std::cell::Cell<u64> = const { std::cell::Cell::new(1_000_000) };
+    static DUR_DEPTH: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
+}
+
+#[cold]
+fn dur_limit(message: &str) -> ! {
+    eprintln!("DUR: execution limit: {message}");
+    std::process::exit(1)
+}
+
+fn dur_tick() {
+    DUR_FUEL.with(|fuel| match fuel.get().checked_sub(1) {
+        Some(remaining) => fuel.set(remaining),
+        None => dur_limit("statement and loop budget exhausted"),
+    });
+}
+
+struct DurDepth;
+impl Drop for DurDepth {
+    fn drop(&mut self) { DUR_DEPTH.with(|depth| depth.set(depth.get() - 1)); }
+}
+
+fn dur_enter() -> DurDepth {
+    dur_tick();
+    DUR_DEPTH.with(|depth| {
+        if depth.get() >= 128 { dur_limit("call depth exceeded"); }
+        depth.set(depth.get() + 1);
+    });
+    DurDepth
+}
+
+#[cold]
+fn dur_bad_index() -> ! {
+    eprintln!("DUR: execution trap: index out of bounds");
+    std::process::exit(1)
+}
+
+fn dur_offset(index: i64, len: usize) -> usize {
+    match usize::try_from(index) {
+        Ok(offset) if offset < len => offset,
+        _ => dur_bad_index(),
+    }
+}
+
+fn dur_slot_value<T: Copy, const N: usize>(array: &[T; N], offset: usize) -> T {
+    array.get(offset).copied().unwrap_or_else(|| dur_bad_index())
+}
+
+fn dur_slot_set<T, const N: usize>(array: &mut [T; N], offset: usize, value: T) {
+    match array.get_mut(offset) {
+        Some(element) => *element = value,
+        None => dur_bad_index(),
+    }
+}
+
+fn dur_index<T: Copy, const N: usize>(array: [T; N], index: i64) -> T {
+    dur_slot_value(&array, dur_offset(index, N))
+}
+
+#[cold]
+fn dur_trap(message: &str) -> ! {
+    eprintln!("DUR: arithmetic trap: {message}");
+    std::process::exit(1)
+}
+
+fn dur_neg(a: i64) -> i64 { a.checked_neg().unwrap_or_else(|| dur_trap("negation overflow")) }
+fn dur_add(a: i64, b: i64) -> i64 { a.checked_add(b).unwrap_or_else(|| dur_trap("addition overflow")) }
+fn dur_sub(a: i64, b: i64) -> i64 { a.checked_sub(b).unwrap_or_else(|| dur_trap("subtraction overflow")) }
+fn dur_mul(a: i64, b: i64) -> i64 { a.checked_mul(b).unwrap_or_else(|| dur_trap("multiplication overflow")) }
+fn dur_div(a: i64, b: i64) -> i64 {
+    if b == 0 { dur_trap("division by zero"); }
+    a.checked_div(b).unwrap_or_else(|| dur_trap("division overflow"))
+}
+fn dur_rem(a: i64, b: i64) -> i64 {
+    if b == 0 { dur_trap("remainder by zero"); }
+    a.checked_rem(b).unwrap_or_else(|| dur_trap("remainder overflow"))
+}
+
+"#;
+
+pub fn emit(program: &Program) -> String {
+    let mut out = PRELUDE.to_owned();
+    for def in &program.structs {
+        writeln!(
+            out,
+            "#[derive(Clone, Copy)]\nstruct {} {{",
+            record(&def.name)
+        )
+        .unwrap();
+        for (kind, name) in &def.fields {
+            writeln!(out, "    {}: {},", field(name), ty(kind)).unwrap();
+        }
+        out.push_str("}\n\n");
+    }
+    for fun in &program.functions {
+        write!(out, "fn {}(", function(&fun.name)).unwrap();
+        for (i, (kind, name)) in fun.params.iter().enumerate() {
+            if i != 0 {
+                out.push_str(", ");
+            }
+            write!(out, "{}: {}", local(name), ty(kind)).unwrap();
+        }
+        write!(out, ") -> {} ", ty(&fun.ret)).unwrap();
+        function_body(&mut out, &fun.body);
+        out.push_str("\n\n");
+    }
+    writeln!(
+        out,
+        "fn main() {{ println!(\"{{}}\", {}()); }}",
+        function("main")
+    )
+    .unwrap();
+    if out.contains("dur_host::") {
+        out.push_str("\nmod dur_host {\n");
+        out.push_str(include_str!("../../runtime/host/src/core.rs"));
+        out.push_str("\npub mod cap_io {\n");
+        out.push_str(include_str!("../../runtime/host/src/io.rs"));
+        out.push_str("\n}\n}\n");
+    }
+    out
+}

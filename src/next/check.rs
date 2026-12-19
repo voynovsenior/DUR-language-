@@ -48,7 +48,7 @@ struct Checker<'a> {
 }
 
 fn numeric(t: &Type) -> bool {
-    matches!(t, Type::Int | Type::UInt | Type::Float)
+    t.integer() || *t == Type::Float
 }
 
 fn scalar(t: &Type) -> bool {
@@ -65,7 +65,7 @@ fn require_numeric(t: &Type, at: &str) -> Result<(), String> {
 }
 
 fn require_integer(ty: &Type, context: &str) -> Result<(), String> {
-    if matches!(ty, Type::Int | Type::UInt) {
+    if ty.integer() {
         Ok(())
     } else {
         Err(format!("type mismatch in {context}: expected Int or UInt, found {ty:?}"))
@@ -207,6 +207,7 @@ impl Argument {
             | Type::CastError
             | Type::StorageReadCap
             | Type::Vector(_)
+            | Type::Narrow(_)
             | Type::Array(..)
             | Type::Option(_)
             | Type::Result(..)
@@ -743,6 +744,8 @@ impl<'a> Checker<'a> {
             Expr::Unit => Type::Void,
             Expr::Int(_) => Type::Int,
             Expr::UInt(_) => Type::UInt,
+            Expr::Narrow(kind, value) if kind.admits(*value) => Type::Narrow(*kind),
+            Expr::Narrow(..) => return Err("narrow integer literal is out of range".into()),
             Expr::Float(value) if value.is_finite() => Type::Float,
             Expr::Float(_) => return Err("float64 literal must be finite".into()),
             Expr::Bool(_) => Type::Bool,
@@ -930,7 +933,7 @@ impl<'a> Checker<'a> {
             Expr::Unary(op, value) => {
                 let t = self.expr(value)?;
                 match op {
-                    Unary::Neg if t == Type::UInt => {
+                    Unary::Neg if t.unsigned_integer() => {
                         return Err("unary minus requires a signed number".into());
                     }
                     Unary::Neg => require_numeric(&t, "unary minus")?,

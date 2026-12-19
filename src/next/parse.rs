@@ -534,7 +534,7 @@ struct Parser<'a> {
     scoped_exports: Option<BTreeSet<String>>,
     constant_scopes: Vec<BTreeMap<String, Option<constant::Value>>>,
     track_constants: bool,
-    unsigned_return_width: Option<usize>,
+    integer_return: Option<(ContextInteger, bool)>,
     // The result type precedes bounds in the surface grammar. A preliminary
     // syntax scan is discarded before creating any ordinary Function AST.
     scan_result_type: bool,
@@ -569,12 +569,22 @@ impl Measured {
     }
 }
 
-fn unsigned_width(kind: &Type) -> Option<usize> {
-    match kind {
-        Type::UInt => Some(0),
-        Type::Array(item, len) if **item == Type::UInt => Some(*len),
-        _ => None,
-    }
+#[derive(Clone, Copy)]
+enum ContextInteger {
+    UInt,
+    Narrow(NarrowInt),
+}
+
+fn integer_context(kind: &Type) -> Option<(ContextInteger, bool)> {
+    let (kind, array) = match kind {
+        Type::Array(item, _) => (item.as_ref(), true),
+        kind => (kind, false),
+    };
+    Some((match kind {
+        Type::UInt => ContextInteger::UInt,
+        Type::Narrow(kind) => ContextInteger::Narrow(*kind),
+        _ => return None,
+    }, array))
 }
 
 impl<'a> Parser<'a> {
@@ -582,8 +592,9 @@ impl<'a> Parser<'a> {
         self.tokens.get(at).map_or(Token::Eof, |token| token.token)
     }
 
-    fn contextual_unsigned_literal(
+    fn contextual_integer_literal(
         &mut self,
+        kind: ContextInteger,
         endings: &[Token<'a>],
     ) -> Result<Option<Measured>, String> {
         let start = self.pos;
@@ -592,14 +603,16 @@ impl<'a> Parser<'a> {
             self.guard_depth(literal - start + 1, "expression")?;
             literal += 1;
         }
-        let number = match self.token_at(literal) {
+        let negative = matches!(kind, ContextInteger::Narrow(_)) && self.token_at(literal) == Token::Sym("-");
+        let digits = literal + usize::from(negative);
+        let magnitude = match self.token_at(digits) {
             Token::Int(value) => Some(value as u64),
             Token::IntMinMagnitude => Some(i64::MIN.unsigned_abs()),
             Token::UIntMagnitude(value) => Some(value),
             Token::IntegerTooLarge => None,
             _ => return Ok(None),
         };
-        let mut end = literal + 1;
+        let mut end = digits + 1;
         for _ in start..literal {
             if self.token_at(end) != Token::Sym(")") {
                 return Ok(None);
@@ -609,10 +622,20 @@ impl<'a> Parser<'a> {
         if !endings.contains(&self.token_at(end)) {
             return Ok(None);
         }
-        let number = number.ok_or_else(|| error(self.tokens[literal].byte,
-                                                "integer literal out of uint64 range"))?;
+        let fail = |name| error(self.tokens[digits].byte, format!("integer literal out of {name} range"));
+        let expr = match kind {
+            ContextInteger::UInt => Expr::UInt(magnitude.ok_or_else(|| fail("uint64"))?),
+            ContextInteger::Narrow(tag) => {
+                let value = magnitude
+                    .and_then(|amount| i64::try_from(amount).ok())
+                    .map(|amount| if negative { -amount } else { amount })
+                    .filter(|&value| tag.admits(value) && !(negative && tag.unsigned()))
+                    .ok_or_else(|| fail(tag.source_type()))?;
+                Expr::Narrow(tag, value)
+            }
+        };
         self.pos = end;
-        Ok(Some(Measured::leaf(Expr::UInt(number))))
+        Ok(Some(Measured::leaf(expr)))
     }
 
     fn array_ends_before(&self, end: Token<'a>) -> bool {
@@ -635,16 +658,16 @@ impl<'a> Parser<'a> {
         false
     }
 
-    fn contextual_value(&mut self, unsigned: Option<usize>) -> Result<Expr, String> {
-        match unsigned {
-            Some(0) => {
-                if let Some(value) = self.contextual_unsigned_literal(&[Token::Sym(";")])? {
+    fn contextual_value(&mut self, integer: Option<(ContextInteger, bool)>) -> Result<Expr, String> {
+        match integer {
+            Some((kind, false)) => {
+                if let Some(value) = self.contextual_integer_literal(kind, &[Token::Sym(";")])? {
                     return Ok(value.expr);
                 }
             }
-            Some(_) if self.array_ends_before(Token::Sym(";")) => {
+            Some((kind, true)) if self.array_ends_before(Token::Sym(";")) => {
                 let byte = self.take().byte;
-                return Ok(self.array_literal(byte, 0, true)?.expr);
+                return Ok(self.array_literal(byte, 0, Some(kind))?.expr);
             }
             _ => {}
         }
@@ -855,6 +878,10 @@ impl<'a> Parser<'a> {
     }
 
     fn ty_at(&mut self, depth: usize) -> Result<Type, String> {
+        let narrow = match self.peek() {
+            Token::Name(word) => NarrowInt::from_source(word),
+            _ => None,
+        };
         let element = if self.peek() == Token::Sym("<") {
             self.projected_type()?
         } else if let Token::Name(name @ ("Option" | "Result")) = self.peek() {
@@ -872,6 +899,9 @@ impl<'a> Parser<'a> {
             Type::Int
         } else if self.accept(Token::Name("uint")) || self.accept(Token::Name("uint64")) {
             Type::UInt
+        } else if let Some(kind) = narrow {
+            self.take();
+            Type::Narrow(kind)
         } else if self.accept(Token::Name("float64")) {
             Type::Float
         } else if self.accept(Token::Name("bool")) {
@@ -1314,9 +1344,9 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
-                self.unsigned_return_width = unsigned_width(&ret);
+                self.integer_return = integer_context(&ret);
                 let body = self.block(0)?;
-                self.unsigned_return_width = None;
+                self.integer_return = None;
                 let bound_equalities = std::mem::take(&mut self.projection_equalities);
                 self.allows_concrete_projection = false;
                 functions.push(Function {
@@ -1737,7 +1767,7 @@ impl<'a> Parser<'a> {
                 if self.accept(Token::Sym(";")) {
                     return Ok(Stmt::Return(Expr::Unit));
                 }
-                let expr = self.contextual_value(self.unsigned_return_width)?;
+                let expr = self.contextual_value(self.integer_return)?;
                 self.sym(";")?;
                 return Ok(Stmt::Return(expr));
             }
@@ -1848,7 +1878,7 @@ impl<'a> Parser<'a> {
             return Ok(Stmt::UninitOwner { name });
         }
         self.sym("=")?;
-        let value = self.contextual_value(unsigned_width(&ty))?;
+        let value = self.contextual_value(integer_context(&ty))?;
         self.sym(";")?;
         self.bind_in_constant_scope(&name, None);
         Ok(Stmt::Let {
@@ -1942,10 +1972,15 @@ impl<'a> Parser<'a> {
                         token: Token::Name("bool"),
                         ..
                     } => Type::Bool,
+                    Spanned { token: Token::Name(word), .. }
+                        if NarrowInt::from_source(word).is_some() =>
+                    {
+                        Type::Narrow(NarrowInt::from_source(word).expect("tested narrow type"))
+                    }
                     other => {
                         return Err(error(
                             other.byte,
-                            "cast target must be int, uint64, float64, char or bool",
+                            "cast target must be int, uint64, float64, char or bool, or a supported narrow integer",
                         ))
                     }
                 };
@@ -2032,7 +2067,7 @@ impl<'a> Parser<'a> {
                     start.byte,
                 )?
             }
-            Token::Sym("[") => self.array_literal(start.byte, recursion, false)?,
+            Token::Sym("[") => self.array_literal(start.byte, recursion, None)?,
             Token::Sym("(") => {
                 let measured = self.expr(1, recursion + 1)?;
                 self.sym(")")?;
@@ -2085,7 +2120,7 @@ impl<'a> Parser<'a> {
         Ok(left)
     }
 
-    fn array_literal(&mut self, byte: usize, recursion: usize, unsigned: bool) -> Result<Measured, String> {
+    fn array_literal(&mut self, byte: usize, recursion: usize, integer: Option<ContextInteger>) -> Result<Measured, String> {
         let mut items = Vec::new();
         let mut depth = 1;
         if self.peek() == Token::Sym("]") {
@@ -2095,8 +2130,8 @@ impl<'a> Parser<'a> {
             if items.len() == 64 {
                 return Err(self.fail("array literal length exceeds 64"));
             }
-            let literal = if unsigned {
-                self.contextual_unsigned_literal(&[Token::Sym(","), Token::Sym("]")])?
+            let literal = if let Some(kind) = integer {
+                self.contextual_integer_literal(kind, &[Token::Sym(","), Token::Sym("]")])?
             } else {
                 None
             };
@@ -2415,7 +2450,7 @@ pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
         scoped_exports: None,
         constant_scopes: Vec::new(),
         track_constants: source.contains("const"),
-        unsigned_return_width: None,
+        integer_return: None,
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
@@ -2437,7 +2472,7 @@ pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<S
         scoped_exports: Some(BTreeSet::new()),
         constant_scopes: Vec::new(),
         track_constants: source.contains("const"),
-        unsigned_return_width: None,
+        integer_return: None,
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
@@ -2610,6 +2645,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::Char(_)
         | Expr::VectorNew(_)
         | Expr::UInt(_)
+        | Expr::Narrow(..)
         | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)

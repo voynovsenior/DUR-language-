@@ -410,6 +410,7 @@ impl Resolver<'_> {
             | Type::Bool
             | Type::Char
             | Type::UInt
+            | Type::Narrow(_)
             | Type::Bytes
             | Type::Text
             | Type::Json => {}
@@ -558,6 +559,7 @@ impl Resolver<'_> {
             | Expr::Char(_)
             | Expr::VectorNew(_)
             | Expr::UInt(_)
+            | Expr::Narrow(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)

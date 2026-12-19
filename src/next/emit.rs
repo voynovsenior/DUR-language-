@@ -84,6 +84,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::Auto(_) => unreachable!("checked auto local must be materialized before emission"),
         Type::Int => "i64".into(),
         Type::UInt => "u64".into(),
+        Type::Narrow(kind) => kind.rust_type().into(),
         Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => {
             features.ownership = true;
             let reference = match value {
@@ -149,6 +150,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         // source text or a new decimal spelling. This preserves signed zero
         // and subnormals, and never permits a non-finite value into DUR.
         Expr::UInt(value) => write!(out, "{value}u64").unwrap(),
+        Expr::Narrow(kind, value) => write!(out, "{value}{}", kind.rust_type()).unwrap(),
         Expr::Float(value) if value.is_finite() => {
             write!(out, "f64::from_bits(0x{:016x}u64)", value.to_bits()).unwrap()
         }
@@ -776,6 +778,21 @@ impl DurNumber for u64 {
     fn rem(self, b: Self) -> Option<Self> { self.checked_rem(b) }
 }
 
+macro_rules! dur_narrow_number {
+    ($($kind:ty),+) => { $(
+        impl DurNumber for $kind {
+            fn is_zero(self) -> bool { self == 0 }
+            fn neg(self) -> Option<Self> { self.checked_neg() }
+            fn add(self, b: Self) -> Option<Self> { self.checked_add(b) }
+            fn sub(self, b: Self) -> Option<Self> { self.checked_sub(b) }
+            fn mul(self, b: Self) -> Option<Self> { self.checked_mul(b) }
+            fn div(self, b: Self) -> Option<Self> { self.checked_div(b) }
+            fn rem(self, b: Self) -> Option<Self> { self.checked_rem(b) }
+        }
+    )+ };
+}
+dur_narrow_number!(i8,u8,i16,u16,i32,u32);
+
 // All Float inputs are finite (literal and host ingress validated); underflow
 // to signed zero is valid, as are subnormals. Non-finite results are traps.
 fn dur_finite(value: f64) -> Option<f64> { value.is_finite().then_some(value) }
@@ -839,6 +856,21 @@ impl DurShift for u64 {
     }
     fn right(self, count: u32) -> Self { self.wrapping_shr(count) }
 }
+macro_rules! dur_narrow_shift {
+    ($($kind:ty),+) => { $(
+        impl DurShift for $kind {
+            fn count(self) -> Option<u32> {
+                u32::try_from(self).ok().filter(|&count| count < <$kind>::BITS)
+            }
+            fn left(self, count: u32) -> Option<Self> {
+                let candidate = self.wrapping_shl(count);
+                (candidate.wrapping_shr(count) == self).then_some(candidate)
+            }
+            fn right(self, count: u32) -> Self { self.wrapping_shr(count) }
+        }
+    )+ };
+}
+dur_narrow_shift!(i8,u8,i16,u16,i32,u32);
 fn dur_shl<T: DurShift>(value: T, count: T) -> T {
     let count = count.count().unwrap_or_else(|| dur_trap("shift count out of range"));
     value.left(count).unwrap_or_else(|| dur_trap("left shift overflow"))
@@ -855,14 +887,23 @@ enum DurCastError { OutOfRange }
 trait DurCast<T> { fn dur_cast(self) -> Result<T, DurCastError>; }
 fn dur_cast<T, S: DurCast<T>>(value: S) -> Result<T, DurCastError> { value.dur_cast() }
 
-impl DurCast<i64> for i64 { fn dur_cast(self) -> Result<i64, DurCastError> { Ok(self) } }
-impl DurCast<u64> for u64 { fn dur_cast(self) -> Result<u64, DurCastError> { Ok(self) } }
-impl DurCast<u64> for i64 { fn dur_cast(self) -> Result<u64, DurCastError> {
-    u64::try_from(self).map_err(|_| DurCastError::OutOfRange)
-} }
-impl DurCast<i64> for u64 { fn dur_cast(self) -> Result<i64, DurCastError> {
-    i64::try_from(self).map_err(|_| DurCastError::OutOfRange)
-} }
+macro_rules! dur_int_casts {
+    ($source:ty; $($target:ty),+) => { $(
+        impl DurCast<$target> for $source {
+            fn dur_cast(self) -> Result<$target, DurCastError> {
+                <$target>::try_from(self).map_err(|_| DurCastError::OutOfRange)
+            }
+        }
+    )+ };
+}
+dur_int_casts!(i8;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(u8;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(i16;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(u16;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(i32;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(u32;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(i64;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(u64;i8,u8,i16,u16,i32,u32,i64,u64);
 impl DurCast<bool> for bool { fn dur_cast(self) -> Result<bool, DurCastError> { Ok(self) } }
 impl DurCast<char> for char { fn dur_cast(self) -> Result<char, DurCastError> { Ok(self) } }
 impl DurCast<f64> for f64 { fn dur_cast(self) -> Result<f64, DurCastError> {

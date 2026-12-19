@@ -2,7 +2,7 @@
 //! Deterministic admission checks the entire program; general emission also
 //! verifies compatible individual bodies after normal frontend validation.
 use super::ast::{
-    break_targets_current_loop, AssignOp, Binary, Expr, Function, MatchArm, Program, Stmt,
+    break_targets_current_loop, AssignOp, Binary, Expr, Function, MatchArm, NarrowInt, Program, Stmt,
     StructDef, Type, Unary, MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
 };
 use super::builtins::Wrapping;
@@ -24,6 +24,7 @@ enum Ty {
     CastError,
     Int,
     UInt,
+    Narrow(NarrowInt),
     Bool,
     Char,
     Float,
@@ -39,6 +40,7 @@ enum Atom {
     CastError,
     Int,
     UInt,
+    Narrow(NarrowInt),
     Bool,
     Char,
     Float,
@@ -271,6 +273,7 @@ impl Atom {
             Self::CastError => Type::CastError,
             Self::Int => Type::Int,
             Self::UInt => Type::UInt,
+            Self::Narrow(kind) => Type::Narrow(kind),
             Self::Bool => Type::Bool,
             Self::Float => Type::Float,
             Self::Char => Type::Char,
@@ -285,6 +288,7 @@ impl Atom {
         match kind {
             Type::Int => Some(Self::Int),
             Type::UInt => Some(Self::UInt),
+            Type::Narrow(kind) => Some(Self::Narrow(*kind)),
             Type::Bool => Some(Self::Bool),
             Type::Char => Some(Self::Char),
             Type::CastError => Some(Self::CastError),
@@ -300,6 +304,7 @@ impl Ty {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
             Type::UInt if mode == Mode::Native => Some(Self::UInt),
+            Type::Narrow(kind) if mode == Mode::Native => Some(Self::Narrow(*kind)),
             Type::Char if mode == Mode::Native => Some(Self::Char),
             Type::CastError if mode == Mode::Native => Some(Self::CastError),
             Type::Void if mode == Mode::Native => Some(Self::Void),
@@ -321,6 +326,7 @@ impl Ty {
         match self {
             Self::Int => Some(Atom::Int),
             Self::UInt => Some(Atom::UInt),
+            Self::Narrow(kind) => Some(Atom::Narrow(kind)),
             Self::Bool => Some(Atom::Bool),
             Self::Char => Some(Atom::Char),
             Self::CastError => Some(Atom::CastError),
@@ -333,6 +339,7 @@ impl Ty {
         match atom {
             Atom::Int => Self::Int,
             Atom::UInt => Self::UInt,
+            Atom::Narrow(kind) => Self::Narrow(kind),
             Atom::Bool => Self::Bool,
             Atom::Char => Self::Char,
             Atom::CastError => Self::CastError,
@@ -369,6 +376,9 @@ impl Ty {
             Self::CastError if mode == Mode::Deterministic => Err(format!(
                 "CastError {context} are not allowed in deterministic IR"
             )),
+            Self::Narrow(_) if mode == Mode::Deterministic => Err(format!(
+                "narrow integers are not allowed in deterministic IR {context}"
+            )),
             Self::UInt if mode == Mode::Deterministic => Err(format!(
                 "UInt {context} are not allowed in deterministic IR"
             )),
@@ -394,7 +404,7 @@ impl Ty {
     }
 
     fn numeric(self) -> bool {
-        matches!(self, Self::Int | Self::UInt | Self::Float)
+        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Float)
     }
 }
 
@@ -405,6 +415,7 @@ enum Op {
     DiscardUnit,
     Int(i64),
     UInt(u64),
+    Narrow(NarrowInt, i64),
     Bool(bool),
     Char(char),
     CodePoint,
@@ -1055,6 +1066,7 @@ impl Builder<'_> {
             Expr::Bool(_) => Ok(Ty::Bool),
             Expr::Char(_) => Ok(Ty::Char),
             Expr::UInt(_) => Ok(Ty::UInt),
+            Expr::Narrow(kind, _) => Ok(Ty::Narrow(*kind)),
             Expr::CastError => Ok(Ty::CastError),
             Expr::Cast(target, _) => {
                 let target = Atom::from_type(target).ok_or("unsupported IR cast target")?;
@@ -1165,6 +1177,7 @@ impl Builder<'_> {
             Expr::Bool(value) => Op::Bool(*value),
             Expr::Char(c) => Op::Char(*c),
             Expr::UInt(value) => Op::UInt(*value),
+            Expr::Narrow(kind, value) => Op::Narrow(*kind, *value),
             Expr::CastError => Op::CastError,
             Expr::Cast(target, operand) => {
                 i = self.expr(i, operand)?;
@@ -1299,7 +1312,7 @@ impl Builder<'_> {
 
 fn integer_operand(stack: &[Ty]) -> R<Ty> {
     match stack.last().copied() {
-        Some(ty @ (Ty::Int | Ty::UInt)) => Ok(ty),
+        Some(ty @ (Ty::Int | Ty::UInt | Ty::Narrow(_))) => Ok(ty),
         _ => Err("expected signed or unsigned integer operand on stack".into()),
     }
 }
@@ -1514,6 +1527,14 @@ fn verify(
                     pop(&mut stack, Ty::Void)?;
                 }
                 Op::Int(_) => stack.push(Ty::Int),
+                Op::Narrow(kind, value) => {
+                    let ty = Ty::Narrow(kind);
+                    ty.check_mode(mode, "literals", records)?;
+                    if !kind.admits(value) {
+                        return Err("narrow integer literal is outside its range".into());
+                    }
+                    stack.push(ty);
+                }
                 Op::UInt(_) => {
                     Ty::UInt.check_mode(mode, "literals", records)?;
                     stack.push(Ty::UInt);
@@ -1582,6 +1603,7 @@ fn verify(
                     let ty = match u {
                         Unary::Neg => match numeric_operand(&stack)? {
                             Ty::UInt => return Err("unsigned IR negation is not allowed".into()),
+                            Ty::Narrow(kind) if kind.unsigned() => return Err("unsigned IR negation is not allowed".into()),
                             ty => ty,
                         },
                         Unary::Not => Ty::Bool,

@@ -31,6 +31,7 @@ pub enum Type {
     StorageReadCap,
     Int,
     UInt,
+    Narrow(NarrowInt),
     Float,
     IntVec,
     Vector(VectorElement),
@@ -52,6 +53,51 @@ pub enum Type {
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NarrowInt {
+    I8, U8, I16, U16, I32, U32,
+}
+
+impl NarrowInt {
+    pub(super) fn from_source(name: &str) -> Option<Self> {
+        Some(match name {
+            "int8" => Self::I8,
+            "byte" | "uint8" => Self::U8,
+            "int16" => Self::I16,
+            "uint16" => Self::U16,
+            "int32" => Self::I32,
+            "uint32" => Self::U32,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn rust_type(self) -> &'static str {
+        match self {
+            Self::I8 => "i8", Self::U8 => "u8", Self::I16 => "i16",
+            Self::U16 => "u16", Self::I32 => "i32", Self::U32 => "u32",
+        }
+    }
+
+    pub(super) fn source_type(self) -> &'static str {
+        match self {
+            Self::I8 => "int8", Self::U8 => "uint8", Self::I16 => "int16",
+            Self::U16 => "uint16", Self::I32 => "int32", Self::U32 => "uint32",
+        }
+    }
+
+    pub(super) fn unsigned(self) -> bool {
+        matches!(self, Self::U8 | Self::U16 | Self::U32)
+    }
+
+    pub(super) fn admits(self, value: i64) -> bool {
+        match self {
+            Self::I8 => i8::try_from(value).is_ok(), Self::U8 => u8::try_from(value).is_ok(),
+            Self::I16 => i16::try_from(value).is_ok(), Self::U16 => u16::try_from(value).is_ok(),
+            Self::I32 => i32::try_from(value).is_ok(), Self::U32 => u32::try_from(value).is_ok(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorElement {
     Int,
@@ -148,7 +194,18 @@ pub(super) struct ClosedValueLayout {
 }
 
 impl Type {
+    pub(super) fn integer(&self) -> bool {
+        matches!(self, Self::Int | Self::UInt | Self::Narrow(_))
+    }
+
+    pub(super) fn unsigned_integer(&self) -> bool {
+        matches!(self, Self::UInt) || matches!(self, Self::Narrow(tag) if tag.unsigned())
+    }
+
     pub(super) fn admits_cast_from(&self, source: &Self) -> bool {
+        if self.integer() && source.integer() {
+            return true;
+        }
         matches!(
             (self, source),
             (Self::Int, Self::Int | Self::UInt | Self::Float | Self::Char | Self::Bool)
@@ -171,6 +228,7 @@ impl Type {
             self,
             Self::Int
                 | Self::UInt
+                | Self::Narrow(_)
                 | Self::Float
                 | Self::Bool
                 | Self::Char
@@ -420,6 +478,7 @@ pub enum Expr {
     Unit,
     Int(i64),
     UInt(u64),
+    Narrow(NarrowInt, i64),
     Float(f64),
     Bool(bool),
     Char(char),

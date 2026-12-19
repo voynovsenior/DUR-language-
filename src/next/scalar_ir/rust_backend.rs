@@ -64,6 +64,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
     match t {
         Ty::Int => "i64".into(),
         Ty::UInt => "u64".into(),
+        Ty::Narrow(kind) => kind.rust_type().into(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
         Ty::Void => "()".into(),
@@ -92,6 +93,7 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
         Ty::UInt => "0u64".into(),
+        Ty::Narrow(kind) => format!("0{}", kind.rust_type()).into(),
         Ty::Bool => "false".into(),
         Ty::Void => "()".into(),
         Ty::Never => unreachable!("never cannot be a verified operand slot"),
@@ -224,6 +226,7 @@ pub(super) fn emit_function(
                     format_args!("f64::from_bits(0x{bits:016x}u64)"),
                 ),
                 Op::UInt(value) => push(out, &mut stack, i, format_args!("{value}u64")),
+                Op::Narrow(kind, value) => push(out, &mut stack, i, format_args!("{value}{}", kind.rust_type())),
                 Op::Read(slot) => push(out, &mut stack, i, format_args!("dur_slot_{slot}")),
                 Op::Write(slot) => {
                     let value = pop(&mut stack);

@@ -252,6 +252,7 @@ fn visit_expr_calls(
         | Expr::Char(_)
         | Expr::VectorNew(_)
         | Expr::UInt(_)
+        | Expr::Narrow(..)
         | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
@@ -537,6 +538,7 @@ impl<'a> Projections<'a> {
             | Expr::Char(_)
         | Expr::VectorNew(_)
             | Expr::UInt(_)
+            | Expr::Narrow(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)

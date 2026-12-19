@@ -395,6 +395,7 @@ impl<'a> Graph<'a> {
             | Expr::Char(_)
             | Expr::VectorNew(_)
             | Expr::UInt(_)
+            | Expr::Narrow(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Float(_) => {}

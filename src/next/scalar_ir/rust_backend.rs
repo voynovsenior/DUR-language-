@@ -12,6 +12,8 @@ pub(super) fn emit(program: &VerifiedProgram) -> (String, Option<String>) {
     // not change DUR semantics; generated Rust cannot read them prematurely.
     let mut out = "#![allow(unused_assignments)]\n".to_owned();
     out.push_str(super::super::emit::PRELUDE);
+    out.push_str(super::super::emit::CHECKED_SHIFT_CORE);
+    out.push_str(super::super::emit::EXECUTABLE_SHIFT_WRAPPERS);
     let mut bridge = None;
     let names = (0..program.functions.len())
         .map(|id| format!("dur_ir_fn_{id}"))
@@ -194,7 +196,7 @@ pub(super) fn emit_function(
                     let rhs = pop(&mut stack);
                     let expr = match unary {
                         Unary::Neg => format!("dur_neg({rhs})"),
-                        Unary::Not => format!("!{rhs}"),
+                        Unary::Not | Unary::BitNot => format!("!{rhs}"),
                     };
                     push(out, &mut stack, i, format_args!("{expr}"));
                 }
@@ -207,6 +209,11 @@ pub(super) fn emit_function(
                         Binary::Mul => format!("dur_mul({lhs}, {rhs})"),
                         Binary::Div => format!("dur_div({lhs}, {rhs})"),
                         Binary::Rem => format!("dur_rem({lhs}, {rhs})"),
+                        Binary::Shl => format!("dur_shl({lhs}, {rhs})"),
+                        Binary::Shr => format!("dur_shr({lhs}, {rhs})"),
+                        Binary::BitAnd => format!("{lhs} & {rhs}"),
+                        Binary::BitXor => format!("{lhs} ^ {rhs}"),
+                        Binary::BitOr => format!("{lhs} | {rhs}"),
                         Binary::Eq => format!("{lhs} == {rhs}"),
                         Binary::Ne => format!("{lhs} != {rhs}"),
                         Binary::Lt => format!("{lhs} < {rhs}"),

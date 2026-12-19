@@ -280,7 +280,9 @@ fn validate_namespace(namespace: &str) -> Result<(), String> {
     let n = namespace.as_bytes();
     if !(1..=24).contains(&n.len())
         || !n[0].is_ascii_lowercase()
-        || !n.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        || !n
+            .iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     {
         return Err("C ABI v1 namespace must match [a-z][a-z0-9]{0,23}".into());
     }
@@ -384,6 +386,8 @@ fn emit_for(
         rust.push_str("#![no_std]\n");
     }
     rust.push_str(RUNTIME);
+    rust.push_str(super::emit::CHECKED_SHIFT_CORE);
+    rust.push_str(SHIFT_WRAPPERS);
     for (name, status) in STATUS_CODES {
         writeln!(rust, "const DUR_{name}: i64 = {status};").unwrap();
     }
@@ -444,7 +448,9 @@ fn emit_for(
         rust.push_str("    Err(DUR_INTERNAL)\n}\n");
 
         let suffix = if let Some(aliases) = aliases {
-            let Some(alias) = aliases.get(&f.name) else { continue };
+            let Some(alias) = aliases.get(&f.name) else {
+                continue;
+            };
             alias
         } else {
             &f.name
@@ -567,7 +573,7 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
         }
         Expr::Unary(op, inner) => {
             out.push('(');
-            if *op == Unary::Not {
+            if matches!(op, Unary::Not | Unary::BitNot) {
                 out.push('!');
             }
             emit_expr(out, inner)?;
@@ -578,7 +584,17 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
         }
         Expr::Binary(op, a, b) => {
             out.push('(');
-            if let Some(method) = arithmetic(op) {
+            if matches!(op, Binary::Shl | Binary::Shr) {
+                out.push_str(if *op == Binary::Shl {
+                    "dur_shl("
+                } else {
+                    "dur_shr("
+                });
+                emit_expr(out, a)?;
+                out.push_str(", ");
+                emit_expr(out, b)?;
+                out.push_str(")?");
+            } else if let Some(method) = arithmetic(op) {
                 out.push('(');
                 emit_expr(out, a)?;
                 write!(out, ").{method}(").unwrap();
@@ -593,6 +609,9 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
                     Binary::Le => " <= ",
                     Binary::Gt => " > ",
                     Binary::Ge => " >= ",
+                    Binary::BitAnd => " & ",
+                    Binary::BitXor => " ^ ",
+                    Binary::BitOr => " | ",
                     Binary::And => " && ",
                     Binary::Or => " || ",
                     _ => return Err(unavailable("unknown binary operators")),
@@ -695,6 +714,17 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
     }
     Ok(())
 }
+
+const SHIFT_WRAPPERS: &str = r#"
+fn dur_shl(value: i64, count: i64) -> Result<i64, i64> {
+    let count = dur_shift_count(count).ok_or(DUR_ARITHMETIC)?;
+    dur_checked_shl(value, count).ok_or(DUR_ARITHMETIC)
+}
+fn dur_shr(value: i64, count: i64) -> Result<i64, i64> {
+    let count = dur_shift_count(count).ok_or(DUR_ARITHMETIC)?;
+    Ok(value.wrapping_shr(count))
+}
+"#;
 
 const RUNTIME: &str = r#"#![deny(unsafe_code)]
 #![allow(dead_code, unused_parens, unused_mut, unused_variables, unreachable_code)]

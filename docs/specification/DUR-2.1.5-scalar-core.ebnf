@@ -22,12 +22,16 @@ while         = "while", "(", expression, ")", block ;
 
 expression    = disjunction ;
 disjunction   = conjunction, { "||", conjunction } ;
-conjunction   = equality, { "&&", equality } ;
+conjunction   = bit-or, { "&&", bit-or } ;
+bit-or        = bit-xor, { "|", bit-xor } ;
+bit-xor       = bit-and, { "^", bit-and } ;
+bit-and       = equality, { "&", equality } ;
 equality      = comparison, { ("==" | "!="), comparison } ;
-comparison    = sum, { ("<" | "<=" | ">" | ">="), sum } ;
+comparison    = shift, { ("<" | "<=" | ">" | ">="), shift } ;
+shift         = sum, { ("<<" | ">>"), sum } ;
 sum           = product, { ("+" | "-"), product } ;
 product       = prefix, { ("*" | "/" | "%"), prefix } ;
-prefix        = "!", prefix | "-", prefix | "-", min-magnitude | primary ;
+prefix        = ("!" | "~" | "-"), prefix | "-", min-magnitude | primary ;
 primary       = ordinary-integer | "true" | "false"
               | identifier | call | "(", expression, ")" ;
 call          = function-name, "(", [ arguments ], ")" ;

@@ -349,6 +349,7 @@ pub enum Expr {
 pub enum Unary {
     Neg,
     Not,
+    BitNot,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binary {
@@ -357,6 +358,11 @@ pub enum Binary {
     Mul,
     Div,
     Rem,
+    Shl,
+    Shr,
+    BitAnd,
+    BitXor,
+    BitOr,
     Eq,
     Ne,
     Lt,

@@ -838,6 +838,7 @@ impl<'a> Checker<'a> {
                 match op {
                     Unary::Neg => require_numeric(&t, "unary minus")?,
                     Unary::Not => require(&t, &Type::Bool, "logical negation")?,
+                    Unary::BitNot => require(&t, &Type::Int, "bitwise complement")?,
                 }
                 t
             }
@@ -849,6 +850,10 @@ impl<'a> Checker<'a> {
                     Add | Sub | Mul | Div | Rem => {
                         require_numeric(&left, "arithmetic")?;
                         left
+                    }
+                    Shl | Shr | BitAnd | BitXor | BitOr => {
+                        require(&left, &Type::Int, "integer shift or bitwise operator")?;
+                        Type::Int
                     }
                     Lt | Le | Gt | Ge => {
                         require_numeric(&left, "comparison")?;

@@ -405,7 +405,7 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
                 )
             ) {
                 pos += 2;
-            } else if b"{}[](),.;:=+-*/%!<>?".contains(&head) {
+            } else if b"{}[](),.;:=+-*/%!<>?~&^|".contains(&head) {
                 pos += 1;
             } else {
                 return Err(error(start, "unsupported character"));
@@ -1526,13 +1526,13 @@ impl<'a> Parser<'a> {
                 self.guard_depth(recursion + 1, "expression")?;
                 Measured::leaf(Expr::Int(i64::MIN))
             }
-            Token::Sym("-" | "!") => {
-                let kind = if start.token == Token::Sym("-") {
-                    Unary::Neg
-                } else {
-                    Unary::Not
+            Token::Sym(operator @ ("-" | "!" | "~")) => {
+                let kind = match operator {
+                    "-" => Unary::Neg,
+                    "!" => Unary::Not,
+                    _ => Unary::BitNot,
                 };
-                let child = self.expr(7, recursion + 1)?;
+                let child = self.expr(11, recursion + 1)?;
                 Measured::new(
                     Expr::Unary(kind, Box::new(child.expr)),
                     child.depth + 1,
@@ -1574,11 +1574,14 @@ impl<'a> Parser<'a> {
             }
         }
 
-        while let Some((precedence, kind)) = binary(self.peek()) {
+        while let Some((precedence, kind, token_count)) = self.infix() {
             if precedence < min {
                 break;
             }
             let pos = self.take().byte;
+            if token_count == 2 {
+                self.take();
+            }
             let right = self.expr(precedence + 1, recursion + 1)?;
             left = Measured::new(
                 Expr::Binary(kind, Box::new(left.expr), Box::new(right.expr)),
@@ -1610,19 +1613,46 @@ impl<'a> Parser<'a> {
         Measured::new(Expr::Array(items), depth, byte)
     }
 
-    // At an expression name, '<' starts a nominal application only if
-    // followed by a scalar keyword or the start of a qualified projection.
-    // Neither token can start an operand of the infix comparison.
+    // Keep individual angle tokens in the lexer for nested types. An
+    // adjacent pair is a shift only in infix expression position.
+    fn infix(&self) -> Option<(u8, Binary, usize)> {
+        let first = self.tokens.get(self.pos)?;
+        if let Some(second) = self.tokens.get(self.pos + 1) {
+            if first.end == second.byte {
+                match (first.token, second.token) {
+                    (Token::Sym("<"), Token::Sym("<")) => return Some((8, Binary::Shl, 2)),
+                    (Token::Sym(">"), Token::Sym(">")) => return Some((8, Binary::Shr, 2)),
+                    _ => {}
+                }
+            }
+        }
+        binary(first.token).map(|(precedence, op)| (precedence, op, 1))
+    }
+
+    // An associated projection starts with '<' plus a type name and 'as'.
+    // Requiring that distinctive prefix preserves Record<<T as Trait>::Out>
+    // without stealing 'a << other' from the expression grammar.
     fn starts_nominal_application_at(&self, pos: usize) -> bool {
-        self.tokens
+        if !self
+            .tokens
             .get(pos)
             .is_some_and(|s| s.token == Token::Sym("<"))
-            && self.tokens.get(pos + 1).is_some_and(|s| {
+        {
+            return false;
+        }
+        match self.tokens.get(pos + 1).map(|s| s.token) {
+            Some(Token::Name("int" | "int64" | "bool" | "float64")) => true,
+            Some(Token::Sym("<")) => {
                 matches!(
-                    s.token,
-                    Token::Name("int" | "int64" | "bool" | "float64") | Token::Sym("<")
-                )
-            })
+                    self.tokens.get(pos + 2).map(|s| s.token),
+                    Some(Token::Name(_))
+                ) && self
+                    .tokens
+                    .get(pos + 3)
+                    .is_some_and(|s| s.token == Token::Name("as"))
+            }
+            _ => false,
+        }
     }
 
     // Recognize a dotted namespace path only when the following token
@@ -1833,17 +1863,20 @@ fn binary(token: Token<'_>) -> Option<(u8, Binary)> {
     Some(match token {
         Token::Sym("||") => (1, Binary::Or),
         Token::Sym("&&") => (2, Binary::And),
-        Token::Sym("==") => (3, Binary::Eq),
-        Token::Sym("!=") => (3, Binary::Ne),
-        Token::Sym("<") => (4, Binary::Lt),
-        Token::Sym("<=") => (4, Binary::Le),
-        Token::Sym(">") => (4, Binary::Gt),
-        Token::Sym(">=") => (4, Binary::Ge),
-        Token::Sym("+") => (5, Binary::Add),
-        Token::Sym("-") => (5, Binary::Sub),
-        Token::Sym("*") => (6, Binary::Mul),
-        Token::Sym("/") => (6, Binary::Div),
-        Token::Sym("%") => (6, Binary::Rem),
+        Token::Sym("|") => (3, Binary::BitOr),
+        Token::Sym("^") => (4, Binary::BitXor),
+        Token::Sym("&") => (5, Binary::BitAnd),
+        Token::Sym("==") => (6, Binary::Eq),
+        Token::Sym("!=") => (6, Binary::Ne),
+        Token::Sym("<") => (7, Binary::Lt),
+        Token::Sym("<=") => (7, Binary::Le),
+        Token::Sym(">") => (7, Binary::Gt),
+        Token::Sym(">=") => (7, Binary::Ge),
+        Token::Sym("+") => (9, Binary::Add),
+        Token::Sym("-") => (9, Binary::Sub),
+        Token::Sym("*") => (10, Binary::Mul),
+        Token::Sym("/") => (10, Binary::Div),
+        Token::Sym("%") => (10, Binary::Rem),
         _ => return None,
     })
 }

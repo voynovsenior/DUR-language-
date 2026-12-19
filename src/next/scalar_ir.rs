@@ -1360,6 +1360,7 @@ fn verify(
                     let ty = match u {
                         Unary::Neg => numeric_operand(&stack)?,
                         Unary::Not => Ty::Bool,
+                        Unary::BitNot => Ty::Int,
                     };
                     pop(&mut stack, ty)?;
                     stack.push(ty)
@@ -1371,6 +1372,7 @@ fn verify(
                             let ty = numeric_operand(&stack)?;
                             (ty, ty)
                         }
+                        Shl | Shr | BitAnd | BitXor | BitOr => (Ty::Int, Ty::Int),
                         Lt | Le | Gt | Ge => (numeric_operand(&stack)?, Ty::Bool),
                         Eq | Ne => {
                             let ty = *stack.last().ok_or("missing equality operands")?;
@@ -1877,6 +1879,42 @@ mod tests {
         assert!(!scalars.emit_function(&mut out, "last"));
         assert!(!scalars.emit_function(&mut out, "main"));
         assert!(out.contains("dur_fn_6c617374()")); // Call the AST-emitted last.
+    }
+
+    #[test]
+    fn integer_bit_operators_reject_noninteger_verified_stacks() {
+        let run = |op, input: Vec<Op>| {
+            let mut ops = input;
+            ops.push(op);
+            verify(
+                &Graph {
+                    record_writes: RecordWrites::default(),
+                    locals: vec![],
+                    blocks: vec![block(ops, Exit::Return)],
+                },
+                &Signature {
+                    params: vec![],
+                    ret: Ty::Int,
+                },
+                &[],
+                &RecordTable::default(),
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+        };
+        for binary in [
+            Binary::BitAnd,
+            Binary::BitXor,
+            Binary::BitOr,
+            Binary::Shl,
+            Binary::Shr,
+        ] {
+            assert!(run(Op::Binary(binary), vec![Op::Int(-1), Op::Int(63)]).is_ok());
+            assert!(run(Op::Binary(binary), vec![Op::Float(0), Op::Int(0)]).is_err());
+            assert!(run(Op::Binary(binary), vec![Op::Int(0), Op::Bool(true)]).is_err());
+        }
+        assert!(run(Op::Unary(Unary::BitNot), vec![Op::Int(-1)]).is_ok());
+        assert!(run(Op::Unary(Unary::BitNot), vec![Op::Bool(true)]).is_err());
     }
 
     #[test]

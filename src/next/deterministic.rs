@@ -174,13 +174,20 @@ impl Profile<'_> {
                 self.expression(index)
             }
             Expr::Float(_) => Err("Float literals are not allowed".into()),
-            Expr::Unary(Unary::Neg | Unary::Not, operand) => self.expression(operand),
+            Expr::Unary(Unary::Neg | Unary::Not | Unary::BitNot, operand) => {
+                self.expression(operand)
+            }
             Expr::Binary(
                 Binary::Add
                 | Binary::Sub
                 | Binary::Mul
                 | Binary::Div
                 | Binary::Rem
+                | Binary::Shl
+                | Binary::Shr
+                | Binary::BitAnd
+                | Binary::BitXor
+                | Binary::BitOr
                 | Binary::Eq
                 | Binary::Ne
                 | Binary::Lt

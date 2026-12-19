@@ -1266,3 +1266,98 @@ fn composed_indexed_write_checks_bounds_before_rhs_and_retains_native_metering()
         assert!(String::from_utf8_lossy(&out.stderr).contains(expected), "{out:?} missing {expected}");
     }
 }
+
+#[test]
+fn integer_bits_and_shifts_match_verified_and_checked_ast_paths() {
+    let dir = Temp::new();
+    let verified = dir.0.join("bits.dur");
+    let ast = dir.0.join("bits-ast.dur");
+    let prefix = "struct Guard { bool ok; Option<Option<int>> ast_only; }";
+    let guard = "(Guard{ok:true,ast_only:Option<Option<int>>::None}).ok";
+    for (body, stdout, stderr) in [
+        (
+            "int a=5; int b=2;
+             if ((2|4^6&3)!=6 || ~(-1)!=0 || 1<<4>>2!=4 || -3>>1 != -2){return -1;}
+             if ((-1<<63) != -0x8000000000000000){return -2;}
+             return (a<<b+1)+2;",
+            "42\n",
+            "",
+        ),
+        (
+            "return 0 << 64;",
+            "",
+            "DUR: arithmetic trap: shift count out of range\n",
+        ),
+        (
+            "return 1 >> -1;",
+            "",
+            "DUR: arithmetic trap: shift count out of range\n",
+        ),
+        (
+            "return 1 << 63;",
+            "",
+            "DUR: arithmetic trap: left shift overflow\n",
+        ),
+        (
+            "return -2 << 63;",
+            "",
+            "DUR: arithmetic trap: left shift overflow\n",
+        ),
+        (
+            "return (1/0) << (1%0);",
+            "",
+            "DUR: arithmetic trap: division by zero\n",
+        ),
+        (
+            "return (~0) & (1%0);",
+            "",
+            "DUR: arithmetic trap: remainder by zero\n",
+        ),
+    ] {
+        fs::write(&verified, format!("int main(){{{body}}}")).unwrap();
+        fs::write(
+            &ast,
+            format!("{prefix} int main(){{if({guard}){{{body}}}return 0;}}"),
+        )
+        .unwrap();
+        let generated = cli("emit-rust", None, &verified);
+        assert!(generated.status.success(), "{generated:?}");
+        assert!(rust_body(
+            &String::from_utf8_lossy(&generated.stdout),
+            "dur_fn_6d61696e"
+        )
+        .contains("enum DurBlock"));
+        let generated = cli("emit-rust", None, &ast);
+        assert!(generated.status.success(), "{generated:?}");
+        assert!(!rust_body(
+            &String::from_utf8_lossy(&generated.stdout),
+            "dur_fn_6d61696e"
+        )
+        .contains("enum DurBlock"));
+        for (op, file) in [
+            ("run", &verified),
+            ("run", &ast),
+            ("run-deterministic", &verified),
+        ] {
+            let out = cli(op, Some("speed"), file);
+            assert_eq!(
+                out.status.code(),
+                Some(i32::from(!stderr.is_empty())),
+                "{body}: {out:?}"
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout), stdout);
+            let observed = String::from_utf8_lossy(&out.stderr);
+            if stderr.is_empty() {
+                assert!(observed.is_empty(), "{out:?}");
+            } else {
+                let mut lines = observed.lines();
+                assert_eq!(lines.next(), Some(stderr.trim_end()));
+                assert_eq!(
+                    lines.next(),
+                    Some("DUR Next: program failed (exit status: 1)")
+                );
+                assert_eq!(lines.next(), None);
+            }
+        }
+    }
+}

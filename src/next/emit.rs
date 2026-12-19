@@ -188,7 +188,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             expr(out, inner, type_params, features);
             out.push(')');
         }
-        Expr::Unary(Unary::Not, inner) => {
+        Expr::Unary(Unary::Not | Unary::BitNot, inner) => {
             out.push_str("(!(");
             expr(out, inner, type_params, features);
             out.push_str("))");
@@ -200,6 +200,11 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
                 Binary::Mul => Ok("dur_mul"),
                 Binary::Div => Ok("dur_div"),
                 Binary::Rem => Ok("dur_rem"),
+                Binary::Shl => Ok("dur_shl"),
+                Binary::Shr => Ok("dur_shr"),
+                Binary::BitAnd => Err("&"),
+                Binary::BitXor => Err("^"),
+                Binary::BitOr => Err("|"),
                 Binary::Eq => Err("=="),
                 Binary::Ne => Err("!="),
                 Binary::Lt => Err("<"),
@@ -727,6 +732,29 @@ fn dur_rem<T: DurNumber>(a: T, b: T) -> T {
 
 "#;
 
+// Identical core-only arithmetic is shared by native, C ABI and no-OS
+// outputs. The C ABI maps each invalid outcome to its existing status.
+pub(super) const CHECKED_SHIFT_CORE: &str = r#"
+fn dur_shift_count(count: i64) -> Option<u32> {
+    if (0..64).contains(&count) { Some(count as u32) } else { None }
+}
+fn dur_checked_shl(value: i64, count: u32) -> Option<i64> {
+    let candidate = value.wrapping_shl(count);
+    if candidate.wrapping_shr(count) == value { Some(candidate) } else { None }
+}
+"#;
+
+pub(super) const EXECUTABLE_SHIFT_WRAPPERS: &str = r#"
+fn dur_shl(value: i64, count: i64) -> i64 {
+    let count = dur_shift_count(count).unwrap_or_else(|| dur_trap("shift count out of range"));
+    dur_checked_shl(value, count).unwrap_or_else(|| dur_trap("left shift overflow"))
+}
+fn dur_shr(value: i64, count: i64) -> i64 {
+    let count = dur_shift_count(count).unwrap_or_else(|| dur_trap("shift count out of range"));
+    value.wrapping_shr(count)
+}
+"#;
+
 // The inherent OwnBytes methods remain independent. Autoderef selects the
 // impl for the scalar pointee, whether the place is a value or a reference.
 const SCALAR_BORROW: &str = r#"
@@ -802,6 +830,8 @@ fn dispatch_type(owner: &str, value: &StaticType, features: &mut Features) -> St
 pub fn emit(program: &Program) -> Result<String, String> {
     let scalars = super::scalar_ir::compile_general(program)?;
     let mut out = PRELUDE.to_owned();
+    out.push_str(CHECKED_SHIFT_CORE);
+    out.push_str(EXECUTABLE_SHIFT_WRAPPERS);
     let mut features = Features::default();
     let mut hierarchy = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (child, parent) in &program.trait_parents {

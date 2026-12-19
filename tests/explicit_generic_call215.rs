@@ -149,3 +149,24 @@ fn scoped_call_and_associated_proof_require_their_own_direct_imports() {
         dir.check(expected);
     }
 }
+
+#[test]
+fn shift_pairs_and_associated_nominal_angles_remain_distinct() {
+    let dir = Project::new();
+    dir.put(
+        "main.dur",
+        "trait A{type O;} impl A for int{type O=int;}
+         struct Cell<T>{T item;}
+         int main(){
+             Cell<int> src=Cell<<int as A>::O>{item:21};
+             int n=1;
+             return src.item<<n;
+         }",
+    );
+    dir.run_42();
+    dir.put(
+        "main.dur",
+        "int main(){ int a=1; return a< /* split */ <2; }",
+    );
+    dir.check("expected expression");
+}

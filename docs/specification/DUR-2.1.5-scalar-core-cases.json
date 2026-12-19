@@ -42,6 +42,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-SCALAR-BITS": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -968,6 +973,138 @@
       "expected": {
         "stage": "load",
         "message": "main.dur: byte 30: numeric suffixes are not supported"
+      }
+    },
+    {
+      "id": "bits-scalar-admission",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){ int a=5; return (a<<3)|2; }"
+      },
+      "expected": null
+    },
+    {
+      "id": "bits-precedence-and-signed-boundaries",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int a=5;int b=2; if((2|4^6&3)!=6 || ~(-1)!=0 || 1<<4>>2!=4 || -3>>1 != -2 || -1<<63 != -0x8000000000000000){return -1;}return (a<<b+1)+2;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "bits-shift-count-negative",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return 1>>-1;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: shift count out of range\n"
+      }
+    },
+    {
+      "id": "bits-shift-count-64-even-for-zero",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return 0<<64;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: shift count out of range\n"
+      }
+    },
+    {
+      "id": "bits-signed-left-overflow",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return 1<<63;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: left shift overflow\n"
+      }
+    },
+    {
+      "id": "bits-both-operands-in-order",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return (1/0)<<(1%0);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "bits-complement-not-boolean",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return ~false;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in bitwise complement: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "bits-and-not-boolean",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return true & false;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in integer shift or bitwise operator: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "bits-xor-not-float",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return 1.0 ^ 2.0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in integer shift or bitwise operator: expected Int, found Float"
+      }
+    },
+    {
+      "id": "bits-shift-count-not-float",
+      "rule": "DUR-SCALAR-BITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return 1 << 2.0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in binary operator right operand: expected Int, found Float"
       }
     }
   ]

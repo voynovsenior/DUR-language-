@@ -81,6 +81,10 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/scalar_oracle215.py --compiler ${{ matrix.binary }} --wrapping --cases 256 ${{ runner.os == 'Linux' && '--direct --direct-c11' || (runner.os == 'macOS' && '--direct-c11' || '') }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare all ordinary integer widths against a separate model
+        run: ${{ matrix.python }} -B tools/release/integer_width_oracle215.py --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Compare typed inventory reference with its independent model
         run: ${{ matrix.python }} -B tools/release/typed_inventory215.py --compiler ${{ matrix.binary }}
         env:

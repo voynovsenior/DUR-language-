@@ -20,3 +20,13 @@ ordinary checked AST lowering and verified native IR can use the typed
 host arithmetic helper. There is no widening of consensus execution,
 C ABI, direct bare scalar backends, cryptographic functionality, or
 floating-point conversion support.
+
+## Supplemental development cross-check
+
+`tools/release/integer_width_oracle215.py` compares 220 independently
+specified value, boundary, comparison, bitwise, shift and exact conversion
+observations spanning eleven ordinary integer widths. The seed fixes the
+witnesses. The runner executes each witness once with verified IR and once
+with the ordinary checked AST; it audits the emitted Rust to ensure both
+paths were exercised. The development matrix runs this check on its native
+hosts. This does not constitute a frozen full-profile release receipt.

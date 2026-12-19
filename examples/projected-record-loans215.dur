@@ -1,0 +1,17 @@
+struct Entry { int value; bool ready; }
+struct Pair { Entry left; Entry right; }
+
+ref int pick(ref Pair pair) from pair.left.value {
+    return ref pair.left.value;
+}
+
+int main() {
+    mut Pair items = Pair {
+        left: Entry { value: 21, ready: true },
+        right: Entry { value: 20, ready: false },
+    };
+    ref int left = pick(ref items);
+    int read = *left;
+    items.right.value = 21;
+    return read + items.right.value;
+}

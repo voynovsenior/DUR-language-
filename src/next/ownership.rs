@@ -574,8 +574,8 @@ impl<'a> Graph<'a> {
                     let owner = g.owner(n);
                     Binding::Owner(owner)
                 }
-                _ if t.reference().is_some() || matches!(t, Type::RecordRef(_)) => {
-                    let exclusive = t.reference().is_some_and(|(_, exclusive)| exclusive);
+                _ if t.reference().is_some() || matches!(t, Type::RecordRef(..)) => {
+                    let exclusive = t.exclusive_loan();
                     let owner = g.owner(n);
                     if origin_index == Some(index) {
                         let projected = if let Some(projection) = f.return_borrow_projection() {
@@ -768,7 +768,7 @@ fn ownership_type(t: &Type) -> bool {
     *t == Type::OwnBytes
         || t.reference().is_some()
         || t.is_affine_byte_wrapper()
-        || matches!(t, Type::RecordRef(_))
+        || matches!(t, Type::RecordRef(..))
 }
 
 fn ownership_expr(expr: &Expr) -> bool {

@@ -475,6 +475,7 @@ fn load_project(
         parse::materialize_defaults(&mut project.program);
         project.program
     };
+    super::associated::normalize_projections(&mut program)?;
     super::generic_records::materialize(&mut program)?;
     Ok(program)
 }

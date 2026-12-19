@@ -1,0 +1,81 @@
+# DUR 2.1.5: shared projected record return provenance
+
+Partial executable inventory for
+[ADR 0102](../adr/0102-shared-record-projection-lifetimes.md).
+It specifies shared int/bool loans returned from named shared record
+parameters in the ordinary native profile. It does not specify exclusive
+projected return rules, arbitrary region inference, borrowed generic types,
+or external ownership/ABI conventions.
+
+### `DUR-PROVENANCE-DOMAIN`
+
+An ordinary function can take a shared `ref Record` parameter when
+the named, non-generic record contains only int/int64 or bool leaves,
+possibly nested. The parameter permits read-only field access. A caller
+may lend a named whole record binding or forward a matching shared record
+parameter. This profile does not store a reference to a whole record in a
+local or aggregate, return it as a whole value, or infer it as a generic type.
+
+### `DUR-PROVENANCE-PATH`
+
+A shared `ref int` or `ref bool` result can declare
+`from parameter.child.field`. The origin begins at a matching borrowed
+record parameter and names an exact declaration-resolved path of at most
+eight components after its root. The named leaf must match the declared
+result's scalar type; a record-valued path alone is not a scalar origin.
+
+### `DUR-PROVENANCE-ORIGIN`
+
+Every return must derive from the declared parameter and exact field
+path, directly or through functions whose own checked origin preserves
+that path. Identical leaf types do not make a sibling eligible; another
+input does not acquire the origin merely by having the same type.
+The rule applies to each checked return path, not only one chosen at run time.
+
+### `DUR-PROVENANCE-ESCAPE`
+
+A local record or a shadow that happens to have the origin parameter's
+spelling cannot supply a returned field loan. Relaying that local field
+through another checked function does not extend its lifetime. Uses
+within the operation and before leaving the owner scope can still be valid.
+
+### `DUR-PROVENANCE-FOOTPRINT`
+
+Exact provenance is narrower than the caller conflict footprint. A
+live result of a call borrowing the whole record retains that whole
+shared caller loan until the result's last use, including a result
+forwarded again through an origin-preserving scalar relay. Mutation or
+exclusive borrowing of any overlapping part, even a disjoint sibling of
+the returned leaf, must wait. A direct loan of a field initiated by the
+caller uses its existing field-only footprint rather than the whole-call
+footprint.
+
+### `DUR-PROVENANCE-INDEPENDENT`
+
+A different borrowed argument is not retained by a returned field loan
+merely because it was passed to the same function. After the call it can
+be used independently if disjoint from the origin. During evaluation of
+the full call, existing loans still participate in ordinary overlap checks;
+a later exclusive argument cannot overlap the first whole-record loan.
+
+### `DUR-PROVENANCE-EVALUATION`
+
+Native lowering first evaluates the original checked return expression
+once; it does not skip calls, effects, or arithmetic traps in that
+expression. It projects the same checked origin from the preserved
+input reference, without extending an unrelated reborrow. The language
+type checker and ownership checks still apply to all source in that path.
+
+### `DUR-PROVENANCE-SCOPED`
+
+A public scoped function can expose an eligible public record parameter
+and scalar origin. The scoped caller imports its defining module and
+uses a matching record place. A public function cannot expose its
+module's private record through a borrowed parameter merely because
+the returned scalar itself is public.
+
+Run `python3 tools/release/native_draft215.py --tranche projected-loans --compiler /path/to/dur-next`.
+The tracked cases exercise exact, toolchain-free diagnostics and real
+native debug/speed execution through both source and package entries.
+They are not stable attestation or an extension of deterministic, VM,
+freestanding, native-provider or external ABI profiles.

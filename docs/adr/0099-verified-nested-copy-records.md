@@ -14,9 +14,9 @@ does not flatten the nominal boundary.
 Construction still evaluates every named initializer in its written
 order, at each nesting level, and the verifier checks its complete
 field permutation and all types. Record arguments and results can
-still cross the existing checked AST/verified IR emitter boundary. This
-does not add field assignment, structural equality, arrays or wrappers
-in record layouts, references, or affine owners. Unsupported layouts
+still cross the existing checked AST/verified IR emitter boundary. Projected writes and fixed scalar array fields are covered by ADRs 0104
+and 0109. The original slice does not add structural equality, wrappers,
+references or affine owners. Unsupported layouts
 and over-budget functions keep the checked AST.
 
 The existing 512-cell renderer admission cap now counts transitive

@@ -70,7 +70,7 @@ int measure(ref Pair left, mut ref int right){return left.left.value+*right;}
 "#;
 
 #[test]
-fn scoped_native_paths_preserve_input_identity_effects_and_last_use() {
+fn scoped_native_shared_paths_preserve_input_identity_effects_and_last_use() {
     let dir = Fixture::new();
     dir.put("logic.dur",r#"
         module logic;
@@ -141,9 +141,9 @@ fn checker_rejects_wrong_path_and_unsound_caller_reborrows_without_backend() {
         ("ref int bad(ref Pair p) from p.left.flag {return ref p.left.value;}", "return 0;", "projected return origin field"),
         ("ref int bad(Pair p) from p.left.value {return ref p.left.value;}", "return 0;", "must name a borrowed record parameter"),
         ("ref int bad(ref Pair p) from p {return ref p.left.value;}", "return 0;", "must name a borrowed int parameter"),
-        ("mut ref int bad(ref Pair p) from p.left.value {return mut ref p.left.value;}", "return 0;", "requires a shared int or bool result"),
+        ("mut ref int bad(ref Pair p) from p.left.value {return mut ref p.left.value;}", "return 0;", "exclusive projected result requires an exclusive record parameter"),
         ("int bad(ref Pair p){mut ref int x=mut ref p.left.value;return *x;}", "return 0;", "cannot borrow a field mutably"),
-        ("int bad(mut ref Pair p){return 0;}", "return 0;", "exclusive references require"),
+        ("int bad(ref Pair p){return measure(mut ref p,mut ref p.left.value);}", "return 0;", "cannot reborrow a shared record parameter exclusively"),
         ("ref Pair bad(ref Pair p){return p;}", "return 0;", "cannot be returned as a whole value"),
         ("struct Other { own Bytes b; } int bad(ref Other p){return 0;}", "return 0;", "requires a declared non-generic record of int/bool leaves"),
         ("", "Pair p=example();ref Pair holder=ref p;return 0;", "scoped parameters, not local binding"),
@@ -192,4 +192,113 @@ fn projected_calls_do_not_narrow_the_whole_input_or_widen_direct_field_loans() {
         String::from_utf8_lossy(&checked.stdout).contains("exposes private"),
         "{checked:?}"
     );
+}
+
+#[test]
+fn scoped_exclusive_projections_mutate_exact_cells_and_retain_shared_guards() {
+    let dir = Fixture::new();
+    dir.put(
+        "logic.dur",
+        r#"
+          module logic;
+          pub struct Entry { int value; bool flag; }
+          pub struct Pair { Entry left; Entry right; }
+          pub Pair example(){return Pair{left:Entry{value:20,flag:true},right:Entry{value:19,flag:false}};}
+          mut ref int relay(mut ref int leaf) from leaf {return mut ref leaf;}
+          mut ref int bump(mut ref Pair input,mut ref int audit) from input.left.value {
+              mut ref int cell=mut ref input.left.value;
+              *cell=*cell+1;
+              *audit=*audit+1;
+              return relay(mut ref cell);
+          }
+          pub mut ref int project(mut ref Pair input,mut ref int audit) from input.left.value {
+              if(*audit==0){return bump(mut ref input,mut ref audit);}
+              return mut ref input.left.value;
+          }
+          pub ref int observe(mut ref Pair input) from input.right.value {
+              mut ref int cell=mut ref input.right.value;
+              *cell=*cell+1;
+              return ref cell;
+          }
+          pub mut ref bool flag(mut ref Pair input) from input.right.flag {
+              return mut ref input.right.flag;
+          }
+        "#,
+    );
+    let entry = dir.put(
+        "main.dur",
+        r#"
+          module app scoped; import logic;
+          int main(){
+              mut logic.Pair p=logic.example();
+              mut int audit=0;
+              mut ref int slot=logic.project(mut ref p,mut ref audit);
+              audit+=1;
+              if(audit!=2||*slot!=21){return 1;}
+              *slot=*slot+1;
+              int left=p.left.value;
+              ref int right=logic.observe(mut ref p);
+              int right_value=*right;
+              mut ref bool flag=logic.flag(mut ref p);
+              *flag=true;
+              if(!p.right.flag||p.right.value!=20){return 2;}
+              return left+right_value;
+          }
+        "#,
+    );
+    let checked = dir.check(&entry);
+    assert!(checked.status.success(), "{checked:?}");
+    let portable = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .arg("check-deterministic")
+        .arg(&entry)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap();
+    assert_eq!(portable.status.code(), Some(1), "{portable:?}");
+    for profile in ["debug", "speed"] {
+        let (binary, built) = dir.build(&entry, profile, true);
+        assert!(built.status.success(), "{built:?}");
+        let ran = Command::new(binary).output().unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert_eq!(ran.stdout, b"42\n");
+    }
+}
+
+#[test]
+fn tools_free_exclusive_loan_checks_keep_origins_and_aggressive_alias_guards() {
+    let dir = Fixture::new();
+    let pre = r#"
+mut ref int writable(mut ref Pair input) from input.left.value {return mut ref input.left.value;}
+ref int observe(mut ref Pair input) from input.left.value {return ref input.left.value;}
+int aliased(mut ref Pair input,ref int cell){return input.left.value+*cell;}
+"#;
+    for (extra,body,expected) in [
+        ("", "Pair p=example();mut ref int x=writable(mut ref p);return *x;", "requires a mutable record binding"),
+        ("", "mut Pair p=example();return aliased(mut ref p,ref p.right.value);", "DUR-O002"),
+        ("", "mut Pair p=example();return aliased(mut ref p,pick(ref p));", "DUR-O002"),
+        ("", "mut Pair p=example();ref int x=observe(mut ref p);return p.right.value+*x;", "DUR-O002"),
+        ("", "mut Pair p=example();mut ref int x=writable(mut ref p);ref int y=pick(ref p);return *y+*x;", "DUR-O002"),
+        ("", "mut Pair p=example();mut ref Pair x=mut ref p;return 0;", "scoped parameters"),
+        ("mut ref int bad(mut ref Pair p) from p.left.value {return mut ref p.right.value;}", "return 0;", "DUR-O005"),
+        ("mut ref int bad(mut ref Pair p,mut ref int x) from p.left.value {return mut ref x;}", "return 0;", "DUR-O005"),
+        ("mut ref int bad(mut ref int original) from original {mut Pair local=example();return writable(mut ref local);}", "return 0;", "DUR-O005"),
+        ("int bad(mut ref Pair p){mut ref int x=mut ref p.left.value;mut ref int y=mut ref p.right.value;return *x+*y;}", "return 0;", "DUR-O002"),
+        ("int bad(ref Pair p){mut ref int x=writable(mut ref p);return *x;}", "return 0;", "cannot reborrow a shared record parameter exclusively"),
+    ] {
+        let entry=dir.put("main.dur",&format!("{SOURCE}\n{pre}\n{extra}\nint main(){{{body}}}"));
+        let checked=dir.check(&entry);
+        let doc=String::from_utf8_lossy(&checked.stdout);
+        assert!(checked.status.code()==Some(1) && doc.contains(expected), "{extra} {body}: {doc}");
+        if expected=="DUR-O002" && !extra.starts_with("int bad") {
+            assert!(doc.contains(r#""primary":"#) && doc.contains(r#""related":"#), "{doc}");
+        }
+    }
+    let entry=dir.put("main.dur",&format!("{SOURCE}\n{pre}\nint main(){{mut Pair p=example();ref int x=observe(mut ref p);return p.right.value+*x;}}"));
+    let (binary, built) = dir.build(&entry, "debug", false);
+    assert_eq!(built.status.code(), Some(1), "{built:?}");
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("DUR-O002"),
+        "{built:?}"
+    );
+    assert!(!binary.exists());
 }

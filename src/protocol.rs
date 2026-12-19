@@ -26,7 +26,7 @@ pub fn describe(tool: CliTool) -> String {
             concat!(
                 r#"{"dur0":1,"dur1":1,"dur2_integer":1,"dur3_transaction":1,"#,
                 r#""d3s_state":1,"d3t_state_text":1,"dur3_batch":1,"ledger_transfer":1,"#,
-                r#""dur3_source_conditions":1,"dur3_source_helpers":1}"#
+                r#""dur3_source_conditions":1,"dur3_source_helpers":1,"dur3_args":1}"#
             ),
         ),
     };

@@ -2,7 +2,8 @@
 
 A mutable local Copy record now accepts a named field path as an assignment
 target. Simple assignment replaces a scalar leaf or a declared Copy record
-subtree of exactly the same nominal type. Compound assignment supports
+subtree of exactly the same nominal type. ADR 0109 extends whole-field
+replacement to fixed scalar arrays. Compound assignment supports
 numeric int and float64 leaves, with the same checked operations as
 ordinary assignment. Paths are limited to eight named direct projections;
 indirection, element syntax inside the path and implicit conversions

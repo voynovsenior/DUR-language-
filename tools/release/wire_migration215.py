@@ -285,10 +285,55 @@ def verify(previous, candidate):
             need(call(vm, "build-transaction", contextual, old) == "", "old contextual identifier rejected")
             prior_bytes.append(old.read_bytes())
         need(prior_bytes[0] == prior_bytes[1], "old contextual identifier changed wire bytes")
+        # Both builds still accept and run the same program and concatenated
+        # wire. The new candidate API publishes only the independently built
+        # prefix state and rejects even a transient store in the suffix.
+        def one_slot(value):
+            return struct.pack("<4sIq", b"D3S1", 1, value)
+
+        args_case_count = 0
+        for index, (balance, delta) in enumerate(((20, 1), (-11, 3), (0, -9))):
+            state_in = root / f"split-state-{index}.d3s"
+            args_in = root / f"split-args-{index}.d3s"
+            pair_in = root / f"split-pair-{index}.d3s"
+            state_in.write_bytes(one_slot(balance))
+            args_in.write_bytes(one_slot(delta))
+            pair_in.write_bytes(state(balance, delta))
+            separate_out = root / f"split-out-{index}.d3s"
+            separate_trap = root / f"split-trap-{index}.d3s"
+            committed = parse(call(tools[1], "run-dur3-args-v1", local_wire, state_in, args_in, separate_out))
+            rolled = parse(call(tools[1], "run-dur3-args-v1", local_wire, state_in, args_in,
+                                separate_trap, "--fuel", "5"))
+            for vm_index, vm in enumerate(tools):
+                after = root / f"split-legacy-{index}-{vm_index}.d3s"
+                no_output = root / f"split-legacy-trap-{index}-{vm_index}.d3s"
+                legacy = parse(call(vm, "run-dur3-v1", local_wire, pair_in, after))
+                failure = parse(call(vm, "run-dur3-v1", local_wire, pair_in, no_output, "--fuel", "5"))
+                need(committed == {"profile": "dur3-args-v1", "outcome": "committed",
+                                   "value": str(legacy["value"]), "fuel_used": legacy["fuel_used"]}
+                     and after.read_bytes() == state(balance + 2 * delta, delta)
+                     and separate_out.read_bytes() == one_slot(balance + 2 * delta),
+                     "read-only argument commit disagrees with prior VM or arithmetic oracle")
+                need(rolled == {**failure, "profile": "dur3-args-v1"}
+                     and not no_output.exists() and not separate_trap.exists()
+                     and state_in.read_bytes() == one_slot(balance) and args_in.read_bytes() == one_slot(delta)
+                     and pair_in.read_bytes() == state(balance, delta), "read-only argument rollback changed input")
+            args_case_count += 1
+        attempt = root / "write-argument.dur"
+        attempt.write_text("int main(int s,mut int a){a=a;return s;}", encoding="utf-8")
+        program = root / "write-argument.durb"
+        need(call(tools[0], "build-transaction", attempt, program) == "", "baseline argument bypass fixture failed")
+        rejected = root / "must-not-write-arg.d3s"
+        p = subprocess.run([tools[1], "run-dur3-args-v1", program, state_in, args_in, rejected, "--fuel", "0"],
+                           cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
+        need(p.returncode == 1 and not p.stdout and not rejected.exists()
+             and p.stderr.strip() == b"DUR: read-only DUR3 argument slot 1 written at instruction 1, byte 13",
+             "candidate admitted an identity store to a read-only argument before execution")
+        args_case_count += 1
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
             "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
-            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "stable_release_verified": False}
+            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "dur3_argument_cases": args_case_count, "stable_release_verified": False}
 
 
 def main():

@@ -253,3 +253,193 @@ fn visit_expr_calls(
     }
     Ok(())
 }
+
+const PROJECTION: &str = "@associated-projection:";
+
+pub(super) fn projection_name(tag: &str, owner: &str, member: &str) -> String {
+    format!("{PROJECTION}{tag}:{owner}:{member}")
+}
+
+pub(super) fn projection_parts(name: &str) -> Option<(&str, &str, &str)> {
+    let (tag, rest) = name.strip_prefix(PROJECTION)?.split_once(':')?;
+    let (owner, member) = rest.split_once(':')?;
+    Some((tag, owner, member))
+}
+
+// None marks an ambiguous trait/target pair, never a missing pair.
+type ScalarImpls<'a> = BTreeMap<&'static str, Option<&'a TraitImpl>>;
+
+struct Projections<'a> {
+    members: Declarations<'a>,
+    implementations: BTreeMap<&'a str, ScalarImpls<'a>>,
+}
+
+impl<'a> Projections<'a> {
+    fn resolve_type(&self, ty: &mut Type) -> Result<(), String> {
+        match ty {
+            Type::Named(name) => {
+                let Some((tag, owner, member)) = projection_parts(name) else {
+                    return Ok(());
+                };
+                let members = self
+                    .members
+                    .get(owner)
+                    .filter(|members| members.contains(member))
+                    .ok_or_else(|| {
+                        format!(
+                            "undeclared associated type {owner}::{member} in concrete projection"
+                        )
+                    })?;
+                let implementation = self
+                    .implementations
+                    .get(owner)
+                    .and_then(|by_scalar| by_scalar.get(tag))
+                    .ok_or_else(|| {
+                        format!("concrete projection has no linked impl of {owner} for {tag}")
+                    })?
+                    .ok_or_else(|| {
+                        format!("concrete projection has conflicting impls of {owner} for {tag}")
+                    })?;
+                check_impl(implementation, Some(members))?;
+                let resolved = implementation
+                    .associated_types
+                    .iter()
+                    .find(|(name, _)| name == member)
+                    .map(|(_, ty)| ty.clone())
+                    .ok_or_else(|| format!("missing associated type binding {owner}::{member}"))?;
+                *ty = resolved;
+            }
+            Type::Array(inner, _) | Type::Option(inner) => self.resolve_type(inner)?,
+            Type::Result(ok, err) => {
+                self.resolve_type(ok)?;
+                self.resolve_type(err)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn body(&self, body: &mut [Stmt]) -> Result<(), String> {
+        for statement in body {
+            match statement {
+                Stmt::Let { ty, value, .. } => {
+                    self.resolve_type(ty)?;
+                    self.expr(value)?;
+                }
+                Stmt::Assign { value, .. }
+                | Stmt::AssignField { value, .. }
+                | Stmt::AssignDeref { value, .. }
+                | Stmt::Return(value) => self.expr(value)?,
+                Stmt::AssignIndex { index, value, .. } => {
+                    self.expr(index)?;
+                    self.expr(value)?;
+                }
+                Stmt::If { cond, yes, no } => {
+                    self.expr(cond)?;
+                    self.body(yes)?;
+                    self.body(no)?;
+                }
+                Stmt::Match { value, arms } => {
+                    self.expr(value)?;
+                    for arm in arms {
+                        self.body(&mut arm.body)?;
+                    }
+                }
+                Stmt::While { cond, body } => {
+                    self.expr(cond)?;
+                    self.body(body)?;
+                }
+                Stmt::Block(body) => self.body(body)?,
+                Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn expr(&self, expr: &mut Expr) -> Result<(), String> {
+        match expr {
+            Expr::Unary(_, child) | Expr::Try(child) | Expr::Field(child, _, _) => {
+                self.expr(child)?
+            }
+            Expr::Index(left, right) | Expr::Binary(_, left, right) => {
+                self.expr(left)?;
+                self.expr(right)?;
+            }
+            Expr::Record(_, fields) => {
+                for (_, value) in fields {
+                    self.expr(value)?;
+                }
+            }
+            Expr::StdVariant(ty, _, args) => {
+                self.resolve_type(ty)?;
+                for arg in args {
+                    self.expr(arg)?;
+                }
+            }
+            Expr::Call(_, args) | Expr::Array(args) | Expr::Variant(_, _, args) => {
+                for arg in args {
+                    self.expr(arg)?;
+                }
+            }
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::Bool(_)
+            | Expr::Text(_)
+            | Expr::Name(..)
+            | Expr::Move(..)
+            | Expr::MoveField { .. }
+            | Expr::Borrow(..)
+            | Expr::BorrowMut(..)
+            | Expr::BorrowField { .. }
+            | Expr::Deref(..) => {}
+        }
+        Ok(())
+    }
+}
+
+/// Normalize only after loading (and, if scoped, resolving) all declarations.
+/// The subsequent checker still validates the full implementation, including
+/// required methods and coherence; neither this pass nor scope resolution
+/// admits execution or code generation.
+pub(super) fn normalize_projections(program: &mut Program) -> Result<(), String> {
+    if !program.functions.iter().any(|f| f.has_concrete_projections) {
+        return Ok(());
+    }
+    let mut index = Projections {
+        members: BTreeMap::new(),
+        implementations: BTreeMap::new(),
+    };
+    for member in &program.associated_types {
+        index
+            .members
+            .entry(&member.trait_name)
+            .or_default()
+            .insert(&member.name);
+    }
+    for implementation in &program.impls {
+        if let Some(tag) = scalar_tag(&implementation.ty) {
+            index
+                .implementations
+                .entry(&implementation.trait_name)
+                .or_default()
+                .entry(tag)
+                .and_modify(|previous| *previous = None)
+                .or_insert(Some(implementation));
+        }
+    }
+    for function in program
+        .functions
+        .iter_mut()
+        .filter(|f| f.has_concrete_projections)
+    {
+        (|| {
+            index.resolve_type(&mut function.ret)?;
+            for (ty, _) in &mut function.params {
+                index.resolve_type(ty)?;
+            }
+            index.body(&mut function.body)
+        })()
+        .map_err(|why| format!("{}: {why}", function.name))?;
+    }
+    Ok(())
+}

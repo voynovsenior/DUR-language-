@@ -97,6 +97,12 @@ impl<'a> RecordTable<'a> {
                 if let Some(atom) = Atom::from_type(kind) {
                     types.push(Ty::from_atom(atom));
                     cells += 1;
+                } else if let Type::Array(item, len) = kind {
+                    if !(1..=MAX_ARRAY_LEN).contains(len) {
+                        return None;
+                    }
+                    types.push(Ty::Array(Atom::from_type(item)?, *len));
+                    cells += *len;
                 } else if let Type::Named(child) = kind {
                     let child = self.resolve(defs.get(child.as_str())?, defs, active)?;
                     let layout = &self.layouts[child];
@@ -2052,6 +2058,64 @@ mod tests {
             let error = test(set, signature, &ops).unwrap_err().diagnostic();
             assert!(error.contains(reason), "{error:?} lacked {reason:?}");
         }
+    }
+
+    #[test]
+    fn record_array_fields_keep_type_and_count_transitive_leaves() {
+        let p = super::super::parse::parse(
+            "struct Leaf { int[2] data; } struct Max { int[64] a; int[64] b; bool[64] c; float64[64] d; } struct Extra { Max child; int[1] over; } int main(){return 0;}"
+        ).unwrap();
+        let table = RecordTable::from_program(&p);
+        assert_eq!(table.layouts[table.ids["Leaf"]].cells, 2);
+        assert_eq!(table.layouts[table.ids["Max"]].cells, 256);
+        assert!(!table.ids.contains_key("Extra"));
+        let leaf = table.ids["Leaf"];
+        let data = table.field_ids["data"];
+        let run = |values: Vec<Op>, len| {
+            let graph = Graph {
+                record_writes: RecordWrites::default(),
+                locals: vec![],
+                blocks: vec![block(
+                    [
+                        values,
+                        vec![
+                            Op::MakeArray(len),
+                            Op::MakeRecord(leaf, Box::new([0])),
+                            Op::Field(data),
+                            Op::Int(1),
+                            Op::Index,
+                        ],
+                    ]
+                    .concat(),
+                    Exit::Return,
+                )],
+            };
+            verify(
+                &graph,
+                &Signature {
+                    params: vec![],
+                    ret: Ty::Int,
+                },
+                &[],
+                &table,
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+        };
+        let result = run(vec![Op::Int(8), Op::Int(42)], 2).unwrap();
+        assert_eq!(result.projected_cells, 2);
+        let wrong_width = run(vec![Op::Int(8)], 1).unwrap_err().diagnostic();
+        assert!(
+            wrong_width.contains("expected Array(Int, 2)"),
+            "{wrong_width}"
+        );
+        let wrong_atom = run(vec![Op::Bool(true), Op::Bool(false)], 2)
+            .unwrap_err()
+            .diagnostic();
+        assert!(
+            wrong_atom.contains("expected Array(Int, 2)"),
+            "{wrong_atom}"
+        );
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub enum Type {
     RefBytes,
     MutRefBytes,
     ScalarRef(ScalarPlace, bool),
-    RecordRef(String),
+    RecordRef(String, bool),
     Param(String),
     Bool,
     Bytes,
@@ -138,6 +138,11 @@ impl Type {
         }
     }
 
+    pub(super) fn exclusive_loan(&self) -> bool {
+        matches!(self, Self::RecordRef(_, true))
+            || self.reference().is_some_and(|(_, exclusive)| exclusive)
+    }
+
     pub fn reference_to(target: Referent, exclusive: bool) -> Self {
         match (target, exclusive) {
             (Referent::Bytes, false) => Self::RefBytes,
@@ -218,6 +223,8 @@ pub struct Function {
     pub type_params: Vec<String>,
     pub type_bounds: Vec<(String, String)>,
     pub bound_equalities: Vec<BoundEquality>,
+    /// Parser hint for the linked concrete-projection normalizer.
+    pub(super) has_concrete_projections: bool,
     pub params: Vec<(Type, String)>,
     pub ret: Type,
     pub return_borrow: Option<String>,

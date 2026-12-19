@@ -637,6 +637,21 @@ pub(super) struct Program {
 }
 
 impl Program {
+    pub(super) fn first_store_in_suffix(&self, prefix: usize) -> Option<(usize, u32, u32)> {
+        self.instructions
+            .iter()
+            .enumerate()
+            .find_map(|(pc, instr)| {
+                match instr.step {
+                    Step::Store(Slot(slot), _) if slot >= prefix => {
+                        // Verification bounds both indices before construction.
+                        Some((slot, pc as u32, instr.offset as u32))
+                    }
+                    _ => None,
+                }
+            })
+    }
+
     pub(super) fn len(&self) -> usize {
         self.instructions.len()
     }

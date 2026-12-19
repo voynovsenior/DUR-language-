@@ -188,7 +188,7 @@ impl Argument {
             | Type::RefBytes
             | Type::MutRefBytes
             | Type::ScalarRef(..)
-            | Type::RecordRef(_) => return None,
+            | Type::RecordRef(..) => return None,
         })
     }
 }
@@ -359,7 +359,7 @@ impl<'a> Checker<'a> {
         match t {
             Type::Option(_) | Type::Result(..) => Ok(self.standard_payload_layout(t, 0)?.cells),
             Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => Ok(1),
-            Type::RecordRef(name) => {
+            Type::RecordRef(name, _) => {
                 self.check_record_loan_type(name)?;
                 Ok(1)
             }
@@ -492,20 +492,34 @@ impl<'a> Checker<'a> {
         {
             Ok(())
         } else {
-            Err(format!("shared record loan {name} requires a declared non-generic record of int/bool leaves"))
+            Err(format!(
+                "record loan {name} requires a declared non-generic record of int/bool leaves"
+            ))
         }
     }
 
     fn borrow_type(&self, name: &str, exclusive: bool) -> Result<Type, String> {
         let binding = self.lookup(name)?;
-        if let Type::Named(record) | Type::RecordRef(record) = &binding.ty {
-            if self.structs.contains_key(record.as_str()) {
-                if exclusive {
-                    return Err("only shared record loans are supported".into());
+        let record = match &binding.ty {
+            Type::Named(record) if self.structs.contains_key(record.as_str()) => {
+                if exclusive && !binding.mutable {
+                    return Err(format!(
+                        "exclusive record loan requires a mutable record binding: {name}"
+                    ));
                 }
-                self.check_record_loan_type(record)?;
-                return Ok(Type::RecordRef(record.clone()));
+                Some(record)
             }
+            Type::RecordRef(record, parent_exclusive) => {
+                if exclusive && !parent_exclusive {
+                    return Err("cannot reborrow a shared record parameter exclusively".into());
+                }
+                Some(record)
+            }
+            _ => None,
+        };
+        if let Some(record) = record {
+            self.check_record_loan_type(record)?;
+            return Ok(Type::RecordRef(record.clone(), exclusive));
         }
         let target = if let Some((target, parent_exclusive)) = binding.ty.reference() {
             if exclusive && !parent_exclusive {
@@ -536,7 +550,7 @@ impl<'a> Checker<'a> {
     }
 
     fn field_type(&self, ty: &Type, field: &str) -> Result<&'a Type, String> {
-        let (Type::Named(name) | Type::RecordRef(name)) = ty else {
+        let (Type::Named(name) | Type::RecordRef(name, _)) = ty else {
             return Err(format!("field {field} requires a structure"));
         };
         self.structs
@@ -743,15 +757,22 @@ impl<'a> Checker<'a> {
                         )
                     })?)
                 };
-                if *exclusive && matches!(b.ty, Type::RecordRef(_)) {
-                    return Err(
-                        "cannot borrow a field mutably through a shared record parameter".into(),
-                    );
-                }
-                if *exclusive && !b.mutable {
-                    return Err(format!(
-                        "mutable field borrow requires a mutable record: {root}"
-                    ));
+                if *exclusive {
+                    match b.ty {
+                        Type::RecordRef(_, false) => {
+                            return Err(
+                                "cannot borrow a field mutably through a shared record parameter"
+                                    .into(),
+                            )
+                        }
+                        Type::RecordRef(_, true) => {}
+                        _ if !b.mutable => {
+                            return Err(format!(
+                                "mutable field borrow requires a mutable record: {root}"
+                            ))
+                        }
+                        _ => {}
+                    }
                 }
                 Type::reference_to(target, *exclusive)
             }
@@ -1081,8 +1102,11 @@ impl<'a> Checker<'a> {
                     name,
                     value,
                 } => {
-                    if matches!(ty, Type::RecordRef(_)) {
-                        return Err("shared record references are scoped parameters, not local binding types".into());
+                    if matches!(ty, Type::RecordRef(..)) {
+                        return Err(
+                            "record references are scoped parameters, not local binding types"
+                                .into(),
+                        );
                     }
                     let ty = self.local_type(ty)?;
                     require(&self.expr(value)?, &ty, &format!("initializer {name}"))?;
@@ -1133,9 +1157,12 @@ impl<'a> Checker<'a> {
                         }
                     } else if *op != AssignOp::Set {
                         require_numeric(ty, "compound field assignment")?;
-                    } else if !scalar(ty) && !matches!(ty, Type::Named(_)) {
+                    } else if !scalar(ty)
+                        && !matches!(ty, Type::Named(_))
+                        && scalar_array_cells(ty).is_none()
+                    {
                         return Err(
-                            "field assignment target must be a scalar or Copy record".into()
+                            "field assignment target must be a scalar, fixed scalar array or Copy record".into()
                         );
                     }
                     require(&self.expr(value)?, ty, "field assignment value")?;
@@ -1700,20 +1727,23 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err(format!("associated bound allows at most {MAX_ASSOC_EQUALITIES} scalar equalities"));
                 }
             }
-            if matches!(f.ret, Type::RecordRef(_)) {
-                return Err("a shared record reference cannot be returned as a whole value".into());
+            if matches!(f.ret, Type::RecordRef(..)) {
+                return Err("a record reference cannot be returned as a whole value".into());
             }
             if let Some(path) = f.return_borrow_projection() {
-                let Some((Referent::Scalar(scalar), false)) = f.ret.reference() else {
-                    return Err("a projected lifetime origin requires a shared int or bool result".into());
+                let Some((Referent::Scalar(scalar), exclusive)) = f.ret.reference() else {
+                    return Err("a projected lifetime origin requires an int or bool reference result".into());
                 };
                 let Some(index) = f.return_borrow_parameter() else {
                     return Err("a projected lifetime origin must name a borrowed record parameter".into());
                 };
                 let input = &f.params[index].0;
-                let Type::RecordRef(record) = input else {
+                let Type::RecordRef(record, input_exclusive) = input else {
                     return Err("a projected lifetime origin must name a borrowed record parameter".into());
                 };
+                if exclusive && !input_exclusive {
+                    return Err("an exclusive projected result requires an exclusive record parameter".into());
+                }
                 c.check_record_loan_type(record)?;
                 let components = path.split('.').map(str::to_owned).collect::<Vec<_>>();
                 if components.len() > MAX_RECORD_DEPTH {

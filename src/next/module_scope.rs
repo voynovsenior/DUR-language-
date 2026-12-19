@@ -321,6 +321,12 @@ impl Resolver<'_> {
 
     fn ty(&self, ty: &mut Type, exposed: bool) -> Result<(), String> {
         match ty {
+            Type::Named(name) if super::associated::projection_parts(name).is_some() => {
+                let (tag, owner, member) = super::associated::projection_parts(name)
+                    .expect("matched an internal projection");
+                let resolved = self.trait_name(owner, exposed)?;
+                *name = super::associated::projection_name(tag, &resolved, member);
+            }
             Type::Named(name)
                 if self.type_params.contains(name) || (self.in_default && name == "Self") => {}
             Type::Named(name) => {
@@ -331,7 +337,7 @@ impl Resolver<'_> {
                 };
                 *name = self.nominal_name(name, label, Kind::is_type, exposed)?;
             }
-            Type::RecordRef(name) => {
+            Type::RecordRef(name, _) => {
                 *name = self.nominal_name(name, "record", |kind| kind == Kind::Struct, exposed)?;
             }
             Type::Param(name) if !self.type_params.contains(name) => {

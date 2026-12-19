@@ -1,0 +1,49 @@
+name: DUR Linux AArch64 GNU native provider run
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-native-arm64.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-native-arm64.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  native-arm64-gnu:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    env:
+      CARGO_BUILD_JOBS: "2"
+      RUST_TEST_THREADS: "1"
+      DUR_TEST_REQUIRE_NATIVE_ARM64: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-unknown-none
+      - name: Require actual native AArch64 GNU tools and runner
+        run: |
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = aarch64
+          test "$(rustc -vV | sed -n 's/^host: //p')" = aarch64-unknown-linux-gnu
+          test "$(cc -dumpmachine)" = aarch64-linux-gnu
+          command -v nm
+      - name: Build native AArch64 host compiler
+        run: cargo build --locked --release --bin dur-next
+      - name: Link and directly execute a native AArch64 DUR program
+        env:
+          DUR_TEST_COMPILER: ${{ github.workspace }}/target/release/dur-next
+        run: |
+          python3 tools/workspace/test_provider_objects.py \
+            ProviderObjects.test_provider_objects_on_native_aarch64_gnu_host \
+            ProviderObjects.test_driver_reporting_a_different_gnu_architecture_cannot_link

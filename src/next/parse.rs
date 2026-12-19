@@ -309,6 +309,8 @@ struct Parser<'a> {
     scan_result_type: bool,
     saw_result_projection: bool,
     projection_equalities: Vec<BoundEquality>,
+    in_ordinary_function: bool,
+    saw_concrete_projection: bool,
 }
 
 #[derive(Default)]
@@ -450,23 +452,45 @@ impl<'a> Parser<'a> {
             Referent::Scalar(ScalarPlace::Int)
         } else if self.accept(Token::Name("bool")) {
             Referent::Scalar(ScalarPlace::Bool)
-        } else if exclusive {
-            return Err(self.fail("exclusive references require Bytes, int or bool"));
         } else {
-            return Ok(Type::RecordRef(self.scoped_name()?));
+            return Ok(Type::RecordRef(self.scoped_name()?, exclusive));
         };
         Ok(Type::reference_to(target, exclusive))
     }
 
     fn projected_type(&mut self) -> Result<Type, String> {
         let at = self.take().byte; // '<'
-        let parameter = self.name()?;
+        let concrete = match self.peek() {
+            Token::Name("int" | "int64") => Some("int"),
+            Token::Name("bool") => Some("bool"),
+            Token::Name("float64") => Some("float64"),
+            _ => None,
+        };
+        let parameter = if concrete.is_some() {
+            self.take();
+            None
+        } else {
+            Some(self.name()?)
+        };
         self.expect(Token::Name("as"), "'as' in associated type projection")?;
         let owner = self.scoped_name()?;
         self.sym(">")?;
         self.sym(":")?;
         self.sym(":")?;
         let member = self.name()?;
+        if let Some(tag) = concrete {
+            if !self.in_ordinary_function {
+                return Err(error(
+                    at,
+                    "concrete associated projections require an ordinary function",
+                ));
+            }
+            self.saw_concrete_projection = true;
+            return Ok(Type::Named(super::associated::projection_name(
+                tag, &owner, &member,
+            )));
+        }
+        let parameter = parameter.expect("non-concrete projection has a parameter name");
         if self.scan_result_type {
             // Syntax only: the placeholder and its enclosing type will be
             // replaced by a reparse with the real bounds before returning.
@@ -554,7 +578,11 @@ impl<'a> Parser<'a> {
         loop {
             let byte = self.cursor().byte;
             let arg = if self.peek() == Token::Sym("<") {
-                scalar_tag(&self.projected_type()?)
+                let ty = self.projected_type()?;
+                if matches!(&ty, Type::Named(name) if super::associated::projection_parts(name).is_some()) {
+                    return Err(error(byte, "concrete associated projections are not supported as nominal generic arguments"));
+                }
+                scalar_tag(&ty)
             } else {
                 match self.take().token {
                     Token::Name("int" | "int64") => Some("int"),
@@ -788,6 +816,7 @@ impl<'a> Parser<'a> {
                         type_params: Vec::new(),
                         type_bounds: Vec::new(),
                         bound_equalities: Vec::new(),
+                        has_concrete_projections: false,
                         params: params
                             .into_iter()
                             .map(|(ty, name)| (concrete(ty), name))
@@ -842,6 +871,8 @@ impl<'a> Parser<'a> {
             } else {
                 let pure = self.accept(Token::Name("pure"));
                 let result_start = self.pos;
+                self.in_ordinary_function = true;
+                self.saw_concrete_projection = false;
                 self.scan_result_type = true;
                 self.saw_result_projection = false;
                 let ret = self.ty()?;
@@ -890,12 +921,14 @@ impl<'a> Parser<'a> {
                 };
                 let body = self.block(0)?;
                 let bound_equalities = std::mem::take(&mut self.projection_equalities);
+                self.in_ordinary_function = false;
                 functions.push(Function {
                     pure,
                     name,
                     type_params,
                     type_bounds,
                     bound_equalities,
+                    has_concrete_projections: self.saw_concrete_projection,
                     params,
                     ret,
                     return_borrow,
@@ -1636,6 +1669,7 @@ fn assignment(token: Token<'_>) -> Option<AssignOp> {
 pub fn parse(source: &str) -> Result<Program, String> {
     let mut program = parse_unlinked(source)?;
     materialize_defaults(&mut program);
+    super::associated::normalize_projections(&mut program)?;
     generic_records::materialize(&mut program)?;
     Ok(program)
 }
@@ -1649,6 +1683,8 @@ pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
+        in_ordinary_function: false,
+        saw_concrete_projection: false,
     }
     .program()
 }
@@ -1666,6 +1702,8 @@ pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<S
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
+        in_ordinary_function: false,
+        saw_concrete_projection: false,
     };
     let program = parser.program()?;
     Ok((program, parser.scoped_exports.unwrap_or_default()))
@@ -1726,6 +1764,7 @@ pub(super) fn materialize_defaults(program: &mut Program) {
                 type_params: Vec::new(),
                 type_bounds: Vec::new(),
                 bound_equalities: Vec::new(),
+                has_concrete_projections: false,
                 params,
                 ret,
                 return_borrow: None,

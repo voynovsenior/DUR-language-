@@ -1,0 +1,562 @@
+{
+  "schema": "projected-loans-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-PROVENANCE-DOMAIN": [
+      "native-run",
+      "check-reject",
+      "check-accept"
+    ],
+    "DUR-PROVENANCE-PATH": [
+      "native-run",
+      "check-reject",
+      "check-accept"
+    ],
+    "DUR-PROVENANCE-ORIGIN": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-PROVENANCE-ESCAPE": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-PROVENANCE-FOOTPRINT": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-PROVENANCE-INDEPENDENT": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-PROVENANCE-EVALUATION": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-PROVENANCE-SCOPED": [
+      "native-run",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "loan-domain-shared-record-parameter-and-forwarding",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} \nint score(ref Pair p){if(p.left.flag){return p.left.value+p.right.value+1;}return 0;}\nint relay(ref Pair p){return score(p);}\nint main(){Pair q=make();return relay(ref q);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-domain-generic-record-not-admitted",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R<T>{T item;} int no(ref R v){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: shared record loan R requires a declared non-generic record of int/bool leaves"
+      }
+    },
+    {
+      "id": "loan-domain-float-record-not-admitted",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{float64 value;} int no(ref R v){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: shared record loan R requires a declared non-generic record of int/bool leaves"
+      }
+    },
+    {
+      "id": "loan-domain-non-scalar-nested-record-not-admitted",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{S p;} struct S{own Bytes value;} int no(ref R v){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: shared record loan R requires a declared non-generic record of int/bool leaves"
+      }
+    },
+    {
+      "id": "loan-domain-not-a-local-binding",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){Pair q=make();ref Pair x=ref q;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: shared record references are scoped parameters, not local binding types"
+      }
+    },
+    {
+      "id": "loan-domain-not-a-whole-value-result",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} ref Pair no(ref Pair p){return p;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: a shared record reference cannot be returned as a whole value"
+      }
+    },
+    {
+      "id": "loan-domain-shared-input-cannot-give-exclusive-field",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} int no(ref Pair p){mut ref int x=mut ref p.left.value;return *x;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: cannot borrow a field mutably through a shared record parameter"
+      }
+    },
+    {
+      "id": "loan-path-exact-int-and-bool",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} \nref bool flag(ref Pair p) from p.left.flag{return ref p.left.flag;}\nref int property(ref Pair p) from p.right.value{return ref p.right.value;}\nint main(){Pair q=make();ref bool ok=flag(ref q);if(*ok){ref int result=property(ref q);return *result+22;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-path-eight-components-admitted",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R1{R2 child;}struct R2{R3 child;}struct R3{R4 child;}struct R4{R5 child;}struct R5{R6 child;}struct R6{R7 child;}struct R7{R8 child;}struct R8{int val;} ref int deepest(ref R1 p) from p.child.child.child.child.child.child.child.val {return ref p.child.child.child.child.child.child.child.val;} int main(){R1 v=R1{child:R2{child:R3{child:R4{child:R5{child:R6{child:R7{child:R8{val:42}}}}}}}};ref int observed=deepest(ref v);return *observed;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-path-nine-components-rejected",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R1{R2 child;}struct R2{R3 child;}struct R3{R4 child;}struct R4{R5 child;}struct R5{R6 child;}struct R6{R7 child;}struct R7{R8 child;}struct R8{int val;} ref int too_deep(ref R1 p) from p.child.child.child.child.child.child.child.val.extra {return ref p.child.child.child.child.child.child.child.val;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 240: return origin path exceeds the 8-field limit"
+      }
+    },
+    {
+      "id": "loan-path-must-end-in-matching-type",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} ref int no(ref Pair p) from p.left.flag{return ref p.left.value;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: type mismatch in projected return origin field: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "loan-path-cannot-end-in-record",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} ref int no(ref Pair p) from p.left{return ref p.left.value;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: type mismatch in projected return origin field: expected Int, found Named(\"Leaf\")"
+      }
+    },
+    {
+      "id": "loan-path-must-start-at-borrowed-parameter",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} ref int no(Pair p) from p.left.value{return ref p.left.value;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: a projected lifetime origin must name a borrowed record parameter"
+      }
+    },
+    {
+      "id": "loan-path-unknown-field-rejected",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} ref int no(ref Pair p) from p.left.unknown{return ref p.left.value;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: unknown field Leaf.unknown"
+      }
+    },
+    {
+      "id": "loan-origin-exact-path-through-two-checked-relays",
+      "rule": "DUR-PROVENANCE-ORIGIN",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} \nref int step(ref Pair p) from p.left.value {return same(ref p.left.value);}\nref int relay(ref Pair p) from p.left.value {return same(step(ref p));}\nint main(){Pair q=make();ref int observed=relay(ref q);return *observed+21;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-origin-sibling-same-scalar-type-not-origin",
+      "rule": "DUR-PROVENANCE-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int no(ref Pair p) from p.left.value{return ref p.right.value;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'p.left.value' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-origin-other-borrowed-input-not-origin",
+      "rule": "DUR-PROVENANCE-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int no(ref Pair p,ref Pair q) from p.left.value{return pick(ref q);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'p.left.value' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-origin-wrong-path-through-relay",
+      "rule": "DUR-PROVENANCE-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} \nref int right(ref Pair p) from p.right.value{return ref p.right.value;}\nref int no(ref Pair p) from p.left.value{return same(right(ref p));}\nint main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'p.left.value' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-origin-all-returns-checked",
+      "rule": "DUR-PROVENANCE-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int no(ref Pair p,bool ok) from p.left.value{if(ok){return ref p.left.value;}return ref p.right.value;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'p.left.value' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-escape-local-value-safely-used-before-scope-exit",
+      "rule": "DUR-PROVENANCE-ESCAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){{Pair q=make();ref int v=pick(ref q);return *v+21;}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-escape-shadow-does-not-become-origin",
+      "rule": "DUR-PROVENANCE-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int no(ref Pair p) from p.left.value{{Pair p=make();return ref p.left.value;}} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'p.left.value' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-escape-relay-does-not-extend-local-owner",
+      "rule": "DUR-PROVENANCE-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int no(ref int root) from root{Pair p=make();return same(pick(ref p));} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'root' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-escape-local-value-is-not-the-ref-parameter",
+      "rule": "DUR-PROVENANCE-ESCAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int no(ref Pair p) from p.left.value{Pair q=make();return ref q.left.value;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "no: DUR-O005: returned reference does not originate from borrowed parameter 'p.left.value' with the declared loan kind"
+      }
+    },
+    {
+      "id": "loan-footprint-sibling-mutation-allowed-after-last-use",
+      "rule": "DUR-PROVENANCE-FOOTPRINT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){mut Pair q=make();ref int v=same(pick(ref q));int saved=*v;mut ref int other=mut ref q.right.value;*other=21;return saved+*other;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-footprint-direct-field-loans-remain-narrow",
+      "rule": "DUR-PROVENANCE-FOOTPRINT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){mut Pair p=make();ref int v=ref p.left.value;mut ref int x=mut ref p.right.value;*x=21;return *v+*x;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-footprint-live-projected-result-locks-disjoint-sibling",
+      "rule": "DUR-PROVENANCE-FOOTPRINT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){mut Pair p=make();ref int v=pick(ref p);mut ref int x=mut ref p.right.value;*x=1;return *v;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p.right.value'"
+      }
+    },
+    {
+      "id": "loan-footprint-whole-replacement-still-blocked-after-scalar-relay",
+      "rule": "DUR-PROVENANCE-FOOTPRINT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){mut Pair p=make();ref int v=same(pick(ref p));p=make();return *v;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p'"
+      }
+    },
+    {
+      "id": "loan-footprint-independent-record-remains-writable",
+      "rule": "DUR-PROVENANCE-FOOTPRINT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){Pair p=make();mut Pair q=make();ref int v=pick(ref p);mut ref int x=mut ref q.left.value;*x=21;return *v+*x;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-independent-argument-can-mutate-while-returned-loan-live",
+      "rule": "DUR-PROVENANCE-INDEPENDENT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int counted(ref Pair p,mut ref int counter) from p.left.value{*counter=*counter+1;return ref p.left.value;} int main(){Pair p=make();mut int n=19;ref int v=counted(ref p,mut ref n);n+=1;return *v+n;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-independent-later-overlapping-argument-rejected",
+      "rule": "DUR-PROVENANCE-INDEPENDENT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int counted(ref Pair p,mut ref int counter) from p.left.value{*counter=*counter+1;return ref p.left.value;} int main(){mut Pair p=make();ref int observed=counted(ref p,mut ref p.right.value);return *observed;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p.right.value'"
+      }
+    },
+    {
+      "id": "loan-independent-different-record-field-as-later-argument",
+      "rule": "DUR-PROVENANCE-INDEPENDENT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int counted(ref Pair p,mut ref int counter) from p.left.value{*counter=*counter+1;return ref p.left.value;} int main(){Pair p=make();mut Pair q=make();ref int v=counted(ref p,mut ref q.right.value);return *v+q.right.value;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-evaluation-original-return-call-runs-once",
+      "rule": "DUR-PROVENANCE-EVALUATION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} ref int counted(ref Pair p,mut ref int counter) from p.left.value{*counter=*counter+1;return ref p.left.value;} ref int relay(ref Pair p,mut ref int n) from p.left.value{return same(counted(ref p,mut ref n));} int main(){Pair p=make();mut int n=20;ref int v=relay(ref p,mut ref n);return *v+n;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-evaluation-keeps-trap-in-return-expression",
+      "rule": "DUR-PROVENANCE-EVALUATION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} \nref int clipped(ref Pair p,int divisor) from p.left.value {\n    int t=1/divisor;\n    return ref p.left.value;\n}\nref int relay(ref Pair p) from p.left.value{return clipped(ref p,0);}\nint main(){Pair q=make();ref int observed=relay(ref q);return *observed;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "loan-evaluation-validates-later-return-argument-types",
+      "rule": "DUR-PROVENANCE-EVALUATION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} \nref int wrapped(ref Pair p,bool enabled) from p.left.value {return ref p.left.value;}\nref int no(ref Pair p) from p.left.value {return wrapped(ref p,42);}\nint main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: type mismatch in wrapped argument enabled: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "loan-scoped-exported-parameter-and-exact-origin",
+      "rule": "DUR-PROVENANCE-SCOPED",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=projected_loans\nversion=1.0.0\nentry=main.dur\n",
+        "provider.dur": "module provider;\npub struct Leaf{int value;bool flag;}\npub struct Pair{Leaf left;Leaf right;}\npub Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};}\nref int bump(ref Pair p,mut ref int n) from p.left.value{*n=*n+1;return ref p.left.value;}\npub ref int read(ref Pair p,mut ref int n) from p.left.value {return bump(ref p,mut ref n);}\npub ref bool gate(ref Pair p) from p.left.flag{return ref p.left.flag;}\n",
+        "main.dur": "module app scoped; import provider;\nint main(){mut provider.Pair p=provider.make();mut int n=0;\n    ref int v=provider.read(ref p,mut ref n);n+=1;\n    int saved=*v;if(n!=2){return -1;}\n    mut ref int other=mut ref p.right.value;*other=21;\n    ref bool visible=provider.gate(ref p);if(*visible){return saved+p.right.value;}return 0;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-scoped-private-record-reference-must-not-leak",
+      "rule": "DUR-PROVENANCE-SCOPED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "provider.dur": "module provider; struct Hidden{int v;} pub ref int read(ref Hidden h) from h.v{return ref h.v;}",
+        "main.dur": "module app scoped; import provider; int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "provider.dur: read: parameter h: public declaration exposes private record 'Hidden'"
+      }
+    },
+    {
+      "id": "loan-scoped-same-shape-distinct-nominal-input",
+      "rule": "DUR-PROVENANCE-SCOPED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "provider.dur": "module provider;\npub struct Leaf{int value;bool flag;}\npub struct Pair{Leaf left;Leaf right;}\npub Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};}\nref int bump(ref Pair p,mut ref int n) from p.left.value{*n=*n+1;return ref p.left.value;}\npub ref int read(ref Pair p,mut ref int n) from p.left.value {return bump(ref p,mut ref n);}\npub ref bool gate(ref Pair p) from p.left.flag{return ref p.left.flag;}\n",
+        "other.dur": "module other; pub struct Leaf{int value;bool flag;} pub struct Pair{Leaf left;Leaf right;} pub Pair make(){return Pair{left:Leaf{value:1,flag:true},right:Leaf{value:2,flag:false}};}",
+        "main.dur": "module app scoped; import provider; import other; int main(){other.Pair p=other.make();mut int n=0;ref int observed=provider.read(ref p,mut ref n);return *observed;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in __dur_module_70726f7669646572_72656164 argument p: expected RecordRef(\"__dur_module_70726f7669646572_50616972\"), found RecordRef(\"__dur_module_6f74686572_50616972\")"
+      }
+    },
+    {
+      "id": "loan-shared-nominal-parameter-with-scalar-alias",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{int64 n;bool enabled;} int read(ref P p){return p.n;} int main(){P p=P{n:42,enabled:true};return read(ref p);}"
+      },
+      "expected": null
+    },
+    {
+      "id": "loan-bool-result-from-nested-nominal-parameter",
+      "rule": "DUR-PROVENANCE-PATH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Outer{Inner child;} struct Inner{bool enabled;} ref bool flag(ref Outer p) from p.child.enabled{return ref p.child.enabled;} int main(){return 0;}"
+      },
+      "expected": null
+    }
+  ]
+}

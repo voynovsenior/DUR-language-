@@ -42,8 +42,9 @@ Trait>::Member` to a scalar does not make that occurrence a formal input
 of type `T`. No equality is guessed from nearby uses, trait impls
 happening to agree, a different same-named member, or a child trait's
 own member. Duplicate or missing equality proofs reject. This slice
-does not add concrete receiver projections outside generic functions,
-recursive projections, borrowed projection types, projection from trait
+does not add recursive projections, borrowed projection types, projection from trait
 default-local `Self`, or unbounded projection through an abstract
 associated type. [ADR 0103](0103-associated-projections-in-nominal-arguments.md)
 extends this syntax to concrete scalar nominal arguments.
+
+[ADR 0108](0108-concrete-associated-projections.md) adds concretely linked scalar receiver projections in ordinary functions.

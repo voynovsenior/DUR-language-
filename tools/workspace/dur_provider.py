@@ -117,8 +117,7 @@ def compile_dur(driver, work, target, linker, objects, symbols=()):
     command([*common, "--crate-name", "dur_provider_bridge", "--crate-type", "rlib",
              "lowered/bridge.rs", "-o", "libdur_provider_bridge.rlib"], work)
     link_args = [arg for path in objects for arg in ("-C", "link-arg=" + path)]
-    if linker is not None:
-        link_args.extend(("-C", "linker=" + os.fspath(linker)))
+    link_args.extend(("-C", "linker=" + os.fspath(linker)))
     if symbols:
         link_args.extend(arg for symbol in symbols
                          for arg in ("-C", "link-arg=-Wl,--undefined=" + symbol))
@@ -141,13 +140,18 @@ def publish_program(work, output, target):
         raise ValueError("link destination already exists") from err
 
 
-def linker_for(args):
+def linker_for(args, work):
     arch = TARGETS[args.target][0]
-    if args.linker:
-        return executable(args.linker)
-    if arch != platform.machine():
-        return executable(arch + "-linux-gnu-gcc")
-    return None
+    name = args.linker or ("cc" if arch == platform.machine() else arch + "-linux-gnu-gcc")
+    selected = shutil.which(os.fspath(name))
+    require(selected is not None, "trusted GNU link driver not found: " + os.fspath(name))
+    # Keep the caller-selected driver basename, including target-selecting
+    # symlinks. Only rustc/proxy and this trusted driver are invoked.
+    driver = Path(selected).absolute()
+    machine = command([driver, "-dumpmachine"], work).decode("ascii").strip()
+    require(re.fullmatch(re.escape(arch) + r"(?:-[A-Za-z0-9_]+)?-linux-gnu", machine),
+            f"GNU link driver target mismatch: expected {args.target}, got {machine!r}")
+    return driver
 
 
 def link(args):
@@ -155,8 +159,6 @@ def link(args):
     # Resolve trusted tools before changing cwd to the private build directory.
     compiler = executable(args.compiler)
     dur = args.action == "link-dur"
-    linker = linker_for(args)
-    driver = rust_driver() if dur else linker or executable("cc")
     expected = read(args.expected, LIMITS["module.duri"])
     consumer = args.consumer.absolute() if dur else read(args.consumer, MAX_SOURCE)
     files = verified_members(args.artifact, args.artifact_pin, expected, args.target, args.namespace)
@@ -168,6 +170,8 @@ def link(args):
         command([compiler, "verify-interface-object", "--target", args.target,
                  "module.duri", args.namespace, "module.o"],
                 work, b"OK (provider object verified)\n")
+        linker = linker_for(args, work)
+        driver = rust_driver() if dur else linker
         if dur:
             command([compiler, "emit-provider-consumer", consumer, "module.duri", args.namespace, "lowered"], work)
             compile_dur(driver, work, args.target, linker, ["module.o"])
@@ -224,7 +228,6 @@ def link_many(args):
     require(2 <= len(args.provider) <= MAX_PROVIDERS, "provide 2..=16 separately pinned providers")
     compiler, driver = executable(args.compiler), rust_driver()
     arch = TARGETS[args.target][0]
-    linker = linker_for(args)
     nm = executable(args.nm or ("nm" if arch == platform.machine() else arch + "-linux-gnu-nm"))
     with tempfile.TemporaryDirectory(prefix=".dur-link-providers-", dir=args.output.parent) as directory:
         work = Path(directory).resolve(strict=True)
@@ -251,6 +254,7 @@ def link_many(args):
             providers[module] = dict(module=module, namespace=namespace, artifact_pin=artifact_pin,
                                      contract_pin=pin_bytes(contract), object_pin=pin_bytes(files["module.o"]))
             paths[module] = (interface, str(obj))
+        linker = linker_for(args, work)
         ordered = sorted(providers)
         descriptors = [item for name in ordered for item in (paths[name][0], providers[name]["namespace"])]
         command([compiler, "emit-provider-consumer-set", args.consumer.absolute(), "lowered", *descriptors], work)

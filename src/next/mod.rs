@@ -14,10 +14,9 @@ mod generic_records;
 mod import_graph;
 mod interfaces;
 pub use interfaces::{
-    check as check_with_interfaces, emit as emit_interface, emit_consumer as emit_provider_consumer,
-    emit_consumer_set as emit_provider_consumer_set,
-    emit_provider_object,
-    expected_provider_symbols, verify as verify_interface,
+    check as check_with_interfaces, emit as emit_interface,
+    emit_consumer as emit_provider_consumer, emit_consumer_set as emit_provider_consumer_set,
+    emit_provider_object, expected_provider_symbols, verify as verify_interface,
 };
 mod manifest;
 mod module_scope;
@@ -126,6 +125,7 @@ fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, Stri
             type_params: Vec::new(),
             type_bounds: Vec::new(),
             bound_equalities: Vec::new(),
+            has_concrete_projections: false,
             params: Vec::new(),
             ret: ast::Type::Int,
             return_borrow: None,

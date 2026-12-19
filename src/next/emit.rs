@@ -98,7 +98,9 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
             };
             format!("&{}{pointee}", if *exclusive { "mut " } else { "" })
         }
-        Type::RecordRef(name) => format!("&{}", record(name)),
+        Type::RecordRef(name, exclusive) => {
+            format!("&{}{}", if *exclusive { "mut " } else { "" }, record(name))
+        }
         Type::Float => "f64".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
         Type::Bool => "bool".into(),
@@ -453,7 +455,8 @@ fn stmt(
                     let access = if exclusive { "" } else { "&*" };
                     writeln!(out, "; return {access}{BORROW_ORIGIN_BINDING};").unwrap();
                 } else {
-                    write!(out, "; return &{BORROW_ORIGIN_BINDING}").unwrap();
+                    let access = if exclusive { "&mut " } else { "&" };
+                    write!(out, "; return {access}{BORROW_ORIGIN_BINDING}").unwrap();
                     for component in &features.return_projection {
                         write!(out, ".{}", field(component)).unwrap();
                     }
@@ -566,11 +569,7 @@ fn function_body(
         // The user-visible parameter binding supplies ordinary short-lived
         // reborrows. Its hidden input retains the original referent even
         // under lexical shadowing of the language-level parameter name.
-        let access = if kind.reference().is_some_and(|(_, exclusive)| exclusive) {
-            "&mut *"
-        } else {
-            ""
-        };
+        let access = if kind.exclusive_loan() { "&mut *" } else { "" };
         writeln!(
             out,
             "    let {} = {access}{BORROW_ORIGIN_BINDING};",
@@ -880,24 +879,24 @@ pub fn emit(program: &Program) -> Result<String, String> {
         }
         writeln!(out, "}}").unwrap();
     }
-    // A scoped record borrow needs only an inherent shared reborrow
-    // helper; no blanket Rust trait or exclusive access is introduced.
-    let record_loans: BTreeSet<_> = program
-        .functions
-        .iter()
-        .flat_map(|fun| &fun.params)
-        .filter_map(|(ty, _)| match ty {
-            Type::RecordRef(name) => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    for name in record_loans {
-        writeln!(
+    // Only records with scoped loan parameters need reborrow helpers.
+    let mut record_loans = BTreeMap::<_, bool>::new();
+    for (ty, _) in program.functions.iter().flat_map(|fun| &fun.params) {
+        if let Type::RecordRef(name, exclusive) = ty {
+            *record_loans.entry(name.as_str()).or_default() |= exclusive;
+        }
+    }
+    for (name, exclusive) in record_loans {
+        write!(
             out,
-            "impl {} {{ fn dur_reborrow_shared(&self) -> &Self {{ self }} }}",
+            "impl {} {{ fn dur_reborrow_shared(&self) -> &Self {{ self }}",
             record(name)
         )
         .unwrap();
+        if exclusive {
+            out.push_str(" fn dur_reborrow_mut(&mut self) -> &mut Self { self }");
+        }
+        out.push_str(" }\n");
     }
     let affine = affine_records(program);
     for def in &program.structs {

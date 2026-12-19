@@ -15,10 +15,11 @@ from zipfile import ZipFile
 TOOL = Path(__file__).with_name("dur_provider.py").resolve()
 EXAMPLE = TOOL.parents[2] / "examples/separate_provider215"
 COMPILER = os.environ.get("DUR_TEST_COMPILER")
-SUPPORTED = sys.platform == "linux" and platform.machine() == "x86_64" and shutil.which("cc")
+HOST_ARCH = platform.machine()
+SUPPORTED = sys.platform == "linux" and HOST_ARCH in ("x86_64", "aarch64") and shutil.which("cc")
 
 
-@unittest.skipUnless(SUPPORTED and COMPILER, "requires Linux x86-64, cc, rustc target and DUR_TEST_COMPILER")
+@unittest.skipUnless(SUPPORTED and COMPILER, "requires GNU Linux x86-64 or AArch64, cc, rustc target and DUR_TEST_COMPILER")
 class ProviderObjects(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -128,7 +129,7 @@ class ProviderObjects(unittest.TestCase):
         result = self.run_tool("link-dur-many", consumer, binary, *bindings["scale"], *bindings["math"])
         proof = json.loads(result)
         self.assertEqual(proof["format"], "dur-multi-provider-link-v1")
-        self.assertEqual(proof["target"], "linux-x86_64-gnu")
+        self.assertEqual(proof["target"], "linux-" + HOST_ARCH + "-gnu")
         self.assertEqual(proof["binary_pin"], "sha256:" + hashlib.sha256(binary.read_bytes()).hexdigest())
         self.assertEqual(subprocess.check_output([binary], timeout=30), b"42\n")
         self.assertEqual([row["module"] for row in proof["providers"]], ["lib.math", "lib.scale"])
@@ -157,7 +158,62 @@ class ProviderObjects(unittest.TestCase):
                       error="provider artifact pin mismatch")
         self.assertFalse(absent.exists())
 
-    @unittest.skipUnless(os.environ.get("DUR_TEST_AARCH64_QEMU") and os.environ.get("DUR_TEST_AARCH64_SYSROOT"),
+    def test_driver_reporting_a_different_gnu_architecture_cannot_link(self):
+        wrong = "x86_64" if HOST_ARCH == "aarch64" else "aarch64"
+        driver = self.root / "wrong-gnu-driver"
+        driver.write_text("#!/bin/sh\n"
+                          '[ "$#" = 1 ] && [ "$1" = -dumpmachine ] || exit 99\n'
+                          f"printf '%s\\n' {wrong}-linux-gnu\n")
+        driver.chmod(0o700)
+        artifact = self.root / "provider.zip"
+        pin = self.run_tool("build", EXAMPLE / "math.dur", self.interface, "math", artifact)
+        output = self.root / "must-not-link"
+        self.run_tool("link-dur", self.interface, "math", artifact, EXAMPLE / "main.dur", output,
+                      "--artifact-pin", pin, "--linker", driver, error="GNU link driver target mismatch")
+        self.assertFalse(output.exists())
+
+    @unittest.skipUnless(HOST_ARCH == "aarch64", "requires native AArch64 GNU, not x86/QEMU cross-run")
+    def test_provider_objects_on_native_aarch64_gnu_host(self):
+        self.assertEqual(os.uname().machine, "aarch64")
+        with Path(self.compiler).open("rb") as file:
+            host_header = file.read(64)
+        self.assertEqual(host_header[:7], b"\x7fELF\x02\x01\x01")
+        self.assertEqual(struct.unpack_from("<H", host_header, 18)[0], 183)
+
+        descriptors = []
+        for module in ("math", "scale"):
+            # Invoke the native host defaults deliberately. The module inputs
+            # are different from the one real DUR consumer below.
+            provider = self.root / (module + ".dur")
+            provider.write_bytes((EXAMPLE / (module + ".dur")).read_bytes())
+            expected = EXAMPLE / (module + ".duri")
+            artifact = self.root / (module + "-native.zip")
+            pin = self.run_tool("build", provider, expected, "calc", artifact)
+            provider.unlink()
+            with ZipFile(artifact) as bundle:
+                self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], "linux-aarch64-gnu")
+                self.assertEqual(struct.unpack_from("<HH", bundle.read("module.o"), 16), (1, 183))
+            descriptors.extend(("--provider", expected, "calc", artifact, pin))
+        entry = self.root / "main.dur"
+        entry.write_bytes((EXAMPLE / "main-many.dur").read_bytes())
+        binary = self.root / "native-arm-consumer"
+        proof = json.loads(self.run_tool("link-dur-many", entry, binary, *descriptors))
+        self.assertEqual(proof["target"], "linux-aarch64-gnu")
+        data = binary.read_bytes()
+        self.assertEqual(struct.unpack_from("<H", data, 18)[0], 183)
+        self.assertEqual(proof["binary_pin"], "sha256:" + hashlib.sha256(data).hexdigest())
+        self.assertEqual(subprocess.check_output([binary], timeout=30), b"42\n")
+        expected_exports = {name for row in proof["providers"] for name in row["exports"]}
+        self.assertEqual(len(expected_exports), 3)
+        native_symbols = subprocess.check_output(["nm", "-g", "--defined-only", "--format=posix", binary],
+                                                 text=True, timeout=30)
+        self.assertEqual(expected_exports, {row.split()[0] for row in native_symbols.splitlines()
+                                            if row.startswith("dur_provider_v1_")})
+        print("Native Linux AArch64 GNU: EM_AARCH64 host and executable; "
+              "two providers, three exact ELF exports, direct DUR result 42")
+
+    @unittest.skipUnless(HOST_ARCH == "x86_64" and os.environ.get("DUR_TEST_AARCH64_QEMU")
+                         and os.environ.get("DUR_TEST_AARCH64_SYSROOT"),
                          "set QEMU and GNU sysroot to exercise the Linux AArch64 cross-runtime")
     def test_two_aarch64_provider_objects_link_and_execute_via_qemu(self):
         target = ("--target", "linux-aarch64-gnu")
@@ -266,4 +322,8 @@ class ProviderObjects(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if os.environ.get("DUR_TEST_REQUIRE_NATIVE_ARM64") == "1":
+        if not (SUPPORTED and HOST_ARCH == "aarch64" and COMPILER
+                and Path(COMPILER).is_file() and shutil.which("nm")):
+            sys.exit("required native Linux AArch64 GNU provider lane is unavailable")
     unittest.main(verbosity=2)

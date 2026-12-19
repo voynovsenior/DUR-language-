@@ -1,11 +1,14 @@
 //! No-host transaction API. The caller retains its immutable input snapshot.
-use super::{loop_flow, read, Dur2Result, Dur2Trap, Error, DUR2_MAX_FUEL, MAX_BYTECODE_BYTES};
+use super::{
+    loop_flow, read, Dur2FuelLimit, Dur2Result, Dur2Trap, Error, DUR2_MAX_FUEL, MAX_BYTECODE_BYTES,
+};
 use std::fmt;
 
 pub(super) const MAGIC: &[u8; 4] = b"DUR3";
 const SNAPSHOT_MAGIC: &[u8; 4] = b"D3S1";
 
 pub const DUR3_PROFILE_ID: &str = "dur3-transaction-v1";
+pub const DUR3_ARGS_PROFILE_ID: &str = "dur3-args-v1";
 pub const DUR3_DEFAULT_FUEL: u64 = super::DUR2_DEFAULT_FUEL;
 pub const DUR3_MAX_FUEL: u64 = DUR2_MAX_FUEL;
 pub const DUR3_MAX_STATE_SLOTS: usize = loop_flow::MAX_SLOTS;
@@ -47,6 +50,41 @@ impl fmt::Display for Dur3RequestError {
 }
 impl std::error::Error for Dur3RequestError {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dur3ArgsError {
+    SlotCount {
+        expected: usize,
+        state: usize,
+        arguments: usize,
+    },
+    ReadOnlyWrite {
+        slot: usize,
+        pc: u32,
+        offset: u32,
+    },
+    FuelLimit,
+}
+
+impl fmt::Display for Dur3ArgsError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SlotCount {
+                expected,
+                state,
+                arguments,
+            } => {
+                write!(out, "expected {expected} total slots, got {state} state slots and {arguments} argument slots")
+            }
+            Self::ReadOnlyWrite { slot, pc, offset } => {
+                write!(out, "read-only DUR3 argument slot {slot} written at instruction {pc}, byte {offset}")
+            }
+            Self::FuelLimit => out.write_str("execution fuel limit"),
+        }
+    }
+}
+
+impl std::error::Error for Dur3ArgsError {}
+
 #[derive(Debug)]
 pub struct VerifiedDur3 {
     program: loop_flow::Program,
@@ -78,14 +116,55 @@ impl VerifiedDur3 {
         if fuel > DUR3_MAX_FUEL {
             return Err(Dur3RequestError::FuelLimit);
         }
-        let mut scratch = input.to_vec();
-        let outcome = loop_flow::execute_with_slots(&self.program, &mut scratch, fuel)
-            .map_err(|_| Dur3RequestError::FuelLimit)?;
+        self.execute_scratch(input.to_vec(), input.len(), fuel)
+            .map_err(|_| Dur3RequestError::FuelLimit)
+    }
+
+    /// The caller chooses a persistent state prefix and read-only parameter
+    /// suffix. Reject any verified store to the suffix before consuming fuel.
+    /// A commit discloses only the resulting state prefix.
+    pub fn execute_with_arguments(
+        &self,
+        state: &[i64],
+        arguments: &[i64],
+        fuel: u64,
+    ) -> Result<Dur3Outcome, Dur3ArgsError> {
+        let expected = self.state_slots();
+        if state.len().checked_add(arguments.len()) != Some(expected) {
+            return Err(Dur3ArgsError::SlotCount {
+                expected,
+                state: state.len(),
+                arguments: arguments.len(),
+            });
+        }
+        if let Some((slot, pc, offset)) = self.program.first_store_in_suffix(state.len()) {
+            return Err(Dur3ArgsError::ReadOnlyWrite { slot, pc, offset });
+        }
+        if fuel > DUR3_MAX_FUEL {
+            return Err(Dur3ArgsError::FuelLimit);
+        }
+        let mut scratch = Vec::with_capacity(expected);
+        scratch.extend_from_slice(state);
+        scratch.extend_from_slice(arguments);
+        self.execute_scratch(scratch, state.len(), fuel)
+            .map_err(|_| Dur3ArgsError::FuelLimit)
+    }
+
+    fn execute_scratch(
+        &self,
+        mut scratch: Vec<i64>,
+        committed_slots: usize,
+        fuel: u64,
+    ) -> Result<Dur3Outcome, Dur2FuelLimit> {
+        let outcome = loop_flow::execute_with_slots(&self.program, &mut scratch, fuel)?;
         let result = match outcome.result {
-            Dur2Result::Returned(value) => Dur3Result::Committed {
-                value,
-                state: scratch,
-            },
+            Dur2Result::Returned(value) => {
+                scratch.truncate(committed_slots);
+                Dur3Result::Committed {
+                    value,
+                    state: scratch,
+                }
+            }
             Dur2Result::Trapped { code, pc, offset } => Dur3Result::RolledBack { code, pc, offset },
         };
         Ok(Dur3Outcome {

@@ -252,6 +252,7 @@ fn compile_provider(entry: &Path) -> Result<(Interface, Program), String> {
         type_params: Vec::new(),
         type_bounds: Vec::new(),
         bound_equalities: Vec::new(),
+        has_concrete_projections: false,
         params: Vec::new(),
         ret: Type::Int,
         return_borrow: None,

@@ -10,9 +10,9 @@ mod loop_flow;
 pub use loop_flow::{build_loop, build_transaction};
 mod transaction;
 pub use transaction::{
-    decode_dur3_state, encode_dur3_state, verify_dur3, Dur3Outcome, Dur3RequestError, Dur3Result,
-    VerifiedDur3, DUR3_DEFAULT_FUEL, DUR3_MAX_FUEL, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS,
-    DUR3_PROFILE_ID,
+    decode_dur3_state, encode_dur3_state, verify_dur3, Dur3ArgsError, Dur3Outcome,
+    Dur3RequestError, Dur3Result, VerifiedDur3, DUR3_ARGS_PROFILE_ID, DUR3_DEFAULT_FUEL,
+    DUR3_MAX_FUEL, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS, DUR3_PROFILE_ID,
 };
 
 mod state_text;

@@ -70,6 +70,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-OWN-EXCLUSIVE-PROJECTED": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -963,6 +968,69 @@
       "entry": "source",
       "files": {
         "main.dur": "struct Entry{int n; bool flag;} struct Pair{Entry left; Entry right;}\nPair pair(){return Pair{left:Entry{n:21,flag:true},right:Entry{n:21,flag:false}};}\nref int read(ref Pair input) from input.left.n {return ref input.left.n;}\nint main(){mut Pair p=pair();ref int x=read(ref p);mut ref int sibling=mut ref p.right.n;*sibling=42;return *x;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p.right.n'"
+      }
+    },
+    {
+      "id": "exclusive-projection-mutate-and-release",
+      "rule": "DUR-OWN-EXCLUSIVE-PROJECTED",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry{int n; bool flag;} struct Pair{Entry left; Entry right;}\nPair pair(){return Pair{left:Entry{n:20,flag:true},right:Entry{n:20,flag:false}};}\nmut ref int pick(mut ref Pair input) from input.left.n {return mut ref input.left.n;}\nref int peek(mut ref Pair input) from input.left.n {return ref input.left.n;}\nmut ref int relay(mut ref Pair p,mut ref int other) from p.left.n {*other=7;return pick(mut ref p);}\nint main(){mut Pair q=pair();mut int v=0;mut ref int live=relay(mut ref q,mut ref v);v+=1;*live=22;if(v!=8){return 1;}return q.left.n+q.right.n;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "direct-mut-fields-remain-disjoint",
+      "rule": "DUR-OWN-EXCLUSIVE-PROJECTED",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry{int n; bool flag;} struct Pair{Entry left; Entry right;}\nPair pair(){return Pair{left:Entry{n:20,flag:true},right:Entry{n:20,flag:false}};}\nmut ref int pick(mut ref Pair input) from input.left.n {return mut ref input.left.n;}\nref int peek(mut ref Pair input) from input.left.n {return ref input.left.n;}\nint main(){mut Pair p=pair();mut ref int a=mut ref p.left.n;mut ref int b=mut ref p.right.n;*a=22;return *a+*b;}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "exclusive-projection-cannot-upgrade-shared-source",
+      "rule": "DUR-OWN-EXCLUSIVE-PROJECTED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry{int n; bool flag;} struct Pair{Entry left; Entry right;}\nPair pair(){return Pair{left:Entry{n:20,flag:true},right:Entry{n:20,flag:false}};}\nmut ref int pick(mut ref Pair input) from input.left.n {return mut ref input.left.n;}\nref int peek(mut ref Pair input) from input.left.n {return ref input.left.n;}\nmut ref int wrong(ref Pair p) from p.left.n {return mut ref p.left.n;}\nint main(){return 0;}\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "wrong: an exclusive projected result requires an exclusive record parameter"
+      }
+    },
+    {
+      "id": "exclusive-projection-cannot-return-other-field",
+      "rule": "DUR-OWN-EXCLUSIVE-PROJECTED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry{int n; bool flag;} struct Pair{Entry left; Entry right;}\nPair pair(){return Pair{left:Entry{n:20,flag:true},right:Entry{n:20,flag:false}};}\nmut ref int pick(mut ref Pair input) from input.left.n {return mut ref input.left.n;}\nref int peek(mut ref Pair input) from input.left.n {return ref input.left.n;}\nmut ref int wrong(mut ref Pair p) from p.left.n {return mut ref p.right.n;}\nint main(){return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "wrong: DUR-O005: returned reference does not originate from borrowed parameter 'p.left.n' with the declared loan kind"
+      }
+    },
+    {
+      "id": "shared-projection-retains-exclusive-guard-from-call",
+      "rule": "DUR-OWN-EXCLUSIVE-PROJECTED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry{int n; bool flag;} struct Pair{Entry left; Entry right;}\nPair pair(){return Pair{left:Entry{n:20,flag:true},right:Entry{n:20,flag:false}};}\nmut ref int pick(mut ref Pair input) from input.left.n {return mut ref input.left.n;}\nref int peek(mut ref Pair input) from input.left.n {return ref input.left.n;}\nint main(){mut Pair p=pair();ref int x=peek(mut ref p);return p.right.n+*x;}\n"
       },
       "expected": {
         "stage": "ownership",

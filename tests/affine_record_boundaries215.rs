@@ -215,7 +215,7 @@ fn tools_free_loan_lifetime_and_subtree_rejections_and_build_fail_closed() {
         (
             "",
             "return byte_value(ref p);",
-            "shared record loan Packet requires",
+            "record loan Packet requires",
         ),
     ] {
         let entry = dir.put(

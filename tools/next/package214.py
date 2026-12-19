@@ -25,7 +25,8 @@ NESTED_LOANS = "examples/nested-record-loans214.dur"
 EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215.dur",
                 "examples/generic_enums215.dur", "examples/deferred-owner215.dur",
                 "examples/partial-owned-fields215.dur", "examples/decimal-text215.dur",
-                "examples/borrowed-receivers215.dur")
+                "examples/borrowed-receivers215.dur",
+                "examples/projected-record-loans215.dur")
 WAREHOUSE_215 = "examples/warehouse215"
 WAREHOUSE_215_FILES = tuple(f"{WAREHOUSE_215}/{name}" for name in
                             ("README.md", "dur.project", "main.dur", "lib/stock.dur"))
@@ -400,11 +401,13 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0078-locked-package-import-edges.md",
                      "docs/adr/0082-d3b1-atomic-transaction-batches.md",
                      "docs/adr/0093-borrowed-scalar-trait-receivers.md",
+                     "docs/adr/0102-shared-record-projection-lifetimes.md",
                      "docs/adr/0086-separate-scalar-module-interfaces.md",
                      "docs/adr/0090-separate-linux-provider-objects.md",
                      "docs/adr/0095-dur-provider-native-consumers.md",
                      "docs/adr/0100-pinned-multi-provider-dur-linking.md",
                      "docs/adr/0105-aarch64-gnu-provider-linking.md",
+                     "docs/adr/0110-native-aarch64-provider-ci.md",
                      "tools/workspace/dur_provider.py",
                      "examples/separate_provider215/math.dur",
                      "examples/separate_provider215/main.dur",

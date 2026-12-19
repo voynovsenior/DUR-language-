@@ -1,9 +1,10 @@
 //! Explicit file capabilities around the pure caller-seeded VM profile.
 use durc::bytecode::{
     decode_dur3_state, decode_dur3_state_text, encode_dur3_batch, encode_dur3_state,
-    encode_dur3_state_text, verify_dur3, verify_dur3_batch, Dur3BatchResult, Dur3Result,
-    DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES, DUR3_MAX_BATCH_STEPS, DUR3_MAX_STATE_BYTES,
-    DUR3_MAX_STATE_SLOTS, DUR3_MAX_STATE_TEXT_BYTES, DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
+    encode_dur3_state_text, verify_dur3, verify_dur3_batch, Dur3BatchResult, Dur3Outcome,
+    Dur3Result, DUR3_ARGS_PROFILE_ID, DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES,
+    DUR3_MAX_BATCH_STEPS, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS, DUR3_MAX_STATE_TEXT_BYTES,
+    DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
 };
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -169,23 +170,54 @@ pub(super) fn run(
     let program = verify_dur3(&bounded_read(Path::new(program), MAX_BYTECODE_BYTES)?)?;
     let input = decode_dur3_state(&bounded_read(Path::new(input), DUR3_MAX_STATE_BYTES)?)?;
     let outcome = program.execute_transaction(&input, fuel)?;
+    Ok(publish_outcome(output, outcome, false)?)
+}
+
+pub(super) fn run_with_arguments(
+    program: &str,
+    state: &str,
+    arguments: &str,
+    output: &str,
+    fuel: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let program = verify_dur3(&bounded_read(Path::new(program), MAX_BYTECODE_BYTES)?)?;
+    let state = decode_dur3_state(&bounded_read(Path::new(state), DUR3_MAX_STATE_BYTES)?)?;
+    let arguments = decode_dur3_state(&bounded_read(Path::new(arguments), DUR3_MAX_STATE_BYTES)?)?;
+    let outcome = program.execute_with_arguments(&state, &arguments, fuel)?;
+    Ok(publish_outcome(output, outcome, true)?)
+}
+
+fn publish_outcome(output: &str, outcome: Dur3Outcome, separate_arguments: bool) -> io::Result<()> {
+    let profile = if separate_arguments {
+        DUR3_ARGS_PROFILE_ID
+    } else {
+        DUR3_PROFILE_ID
+    };
     let used = outcome.fuel_used;
     let stdout = io::stdout();
     match outcome.result {
         Dur3Result::Committed { value, state } => {
-            publish(Path::new(output), &encode_dur3_state(&state)?)?;
+            let bytes = encode_dur3_state(&state).map_err(io::Error::other)?;
+            publish(Path::new(output), &bytes)?;
             // Reporting is after publication; a disconnected reader cannot
             // turn an already-published snapshot into a rollback.
-            let _ = writeln!(
-                stdout.lock(),
-                r#"{{"profile":"{DUR3_PROFILE_ID}","outcome":"committed","value":{value},"fuel_used":{used}}}"#
-            );
+            if separate_arguments {
+                let _ = writeln!(
+                    stdout.lock(),
+                    r#"{{"profile":"{profile}","outcome":"committed","value":"{value}","fuel_used":{used}}}"#
+                );
+            } else {
+                let _ = writeln!(
+                    stdout.lock(),
+                    r#"{{"profile":"{profile}","outcome":"committed","value":{value},"fuel_used":{used}}}"#
+                );
+            }
         }
         Dur3Result::RolledBack { code, pc, offset } => {
             let code = code.code();
             writeln!(
                 stdout.lock(),
-                r#"{{"profile":"{DUR3_PROFILE_ID}","outcome":"rolled_back","trap":{code},"pc":{pc},"offset":{offset},"fuel_used":{used}}}"#
+                r#"{{"profile":"{profile}","outcome":"rolled_back","trap":{code},"pc":{pc},"offset":{offset},"fuel_used":{used}}}"#
             )?;
         }
     }

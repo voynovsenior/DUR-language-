@@ -28,6 +28,7 @@ struct Checker<'a> {
     structs: BTreeMap<&'a str, &'a StructDef>,
     record_layouts: BTreeMap<&'a str, RecordLayout>,
     record_templates: BTreeSet<&'a str>,
+    enum_templates: BTreeSet<&'a str>,
     enums: BTreeMap<&'a str, &'a EnumDef>,
     traits: BTreeSet<&'a str>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
@@ -100,6 +101,7 @@ fn leaf_cells(ty: &Type) -> Option<usize> {
 struct RecordLayout {
     depth: usize,
     cells: usize,
+    owns_bytes: bool,
 }
 
 fn record_layout<'a>(
@@ -123,7 +125,11 @@ fn record_layout<'a>(
         .get(name)
         .ok_or_else(|| format!("unknown structure: {name}"))?;
     active.insert(name);
-    let mut result = RecordLayout { depth: 1, cells: 0 };
+    let mut result = RecordLayout {
+        depth: 1,
+        cells: 0,
+        owns_bytes: false,
+    };
     for (ty, field) in &def.fields {
         let cells = if let Type::Named(child) = ty {
             if !records.contains_key(child.as_str()) {
@@ -132,11 +138,17 @@ fn record_layout<'a>(
                 ));
             }
             let child = record_layout(records, memo, active, child)?;
+            if child.owns_bytes {
+                return Err(format!("structure field {name}.{field} cannot contain a record with owned Bytes fields"));
+            }
             result.depth = result.depth.max(1 + child.depth);
             if result.depth > MAX_RECORD_DEPTH {
                 return Err(depth_error());
             }
             child.cells
+        } else if *ty == Type::OwnBytes {
+            result.owns_bytes = true;
+            1
         } else {
             leaf_cells(ty).ok_or_else(|| format!(
                 "structure field {name}.{field} must be scalar, a runtime handle, a scalar array or a named record"
@@ -366,10 +378,14 @@ impl<'a> Checker<'a> {
         self.structs.contains_key(n) || self.record_templates.contains(n)
     }
 
+    fn enum_name(&self, n: &str) -> bool {
+        self.enums.contains_key(n) || self.enum_templates.contains(n)
+    }
+
     fn define(&mut self, n: &'a str, ty: &Type, mutable: bool) -> Result<(), String> {
         name_ok(n, false)?;
         if self.record_name(n)
-            || self.enums.contains_key(n)
+            || self.enum_name(n)
             || self.traits.contains(n)
             || self
                 .current
@@ -458,6 +474,35 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| format!("unknown field {name}.{field}"))
     }
 
+    fn affine_record(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Named(name) if self.record_layouts.get(name.as_str()).is_some_and(|layout| layout.owns_bytes))
+    }
+
+    fn record_literal(&self, name: &str, entries: &[(String, Expr)]) -> Result<Type, String> {
+        let def = self
+            .structs
+            .get(name)
+            .ok_or_else(|| format!("unknown structure: {name}"))?;
+        let mut seen = BTreeSet::new();
+        for (key, value) in entries {
+            if !seen.insert(key.as_str()) {
+                return Err(format!("duplicate field {name}.{key}"));
+            }
+            let (t, _) = def
+                .fields
+                .iter()
+                .find(|(_, n)| n == key)
+                .ok_or_else(|| format!("unknown field {name}.{key}"))?;
+            require(&self.expr(value)?, t, &format!("initializer {name}.{key}"))?;
+        }
+        for (_, key) in &def.fields {
+            if !seen.contains(key.as_str()) {
+                return Err(format!("missing field {name}.{key}"));
+            }
+        }
+        Ok(Type::Named(name.into()))
+    }
+
     fn expr(&self, exp: &Expr) -> Result<Type, String> {
         use Binary::*;
         Ok(match exp {
@@ -473,10 +518,23 @@ impl<'a> Checker<'a> {
                         "owned Bytes binding {n} requires move or an explicit borrow"
                     ));
                 }
+                if self.affine_record(&b.ty) {
+                    return Err(format!(
+                        "record {n} with owned Bytes cannot be used as a whole value"
+                    ));
+                }
                 b.ty.clone()
             }
             Expr::Move(n, _) => {
                 require(&self.lookup(n)?.ty, &Type::OwnBytes, "move operand")?;
+                Type::OwnBytes
+            }
+            Expr::MoveField { root, field, .. } => {
+                require(
+                    self.field_type(&self.lookup(root)?.ty, field)?,
+                    &Type::OwnBytes,
+                    "move field",
+                )?;
                 Type::OwnBytes
             }
             Expr::Borrow(name, _) => self.borrow_type(name, false)?,
@@ -492,18 +550,22 @@ impl<'a> Checker<'a> {
                 for component in path {
                     ty = self.field_type(ty, component)?;
                 }
-                let scalar = ScalarPlace::from_type(ty).ok_or_else(|| {
-                    format!(
-                        "borrowed field {root}.{} must have type int or bool",
-                        path.join(".")
-                    )
-                })?;
+                let target = if *ty == Type::OwnBytes {
+                    Referent::Bytes
+                } else {
+                    Referent::Scalar(ScalarPlace::from_type(ty).ok_or_else(|| {
+                        format!(
+                            "borrowed field {root}.{} must have type int or bool, or own Bytes",
+                            path.join(".")
+                        )
+                    })?)
+                };
                 if *exclusive && !b.mutable {
                     return Err(format!(
                         "mutable field borrow requires a mutable record: {root}"
                     ));
                 }
-                Type::ScalarRef(scalar, *exclusive)
+                Type::reference_to(target, *exclusive)
             }
             Expr::Deref(name, _) => {
                 let Type::ScalarRef(scalar, _) = self.lookup(name)?.ty else {
@@ -698,30 +760,29 @@ impl<'a> Checker<'a> {
                 ty
             }
             Expr::Record(name, entries) => {
-                let def = self
-                    .structs
-                    .get(name.as_str())
-                    .ok_or_else(|| format!("unknown structure: {name}"))?;
-                let mut seen = BTreeSet::new();
-                for (key, value) in entries {
-                    if !seen.insert(key.as_str()) {
-                        return Err(format!("duplicate field {name}.{key}"));
-                    }
-                    let (t, _) = def
-                        .fields
-                        .iter()
-                        .find(|(_, n)| n == key)
-                        .ok_or_else(|| format!("unknown field {name}.{key}"))?;
-                    require(&self.expr(value)?, t, &format!("initializer {name}.{key}"))?;
+                let ty = Type::Named(name.clone());
+                if self.affine_record(&ty) {
+                    return Err(
+                        "a record with owned Bytes requires a local record initializer".into(),
+                    );
                 }
-                for (_, key) in &def.fields {
-                    if !seen.contains(key.as_str()) {
-                        return Err(format!("missing field {name}.{key}"));
-                    }
-                }
-                Type::Named(name.clone())
+                self.record_literal(name, entries)?
             }
-            Expr::Field(object, field, _) => self.field_type(&self.expr(object)?, field)?.clone(),
+            Expr::Field(object, field, _) => {
+                // Starting at a local place is not a read of the whole record.
+                let ty = if let Expr::Name(name, _) = &**object {
+                    self.lookup(name)?.ty.clone()
+                } else {
+                    self.expr(object)?
+                };
+                let result = self.field_type(&ty, field)?;
+                if *result == Type::OwnBytes {
+                    return Err(format!(
+                        "owned Bytes field {field} requires move or an explicit borrow"
+                    ));
+                }
+                result.clone()
+            }
         })
     }
 
@@ -816,7 +877,18 @@ impl<'a> Checker<'a> {
                     value,
                 } => {
                     let ty = self.local_type(ty)?;
-                    require(&self.expr(value)?, &ty, &format!("initializer {name}"))?;
+                    let actual = if self.affine_record(&ty) {
+                        let Expr::Record(record, fields) = value else {
+                            return Err(
+                                "a record with owned Bytes requires a local record initializer"
+                                    .into(),
+                            );
+                        };
+                        self.record_literal(record, fields)?
+                    } else {
+                        self.expr(value)?
+                    };
+                    require(&actual, &ty, &format!("initializer {name}"))?;
                     self.define(name, &ty, *mutable)?;
                     false
                 }
@@ -831,6 +903,11 @@ impl<'a> Checker<'a> {
                     if !var.mutable {
                         return Err(format!("assignment to immutable binding: {name}"));
                     }
+                    if self.affine_record(&var.ty) {
+                        return Err(
+                            "cannot assign a record with owned Bytes as a whole value".into()
+                        );
+                    }
                     if *op != AssignOp::Set {
                         require_numeric(&var.ty, "compound assignment")?;
                     }
@@ -838,6 +915,27 @@ impl<'a> Checker<'a> {
                         &self.expr(value)?,
                         &var.ty,
                         &format!("assignment to {name}"),
+                    )?;
+                    false
+                }
+                Stmt::AssignOwnerField {
+                    root, field, value, ..
+                } => {
+                    let var = self.lookup(root)?;
+                    if !var.mutable {
+                        return Err(format!(
+                            "field assignment requires a mutable record: {root}"
+                        ));
+                    }
+                    require(
+                        self.field_type(&var.ty, field)?,
+                        &Type::OwnBytes,
+                        "field assignment target",
+                    )?;
+                    require(
+                        &self.expr(value)?,
+                        &Type::OwnBytes,
+                        "field assignment value",
                     )?;
                     false
                 }
@@ -1035,6 +1133,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         structs: BTreeMap::new(),
         record_layouts: BTreeMap::new(),
         record_templates: BTreeSet::new(),
+        enum_templates: BTreeSet::new(),
         enums: BTreeMap::new(),
         traits: BTreeSet::new(),
         trait_impls: BTreeSet::new(),
@@ -1128,7 +1227,11 @@ pub fn check(p: &Program) -> Result<(), String> {
         }
     }
     for def in &p.enums {
-        name_ok(&def.name, false)?;
+        if let Some((template, _)) = super::generic_records::split_application(&def.name) {
+            c.enum_templates.insert(template);
+        } else {
+            name_ok(&def.name, false)?;
+        }
         if c.traits.contains(def.name.as_str()) || c.enums.insert(&def.name, def).is_some() {
             return Err(format!("duplicate top-level name: {}", def.name));
         }
@@ -1170,9 +1273,9 @@ pub fn check(p: &Program) -> Result<(), String> {
         }
         for (t, f) in &s.fields {
             name_ok(f, false)?;
-            if matches!(t, Type::OwnBytes | Type::RefBytes | Type::MutRefBytes) {
+            if matches!(t, Type::RefBytes | Type::MutRefBytes) {
                 return Err(format!(
-                    "structure field {}.{f} cannot store owned or borrowed Bytes",
+                    "structure field {}.{f} cannot store borrowed Bytes",
                     s.name
                 ));
             }
@@ -1228,7 +1331,7 @@ pub fn check(p: &Program) -> Result<(), String> {
                 if c.record_name(t) {
                     return Err(format!("type parameter {t} shadows a structure"));
                 }
-                if c.enums.contains_key(t.as_str()) {
+                if c.enum_name(t) {
                     return Err(format!("type parameter {t} shadows an enum"));
                 }
                 if c.traits.contains(t.as_str()) {
@@ -1287,10 +1390,16 @@ pub fn check(p: &Program) -> Result<(), String> {
                 (None, None) => {}
             }
             let ret = c.local_type(&f.ret)?;
+            if c.affine_record(&ret) {
+                return Err("a function cannot return a whole record with owned Bytes".into());
+            }
             c.frame_cells = 0;
             c.scopes.push(BTreeMap::new());
             for (ty, name) in &f.params {
                 let resolved = c.local_type(ty)?;
+                if c.affine_record(&resolved) {
+                    return Err("a function cannot accept a whole record with owned Bytes".into());
+                }
                 c.define(name, &resolved, false)?;
             }
             let definite = c.body(&f.body, &ret)?;
@@ -1317,6 +1426,7 @@ mod tests {
             structs: BTreeMap::new(),
             record_layouts: BTreeMap::new(),
             record_templates: BTreeSet::new(),
+            enum_templates: BTreeSet::new(),
             enums: BTreeMap::new(),
             traits: BTreeSet::new(),
             trait_impls: BTreeSet::new(),
@@ -1463,6 +1573,7 @@ mod tests {
                         structs: BTreeMap::new(),
                         record_layouts: BTreeMap::new(),
                         record_templates: BTreeSet::new(),
+                        enum_templates: BTreeSet::new(),
                         enums: BTreeMap::new(),
                         traits: BTreeSet::new(),
                         trait_impls: BTreeSet::new(),
@@ -1866,12 +1977,12 @@ mod tests {
                 "returning borrowed Bytes",
             ),
             (
-                "struct Rec {own Bytes v;} int main(){return 0;}",
-                "cannot store owned or borrowed Bytes",
+                "struct Inner {own Bytes v;} struct Outer {Inner rec;} int main(){return 0;}",
+                "cannot contain a record with owned Bytes fields",
             ),
             (
                 "struct Rec {ref Bytes v;} int main(){return 0;}",
-                "cannot store owned or borrowed Bytes",
+                "cannot store borrowed Bytes",
             ),
             (
                 "own Bytes f(own Bytes a){return a;} int main(){return 0;}",

@@ -283,6 +283,13 @@ impl<'a> Graph<'a> {
                 };
                 self.step_at(Event::Move(root), *range)?;
             }
+            Expr::MoveField { root, field, range } => {
+                let Binding::Place(base) = self.lookup(root)? else {
+                    return Err("DUR-O004: projected move lacks its typed record binding".into());
+                };
+                let place = self.projected(base, vec![field]);
+                self.step_at(Event::Move(place), *range)?;
+            }
             Expr::Borrow(n, range) | Expr::BorrowMut(n, range) => {
                 let exclusive = matches!(e, Expr::BorrowMut(..));
                 let (owner, parent) = match self.lookup(n)? {
@@ -388,9 +395,14 @@ impl<'a> Graph<'a> {
                     Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => {
                         Binding::Ref(rhs.ok_or("DUR-O004: missing loan initializer")?)
                     }
-                    _ if ScalarPlace::from_type(ty).is_some() || matches!(ty, Type::Named(_)) => {
-                        Binding::Place(self.owner(name))
+                    Type::Named(_) => {
+                        let place = self.owner(name);
+                        if matches!(value, Expr::Record(..)) {
+                            self.step(Event::Init(place))?;
+                        }
+                        Binding::Place(place)
                     }
+                    _ if ScalarPlace::from_type(ty).is_some() => Binding::Place(self.owner(name)),
                     _ => Binding::Other,
                 };
                 self.bind(name, b)
@@ -422,6 +434,20 @@ impl<'a> Graph<'a> {
                     }
                     Binding::Other => {}
                 }
+            }
+            Stmt::AssignOwnerField {
+                root,
+                field,
+                range,
+                value,
+            } => {
+                // As with simple assignment, evaluate the RHS before the write.
+                self.expr(value)?;
+                let Binding::Place(base) = self.lookup(root)? else {
+                    return Err("DUR-O004: projected write lacks its typed record binding".into());
+                };
+                let place = self.projected(base, vec![field]);
+                self.step_at(Event::Init(place), *range)?;
             }
             Stmt::AssignDeref { name, value, range } => {
                 // The place is used after the RHS (which can itself reborrow it).
@@ -665,7 +691,9 @@ impl<'a> Graph<'a> {
         while let Some((i, id, why)) = absence_queue.pop_front() {
             charge()?;
             let n = &self.nodes[i];
-            if matches!(n.ev, Event::Init(v) | Event::Uninit(v) if v == id)
+            if matches!(n.ev, Event::Init(v) if self.owners[id].root == self.owners[v].root
+                && self.owners[id].path.starts_with(&self.owners[v].path))
+                || matches!(n.ev, Event::Uninit(v) if v == id)
                 || !absent[i].insert((id, why))
             {
                 continue;
@@ -677,7 +705,7 @@ impl<'a> Graph<'a> {
                     Absent::Deferred => "DUR-O006: use before definite initialization",
                     Absent::Moved => "DUR-O001: use after move",
                 };
-                return Err(format!("{reason} of '{}'", self.owners[id].name).into());
+                return Err(format!("{reason} of '{}'", self.owners[id]).into());
             }
             absence_queue.extend(n.next.iter().map(|&p| (p, id, why)));
         }
@@ -694,6 +722,7 @@ fn ownership_expr(expr: &Expr) -> bool {
         | Expr::BorrowMut(..)
         | Expr::BorrowField { .. }
         | Expr::Move(..)
+        | Expr::MoveField { .. }
         | Expr::Deref(..) => true,
         Expr::Unary(_, value) | Expr::Field(value, _, _) | Expr::Try(value) => {
             ownership_expr(value)
@@ -713,7 +742,7 @@ fn ownership_expr(expr: &Expr) -> bool {
 fn needed(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
-        Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } => true,
+        Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } | Stmt::AssignOwnerField { .. } => true,
         Stmt::Assign { value, .. } | Stmt::Return(value) => ownership_expr(value),
         Stmt::AssignIndex { index, value, .. } => ownership_expr(index) || ownership_expr(value),
         Stmt::If { cond, yes, no } => ownership_expr(cond) || needed(yes) || needed(no),

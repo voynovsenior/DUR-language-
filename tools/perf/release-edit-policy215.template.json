@@ -1,0 +1,14 @@
+{
+  "schema": "dur-perf-scoped-edit-policy/1",
+  "runner_id": null,
+  "runner_context": null,
+  "baseline_commit": null,
+  "baseline_version": null,
+  "baseline_report_sha256": null,
+  "budgets": {
+    "timing.initial.p95_ms": {"max_percent": null, "floor_ms": null},
+    "timing.local_body_edit.p95_ms": {"max_percent": null, "floor_ms": null},
+    "timing.signature_and_consumer_edit.p95_ms": {"max_percent": null, "floor_ms": null},
+    "timing.unchanged.p95_ms": {"max_percent": null, "floor_ms": null}
+  }
+}

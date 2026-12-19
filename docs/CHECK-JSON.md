@@ -32,3 +32,6 @@ The report describes the first failed stage, and the message can give multiple
 errors from that stage. This interface does not add structured source ranges,
 per-rule codes, or parser recovery. Older DUR Next builds do not supply the two
 added fields.
+
+For tool version discovery without loading a project, use
+[`dur-next --protocol-json`](adr/0056-cli-protocol-discovery.md).

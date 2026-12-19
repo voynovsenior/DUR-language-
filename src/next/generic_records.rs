@@ -1,12 +1,12 @@
-//! Bounded nominal record monomorphization, before ordinary record checking.
+//! Bounded nominal monomorphization before ordinary record/enum checking.
 //! Concrete instances reuse the existing layout, ownership and Rust paths.
 use super::{ast::*, check::name_ok};
 use std::collections::BTreeSet;
 
 pub(super) const MAX_PARAMS: usize = 2;
 const MAX_TEMPLATES: usize = 32;
-const MAX_FIELDS: usize = MAX_RECORD_FIELDS;
-// A source identifier cannot forge this internal nominal identity.
+// Keep the existing record symbol spelling. The resolved base is unique
+// across both nominal kinds; source identifiers cannot forge this prefix.
 const PREFIX: &str = "@record:";
 const SCALARS: [(&str, Type); 3] = [
     ("int", Type::Int),
@@ -34,22 +34,36 @@ pub(super) fn split_application(name: &str) -> Option<(&str, &str)> {
 }
 
 pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
-    let count = program
+    let records = program
         .structs
         .iter()
         .filter(|def| !def.type_params.is_empty())
         .count();
-    if count == 0 {
+    let enums = program
+        .enums
+        .iter()
+        .filter(|def| !def.type_params.is_empty())
+        .count();
+    if records == 0 && enums == 0 {
         return Ok(());
     }
-    if count > MAX_TEMPLATES {
+    if records > MAX_TEMPLATES {
         return Err(format!("generic record template limit ({MAX_TEMPLATES})"));
+    }
+    if enums > MAX_TEMPLATES {
+        return Err(format!("generic enum template limit ({MAX_TEMPLATES})"));
     }
     let mut seen: BTreeSet<_> = program
         .traits
         .iter()
         .map(String::as_str)
-        .chain(program.enums.iter().map(|def| def.name.as_str()))
+        .chain(
+            program
+                .enums
+                .iter()
+                .filter(|def| def.type_params.is_empty())
+                .map(|def| def.name.as_str()),
+        )
         .chain(program.functions.iter().map(|def| def.name.as_str()))
         .chain(
             program
@@ -59,7 +73,7 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
                 .map(|def| def.name.as_str()),
         )
         .collect();
-    let mut instances = Vec::with_capacity(count * SCALARS.len().pow(MAX_PARAMS as u32));
+    let mut record_instances = Vec::new();
     for def in program
         .structs
         .iter()
@@ -69,42 +83,120 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
         if !seen.insert(&def.name) {
             return Err(format!("duplicate generic record declaration {}", def.name));
         }
-        validate(def)?;
-        for (first_tag, first) in &SCALARS {
-            if def.type_params.len() == 1 {
-                instances.push(specialize(def, first_tag, &[first]));
-            } else {
-                for (second_tag, second) in &SCALARS {
-                    let signature = format!("{first_tag},{second_tag}");
-                    instances.push(specialize(def, &signature, &[first, second]));
-                }
-            }
+        validate_record(def)?;
+        for_each_instance(def.type_params.len(), |signature, values| {
+            record_instances.push(StructDef {
+                name: application(&def.name, signature),
+                type_params: Vec::new(),
+                fields: def
+                    .fields
+                    .iter()
+                    .map(|(ty, field)| (substitute(ty, &def.type_params, values), field.clone()))
+                    .collect(),
+            });
+        });
+    }
+    let mut enum_instances = Vec::new();
+    for def in program
+        .enums
+        .iter()
+        .filter(|def| !def.type_params.is_empty())
+    {
+        name_ok(&def.name, false)?;
+        if !seen.insert(&def.name) {
+            return Err(format!("duplicate generic enum declaration {}", def.name));
         }
+        validate_enum(def)?;
+        for_each_instance(def.type_params.len(), |signature, values| {
+            enum_instances.push(EnumDef {
+                name: application(&def.name, signature),
+                type_params: Vec::new(),
+                variants: def
+                    .variants
+                    .iter()
+                    .map(|(tag, types)| {
+                        let supplied = types
+                            .iter()
+                            .map(|ty| substitute(ty, &def.type_params, values))
+                            .collect();
+                        (tag.clone(), supplied)
+                    })
+                    .collect(),
+            });
+        });
     }
     program.structs.retain(|def| def.type_params.is_empty());
-    program.structs.extend(instances);
+    program.structs.extend(record_instances);
+    program.enums.retain(|def| def.type_params.is_empty());
+    program.enums.extend(enum_instances);
     Ok(())
 }
 
-fn validate(def: &StructDef) -> Result<(), String> {
-    if def.type_params.len() > MAX_PARAMS {
-        return Err(format!(
-            "generic record {} exceeds {MAX_PARAMS} type parameters",
-            def.name
-        ));
+fn for_each_instance(params: usize, mut insert: impl FnMut(&str, &[&Type])) {
+    for (first_tag, first) in &SCALARS {
+        if params == 1 {
+            insert(first_tag, &[first]);
+        } else {
+            for (second_tag, second) in &SCALARS {
+                let signature = format!("{first_tag},{second_tag}");
+                insert(&signature, &[first, second]);
+            }
+        }
     }
-    if def.fields.len() > MAX_FIELDS {
+}
+
+fn parameters<'a>(
+    kind: &str,
+    name: &str,
+    params: &'a [String],
+) -> Result<BTreeSet<&'a str>, String> {
+    if params.len() > MAX_PARAMS {
         return Err(format!(
-            "generic record {} exceeds {MAX_FIELDS} fields",
-            def.name
+            "generic {kind} {name} exceeds {MAX_PARAMS} type parameters"
         ));
     }
     let mut parameters = BTreeSet::new();
-    for p in &def.type_params {
+    for p in params {
         name_ok(p, false)?;
         if p == "Self" || !parameters.insert(p.as_str()) {
-            return Err(format!("invalid or duplicate generic record parameter {p}"));
+            return Err(format!("invalid or duplicate generic {kind} parameter {p}"));
         }
+    }
+    Ok(parameters)
+}
+
+fn admissible<'a>(ty: &'a Type, parameters: &BTreeSet<&str>, used: &mut BTreeSet<&'a str>) -> bool {
+    match ty {
+        Type::Int | Type::Bool | Type::Float => true,
+        Type::Named(p) if parameters.contains(p.as_str()) => {
+            used.insert(p.as_str());
+            true
+        }
+        _ => false,
+    }
+}
+
+fn require_used(
+    kind: &str,
+    name: &str,
+    params: &BTreeSet<&str>,
+    used: &BTreeSet<&str>,
+) -> Result<(), String> {
+    if let Some(unused) = params.difference(used).next() {
+        return Err(format!(
+            "unused generic {kind} type parameter {unused} in {name}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_record(def: &StructDef) -> Result<(), String> {
+    let params = parameters("record", &def.name, &def.type_params)?;
+    if def.fields.len() > MAX_RECORD_FIELDS {
+        return Err(format!(
+            "generic record {} exceeds {MAX_RECORD_FIELDS} fields",
+            def.name
+        ));
     }
     let mut used = BTreeSet::new();
     let mut fields = BTreeSet::new();
@@ -113,50 +205,48 @@ fn validate(def: &StructDef) -> Result<(), String> {
         if !fields.insert(field.as_str()) {
             return Err(format!("duplicate field declaration {}.{field}", def.name));
         }
-        match ty {
-            Type::Int | Type::Bool | Type::Float => {}
-            Type::Named(p) if parameters.contains(p.as_str()) => {
-                used.insert(p.as_str());
-            }
-            _ => {
-                return Err(format!(
+        if !admissible(ty, &params, &mut used) {
+            return Err(format!(
                 "generic record field {}.{field} requires a scalar or a declared type parameter",
                 def.name
-            ))
-            }
+            ));
         }
     }
-    if let Some(unused) = parameters.difference(&used).next() {
+    require_used("record", &def.name, &params, &used)
+}
+
+fn validate_enum(def: &EnumDef) -> Result<(), String> {
+    let params = parameters("enum", &def.name, &def.type_params)?;
+    if !(1..=MAX_VARIANTS).contains(&def.variants.len()) {
         return Err(format!(
-            "unused generic record type parameter {unused} in {}",
+            "generic enum {} requires 1..={MAX_VARIANTS} variants",
             def.name
         ));
     }
-    Ok(())
+    let mut tags = BTreeSet::new();
+    let mut used = BTreeSet::new();
+    for (tag, types) in &def.variants {
+        name_ok(tag, false)?;
+        if !tags.insert(tag.as_str()) {
+            return Err(format!("duplicate enum variant {}::{tag}", def.name));
+        }
+        if types.len() > MAX_PAYLOADS || types.iter().any(|ty| !admissible(ty, &params, &mut used))
+        {
+            return Err(format!("generic enum payload {}::{tag} requires up to {MAX_PAYLOADS} scalar or declared type parameters", def.name));
+        }
+    }
+    require_used("enum", &def.name, &params, &used)
 }
 
-fn specialize(def: &StructDef, signature: &str, substitutions: &[&Type]) -> StructDef {
-    let fields = def
-        .fields
-        .iter()
-        .map(|(ty, field)| {
-            let ty = match ty {
-                Type::Named(name) => {
-                    let index = def
-                        .type_params
-                        .iter()
-                        .position(|p| p == name)
-                        .expect("validated parameter");
-                    (*substitutions[index]).clone()
-                }
-                concrete => concrete.clone(),
-            };
-            (ty, field.clone())
-        })
-        .collect();
-    StructDef {
-        name: application(&def.name, signature),
-        type_params: Vec::new(),
-        fields,
+fn substitute(ty: &Type, params: &[String], substitutions: &[&Type]) -> Type {
+    match ty {
+        Type::Named(name) => {
+            let index = params
+                .iter()
+                .position(|p| p == name)
+                .expect("validated parameter");
+            (*substitutions[index]).clone()
+        }
+        concrete => concrete.clone(),
     }
 }

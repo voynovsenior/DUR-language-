@@ -170,11 +170,13 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
         }
         for mut declaration in unit.program.enums.drain(..) {
             let item = &resolver.locals()[&declaration.name];
-            for (tag, types) in &mut declaration.variants {
-                for ty in types {
-                    resolver.ty(ty, item.public).map_err(|why| {
-                        format!("{file}: {}::{tag} payload: {why}", declaration.name)
-                    })?;
+            if declaration.type_params.is_empty() {
+                for (tag, types) in &mut declaration.variants {
+                    for ty in types {
+                        resolver.ty(ty, item.public).map_err(|why| {
+                            format!("{file}: {}::{tag} payload: {why}", declaration.name)
+                        })?;
+                    }
                 }
             }
             declaration.name = item.lowered.clone();
@@ -295,14 +297,19 @@ impl Resolver<'_> {
             .map(|symbol| symbol.lowered.clone())
     }
 
-    fn applied_record(&self, name: &str, exposed: bool) -> Result<Option<String>, String> {
-        let Some((base, signature)) = generic_records::split_application(name) else {
-            return Ok(None);
-        };
-        let lowered = &self
-            .item(base, "struct", |kind| kind == Kind::Struct, exposed)?
-            .lowered;
-        Ok(Some(generic_records::application(lowered, signature)))
+    fn nominal_name(
+        &self,
+        name: &str,
+        label: &str,
+        kind: impl Fn(Kind) -> bool,
+        exposed: bool,
+    ) -> Result<String, String> {
+        if let Some((base, signature)) = generic_records::split_application(name) {
+            let lowered = &self.item(base, label, kind, exposed)?.lowered;
+            Ok(generic_records::application(lowered, signature))
+        } else {
+            Ok(self.item(name, label, kind, exposed)?.lowered.clone())
+        }
     }
 
     fn ty(&self, ty: &mut Type, exposed: bool) -> Result<(), String> {
@@ -310,13 +317,12 @@ impl Resolver<'_> {
             Type::Named(name)
                 if self.type_params.contains(name) || (self.in_default && name == "Self") => {}
             Type::Named(name) => {
-                *name = if let Some(applied) = self.applied_record(name, exposed)? {
-                    applied
+                let label = if generic_records::split_application(name).is_some() {
+                    "struct/enum"
                 } else {
-                    self.item(name, "type", Kind::is_type, exposed)?
-                        .lowered
-                        .clone()
+                    "type"
                 };
+                *name = self.nominal_name(name, label, Kind::is_type, exposed)?;
             }
             Type::Param(name) if !self.type_params.contains(name) => {
                 return Err(format!("unknown type parameter '{name}'"));
@@ -428,6 +434,7 @@ impl Resolver<'_> {
                 }
                 Stmt::Assign { value, .. }
                 | Stmt::AssignDeref { value, .. }
+                | Stmt::AssignOwnerField { value, .. }
                 | Stmt::Return(value) => {
                     self.expression(value)?;
                 }
@@ -449,10 +456,12 @@ impl Resolver<'_> {
                     self.expression(value)?;
                     for arm in arms {
                         if !matches!(arm.enum_name.as_str(), "Option" | "Result") {
-                            arm.enum_name = self
-                                .item(&arm.enum_name, "enum", |kind| kind == Kind::Enum, false)?
-                                .lowered
-                                .clone();
+                            arm.enum_name = self.nominal_name(
+                                &arm.enum_name,
+                                "enum",
+                                |kind| kind == Kind::Enum,
+                                false,
+                            )?;
                         }
                         self.scope(arm.bindings.iter().map(String::as_str), &mut arm.body)?;
                     }
@@ -472,6 +481,7 @@ impl Resolver<'_> {
             | Expr::Text(_)
             | Expr::Name(..)
             | Expr::Move(..)
+            | Expr::MoveField { .. }
             | Expr::Borrow(..)
             | Expr::BorrowMut(..)
             | Expr::BorrowField { .. }
@@ -484,13 +494,7 @@ impl Resolver<'_> {
                 self.expression(rhs)?;
             }
             Expr::Record(name, fields) => {
-                *name = if let Some(applied) = self.applied_record(name, false)? {
-                    applied
-                } else {
-                    self.item(name, "struct", |kind| kind == Kind::Struct, false)?
-                        .lowered
-                        .clone()
-                };
+                *name = self.nominal_name(name, "struct", |kind| kind == Kind::Struct, false)?;
                 for (_, value) in fields {
                     self.expression(value)?;
                 }
@@ -502,10 +506,7 @@ impl Resolver<'_> {
                 }
             }
             Expr::Variant(name, _, args) => {
-                *name = self
-                    .item(name, "enum", |kind| kind == Kind::Enum, false)?
-                    .lowered
-                    .clone();
+                *name = self.nominal_name(name, "enum", |kind| kind == Kind::Enum, false)?;
                 for arg in args {
                     self.expression(arg)?;
                 }

@@ -136,6 +136,7 @@ pub struct StructDef {
 #[derive(Debug)]
 pub struct EnumDef {
     pub name: String,
+    pub type_params: Vec<String>,
     pub variants: Vec<(String, Vec<Type>)>,
 }
 pub const MAX_RECORD_DEPTH: usize = 8;
@@ -187,6 +188,12 @@ pub enum Stmt {
         op: AssignOp,
         value: Expr,
     },
+    AssignOwnerField {
+        root: String,
+        field: String,
+        range: TextRange,
+        value: Expr,
+    },
     AssignDeref {
         name: String,
         range: TextRange,
@@ -224,6 +231,11 @@ pub enum Expr {
     Text(String),
     Name(String, TextRange),
     Move(String, TextRange),
+    MoveField {
+        root: String,
+        field: String,
+        range: TextRange,
+    },
     Borrow(String, TextRange),
     BorrowMut(String, TextRange),
     BorrowField {

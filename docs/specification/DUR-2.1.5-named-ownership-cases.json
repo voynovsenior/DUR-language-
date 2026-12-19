@@ -1,0 +1,549 @@
+{
+  "schema": "named-ownership-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-OWN-SNAPSHOT": [
+      "host-runtime",
+      "check-reject"
+    ],
+    "DUR-OWN-TRANSFER": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-OWN-DEFINITE-INIT": [
+      "host-runtime",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-OWN-LIVE-LOANS": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-OWN-REBORROW": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-OWN-RESULT-ORIGIN": [
+      "host-runtime",
+      "check-reject"
+    ],
+    "DUR-OWN-RECORD-PLACES": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-OWN-BYTE-BOUNDS": [
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "snapshots-survive-replacement-copy-and-own-transfer",
+      "rule": "DUR-OWN-SNAPSHOT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { Bytes initial = bytes_from_hex(\"0d\"); mut own Bytes outlet = own_bytes(initial); own Bytes peer = own_bytes(initial); ref Bytes r = ref outlet; Bytes snapshot = borrow_bytes(r); int replaced = replace_bytes(mut ref outlet, bytes_from_hex(\"1d\")); own Bytes delivered = move outlet; return replaced + bytes_get(snapshot, 0) + read(ref delivered) + read(ref peer) - bytes_get(initial, 0); }\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "immutable-bytes-is-not-an-owned-borrow-target",
+      "rule": "DUR-OWN-SNAPSHOT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { Bytes plain = bytes_from_hex(\"2a\"); return read(ref plain); }\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: borrow operand 'plain' must be an owned or borrowed Bytes binding, an int/bool place, or a reference to one"
+      }
+    },
+    {
+      "id": "transfer-as-returned-value-and-argument",
+      "rule": "DUR-OWN-TRANSFER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nown Bytes forward(own Bytes source) { return move source; }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); own Bytes received = forward(move cell); return consume(move received); }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "bare-owner-name-cannot-copy-wrapper",
+      "rule": "DUR-OWN-TRANSFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); own Bytes copy = cell; return consume(move copy); }\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: owned Bytes binding cell requires move or an explicit borrow"
+      }
+    },
+    {
+      "id": "join-preserves-possible-move",
+      "rule": "DUR-OWN-TRANSFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); if (true) { int used = consume(move cell); } return read(ref cell); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'cell'"
+      }
+    },
+    {
+      "id": "cannot-move-while-loan-is-read-later",
+      "rule": "DUR-OWN-TRANSFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); ref Bytes readback = ref cell; int used = consume(move cell); return read(readback); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'cell'"
+      }
+    },
+    {
+      "id": "whole-assignment-restores-moved-slot",
+      "rule": "DUR-OWN-TRANSFER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); int first = consume(move cell); cell = own_bytes(bytes_from_hex(\"14\")); return read(ref cell) + first; }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "returning-branch-does-not-poison-join",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint route(bool write) { mut own Bytes cell; if (write) { cell = own_bytes(bytes_from_hex(\"2a\")); } else { return 0; } return consume(move cell); }\nint main() { return route(true); }\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "distinct-branch-initializers-admit-later-move",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell; if (true) { cell = own_bytes(bytes_from_hex(\"2a\")); } else { cell = own_bytes(bytes_from_hex(\"14\")); } return consume(move cell); }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "deferred-declaration-is-not-empty-buffer",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell; return read(ref cell); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O006: use before definite initialization of 'cell'"
+      }
+    },
+    {
+      "id": "loop-may-make-zero-initializing-passes",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell; while (true) { cell = own_bytes(bytes_from_hex(\"2a\")); break; } return read(ref cell); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O006: use before definite initialization of 'cell'"
+      }
+    },
+    {
+      "id": "shadowing-does-not-initialize-outer-slot",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell; { mut own Bytes cell; cell = own_bytes(bytes_from_hex(\"2a\")); } return read(ref cell); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O006: use before definite initialization of 'cell'"
+      }
+    },
+    {
+      "id": "each-loop-declaration-starts-new-instance",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut int i = 0; while (i < 2) { mut own Bytes cell; if (i == 0) { cell = own_bytes(bytes_from_hex(\"2a\")); i += 1; continue; } return read(ref cell); } return 0; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O006: use before definite initialization of 'cell'"
+      }
+    },
+    {
+      "id": "owner-is-needed-before-evaluating-self-assignment",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell; cell = move cell; return read(ref cell); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O006: use before definite initialization of 'cell'"
+      }
+    },
+    {
+      "id": "immutable-deferred-owner-is-not-a-declaration",
+      "rule": "DUR-OWN-DEFINITE-INIT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { own Bytes cell; return 0; }\n"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 27: expected '='"
+      }
+    },
+    {
+      "id": "shared-loans-are-compatible",
+      "rule": "DUR-OWN-LIVE-LOANS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); ref Bytes a = ref cell; ref Bytes b = ref cell; return read(a) + read(b); }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "last-use-before-exclusive-issue",
+      "rule": "DUR-OWN-LIVE-LOANS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); ref Bytes a = ref cell; int seen = read(a); int done = replace_bytes(mut ref cell, bytes_from_hex(\"00\")); return seen + done; }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "shared-exclusive-conflict-with-original-byte-ranges",
+      "rule": "DUR-OWN-LIVE-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\n// π\r\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); ref Bytes earlier = ref cell; mut ref Bytes later = mut ref cell; int a = read(earlier); return a + replace_bytes(later, bytes_from_hex(\"00\")); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'cell'"
+      }
+    },
+    {
+      "id": "call-arguments-keep-first-loan-live",
+      "rule": "DUR-OWN-LIVE-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint combine(ref Bytes left, mut ref Bytes right) { return read(left) + replace_bytes(right, bytes_from_hex(\"00\")); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); return combine(ref cell, mut ref cell); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'cell'"
+      }
+    },
+    {
+      "id": "immutable-owner-cannot-issue-exclusive-reference",
+      "rule": "DUR-OWN-LIVE-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); return replace_bytes(mut ref cell, bytes_from_hex(\"00\")); }\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: mutable borrow requires a mutable owned Bytes binding: cell"
+      }
+    },
+    {
+      "id": "sequential-children-reenable-parent",
+      "rule": "DUR-OWN-REBORROW",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); mut ref Bytes parent = mut ref cell; mut ref Bytes writer = parent; int first = replace_bytes(writer, bytes_from_hex(\"2a\")); ref Bytes view = ref parent; int value = read(view); return value + first; }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "active-shared-descendant-blocks-exclusive-ancestor-write",
+      "rule": "DUR-OWN-REBORROW",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); mut ref Bytes parent = mut ref cell; mut ref Bytes child = mut ref parent; ref Bytes view = ref child; int changed = replace_bytes(parent, bytes_from_hex(\"00\")); return read(view) + changed; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'cell'"
+      }
+    },
+    {
+      "id": "shared-reference-cannot-escalate",
+      "rule": "DUR-OWN-REBORROW",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); ref Bytes shared = ref cell; return replace_bytes(mut ref shared, bytes_from_hex(\"00\")); }\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: mutable borrow operand 'shared' must be a mutable owner or an exclusive reference to Bytes"
+      }
+    },
+    {
+      "id": "reference-binding-reassignment-is-not-write-through",
+      "rule": "DUR-OWN-REBORROW",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); mut own Bytes other = own_bytes(bytes_from_hex(\"0a\")); mut mut ref Bytes a = mut ref cell; mut ref Bytes b = mut ref other; a = b; return read(ref a); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O003: reassignment of a reference binding is unsupported"
+      }
+    },
+    {
+      "id": "unrelated-input-does-not-inherit-returned-loan",
+      "rule": "DUR-OWN-RESULT-ORIGIN",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nmut ref Bytes relay(mut ref Bytes source) from source { return mut ref source; }\nmut ref Bytes choose(mut ref Bytes left, ref Bytes side) from left { int seen = read(side); return relay(left); }\nint main() { mut own Bytes a = own_bytes(bytes_from_hex(\"17\")); mut own Bytes b = own_bytes(bytes_from_hex(\"05\")); mut ref Bytes chosen = choose(mut ref a, ref b); int changed = replace_bytes(mut ref b, bytes_from_hex(\"13\")); return read(ref chosen) + read(ref b) + changed; }\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "cannot-return-other-borrowed-input",
+      "rule": "DUR-OWN-RESULT-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "ref Bytes wrong(ref Bytes first, ref Bytes second) from first { return ref second; }\nint main() { return 0; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "wrong: DUR-O005: returned reference does not originate from borrowed parameter 'first' with the declared loan kind"
+      }
+    },
+    {
+      "id": "cannot-return-local-via-relay",
+      "rule": "DUR-OWN-RESULT-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "mut ref Bytes relay(mut ref Bytes source) from source { return mut ref source; }\nmut ref Bytes wrong(mut ref Bytes first) from first { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); return relay(mut ref cell); }\nint main() { return 0; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "wrong: DUR-O005: returned reference does not originate from borrowed parameter 'first' with the declared loan kind"
+      }
+    },
+    {
+      "id": "result-is-still-live-before-move",
+      "rule": "DUR-OWN-RESULT-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int read(ref Bytes input) { return bytes_get(borrow_bytes(input), 0); }\nint consume(own Bytes input) { return read(ref input); }\nmut ref Bytes relay(mut ref Bytes source) from source { return mut ref source; }\nint main() { mut own Bytes cell = own_bytes(bytes_from_hex(\"2a\")); mut ref Bytes active = relay(mut ref cell); int gone = consume(move cell); return read(ref active) + gone; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'cell'"
+      }
+    },
+    {
+      "id": "shared-result-requires-from-name",
+      "rule": "DUR-OWN-RESULT-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "ref Bytes wrong(ref Bytes first) { return ref first; }\nint main() { return 0; }\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "wrong: returning borrowed Bytes requires 'from PARAMETER'"
+      }
+    },
+    {
+      "id": "sibling-fields-have-independent-exclusive-access",
+      "rule": "DUR-OWN-RECORD-PLACES",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry { int value; } struct Pair { Entry first; Entry second; }\nint main() { mut Pair pair = Pair { first: Entry { value: 13 }, second: Entry { value: 29 } }; mut ref int a = mut ref pair.first.value; mut ref int b = mut ref pair.second.value; *a = *a + 3; *b = *b - 3; return *a + *b; }\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "copied-record-is-a-distinct-root",
+      "rule": "DUR-OWN-RECORD-PLACES",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry { int value; } struct Pair { Entry first; Entry second; }\nint main() { mut Pair pair = Pair { first: Entry { value: 13 }, second: Entry { value: 29 } }; mut Pair duplicate = pair; mut ref int first = mut ref pair.first.value; mut ref int second = mut ref duplicate.first.value; return *first + *second; }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "reading-ancestor-overlaps-live-field-loan",
+      "rule": "DUR-OWN-RECORD-PLACES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry { int value; } struct Pair { Entry first; Entry second; }\nint main() { mut Pair pair = Pair { first: Entry { value: 13 }, second: Entry { value: 29 } }; mut ref int loan = mut ref pair.first.value; Entry copy = pair.first; return *loan + copy.value; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'pair.first'"
+      }
+    },
+    {
+      "id": "whole-record-assignment-overlaps-field-loan",
+      "rule": "DUR-OWN-RECORD-PLACES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry { int value; } struct Pair { Entry first; Entry second; }\nint main() { mut Pair pair = Pair { first: Entry { value: 13 }, second: Entry { value: 29 } }; ref int loan = ref pair.first.value; pair = Pair { first: Entry { value: 0 }, second: Entry { value: 0 } }; return *loan; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'pair'"
+      }
+    },
+    {
+      "id": "non-leaf-record-cannot-be-borrowed-as-int",
+      "rule": "DUR-OWN-RECORD-PLACES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Entry { int value; } struct Pair { Entry first; Entry second; }\nint main() { mut Pair pair = Pair { first: Entry { value: 13 }, second: Entry { value: 29 } }; ref int loan = ref pair.first; return *loan; }\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: borrowed field pair.first must have type int or bool"
+      }
+    },
+    {
+      "id": "bounds-half-open-and-unsigned-elements",
+      "rule": "DUR-OWN-BYTE-BOUNDS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { Bytes data = bytes_from_hex(\"ffaa2a\"); Bytes tail = bytes_slice(data, 2, 3); Bytes empty = bytes_slice(data, 3, 3); Bytes mixed = bytes_concat(empty, tail); if (bytes_get(data, 0) != 255 || bytes_len(empty) != 0 || bytes_len(mixed) != 1) { return 0; } return bytes_get(mixed, 0); }\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "byte-index-at-length-traps",
+      "rule": "DUR-OWN-BYTE-BOUNDS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return bytes_get(bytes_from_hex(\"2a\"), 1); }\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: bytes index out of bounds\n"
+      }
+    },
+    {
+      "id": "negative-byte-index-traps",
+      "rule": "DUR-OWN-BYTE-BOUNDS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return bytes_get(bytes_from_hex(\"2a\"), -1); }\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: bytes index out of bounds\n"
+      }
+    },
+    {
+      "id": "reversed-byte-slice-traps",
+      "rule": "DUR-OWN-BYTE-BOUNDS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return bytes_len(bytes_slice(bytes_from_hex(\"2a\"), 1, 0)); }\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: bytes slice out of bounds\n"
+      }
+    }
+  ],
+  "conflict_ranges": {
+    "shared-exclusive-conflict-with-original-byte-ranges": {
+      "primary": {
+        "file": "main.dur",
+        "start": 255,
+        "end": 267
+      },
+      "related": {
+        "file": "main.dur",
+        "start": 223,
+        "end": 231
+      }
+    },
+    "reading-ancestor-overlaps-live-field-loan": {
+      "primary": {
+        "file": "main.dur",
+        "start": 224,
+        "end": 234
+      },
+      "related": {
+        "file": "main.dur",
+        "start": 185,
+        "end": 209
+      }
+    }
+  }
+}

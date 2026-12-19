@@ -483,7 +483,7 @@ impl<'a> Parser<'a> {
         } else {
             let name = self.scoped_name()?;
             Type::Named(if self.peek() == Token::Sym("<") {
-                self.record_application(&name)?
+                self.nominal_application(&name)?
             } else {
                 name
             })
@@ -504,7 +504,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn record_application(&mut self, name: &str) -> Result<String, String> {
+    fn nominal_application(&mut self, name: &str) -> Result<String, String> {
         self.sym("<")?;
         let mut args = Vec::new();
         loop {
@@ -516,7 +516,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(error(
                         at.byte,
-                        "generic record arguments must be int, bool or float64",
+                        "generic type arguments must be int, bool or float64",
                     ))
                 }
             };
@@ -525,7 +525,7 @@ impl<'a> Parser<'a> {
                 return Ok(generic_records::application(name, &args.join(",")));
             }
             if args.len() == generic_records::MAX_PARAMS {
-                return Err(self.fail("maximum two generic record type arguments"));
+                return Err(self.fail("maximum two generic type arguments"));
             }
             self.sym(",")?;
         }
@@ -812,6 +812,13 @@ impl<'a> Parser<'a> {
 
     fn enumeration(&mut self) -> Result<EnumDef, String> {
         let name = self.name()?;
+        let TypeParameters {
+            names: type_params,
+            bounds,
+        } = self.type_params()?;
+        if type_params.len() > generic_records::MAX_PARAMS || !bounds.is_empty() {
+            return Err(self.fail("generic enums accept one or two unbounded type parameters"));
+        }
         self.sym("{")?;
         let variants = self.separated(MAX_VARIANTS, "}", "enum variants", true, |p| {
             let name = p.name()?;
@@ -822,7 +829,11 @@ impl<'a> Parser<'a> {
             };
             Ok((name, payloads))
         })?;
-        Ok(EnumDef { name, variants })
+        Ok(EnumDef {
+            name,
+            type_params,
+            variants,
+        })
     }
 
     fn match_statement(&mut self, depth: usize) -> Result<Stmt, String> {
@@ -830,6 +841,11 @@ impl<'a> Parser<'a> {
         self.sym("{")?;
         let arms = self.separated(MAX_VARIANTS, "}", "match arms", true, |p| {
             let enum_name = p.scoped_name()?;
+            let enum_name = if p.peek() == Token::Sym("<") {
+                p.nominal_application(&enum_name)?
+            } else {
+                enum_name
+            };
             p.sym(":")?;
             p.sym(":")?;
             let variant = p.name()?;
@@ -978,6 +994,29 @@ impl<'a> Parser<'a> {
             _ => {}
         }
 
+        if matches!(self.peek(), Token::Name(name) if !reserved(name))
+            && self.next_token() == Token::Sym(".")
+            && self
+                .tokens
+                .get(self.pos + 3)
+                .is_some_and(|t| t.token == Token::Sym("="))
+        {
+            let start = self.cursor().byte;
+            let root = self.name()?;
+            self.sym(".")?;
+            let field = self.name()?;
+            let range = self.range_since(start);
+            self.sym("=")?;
+            let value = self.expr(1, 0)?.expr;
+            self.sym(";")?;
+            return Ok(Stmt::AssignOwnerField {
+                root,
+                field,
+                range,
+                value,
+            });
+        }
+
         if self.looks_like_index_assignment() {
             let name = self.name()?;
             self.sym("[")?;
@@ -1077,8 +1116,20 @@ impl<'a> Parser<'a> {
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
             Token::Name("move") => {
-                let name = self.ownership_operand()?;
-                Measured::leaf(Expr::Move(name, self.range_since(start.byte)))
+                let root = self.name()?;
+                let member = if self.accept(Token::Sym(".")) {
+                    Some(self.name()?)
+                } else {
+                    None
+                };
+                if matches!(self.peek(), Token::Sym("." | "[" | "(" | "{")) {
+                    return Err(self.fail("move requires a named binding or one named owned field"));
+                }
+                let range = self.range_since(start.byte);
+                Measured::leaf(match member {
+                    Some(field) => Expr::MoveField { root, field, range },
+                    None => Expr::Move(root, range),
+                })
             }
             Token::Name("ref") => Measured::leaf(self.borrow_operand(start.byte, false)?),
             Token::Name("mut") => {
@@ -1178,9 +1229,9 @@ impl<'a> Parser<'a> {
         Measured::new(Expr::Array(items), depth, byte)
     }
 
-    // At an expression name, '<' starts a typed record literal only if
+    // At an expression name, '<' starts a typed record literal or enum constructor only if
     // followed by a scalar type keyword (not an expression operand).
-    fn starts_record_application_at(&self, pos: usize) -> bool {
+    fn starts_nominal_application_at(&self, pos: usize) -> bool {
         self.tokens
             .get(pos)
             .is_some_and(|s| s.token == Token::Sym("<"))
@@ -1217,7 +1268,7 @@ impl<'a> Parser<'a> {
             .tokens
             .get(end)
             .is_some_and(|s| matches!(s.token, Token::Sym("(" | ":" | "{")))
-            && !self.starts_record_application_at(end)
+            && !self.starts_nominal_application_at(end)
         {
             return Ok(None);
         }
@@ -1276,10 +1327,18 @@ impl<'a> Parser<'a> {
         // trait method. Let the usual postfix grammar distinguish them.
         let module_path = self.scoped_expr_name(name)?;
         let name = module_path.as_deref().unwrap_or(name);
-        let applied = if self.starts_record_application_at(self.pos) {
-            let name = self.record_application(name)?;
+        let applied = if self.starts_nominal_application_at(self.pos) {
+            if self.in_default && name == "Self" {
+                return Err(self.fail("Self cannot construct a generic type in a scalar default"));
+            }
+            let name = self.nominal_application(name)?;
+            if self.accept(Token::Sym(":")) {
+                self.sym(":")?;
+                let tag = self.name()?;
+                return self.user_variant(name, tag, byte, recursion);
+            }
             if self.peek() != Token::Sym("{") {
-                return Err(self.fail("expected '{' after generic record arguments"));
+                return Err(self.fail("expected '{' or '::' after generic type arguments"));
             }
             Some(name)
         } else {
@@ -1509,9 +1568,10 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                 substitute_type(ty, concrete);
                 substitute_calls(value, concrete, tag);
             }
-            Stmt::Assign { value, .. } | Stmt::AssignDeref { value, .. } | Stmt::Return(value) => {
-                substitute_calls(value, concrete, tag)
-            }
+            Stmt::Assign { value, .. }
+            | Stmt::AssignOwnerField { value, .. }
+            | Stmt::AssignDeref { value, .. }
+            | Stmt::Return(value) => substitute_calls(value, concrete, tag),
             Stmt::AssignIndex { index, value, .. } => {
                 substitute_calls(index, concrete, tag);
                 substitute_calls(value, concrete, tag);
@@ -1576,6 +1636,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::Text(_)
         | Expr::Name(..)
         | Expr::Move(..)
+        | Expr::MoveField { .. }
         | Expr::Borrow(..)
         | Expr::BorrowMut(..)
         | Expr::BorrowField { .. }
@@ -1679,7 +1740,11 @@ mod tests {
             // >= is one token; do not steal '>' to close the generic list.
             ("T id<T>=", ">=", "expected ',' or '>' after type parameter"),
             ("T id<T>", "", "expected '('"),
-            ("enum Point<T>", "<", "expected '{'"),
+            (
+                "enum Point<T: Marker> { At(T) }",
+                "{",
+                "generic enums accept one or two unbounded type parameters",
+            ),
             (
                 "int identity<int>(int arg)",
                 "int>",

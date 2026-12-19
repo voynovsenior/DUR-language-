@@ -131,6 +131,14 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             features.ownership = true;
             out.push_str(&local(name));
         }
+        Expr::MoveField {
+            root,
+            field: member,
+            ..
+        } => {
+            features.ownership = true;
+            write!(out, "{}.{}", local(root), field(member)).unwrap();
+        }
         Expr::Borrow(name, _) => {
             write!(out, "({}.dur_reborrow_shared())", local(name)).unwrap();
         }
@@ -359,6 +367,16 @@ fn stmt(
             if call.is_some() {
                 out.push(')');
             }
+            out.push_str(";\n");
+        }
+        Stmt::AssignOwnerField {
+            root,
+            field: member,
+            value,
+            ..
+        } => {
+            write!(out, "{}.{} = ", local(root), field(member)).unwrap();
+            expr(out, value, type_params, features);
             out.push_str(";\n");
         }
         Stmt::AssignDeref { name, value, .. } => {
@@ -696,12 +714,10 @@ pub fn emit(program: &Program) -> String {
         .unwrap();
     }
     for def in &program.structs {
-        writeln!(
-            out,
-            "#[derive(Clone, Copy)]\nstruct {} {{",
-            record(&def.name)
-        )
-        .unwrap();
+        if !def.fields.iter().any(|(ty, _)| *ty == Type::OwnBytes) {
+            out.push_str("#[derive(Clone, Copy)]\n");
+        }
+        writeln!(out, "struct {} {{", record(&def.name)).unwrap();
         for (kind, name) in &def.fields {
             writeln!(
                 out,

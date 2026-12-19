@@ -55,6 +55,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     match args.as_slice() {
         [cmd] if cmd == "--version" => println!("DUR {}", env!("CARGO_PKG_VERSION")),
         [cmd] if cmd == "--suite-version" => println!("{}", durc::SUITE_VERSION),
+        [cmd] if cmd == "--protocol-json" => {
+            println!("{}", durc::protocol::describe(durc::protocol::CliTool::Portable));
+        }
         [cmd, state, batch, output] if cmd == "ledger-replay" => {
             ledger214::replay(state, batch, output)?;
         }
@@ -119,7 +122,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version | dur --protocol-json"
                     .into(),
             )
         }

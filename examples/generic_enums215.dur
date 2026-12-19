@@ -1,0 +1,17 @@
+enum Reply<T, U> { Empty, Value(T), WithFlag(T, U) }
+
+Reply<int, bool> answer() {
+    return Reply<int64, bool>::WithFlag(42, true);
+}
+
+int main() {
+    Reply<int, bool> reply = answer();
+    match (reply) {
+        Reply<int, bool>::Empty => { return 0; },
+        Reply<int, bool>::Value(n) => { return n; },
+        Reply<int, bool>::WithFlag(n, flag) => {
+            if (flag) { return n; }
+            return 0;
+        }
+    }
+}

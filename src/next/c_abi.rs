@@ -9,10 +9,108 @@ const MAX_PARAMS: usize = 8;
 const MAX_NODES: usize = 256; // Per function, including expressions.
 const MAX_CALL_DEPTH: usize = 16;
 
+const RESULT_SIZE: usize = 16;
+const RESULT_ALIGN: usize = 8;
+const VALUE_OFFSET: usize = 0;
+const STATUS_OFFSET: usize = 8;
+const FAILURE_VALUE: i64 = 0;
+const STATUS_CODES: [(&str, i64); 5] = [
+    ("OK", 0),
+    ("ARITHMETIC", 1),
+    ("FUEL", 2),
+    ("INPUT", 3),
+    ("INTERNAL", 4),
+];
+
+struct Export {
+    symbol: String,
+    parameters: Vec<&'static str>,
+    bool_result: bool,
+}
+
 pub struct CAbi {
     pub rust: String,
     pub header: String,
     pub stem: String,
+    prefix: &'static str,
+    exports: Vec<Export>,
+}
+
+fn json_text(out: &mut String, value: &str) {
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c <= '\u{1f}' => write!(out, "\\u{:04x}", u32::from(c)).unwrap(),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+impl CAbi {
+    /// Describe the scalar declarations shared by the emitted C header and
+    /// Rust library. The CLI supplies the concrete supported target and filenames.
+    /// This is layout metadata, not conformance evidence for arbitrary binaries.
+    pub fn layout_manifest(
+        &self,
+        target: &str,
+        archive: &str,
+        header: &str,
+        response: &str,
+    ) -> String {
+        let mut out = String::from("{\n  \"format\":\"dur-c-abi-layout-v1\",\n  \"abi\":");
+        json_text(&mut out, self.prefix);
+        out.push_str(",\n  \"target\":");
+        json_text(&mut out, target);
+        out.push_str(",\n  \"calling_convention\":\"target-c\",\n  \"endianness\":\"little\",");
+        out.push_str("\n  \"artifacts\":{\"archive\":");
+        json_text(&mut out, archive);
+        out.push_str(",\"header\":");
+        json_text(&mut out, header);
+        out.push_str(",\"link_response\":");
+        json_text(&mut out, response);
+        writeln!(
+            out,
+            "}},\n  \"result\":{{\"size\":{RESULT_SIZE},\"align\":{RESULT_ALIGN},\"value_offset\":{VALUE_OFFSET},\"status_offset\":{STATUS_OFFSET},\"field_type\":\"int64_t\",\"failure_value\":{FAILURE_VALUE}}},"
+        )
+        .unwrap();
+        out.push_str("  \"statuses\":{");
+        for (i, (name, value)) in STATUS_CODES.iter().enumerate() {
+            if i != 0 {
+                out.push(',');
+            }
+            write!(out, "\"{}\":{value}", name.to_ascii_lowercase()).unwrap();
+        }
+        out.push_str("},\n  \"exports\":[\n");
+        for (i, export) in self.exports.iter().enumerate() {
+            if i != 0 {
+                out.push_str(",\n");
+            }
+            out.push_str("    {\"symbol\":");
+            json_text(&mut out, &export.symbol);
+            out.push_str(",\"parameters\":[");
+            for (j, parameter) in export.parameters.iter().enumerate() {
+                if j != 0 {
+                    out.push(',');
+                }
+                json_text(&mut out, parameter);
+            }
+            out.push_str("],\"success_value\":");
+            json_text(
+                &mut out,
+                if export.bool_result {
+                    "bool01"
+                } else {
+                    "int64_t"
+                },
+            );
+            out.push('}');
+        }
+        out.push_str("\n  ]\n}\n");
+        out
+    }
 }
 
 struct Admission<'p> {
@@ -122,21 +220,23 @@ fn safe_c_name(name: &str) -> bool {
 }
 
 pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
-    emit_for(program, namespace, false).map(|(abi, _)| abi)
+    emit_for(program, namespace, false)
 }
 
 pub(super) fn emit_freestanding(
     program: &Program,
     namespace: &str,
 ) -> Result<(CAbi, Vec<String>), String> {
-    emit_for(program, namespace, true)
+    let abi = emit_for(program, namespace, true)?;
+    let names = abi
+        .exports
+        .iter()
+        .map(|export| export.symbol.clone())
+        .collect();
+    Ok((abi, names))
 }
 
-fn emit_for(
-    program: &Program,
-    namespace: &str,
-    freestanding: bool,
-) -> Result<(CAbi, Vec<String>), String> {
+fn emit_for(program: &Program, namespace: &str, freestanding: bool) -> Result<CAbi, String> {
     let n = namespace.as_bytes();
     if !(1..=24).contains(&n.len())
         || !n[0].is_ascii_lowercase()
@@ -217,21 +317,36 @@ fn emit_for(
         rust.push_str("#![no_std]\n");
     }
     rust.push_str(RUNTIME);
+    for (name, status) in STATUS_CODES {
+        writeln!(rust, "const DUR_{name}: i64 = {status};").unwrap();
+    }
+    writeln!(
+        rust,
+        "const DUR_FAILURE_VALUE: i64 = {FAILURE_VALUE};\n\
+         const _: () = {{\n\
+             assert!(cfg!(target_endian = \"little\"));\n\
+             assert!(core::mem::size_of::<DurResult>() == {RESULT_SIZE});\n\
+             assert!(core::mem::align_of::<DurResult>() == {RESULT_ALIGN});\n\
+             assert!(core::mem::offset_of!(DurResult, value) == {VALUE_OFFSET});\n\
+             assert!(core::mem::offset_of!(DurResult, status) == {STATUS_OFFSET});\n\
+         }};"
+    )
+    .unwrap();
     rust.push_str(if freestanding {
         FREESTANDING_BOUNDARY
     } else {
         HOSTED_BOUNDARY
     });
-    let mut header = format!("#ifndef {upper}_H\n#define {upper}_H\n#include <stdint.h>\n");
-    if freestanding {
-        header.push_str(
-            &HEADER
-                .replace("DUR_ABI_V1", "DUR_FREESTANDING_V1")
-                .replace("dur_abi_v1", "dur_freestanding_v1"),
-        );
-    } else {
-        header.push_str(HEADER);
+    let macros = prefix.to_ascii_uppercase();
+    let mut header = format!(
+        "#ifndef {upper}_H\n#define {upper}_H\n#include <stdint.h>\n\n\
+         #ifndef {macros}_COMMON\n#define {macros}_COMMON\n\
+         typedef struct {prefix}_result {{\n    int64_t value;\n    int64_t status;\n}} {prefix}_result;\n"
+    );
+    for (name, status) in STATUS_CODES {
+        writeln!(header, "#define {macros}_{name} {status}").unwrap();
     }
+    header.push_str("#endif\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
     let mut exports = Vec::new();
     for f in functions {
         write!(rust, "fn {}(", encoded("dur_impl_", &f.name)).unwrap();
@@ -259,6 +374,7 @@ fn emit_for(
         if f.params.is_empty() {
             header.push_str("void");
         }
+        let mut parameters = Vec::with_capacity(f.params.len());
         for (i, (t, _)) in f.params.iter().enumerate() {
             if i != 0 {
                 header.push_str(", ");
@@ -270,6 +386,7 @@ fn emit_for(
             };
             writeln!(rust, "    arg{i}: {wire},").unwrap();
             write!(header, "{c} arg{i}").unwrap();
+            parameters.push(c);
         }
         header.push_str(");\n");
         rust.push_str(") -> DurResult {\n    dur_boundary(|| {\n");
@@ -295,10 +412,20 @@ fn emit_for(
             rust.push_str("        Ok(value)\n");
         }
         rust.push_str("    })\n}\n");
-        exports.push(symbol);
+        exports.push(Export {
+            symbol,
+            parameters,
+            bool_result: f.ret == Type::Bool,
+        });
     }
     header.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");
-    Ok((CAbi { rust, header, stem }, exports))
+    Ok(CAbi {
+        rust,
+        header,
+        stem,
+        prefix,
+        exports,
+    })
 }
 
 fn encoded(prefix: &str, name: &str) -> String {
@@ -465,30 +592,8 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
     Ok(())
 }
 
-const HEADER: &str = r#"
-#ifndef DUR_ABI_V1_COMMON
-#define DUR_ABI_V1_COMMON
-typedef struct dur_abi_v1_result {
-    int64_t value;
-    int64_t status;
-} dur_abi_v1_result;
-#define DUR_ABI_V1_OK 0
-#define DUR_ABI_V1_ARITHMETIC 1
-#define DUR_ABI_V1_FUEL 2
-#define DUR_ABI_V1_INPUT 3
-#define DUR_ABI_V1_INTERNAL 4
-#endif
-#ifdef __cplusplus
-extern "C" {
-#endif
-"#;
-
 const RUNTIME: &str = r#"#![deny(unsafe_code)]
 #![allow(dead_code, unused_parens, unused_mut, unused_variables, unreachable_code)]
-const DUR_ARITHMETIC: i64 = 1;
-const DUR_FUEL: i64 = 2;
-const DUR_INPUT: i64 = 3;
-const DUR_INTERNAL: i64 = 4;
 #[repr(C)]
 pub struct DurResult { value: i64, status: i64 }
 fn dur_tick(fuel: &mut u64) -> Result<(), i64> {
@@ -499,13 +604,13 @@ fn dur_tick(fuel: &mut u64) -> Result<(), i64> {
 
 const HOSTED_BOUNDARY: &str = r#"fn dur_boundary(f: impl FnOnce() -> Result<i64, i64> + std::panic::UnwindSafe) -> DurResult {
     match std::panic::catch_unwind(f) {
-        Ok(Ok(value)) => DurResult { value, status: 0 },
-        Ok(Err(status)) => DurResult { value: 0, status },
+        Ok(Ok(value)) => DurResult { value, status: DUR_OK },
+        Ok(Err(status)) => DurResult { value: DUR_FAILURE_VALUE, status },
         // A panic payload destructor can itself panic; do not let it run across
         // a C boundary. This path is not a DUR trap and should never be needed.
         Err(payload) => {
             std::mem::forget(payload);
-            DurResult { value: 0, status: DUR_INTERNAL }
+            DurResult { value: DUR_FAILURE_VALUE, status: DUR_INTERNAL }
         }
     }
 }
@@ -513,8 +618,8 @@ const HOSTED_BOUNDARY: &str = r#"fn dur_boundary(f: impl FnOnce() -> Result<i64,
 
 const FREESTANDING_BOUNDARY: &str = r#"fn dur_boundary(f: impl FnOnce() -> Result<i64, i64>) -> DurResult {
     match f() {
-        Ok(value) => DurResult { value, status: 0 },
-        Err(status) => DurResult { value: 0, status },
+        Ok(value) => DurResult { value, status: DUR_OK },
+        Err(status) => DurResult { value: DUR_FAILURE_VALUE, status },
     }
 }
 "#;

@@ -18,7 +18,9 @@ but not Cargo. It creates a new directory containing:
 - `libdur_abi_v1_NAMESPACE.a` on Linux/macOS, or `dur_abi_v1_NAMESPACE.lib`
   (COFF) on Windows x64 MSVC;
 - `dur_abi_v1_NAMESPACE.link.rsp`, with the ordered native archive
-  dependencies reported by rustc.
+  dependencies reported by rustc;
+- `dur_abi_v1_NAMESPACE.abi.json`, the checked scalar layout and export
+  descriptor specified in [ADR 0055](0055-c-abi-layout-manifest.md).
 
 Pass the response file to the linking program **after** the archive. It is
 a linker response file, not a shell script. On Windows the response file

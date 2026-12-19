@@ -62,19 +62,37 @@ fn deferred_owner_initializes_on_each_reachable_path_and_runs_natively() {
         format!("{PRELUDE} int main(){{mut own Bytes v; {{mut own Bytes v; v={VALUE}; int used=consume(move v);}} v={VALUE}; v=move v; return read(ref v);}}"),
         format!("{PRELUDE} int main(){{mut int i=0; mut int total=0; while(i<3){{i+=1; mut own Bytes v; if(i==2){{continue;}} v=own_bytes(bytes_from_hex(\"15\")); total+=consume(move v);}} return total;}}"),
     ];
-    for source in cases {
-        let path = dir.program(&source);
+    let mut native = PRELUDE.to_owned();
+    for (index, source) in cases.iter().enumerate() {
+        let path = dir.program(source);
         let checked = dir.silent_check(&path);
         assert!(checked.status.success(), "{source}: {checked:?}");
         assert_eq!(checked.stdout, b"{\"ok\":true,\"diagnostic\":null}\n");
-        let run = command("run", &path).output().unwrap();
-        assert!(
-            run.status.success(),
-            "{source}: {}",
-            String::from_utf8_lossy(&run.stderr)
-        );
-        assert_eq!(run.stdout, b"42\n", "{source}");
+        let body = source.strip_prefix(PRELUDE).unwrap_or(source);
+        assert!(body.contains("int main()"));
+        native.push_str(&body.replacen("int main()", &format!("int deferred_case_{index}()"), 1));
+        native.push('\n');
     }
+    // Build the host runtime only once per runner, but check each case's
+    // value independently: a different negative sentinel identifies a failure.
+    native.push_str("int main() {\n");
+    for index in 0..cases.len() {
+        native.push_str(&format!(
+            "if (deferred_case_{index}() != 42) {{ return -{}; }}\n",
+            index + 1
+        ));
+    }
+    native.push_str("return 42; }\n");
+    let run = command("run", &dir.program(&native)).output().unwrap();
+    assert!(
+        run.status.success(),
+        "native cases: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        run.stdout, b"42\n",
+        "native case returned a failure sentinel"
+    );
 }
 
 #[test]

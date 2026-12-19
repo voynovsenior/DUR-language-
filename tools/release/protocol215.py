@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Verify the shipped CLI discovery and representative wire/diagnostic contracts."""
+import argparse
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+import spec_matrix as checker
+
+
+SUITES = ("2.1.5-dev", "2.1.5")
+PROTOCOLS = {
+    "dur-next": {"check_json", "package_check_json", "deterministic_native",
+                 "c_abi", "freestanding_scalar"},
+    "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "ledger_transfer"},
+}
+
+
+def run(tool, args, folder, env, code=0):
+    out = subprocess.run([tool, *args], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                         capture_output=True, timeout=15, check=False)
+    checker.need(out.returncode == code and not out.stderr,
+                 f"{Path(tool).name} {args}: exit {out.returncode}, stderr={out.stderr[:300]!r}")
+    checker.need(len(out.stdout) <= 65536, "CLI response is too large")
+    return out.stdout.decode("utf-8").strip()
+
+
+def discover(tool, binary, suite, folder, env):
+    info = checker.parse(run(tool, ["--protocol-json"], folder, env))
+    checker.fields(info, ("protocol", "schema", "binary", "suite_version", "tool_version", "interfaces"),
+                   "CLI protocol response")
+    checker.need(info["protocol"] == "dur-cli" and type(info["schema"]) is int and info["schema"] == 1
+                 and info["binary"] == binary, "unexpected CLI protocol identity")
+    checker.need(type(info["tool_version"]) is str and info["tool_version"]
+                 and info["suite_version"] == suite
+                 and run(tool, ["--suite-version"], folder, env) == suite,
+                 "CLI suite mismatch")
+    version_prefix = "DUR Next " if binary == "dur-next" else "DUR "
+    checker.need(run(tool, ["--version"], folder, env) == version_prefix + info["tool_version"],
+                 "CLI tool version mismatch")
+    interfaces = info["interfaces"]
+    checker.need(type(interfaces) is dict and PROTOCOLS[binary] <= interfaces.keys()
+                 and all(type(interfaces[k]) is int and interfaces[k] == 1 for k in PROTOCOLS[binary]),
+                 "unexpected CLI interface versions")
+    return info
+
+
+def verify(compiler, vm, suite):
+    compiler, vm = compiler.resolve(strict=True), vm.resolve(strict=True)
+    env = {k: v for k, v in os.environ.items() if k.upper() not in
+           ("PATH", "CARGO", "RUSTC", "RUSTUP_HOME", "CARGO_HOME", "DUR_STORAGE_ROOT", "DUR_NET_ADDR")}
+    with tempfile.TemporaryDirectory(prefix="dur215-protocol-") as tmp:
+        folder = Path(tmp)
+        empty = folder / "empty"
+        empty.mkdir()
+        env["PATH"] = str(empty)
+        compiler_info = discover(compiler, "dur-next", suite, folder, env)
+        vm_info = discover(vm, "dur", suite, folder, env)
+        src = folder / "main.dur"
+        manifest = folder / "dur.project"
+        manifest.write_bytes(b"name=protocol_test\nversion=1.0.0\nentry=main.dur\n")
+        src.write_text("int main() { return 42; }", encoding="utf-8")
+        for args in (["check-json", src], ["package", "check-json", folder]):
+            info = checker.parse(run(compiler, args, folder, env))
+            checker.need(info == {"ok": True, "diagnostic": None}, "unexpected successful check shape")
+        src.write_text("int main() { bool flag = 2; return 42; }", encoding="utf-8")
+        for args in (["check-json", src], ["package", "check-json", folder]):
+            info = checker.parse(run(compiler, args, folder, env, code=1))
+            checker.fields(info, ("ok", "diagnostic"), "check-json response")
+            checker.need(info["ok"] is False, "unexpected accepted invalid program")
+            checker.validate_diagnostic_fields(info["diagnostic"], "type")
+        state = folder / "empty-and-min.d3s"
+        checker.need(run(vm, ["make-dur3-state", state, "0", "-9223372036854775808"], folder, env) == "OK",
+                     "state construction failed")
+        checker.need(state.read_bytes() == struct.pack("<4sIqq", b"D3S1", 2, 0, -(1 << 63)),
+                     "portable signed state encoding mismatch")
+        checker.need(checker.parse(run(vm, ["inspect-dur3-state", state], folder, env)) ==
+                     {"profile": "dur3-transaction-v1", "slots": ["0", "-9223372036854775808"]},
+                     "portable inspect JSON mismatch")
+    return {"schema": 1, "suite_version": suite, "verified_without_toolchain": True,
+            "stable_release_verified": False, "binaries": [compiler_info["binary"], vm_info["binary"]]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", required=True, type=Path)
+    parser.add_argument("--vm", required=True, type=Path)
+    parser.add_argument("--suite", choices=SUITES, required=True)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(verify(args.compiler, args.vm, args.suite), sort_keys=True))
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as err:
+        parser.exit(1, f"CLI protocol verification failed: {err}\n")
+
+
+if __name__ == "__main__":
+    main()

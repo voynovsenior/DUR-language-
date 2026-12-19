@@ -16,7 +16,11 @@ import time
 from bench import ROOT, SUFFIX, digest, execute, measurement, meta_tool, safe_env
 
 
-SCHEMA = 'dur-perf-scoped-edit-observation/1'
+SCHEMA = 'dur-perf-scoped-edit-observation/2'
+METHOD = ('Warm-host elapsed wall time of a fresh check-json process, p95 nearest rank. '
+          'Includes startup, loading, checking and JSON output; edits and native oracle untimed. '
+          'No Rust or Cargo in measured PATH. No claims about incremental reuse, '
+          'cold caches, fixed-runner regression thresholds, or release eligibility.')
 FUNCTIONS_PER_MODULE = 32
 DEFAULT_MODULES = 24
 LABELS = ('initial', 'unchanged', 'local_body_edit', 'signature_and_consumer_edit')
@@ -133,6 +137,30 @@ def check_elapsed(compiler, cwd, env, *, stale=False):
     return elapsed
 
 
+def corpus_metadata(modules, revisions, expected):
+    return {'worker_modules': modules, 'functions_per_worker': FUNCTIONS_PER_MODULE,
+            'files': len(revisions[0]),
+            'initial_lines': sum(body.count(b'\n') for body in revisions[0].values()),
+            'initial_bytes': sum(map(len, revisions[0].values())),
+            'revisions': {label: {'files_sha256': contents(revision),
+                                  'changed_paths': changed(previous, revision),
+                                  'expected_stdout': f'{answer}\n'}
+                          for label, revision, previous, answer in zip(
+                              (LABELS[0], *LABELS[2:]), revisions, ({}, *revisions[:2]), expected)}}
+
+
+def runner_context(environ):
+    if environ.get('GITHUB_ACTIONS') == 'true':
+        if environ.get('RUNNER_ENVIRONMENT') == 'self-hosted':
+            return 'github-self-hosted'
+        if environ.get('RUNNER_ENVIRONMENT') == 'github-hosted':
+            return 'github-hosted'
+        return 'unknown-ci'
+    if environ.get('CI'):
+        return 'unknown-ci'
+    return 'local'
+
+
 def run(compiler, samples, modules, commit=None, runner_id=None):
     if type(samples) is not int or not 3 <= samples <= 101:
         raise ValueError('samples must be in [3, 101]')
@@ -195,20 +223,11 @@ def run(compiler, samples, modules, commit=None, runner_id=None):
                     'architecture': platform.machine(), 'processor': platform.processor() or None,
                     'logical_cpus': os.cpu_count(), 'python': platform.python_version(),
                     'rustc': meta_tool(['rustc', '-vV'], env)},
-        'corpus': {'worker_modules': modules, 'functions_per_worker': FUNCTIONS_PER_MODULE,
-                   'files': len(revisions[0]),
-                   'initial_lines': sum(body.count(b'\n') for body in revisions[0].values()),
-                   'initial_bytes': sum(map(len, revisions[0].values())),
-                   'revisions': {label: {'files_sha256': contents(revision),
-                                         'changed_paths': changed(previous, revision), 'expected_stdout': f'{answer}\n'}
-                                 for label, revision, previous, answer in zip(
-                                     (LABELS[0], *LABELS[2:]), revisions, ({}, *revisions[:2]), expected)}},
+        'runner_context': runner_context(os.environ),
+        'corpus': corpus_metadata(modules, revisions, expected),
         'observations': {'native_oracle_passed': True, 'stale_consumer_rejected': True},
         'timings': {label: measurement(samples_ms) for label, samples_ms in events.items()},
-        'method': 'Warm-host elapsed wall time of a fresh check-json process, p95 nearest rank. '
-                  'Includes startup, loading, checking and JSON output; edits and native oracle untimed. '
-                  'No Rust or Cargo in measured PATH. No claims about incremental reuse, '
-                  'cold caches, fixed-runner regression thresholds, or release eligibility.',
+        'method': METHOD,
         'stable_release_verified': False,
     }
 
@@ -220,7 +239,7 @@ def main():
     parser.add_argument('--modules', type=int, default=DEFAULT_MODULES,
                         help='number of deterministic worker modules (4..32)')
     parser.add_argument('--compiler-commit', help='operator-reported exact source commit, not provenance')
-    parser.add_argument('--runner-id', help='nonsecret fixed-machine label; omit on hosted CI')
+    parser.add_argument('--runner-id', help='operator declaration of a fixed dedicated runner; omit on shared hosts')
     parser.add_argument('--output', type=Path, required=True, help='new report file, never overwritten')
     args = parser.parse_args()
     try:

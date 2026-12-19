@@ -19,7 +19,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -240,6 +240,9 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let response_name = format!("{}.link.rsp", library.stem);
     let archive_name = target.archive(&library.stem);
     let header_name = format!("{}.h", library.stem);
+    let manifest_name = format!("{}.abi.json", library.stem);
+    let manifest =
+        library.layout_manifest(target.triple(), &archive_name, &header_name, &response_name);
     let archive = stage.0.join(&archive_name);
     fs::write(&input, library.rust)?;
     let mut rustc = Command::new("rustc");
@@ -295,6 +298,11 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         .create_new(true)
         .open(output.join(archive_name))?;
     io::copy(&mut built_archive, &mut archive_output)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output.join(manifest_name))?
+        .write_all(manifest.as_bytes())?;
     Ok(())
 }
 
@@ -334,6 +342,9 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     match args {
         [cmd] if cmd == "--version" => println!("DUR Next {}", durc::SUITE_VERSION),
         [cmd] if cmd == "--suite-version" => println!("{}", durc::SUITE_VERSION),
+        [cmd] if cmd == "--protocol-json" => {
+            println!("{}", durc::protocol::describe(durc::protocol::CliTool::Next));
+        }
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
         [cmd, file] if cmd == "check-deterministic" => {
             durc::next::check_deterministic_file(Path::new(file))?;

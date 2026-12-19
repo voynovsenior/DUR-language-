@@ -195,6 +195,8 @@ const HARNESS: &str = r#"
 #include <stddef.h>
 #include <stdio.h>
 _Static_assert(sizeof(dur_abi_v1_result) == 16, "ABI result size");
+_Static_assert(_Alignof(dur_abi_v1_result) == 8, "ABI result alignment");
+_Static_assert(offsetof(dur_abi_v1_result, value) == 0, "ABI value offset");
 _Static_assert(offsetof(dur_abi_v1_result, status) == 8, "ABI status offset");
 int main(void) {
     dur_abi_v1_result normal = dur_abi_v1_demo_combine(14, 3);
@@ -243,6 +245,7 @@ fn c_harness_links_and_matches_native_with_scoped_traps() {
     let harness = dir.put("harness.c", HARNESS);
     let native = success(dur().arg("run").arg(&src).output().unwrap());
     assert_eq!(native.trim(), "75");
+    let mut previous_layout = None;
     for profile in ["debug", "speed", "size"] {
         let lib = dir.0.join(format!("native {profile}"));
         success(
@@ -254,6 +257,21 @@ fn c_harness_links_and_matches_native_with_scoped_traps() {
                 .output()
                 .unwrap(),
         );
+        let manifest = fs::read_to_string(lib.join("dur_abi_v1_demo.abi.json")).unwrap();
+        assert!(manifest.contains("\"format\":\"dur-c-abi-layout-v1\""));
+        assert!(manifest.contains("\"size\":16,\"align\":8,\"value_offset\":0,\"status_offset\":8"));
+        assert!(manifest.contains(
+            "\"symbol\":\"dur_abi_v1_demo_ordered8\",\"parameters\":[\"int64_t\",\"uint8_t\""
+        ));
+        assert!(!manifest.contains("dur_abi_v1_demo_main"));
+        if cfg!(target_os = "windows") {
+            assert!(manifest.contains("\"target\":\"x86_64-pc-windows-msvc\""));
+            assert!(manifest.contains("\"archive\":\"dur_abi_v1_demo.lib\""));
+        }
+        if let Some(previous) = &previous_layout {
+            assert_eq!(previous, &manifest, "profiles must not alter declared ABI");
+        }
+        previous_layout = Some(manifest);
         let exe = dir
             .0
             .join(format!("linked-{profile}{}", env::consts::EXE_SUFFIX));
@@ -293,6 +311,7 @@ fn a_library_does_not_need_a_cli_entry_and_never_overwrites() {
         .success());
     assert!(!out.join("dur_abi_v1_new.h").exists());
     assert!(!out.join("dur_abi_v1_new.link.rsp").exists());
+    assert!(!out.join("dur_abi_v1_new.abi.json").exists());
     assert_eq!(
         fs::read_to_string(out.join("dur_abi_v1_other2.h")).unwrap(),
         header

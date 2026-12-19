@@ -23,7 +23,8 @@ REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
 NESTED_LOANS = "examples/nested-record-loans214.dur"
 EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215.dur",
-                "examples/deferred-owner215.dur")
+                "examples/generic_enums215.dur", "examples/deferred-owner215.dur",
+                "examples/partial-owned-fields215.dur")
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
 PORTABLE_LOOP = "examples/portable_loop.dur"
@@ -157,6 +158,12 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
         bytecode = work / "verified.durb"
         vm = folder / vm_name
         check([vm, "--suite-version"], work, sans, version)
+        if version in ("2.1.5", "2.1.5-dev"):
+            check([sys.executable, ROOT / "tools/release/protocol215.py", "--compiler", cli,
+                   "--vm", vm, "--suite", version], work, sans,
+                  json.dumps({"binaries": ["dur-next", "dur"], "schema": 1,
+                              "stable_release_verified": False, "suite_version": version,
+                              "verified_without_toolchain": True}, sort_keys=True))
         check([vm, "build", folder / LEGACY_SCALAR, bytecode], work, sans, "")
         check([vm, "verify", bytecode], work, sans, "OK")
         check([vm, "run", bytecode], work, sans, "42")
@@ -293,8 +300,13 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0048-deferred-byte-owner-initialization.md",
                      "docs/adr/0050-qemu-aarch64-virtual-timer.md",
                      "docs/adr/0052-offline-workspace-bundle.md",
+                     "docs/adr/0053-concrete-generic-enums.md",
+                     "docs/adr/0054-owned-byte-record-field-moves.md",
+                     "docs/adr/0055-c-abi-layout-manifest.md",
+                     "docs/adr/0056-cli-protocol-discovery.md",
                      "docs/specification/DUR-2.1.5-scalar-core.md",
-                     "docs/specification/DUR-2.1.5-scalar-core.ebnf"):
+                     "docs/specification/DUR-2.1.5-scalar-core.ebnf",
+                     "docs/specification/DUR-2.1.5-named-ownership.md"):
             sources[name] = ROOT / name
     if version in STABLE_VERSIONS:
         stable_rules = f"docs/specification/DUR-{version}-stable-rules.json"

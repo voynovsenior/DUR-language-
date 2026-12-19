@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MIN: &str = "-9223372036854775808";
@@ -13,8 +14,10 @@ const LEGACY: &str = env!("CARGO_BIN_EXE_durc");
 struct Work(std::path::PathBuf);
 impl Work {
     fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "dur215-signed-min-{}-{}",
+            "dur215-signed-min-{}-{}-{sequence}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

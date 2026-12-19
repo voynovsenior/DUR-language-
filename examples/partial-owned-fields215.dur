@@ -1,0 +1,16 @@
+struct Packet { own Bytes head; own Bytes tail; int tag; }
+
+int read(ref Bytes value) { return bytes_get(borrow_bytes(value), 0); }
+int consume(own Bytes value) { return read(ref value); }
+
+int main() {
+    mut Packet packet = Packet {
+        head: own_bytes(bytes_from_hex("0a")),
+        tail: own_bytes(bytes_from_hex("14")),
+        tag: 5
+    };
+    ref Bytes tail = ref packet.tail;
+    int head = consume(move packet.head);
+    packet.head = own_bytes(bytes_from_hex("07"));
+    return head + read(tail) + read(ref packet.head) + packet.tag;
+}

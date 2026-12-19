@@ -204,7 +204,7 @@ fn visit_calls(
                 visit_expr_calls(cond, visit)?;
                 visit_calls(body, visit)?;
             }
-            Stmt::Block(body) => visit_calls(body, visit)?,
+            Stmt::Block(body) | Stmt::Loop(body) => visit_calls(body, visit)?,
             Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
         }
     }
@@ -457,7 +457,7 @@ impl<'a> Projections<'a> {
                     self.expr(cond)?;
                     self.body(body)?;
                 }
-                Stmt::Block(body) => self.body(body)?,
+                Stmt::Block(body) | Stmt::Loop(body) => self.body(body)?,
                 Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
             }
         }

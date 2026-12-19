@@ -531,7 +531,9 @@ impl Resolver<'_> {
                         self.scope(arm.bindings.iter().map(String::as_str), &mut arm.body)?;
                     }
                 }
-                Stmt::Block(statements) => self.scope(std::iter::empty(), statements)?,
+                Stmt::Block(statements) | Stmt::Loop(statements) => {
+                    self.scope(std::iter::empty(), statements)?
+                }
                 Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
             }
         }

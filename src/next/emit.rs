@@ -559,6 +559,15 @@ fn stmt(
             block(out, body, depth, type_params, features);
             out.push('\n');
         }
+        Stmt::Loop(body) => {
+            out.push_str("loop {\n");
+            let inner = "    ".repeat(depth + 1);
+            writeln!(out, "{inner}dur_tick();").unwrap();
+            for statement in body {
+                stmt(out, statement, depth + 1, type_params, features);
+            }
+            writeln!(out, "{}}}", "    ".repeat(depth)).unwrap();
+        }
         Stmt::Block(body) => {
             block(out, body, depth, type_params, features);
             out.push('\n');

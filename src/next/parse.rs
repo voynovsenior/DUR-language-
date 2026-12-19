@@ -1432,6 +1432,10 @@ impl<'a> Parser<'a> {
                 let at = self.take().byte;
                 return self.range_for(depth, at);
             }
+            Token::Name("loop") => {
+                self.take();
+                return Ok(Stmt::Loop(self.block(depth + 1)?));
+            }
             Token::Name("while") => {
                 self.take();
                 let cond = self.condition()?;
@@ -2122,7 +2126,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                 substitute_calls(cond, concrete, tag);
                 substitute_block(body, concrete, tag);
             }
-            Stmt::Block(body) => substitute_block(body, concrete, tag),
+            Stmt::Block(body) | Stmt::Loop(body) => substitute_block(body, concrete, tag),
             Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
         }
     }

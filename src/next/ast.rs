@@ -308,10 +308,26 @@ pub enum Stmt {
         cond: Expr,
         body: Vec<Stmt>,
     },
+    Loop(Vec<Stmt>),
     Block(Vec<Stmt>),
     Break,
     Continue,
 }
+/// A break only targets this loop if it is not inside a nested loop.
+/// Conservative on infeasible branches; type checking still visits them.
+pub(super) fn break_targets_current_loop(body: &[Stmt]) -> bool {
+    body.iter().any(|statement| match statement {
+        Stmt::Break => true,
+        Stmt::Block(nested) => break_targets_current_loop(nested),
+        Stmt::If { yes, no, .. } => {
+            break_targets_current_loop(yes) || break_targets_current_loop(no)
+        }
+        Stmt::Match { arms, .. } => arms.iter().any(|arm| break_targets_current_loop(&arm.body)),
+        Stmt::While { .. } | Stmt::Loop(_) => false,
+        _ => false,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub enum Expr {
     Int(i64),

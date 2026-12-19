@@ -1263,6 +1263,15 @@ impl<'a> Checker<'a> {
                     result?;
                     false // Conservative: the condition might be false before the first iteration.
                 }
+                Stmt::Loop(body) => {
+                    self.loops += 1;
+                    let result = self.block(body, returns);
+                    self.loops -= 1;
+                    result?;
+                    // A loop may satisfy the no-fallthrough requirement
+                    // without returning; the runtime budget still applies.
+                    !break_targets_current_loop(body)
+                }
                 Stmt::Block(body) => self.block(body, returns)?,
                 Stmt::Break | Stmt::Continue => {
                     if self.loops == 0 {

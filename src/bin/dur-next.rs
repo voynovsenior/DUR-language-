@@ -13,6 +13,8 @@ mod provider_macho;
 mod provider_object;
 use profile214::Profile;
 use std::{
+    borrow::Cow,
+    collections::BTreeSet,
     env,
     error::Error,
     ffi::{OsStr, OsString},
@@ -25,7 +27,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -89,12 +91,26 @@ fn compile(stage: &Stage, generated: &str, profile: Profile) -> Result<PathBuf, 
 }
 
 fn project_files(root: &Path, generated: &str) -> io::Result<()> {
+    project_files_named(root, generated, "dur_program")
+}
+
+fn project_files_named(root: &Path, generated: &str, name: &str) -> io::Result<()> {
     let source_dir = root.join("src");
     fs::create_dir(&source_dir)?;
+    let template = |text: &'static str| {
+        if name == "dur_program" {
+            Cow::Borrowed(text)
+        } else {
+            // 'name' is derived from a bounded job index, never a user path.
+            Cow::Owned(text.replacen("name = \"dur_program\"", &format!("name = \"{name}\""), 1))
+        }
+    };
+    let manifest = template(HOST_MANIFEST);
+    let lock = template(HOST_LOCK);
     for (path, text) in [
         (source_dir.join("main.rs"), generated),
-        (root.join("Cargo.toml"), HOST_MANIFEST),
-        (root.join("Cargo.lock"), HOST_LOCK),
+        (root.join("Cargo.toml"), manifest.as_ref()),
+        (root.join("Cargo.lock"), lock.as_ref()),
     ] {
         fs::OpenOptions::new()
             .write(true)
@@ -138,11 +154,26 @@ fn compile_with_host(
     generated: &str,
     profile: Profile,
 ) -> Result<PathBuf, Box<dyn Error>> {
-    project_files(&stage.0, generated)?;
-    let target = stage.0.join("target");
+    compile_with_host_target(
+        stage,
+        generated,
+        profile,
+        &stage.0.join("target"),
+        "dur_program",
+    )
+}
+
+fn compile_with_host_target(
+    stage: &Stage,
+    generated: &str,
+    profile: Profile,
+    target: &Path,
+    name: &str,
+) -> Result<PathBuf, Box<dyn Error>> {
+    project_files_named(&stage.0, generated, name)?;
     // Run in a private temp directory, not beside the user source (where Cargo
     // would discover a project-controlled .cargo/config.toml).
-    let mut cargo = cargo_command(stage, "build", &target);
+    let mut cargo = cargo_command(stage, "build", target);
     profile.cargo(&mut cargo);
     let status = cargo
         .status()
@@ -150,11 +181,9 @@ fn compile_with_host(
     if !status.success() {
         return Err(format!("host Cargo failed ({status}); on first host build the locked dependencies must be available to Cargo").into());
     }
-    Ok(target.join("release").join(if cfg!(windows) {
-        "dur_program.exe"
-    } else {
-        "dur_program"
-    }))
+    Ok(target
+        .join("release")
+        .join(format!("{name}{}", env::consts::EXE_SUFFIX)))
 }
 
 #[derive(Clone, Copy)]
@@ -172,13 +201,7 @@ impl InputProfile {
     }
 }
 
-fn build(
-    source: &OsStr,
-    output: &OsStr,
-    profile: Profile,
-    input_profile: InputProfile,
-) -> Result<(), Box<dyn Error>> {
-    let path = Path::new(output);
+fn existing_output_check(path: &Path) -> Result<(), Box<dyn Error>> {
     if path.file_name().is_none() {
         return Err("expected an output filename".into());
     }
@@ -192,13 +215,17 @@ fn build(
     if fs::symlink_metadata(path).is_ok() {
         return Err("output already exists (not overwritten)".into());
     }
-    let generated = input_profile.emit(Path::new(source))?;
-    let parent = path
-        .parent()
+    Ok(())
+}
+
+fn output_parent(path: &Path) -> &Path {
+    path.parent()
         .filter(|x| !x.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let compilation = Stage::new(&env::temp_dir())?;
-    let executable = compile(&compilation, &generated, profile)?;
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn publish_executable(executable: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
+    let parent = output_parent(path);
     let publication = Stage::new(parent)?;
     let staged = publication
         .0
@@ -208,6 +235,67 @@ fn build(
     // complete native file atomically without overwriting an existing entry.
     fs::hard_link(staged, path)
         .map_err(|e| format!("could not publish output; target was not overwritten: {e}"))?;
+    Ok(())
+}
+
+fn build(
+    source: &OsStr,
+    output: &OsStr,
+    profile: Profile,
+    input_profile: InputProfile,
+) -> Result<(), Box<dyn Error>> {
+    let path = Path::new(output);
+    existing_output_check(path)?;
+    let generated = input_profile.emit(Path::new(source))?;
+    let compilation = Stage::new(&env::temp_dir())?;
+    let executable = compile(&compilation, &generated, profile)?;
+    publish_executable(&executable, path)
+}
+
+const MAX_BATCH_BUILDS: usize = 64;
+
+fn build_batch(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    let (profile, args) = Profile::select(args)?;
+    let (pairs, remainder) = args.as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() || pairs.len() > MAX_BATCH_BUILDS {
+        return Err("build-batch requires between 1 and 64 SOURCE OUTPUT pairs".into());
+    }
+    let mut used = BTreeSet::new();
+    for pair in pairs {
+        let path = Path::new(&pair[1]);
+        existing_output_check(path)?;
+        let identity = fs::canonicalize(output_parent(path))?.join(path.file_name().unwrap());
+        if !used.insert(identity) {
+            return Err("build-batch output path repeated".into());
+        }
+    }
+    let session = Stage::new(&env::temp_dir())?;
+    let target = session.0.join("target");
+    for (index, pair) in pairs.iter().enumerate() {
+        (|| -> Result<(), Box<dyn Error>> {
+            let path = Path::new(&pair[1]);
+            existing_output_check(path)?;
+            let generated = InputProfile::General.emit(Path::new(&pair[0]))?;
+            let stage = Stage::new(&session.0)?;
+            let executable = if generated.contains("\nmod dur_host {\n") {
+                // A distinct, compiler-owned package target for each job
+                // prevents accidentally reusing another program's artifact.
+                // Locked registry dependencies are reusable by Cargo only
+                // within this private, one-profile invocation.
+                compile_with_host_target(
+                    &stage,
+                    &generated,
+                    profile,
+                    &target,
+                    &format!("dur_batch_{index:02}"),
+                )?
+            } else {
+                compile(&stage, &generated, profile)?
+            };
+            publish_executable(&executable, path)
+        })()
+        .map_err(|error| format!("build-batch item {}: {error}", index + 1))?;
+    }
     Ok(())
 }
 
@@ -435,6 +523,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             io::stdout().write_all(checked.as_bytes())?;
         }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
+        [cmd, rest @ ..] if cmd == "build-batch" => build_batch(rest)?,
         [cmd, rest @ ..] if cmd == "build-c" => build_c(rest, false)?,
         [cmd, rest @ ..] if cmd == "build-c-records" => build_c(rest, true)?,
         [cmd, rest @ ..] if cmd == "build-freestanding" => freestanding214::build(rest)?,

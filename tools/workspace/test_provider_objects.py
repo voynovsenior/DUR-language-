@@ -553,6 +553,18 @@ class WindowsProviderObjects(unittest.TestCase):
             run("link-dur", contract, "math", archive, entry, absent, "--artifact-pin", "sha256:"+"0"*64,
                 expected_error="provider artifact pin mismatch")
             self.assertFalse(absent.exists())
+            # Also observe the error of the public CLI wrapper on native
+            # Windows; the direct PE process above has no wrapper suffix.
+            controlled = root / "controlled.dur"
+            controlled.write_bytes(b"int main(){return 1/0;}")
+            failure = subprocess.run([compiler, "run", str(controlled)],
+                                     capture_output=True, text=True, timeout=60)
+            self.assertEqual(failure.returncode, 1)
+            self.assertEqual(failure.stdout, "")
+            self.assertEqual(failure.stderr.splitlines(), [
+                "DUR: arithmetic trap: division by zero",
+                "DUR Next: program failed (exit status: 1)",
+            ])
         print("Native MSVC x64: COFF provider and AMD64 PE32+ executable, direct DUR result 42")
 
 

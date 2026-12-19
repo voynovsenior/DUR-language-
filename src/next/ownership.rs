@@ -1,5 +1,8 @@
 //! Ownership-only CFG over resolved and typed named places (ADRs 0011, 0018, 0025, 0027, 0039, 0043).
-use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace, Stmt, TextRange, Type};
+use super::ast::{
+    break_targets_current_loop, AssignOp, Binary, Expr, Function, Program, ScalarPlace, Stmt,
+    TextRange, Type,
+};
 use super::diagnostics::PairedLocations;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -588,6 +591,17 @@ impl<'a> Graph<'a> {
                 self.join(head);
                 self.at.push(end);
             }
+            Stmt::Loop(body) => {
+                let head = self.step(Event::Nop)?;
+                let end = self.node(Event::Nop)?;
+                self.loops.push((head, end));
+                self.block(body)?;
+                self.loops.pop();
+                self.join(head);
+                if break_targets_current_loop(body) {
+                    self.at.push(end);
+                }
+            }
             Stmt::Break | Stmt::Continue => {
                 let (head, end) = *self.loops.last().ok_or("DUR-O004: missing loop target")?;
                 self.join(if matches!(s, Stmt::Break) { end } else { head });
@@ -837,6 +851,7 @@ fn needed(ss: &[Stmt]) -> bool {
             ownership_expr(value) || arms.iter().any(|arm| needed(&arm.body))
         }
         Stmt::While { cond, body } => ownership_expr(cond) || needed(body),
+        Stmt::Loop(body) => needed(body),
         Stmt::Block(body) => needed(body),
         Stmt::Break | Stmt::Continue => false,
     })

@@ -52,6 +52,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-SCALAR-LOOP": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -1213,6 +1218,71 @@
       "expected": {
         "stage": "type",
         "message": "main: duplicate local or parameter: i"
+      }
+    },
+    {
+      "id": "loop-return-accepted-as-nonfallthrough",
+      "rule": "DUR-SCALAR-LOOP",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){loop{return 42;}}"
+      },
+      "expected": null
+    },
+    {
+      "id": "loop-nested-break-targets-only-inner-loop",
+      "rule": "DUR-SCALAR-LOOP",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int n=0;loop{loop{n+=1;break;}if(n<42){continue;}return n;}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop-break-returns-to-following-statement",
+      "rule": "DUR-SCALAR-LOOP",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){loop{break;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop-empty-is-metered",
+      "rule": "DUR-SCALAR-LOOP",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){loop{}}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: execution limit: statement and loop budget exhausted\n"
+      }
+    },
+    {
+      "id": "loop-exiting-path-needs-return",
+      "rule": "DUR-SCALAR-LOOP",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){loop{break;}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: not all paths provably return (a while loop alone does not count)"
       }
     }
   ]

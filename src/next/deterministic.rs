@@ -134,7 +134,7 @@ impl Profile<'_> {
                     self.expression(cond)?;
                     self.body(body)?;
                 }
-                Stmt::Block(body) => self.body(body)?,
+                Stmt::Block(body) | Stmt::Loop(body) => self.body(body)?,
                 Stmt::Break | Stmt::Continue => {}
                 _ => {
                     return Err("unsupported statement; only scalar control flow is allowed".into())

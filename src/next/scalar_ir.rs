@@ -2,8 +2,8 @@
 //! Deterministic admission checks the entire program; general emission also
 //! verifies compatible individual bodies after normal frontend validation.
 use super::ast::{
-    AssignOp, Binary, Expr, Function, MatchArm, Program, Stmt, StructDef, Type, Unary,
-    MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
+    break_targets_current_loop, AssignOp, Binary, Expr, Function, MatchArm, Program, Stmt,
+    StructDef, Type, Unary, MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -901,6 +901,33 @@ impl Builder<'_> {
                         self.g.blocks[tail].exit = Exit::Jump(head)
                     }
                     i = out;
+                }
+                Stmt::Loop(body) => {
+                    let head = self.block();
+                    self.g.blocks[i].exit = Exit::Jump(head);
+                    self.g.blocks[head].ops.push(Op::Tick); // Every loop iteration.
+                    if break_targets_current_loop(body) {
+                        // Model an explicit true branch like a checked
+                        // while(true). The false edge conservatively keeps
+                        // the break target in the graph even when a syntactic
+                        // break is in a tail discarded by lowering.
+                        let run = self.block();
+                        let out = self.block();
+                        self.g.blocks[head].ops.push(Op::Bool(true));
+                        self.g.blocks[head].exit = Exit::If(run, out);
+                        if let Some(tail) = self.body(body, Some(run), Some((out, head)))? {
+                            self.g.blocks[tail].exit = Exit::Jump(head);
+                        }
+                        i = out;
+                    } else {
+                        // No source break may use this loop's target. Keep a
+                        // sole metered back edge for continue or fallthrough.
+                        if let Some(tail) = self.body(body, Some(head), Some((head, head)))? {
+                            self.g.blocks[tail].exit = Exit::Jump(head);
+                        }
+                        at = None;
+                        continue;
+                    }
                 }
                 Stmt::Break | Stmt::Continue => {
                     let (out, head) = loops.ok_or("loop exit outside loop")?;

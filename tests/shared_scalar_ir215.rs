@@ -1405,3 +1405,28 @@ fn integer_range_is_native_and_matches_the_documented_desugaring_fuel() {
         }
     }
 }
+
+#[test]
+fn unconditional_loops_preserve_control_and_budget_in_native_profiles() {
+    let dir = Temp::new();
+    let src = dir.0.join("loops.dur");
+    fs::write(&src, "int main(){mut int sum=0; loop { while(true){sum+=1;break;} if(sum<42){continue;} return sum; }}").unwrap();
+    for op in ["run", "run-deterministic"] {
+        let out = cli(op, Some("speed"), &src);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    fs::write(&src, "int main(){loop{}}").unwrap();
+    for op in ["run", "run-deterministic"] {
+        let out = cli(op, Some("speed"), &src);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("statement and loop budget exhausted")
+        );
+    }
+    fs::write(&src, "int main(){mut own Bytes x; loop {x=own_bytes(bytes_from_hex(\"2a\"));break;} return bytes_get(borrow_bytes(ref x),0);}").unwrap();
+    let out = cli("run", Some("speed"), &src);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+}

@@ -174,6 +174,8 @@ int checked_add(int a) { return a + 1; }
 int checked_shl(int a, int n) { return a << n; }
 int checked_shr(int a, int n) { return a >> n; }
 int bit_mix(int a, int b) { return (a & ~b) | (a ^ b); }
+int loop_value(int x) {loop {return x;}}
+int loop_fuel(){loop {}}
 int with_calls(int x) { return quotient(checked_add(x), checked_neg(-1)); }
 int ordered8(int a, bool b, int c, int d, int e, int f, int g, int h) {
     mut int value = a*10000000 + c*100000 + d*10000 + e*1000 + f*100 + g*10 + h;
@@ -223,6 +225,10 @@ int main(void) {
     assert(r.status == DUR_ABI_V1_ARITHMETIC && r.value == 0);
     r = dur_abi_v1_demo_bit_mix(42, 0);
     assert(r.status == DUR_ABI_V1_OK && r.value == 42);
+    r = dur_abi_v1_demo_loop_value(42);
+    assert(r.status == DUR_ABI_V1_OK && r.value == 42);
+    r = dur_abi_v1_demo_loop_fuel();
+    assert(r.status == DUR_ABI_V1_FUEL && r.value == 0);
     r = dur_abi_v1_demo_with_calls(41);
     assert(r.status == DUR_ABI_V1_OK && r.value == 42);
     /* Windows x64 places the 16-byte result through a hidden pointer.

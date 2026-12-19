@@ -195,7 +195,7 @@ impl Admission<'_> {
                     self.expr(value)?;
                 }
                 Stmt::Assign { value, .. } | Stmt::Return(value) => self.expr(value)?,
-                Stmt::Block(block) => self.block(block)?,
+                Stmt::Block(block) | Stmt::Loop(block) => self.block(block)?,
                 Stmt::If { cond, yes, no } => {
                     self.expr(cond)?;
                     self.block(yes)?;
@@ -699,6 +699,12 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
                 out.push_str("while { dur_tick(fuel)?; ");
                 emit_expr(out, cond)?;
                 out.push_str(" } {\n");
+                emit_block(out, body, d + 1)?;
+                writeln!(out, "{prefix}}}").unwrap();
+            }
+            Stmt::Loop(body) => {
+                out.push_str("loop {\n");
+                writeln!(out, "{prefix}    dur_tick(fuel)?;").unwrap();
                 emit_block(out, body, d + 1)?;
                 writeln!(out, "{prefix}}}").unwrap();
             }

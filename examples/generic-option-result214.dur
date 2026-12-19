@@ -1,0 +1,45 @@
+Option<T> wrap<T>(T value) { return Option<T>::Some(value); }
+
+T unwrap_or<T>(Option<T> candidate, T fallback) {
+    match (candidate) {
+        Option::Some(found) => { return found; },
+        Option::None => { return fallback; },
+    }
+}
+
+Result<B, A> flip<A, B>(Result<A, B> value) {
+    match (value) {
+        Result::Ok(okay) => { return Result<B, A>::Err(okay); },
+        Result::Err(error) => { return Result<B, A>::Ok(error); },
+    }
+}
+
+Result<T, E> prefer<T, E>(Option<Result<T, E>> left, Result<T, E> right) {
+    match (left) {
+        Option::Some(found) => { return found; },
+        Option::None => { return right; },
+    }
+}
+
+Result<A, B> forward<B, A>(Option<Result<A, B>> candidate, Result<A, B> fallback) {
+    Result<A, B> selected = prefer(candidate, fallback);
+    return flip(flip(selected));
+}
+
+int main() {
+    Result<int, bool> fallback = Result<int, bool>::Ok(37);
+    Result<int, bool> chosen = forward(Option<Result<int, bool>>::None, fallback);
+    Result<bool, int> recovered = flip(Result<int, bool>::Err(true));
+    mut bool bonus = unwrap_or(wrap(false), true);
+    match (recovered) {
+        Result::Ok(value) => { bonus = value; },
+        Result::Err(error) => { return error; },
+    }
+    match (chosen) {
+        Result::Ok(value) => {
+            if (bonus) { return value + unwrap_or(wrap(5), 0); }
+            return value;
+        },
+        Result::Err(error) => { return -1; },
+    }
+}

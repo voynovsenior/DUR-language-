@@ -146,6 +146,89 @@ fn parameter_name<'a>(ty: &'a Type, owner: &Function) -> Option<&'a str> {
     }
 }
 
+/// Only standard wrappers introduce nested inference positions.
+fn inferred_from_input(ty: &Type, name: &str, owner: &Function) -> bool {
+    if parameter_name(ty, owner) == Some(name) {
+        return true;
+    }
+    match ty {
+        Type::Option(item) => inferred_from_input(item, name, owner),
+        Type::Result(ok, err) => {
+            inferred_from_input(ok, name, owner) || inferred_from_input(err, name, owner)
+        }
+        _ => false,
+    }
+}
+
+/// Resolve source annotations in one function's lexical type-parameter scope.
+fn scoped_type(ty: &Type, owner: &Function) -> Type {
+    if let Some(name) = parameter_name(ty, owner) {
+        return Type::Param(name.to_owned());
+    }
+    match ty {
+        Type::Option(item) => Type::Option(Box::new(scoped_type(item, owner))),
+        Type::Result(ok, err) => Type::Result(
+            Box::new(scoped_type(ok, owner)),
+            Box::new(scoped_type(err, owner)),
+        ),
+        _ => ty.clone(),
+    }
+}
+
+fn infer_argument<'f>(
+    formal: &'f Type,
+    actual: &Type,
+    callee: &'f Function,
+    caller: Option<&Function>,
+    inferred: &mut BTreeMap<&'f str, Type>,
+    at: &str,
+) -> Result<(), String> {
+    if let Some(name) = parameter_name(formal, callee) {
+        if Argument::from_type(actual, caller).is_none() {
+            return Err(format!(
+                "{at}: generic argument {name} must be a scalar or runtime value, not {actual:?}"
+            ));
+        }
+        if let Some(previous) = inferred.get(name) {
+            require(actual, previous, at)?;
+        } else {
+            inferred.insert(name, actual.clone());
+        }
+        return Ok(());
+    }
+    match (formal, actual) {
+        (Type::Option(f), Type::Option(a)) => infer_argument(f, a, callee, caller, inferred, at),
+        (Type::Result(f_ok, f_err), Type::Result(a_ok, a_err)) => {
+            infer_argument(f_ok, a_ok, callee, caller, inferred, at)?;
+            infer_argument(f_err, a_err, callee, caller, inferred, at)
+        }
+        _ => require(actual, formal, at),
+    }
+}
+
+/// Substitute the callee's template once. In particular a returned caller
+/// placeholder is not looked up in the callee's argument map.
+fn instantiate_result(
+    ty: &Type,
+    callee: &Function,
+    inferred: &BTreeMap<&str, Type>,
+) -> Result<Type, String> {
+    if let Some(name) = parameter_name(ty, callee) {
+        return inferred
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("{}: cannot infer type parameter {name}", callee.name));
+    }
+    Ok(match ty {
+        Type::Option(item) => Type::Option(Box::new(instantiate_result(item, callee, inferred)?)),
+        Type::Result(ok, err) => Type::Result(
+            Box::new(instantiate_result(ok, callee, inferred)?),
+            Box::new(instantiate_result(err, callee, inferred)?),
+        ),
+        _ => ty.clone(),
+    })
+}
+
 fn require(actual: &Type, expected: &Type, at: &str) -> Result<(), String> {
     if actual != expected {
         return Err(format!(
@@ -160,11 +243,11 @@ impl<'a> Checker<'a> {
     /// function's scope; caller and callee variables with the same spelling
     /// must never cause recursive substitution into an already inferred type.
     fn local_type(&self, ty: &Type) -> Result<Type, String> {
-        if let Some(n) = self.current.and_then(|f| parameter_name(ty, f)) {
-            return Ok(Type::Param(n.to_owned()));
-        }
-        self.cells(ty)?;
-        Ok(ty.clone())
+        let resolved = self
+            .current
+            .map_or_else(|| ty.clone(), |f| scoped_type(ty, f));
+        self.cells(&resolved)?;
+        Ok(resolved)
     }
 
     fn standard_payload_cells(&self, ty: &Type, depth: usize) -> Result<usize, String> {
@@ -179,8 +262,9 @@ impl<'a> Checker<'a> {
                 .standard_payload_cells(ok, depth + 1)?
                 .max(self.standard_payload_cells(err, depth + 1)?)),
             Type::Named(name) if self.enums.contains_key(name.as_str()) => self.cells(ty),
+            Type::Param(name) if self.current.is_some_and(|f| f.type_params.contains(name)) => Ok(1),
             _ => Err(format!(
-                "invalid Option/Result payload: {ty:?} is not a supported concrete Copy type"
+                "invalid Option/Result payload: {ty:?} is not a supported Copy type or in-scope type parameter"
             )),
         }
     }
@@ -407,18 +491,7 @@ impl<'a> Checker<'a> {
                 for (arg, (formal, arg_name)) in args.iter().zip(&f.params) {
                     let actual = self.expr(arg)?;
                     let at = format!("{name} argument {arg_name}");
-                    if let Some(t) = parameter_name(formal, f) {
-                        if Argument::from_type(&actual, self.current).is_none() {
-                            return Err(format!("{at}: generic argument {t} must be a scalar or runtime value, not {actual:?}"));
-                        }
-                        if let Some(prev) = inferred.get(t) {
-                            require(&actual, prev, &at)?;
-                        } else {
-                            inferred.insert(t, actual);
-                        }
-                    } else {
-                        require(&actual, formal, &at)?;
-                    }
+                    infer_argument(formal, &actual, f, self.current, &mut inferred, &at)?;
                 }
                 for (param, marker) in &f.type_bounds {
                     let actual = inferred
@@ -441,14 +514,7 @@ impl<'a> Checker<'a> {
                         .or_default()
                         .insert((&f.name, shape));
                 }
-                if let Some(t) = parameter_name(&f.ret, f) {
-                    inferred
-                        .get(t)
-                        .ok_or_else(|| format!("cannot infer type parameter {t} in {name}"))?
-                        .clone()
-                } else {
-                    f.ret.clone()
-                }
+                instantiate_result(&f.ret, f, &inferred)?
             }
             Expr::Variant(name, tag, args) => {
                 let def = self
@@ -469,7 +535,7 @@ impl<'a> Checker<'a> {
                 Type::Named(name.clone())
             }
             Expr::StdVariant(ty, tag, args) => {
-                self.standard_payload_cells(ty, 0)?;
+                let ty = self.local_type(ty)?;
                 let (name, cases) = ty
                     .standard_cases()
                     .ok_or("expected Option/Result constructor type")?;
@@ -488,7 +554,7 @@ impl<'a> Checker<'a> {
                 for (arg, ty) in args.iter().zip(want) {
                     require(&self.expr(arg)?, ty, &format!("payload of {name}::{tag}"))?;
                 }
-                ty.clone()
+                ty
             }
             Expr::Record(name, entries) => {
                 let def = self
@@ -1015,8 +1081,8 @@ pub fn check(p: &Program) -> Result<(), String> {
                 if c.traits.contains(t.as_str()) {
                     return Err(format!("type parameter {t} shadows a marker trait"));
                 }
-                if !f.params.iter().any(|(ty, _)| parameter_name(ty, f) == Some(t.as_str())) {
-                    return Err(format!("cannot infer type parameter {t}: it must appear directly in a formal parameter"));
+                if !f.params.iter().any(|(ty, _)| inferred_from_input(ty, t, f)) {
+                    return Err(format!("cannot infer type parameter {t}: it must appear directly or within Option/Result in a formal parameter"));
                 }
             }
             let mut bounded = BTreeSet::new();

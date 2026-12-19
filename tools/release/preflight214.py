@@ -168,7 +168,10 @@ def verify_asset(raw, variant):
     from io import BytesIO
 
     prefix = f"DUR-Next-{VERSION}-{variant}"
-    cli = "dur-next.exe" if variant.startswith("Windows") else "dur-next"
+    windows = variant.startswith("Windows")
+    suffix = ".exe" if windows else ""
+    cli, vm = "dur-next" + suffix, "dur" + suffix
+    required_tools = {f"{prefix}/{cli}", f"{prefix}/{vm}"}
     members = {}
     seen = set()
     with ZipFile(BytesIO(raw)) as z:
@@ -181,12 +184,17 @@ def verify_asset(raw, variant):
                  and key not in seen and entry.file_size <= 32 * 1024 * 1024
                  and (entry.external_attr >> 16) & 0o170000 in (0, stat.S_IFREG),
                  "unsafe, ambiguous or non-stable ZIP entry")
+            if entry.filename in required_tools and not windows:
+                need(entry.create_system == 3 and (entry.external_attr >> 16) == (stat.S_IFREG | 0o755),
+                     f"POSIX executable mode 0755 required: {entry.filename}")
             seen.add(key)
             members[entry.filename] = record_digest(z.read(entry))
     need(f"{prefix}/README-RU.md" in members and f"{prefix}/LICENSE.txt" in members,
          "ZIP is missing required usage and license files")
-    executable = members.get(f"{prefix}/{cli}")
-    need(executable and executable["size"] > 0, "missing or empty native binary")
+    for file in sorted(required_tools):
+        need(file in members and members[file]["size"] > 0,
+             f"missing or empty native binary: {file}")
+    executable = members[f"{prefix}/{cli}"]
     return {**record_digest(raw), "name": f"{prefix}.zip", "members": members, "cli": executable}
 
 
@@ -195,7 +203,7 @@ def check_native(doc, identity, assets):
     producer(doc["actions"], identity, ".github/workflows/2.1.4-stable-native.yml")
     fields(doc["hosts"], HOSTS, "native host matrix")
     checks = {"compiler-tests", "host-library-tests", "fresh-install", "extract-zip",
-              "toolchain-free-check", "native-example-run"}
+              "toolchain-free-check", "native-example-run", "legacy-bytecode-roundtrip"}
     jobs = set()
     for variant, row in doc["hosts"].items():
         job = row["job_id"]

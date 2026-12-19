@@ -1,7 +1,7 @@
 name: DUR Next 2.1.4 readiness (development only)
 on:
   push:
-    branches: [dev/dur-2.1.4-readiness, dev/dur-2.1.4-stability]
+    branches: [dev/dur-2.1.4-readiness, dev/dur-2.1.4-stability, dev/dur-2.1.4-dot-continuation]
 permissions:
   contents: read
 concurrency:
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   development:
     name: 2.1.4-dev (${{ matrix.variant }})
-    if: github.repository == 'voynovsenior/DUR-language-' && (github.ref == 'refs/heads/dev/dur-2.1.4-readiness' || github.ref == 'refs/heads/dev/dur-2.1.4-stability')
+    if: github.repository == 'voynovsenior/DUR-language-' && (github.ref == 'refs/heads/dev/dur-2.1.4-readiness' || github.ref == 'refs/heads/dev/dur-2.1.4-stability' || github.ref == 'refs/heads/dev/dur-2.1.4-dot-continuation')
     strategy:
       fail-fast: false
       matrix:
@@ -64,6 +64,11 @@ jobs:
         run: cargo test --manifest-path runtime/host/Cargo.toml --locked --offline --all-targets
       - name: Build native CLI
         run: cargo build --locked --offline --release --bin dur-next --bin dur
+      - name: Link and run C ABI against the release compiler on macOS
+        if: runner.os == 'macOS'
+        run: cargo test --locked --offline --release --test c_abi c_harness_links_and_matches_native_with_scoped_traps
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Verify local workspace manager with the actual compiler
         if: runner.os == 'Linux'
         run: python3 tools/workspace/test_workspace.py
@@ -78,6 +83,9 @@ jobs:
       - name: Verify reconstructed C ABI and portable VM from real clients
         if: runner.os == 'Linux'
         run: python3 tools/release/platform214.py --compiler target/release/dur-next --vm target/release/dur --deterministic-compiler target/release/dur-next
+      - name: Test release C artifacts and linker response files on native macOS
+        if: runner.os == 'macOS'
+        run: python3 tools/release/platform214.py --compiler target/release/dur-next
       - name: Run reproducible generative scalar checks
         if: runner.os == 'Linux'
         run: python3 tools/release/generated214.py --compiler target/release/dur-next
@@ -100,7 +108,7 @@ jobs:
   stable-eligibility:
     name: Stable eligibility (no publication)
     needs: development
-    if: always() && github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-2.1.4-stability'
+    if: always() && github.repository == 'voynovsenior/DUR-language-' && (github.ref == 'refs/heads/dev/dur-2.1.4-stability' || github.ref == 'refs/heads/dev/dur-2.1.4-dot-continuation')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

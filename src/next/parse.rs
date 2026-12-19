@@ -383,6 +383,26 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A named type or match head. Dotted names are opt-in and may
+    /// contain up to MAX_PATH_PARTS module components plus a member.
+    fn scoped_name(&mut self) -> Result<String, String> {
+        let first = self.name()?;
+        if self.scoped_exports.is_none() || self.peek() != Token::Sym(".") {
+            return Ok(first);
+        }
+        let mut parts = vec![first];
+        while self.accept(Token::Sym(".")) {
+            if parts.len() > super::module_scope::MAX_PATH_PARTS {
+                return Err(self.fail("scoped path exceeds module depth limit"));
+            }
+            parts.push(self.name()?);
+        }
+        if parts.iter().any(|name| !scoped_identifier(name)) {
+            return Err(self.fail("invalid scoped type path"));
+        }
+        Ok(parts.join("."))
+    }
+
     fn ty(&mut self) -> Result<Type, String> {
         self.ty_at(0)
     }
@@ -438,7 +458,7 @@ impl<'a> Parser<'a> {
         } else if self.accept(Token::Name("BytesResult")) {
             Type::BytesResult
         } else {
-            Type::Named(self.name()?)
+            Type::Named(self.scoped_name()?)
         };
         if !self.accept(Token::Sym("[")) {
             return Ok(element);
@@ -520,13 +540,10 @@ impl<'a> Parser<'a> {
         let mut static_methods = Vec::new();
         while self.peek() != Token::Eof {
             let public = self.scoped_exports.is_some() && self.accept(Token::Name("pub"));
-            if public
-                && matches!(
-                    self.peek(),
-                    Token::Name("trait" | "impl" | "enum" | "struct")
-                )
-            {
-                return Err(self.fail("only functions can be exported from a scoped module"));
+            if public && matches!(self.peek(), Token::Name("trait" | "impl")) {
+                return Err(
+                    self.fail("only functions and data types can be exported from a scoped module")
+                );
             }
             if self.accept(Token::Name("trait")) {
                 let name = self.name()?;
@@ -588,9 +605,16 @@ impl<'a> Parser<'a> {
                     methods,
                 });
             } else if self.accept(Token::Name("enum")) {
-                enums.push(self.enumeration()?);
+                let declaration = self.enumeration()?;
+                if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
+                    exports.insert(declaration.name.clone());
+                }
+                enums.push(declaration);
             } else if self.accept(Token::Name("struct")) {
                 let name = self.name()?;
+                if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
+                    exports.insert(name.clone());
+                }
                 self.sym("{")?;
                 let mut fields = Vec::new();
                 while !self.accept(Token::Sym("}")) {
@@ -692,7 +716,7 @@ impl<'a> Parser<'a> {
         let value = self.condition()?;
         self.sym("{")?;
         let arms = self.separated(MAX_VARIANTS, "}", "match arms", true, |p| {
-            let enum_name = p.name()?;
+            let enum_name = p.scoped_name()?;
             p.sym(":")?;
             p.sym(":")?;
             let variant = p.name()?;
@@ -970,9 +994,10 @@ impl<'a> Parser<'a> {
         Measured::new(Expr::Array(items), depth, byte)
     }
 
-    // A dotted path is a module call only when followed by arguments.
-    // Leave member access untouched unless a whole call prefix is present.
-    fn scoped_call_name(&mut self, first: &str) -> Result<Option<String>, String> {
+    // Recognize a dotted namespace path only when the following token
+    // starts a function call, enum constructor, or record literal.
+    // Otherwise leave member access to the ordinary postfix parser.
+    fn scoped_expr_name(&mut self, first: &str) -> Result<Option<String>, String> {
         if self.scoped_exports.is_none() || self.peek() != Token::Sym(".") {
             return Ok(None);
         }
@@ -996,17 +1021,37 @@ impl<'a> Parser<'a> {
         if !self
             .tokens
             .get(end)
-            .is_some_and(|s| s.token == Token::Sym("("))
+            .is_some_and(|s| matches!(s.token, Token::Sym("(" | ":" | "{")))
         {
             return Ok(None);
         }
         if parts.len() > super::module_scope::MAX_PATH_PARTS + 1
             || parts.iter().any(|name| !scoped_identifier(name))
         {
-            return Err(self.fail("invalid scoped module call path"));
+            return Err(self.fail("invalid scoped expression path"));
         }
         self.pos = end;
         Ok(Some(parts.join(".")))
+    }
+
+    fn user_variant(
+        &mut self,
+        owner: String,
+        variant: String,
+        byte: usize,
+        recursion: usize,
+    ) -> Result<Measured, String> {
+        let mut depth = 1;
+        let args = if self.accept(Token::Sym("(")) {
+            self.separated(MAX_PAYLOADS, ")", "enum payload arguments", false, |p| {
+                let arg = p.expr(1, recursion + 1)?;
+                depth = depth.max(arg.depth + 1);
+                Ok(arg.expr)
+            })?
+        } else {
+            Vec::new()
+        };
+        Measured::new(Expr::Variant(owner, variant, args), depth, byte)
     }
 
     fn named_expr(
@@ -1032,7 +1077,12 @@ impl<'a> Parser<'a> {
             return Measured::new(Expr::StdVariant(ty, variant, args), depth, byte);
         }
         let qualified;
-        let name = if let Some(path) = self.scoped_call_name(name)? {
+        let name = if let Some(path) = self.scoped_expr_name(name)? {
+            if self.accept(Token::Sym(":")) {
+                self.sym(":")?;
+                let variant = self.name()?;
+                return self.user_variant(path, variant, byte, recursion);
+            }
             qualified = path;
             qualified.as_str()
         } else if self.accept(Token::Sym(":")) {
@@ -1045,17 +1095,10 @@ impl<'a> Parser<'a> {
                 if self.in_default && name == "Self" {
                     return Err(self.fail("Self cannot construct an enum in a scalar default"));
                 }
-                let mut depth = 1;
-                let args = if self.accept(Token::Sym("(")) {
-                    self.separated(MAX_PAYLOADS, ")", "enum payload arguments", false, |p| {
-                        let arg = p.expr(1, recursion + 1)?;
-                        depth = depth.max(arg.depth + 1);
-                        Ok(arg.expr)
-                    })?
-                } else {
-                    Vec::new()
-                };
-                return Measured::new(Expr::Variant(name.into(), variant, args), depth, byte);
+                if variant.contains('.') {
+                    return Err(self.fail("enum variant must be an unqualified identifier"));
+                }
+                return self.user_variant(name.into(), variant, byte, recursion);
             }
             self.sym(":")?;
             let method = self.name()?;

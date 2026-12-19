@@ -206,22 +206,16 @@ fn retains_lexical_shadowing_and_requires_unambiguous_scoped_modules() {
 }
 
 #[test]
-fn refuses_unscoped_type_declarations_and_c_export_but_preserves_flat_projects() {
+fn refuses_traits_and_c_export_but_preserves_flat_projects() {
     let f = Fixture::new();
     f.put("lib.dur", "int helper() { return 42; }");
     let entry = f.entry("module app; import lib; int main() { return helper(); }");
     assert!(cli("check", &entry).status.success());
-    for declaration in [
-        "struct Hidden { int x; }",
-        "enum Hidden { A }",
-        "trait Hidden {}",
-    ] {
-        f.put("lib.dur", &format!("module lib; {declaration}"));
-        f.rejects(
-            "module app scoped; import lib; int main(){ return 0; }",
-            "scoped modules currently support only function declarations",
-        );
-    }
+    f.put("lib.dur", "module lib; trait Hidden {}");
+    f.rejects(
+        "module app scoped; import lib; int main(){ return 0; }",
+        "scoped modules do not support trait or impl declarations",
+    );
     f.put("lib.dur", "module lib scoped; int helper() { return 42; }");
     f.rejects(
         "module app; import lib; int main(){ return 0; }",
@@ -239,14 +233,20 @@ fn refuses_unscoped_type_declarations_and_c_export_but_preserves_flat_projects()
     assert_eq!(output.status.code(), Some(1));
     assert!(!dest.exists());
     // Only the supported host reaches the scoped-project admission check.
-    let expected = if cfg!(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
+    let expected = if cfg!(any(
+        all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        ),
+        all(
+            target_os = "macos",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        )
     )) {
         "build-c does not support scoped modules"
     } else {
-        "C ABI v1 currently targets Linux x86_64 GNU only"
+        "C ABI v1 currently targets Linux x86_64 GNU and macOS ARM64/x86_64"
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(expected), "{stderr}");

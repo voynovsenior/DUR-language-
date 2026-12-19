@@ -47,7 +47,7 @@ impl Parser<'_> {
         Ok(lhs)
     }
 }
-pub fn parse(tokens: &[Token]) -> Result<Program, Error> {
+fn prefix(tokens: &[Token]) -> Result<(Parser<'_>, Vec<Local>), Error> {
     if tokens.len() > 10001 { return Err(Error::new(0, "token limit")); }
     let mut p = Parser { tokens, pos: 0, nodes: Vec::new() };
     p.ty()?; p.word("main")?; p.sym(b'(')?; p.sym(b')')?; p.sym(b'{')?;
@@ -61,9 +61,72 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Error> {
         p.sym(b';')?;
         locals.push(Local { name, value, offset: t.offset });
     }
+    Ok((p, locals))
+}
+
+fn finish(p: &mut Parser<'_>) -> Result<(), Error> {
+    p.sym(b'}')?; p.expect(Kind::Eof)?;
+    if p.pos != p.tokens.len() { return Err(Error::new(0, "trailing tokens")); }
+    Ok(())
+}
+
+pub fn parse(tokens: &[Token]) -> Result<Program, Error> {
+    let (mut p, locals) = prefix(tokens)?;
     p.word("return")?;
     let result = p.expr(0, 0)?;
-    p.sym(b';')?; p.sym(b'}')?; p.expect(Kind::Eof)?;
-    if p.pos != tokens.len() { return Err(Error::new(0, "trailing tokens")); }
+    p.sym(b';')?;
+    finish(&mut p)?;
     Ok(Program { nodes: p.nodes, locals, result })
+}
+
+pub(crate) enum FlowTail {
+    Return(ExprId),
+    If {
+        condition: ExprId,
+        yes: Box<FlowTail>,
+        no: Box<FlowTail>,
+    },
+}
+
+pub(crate) struct FlowProgram {
+    pub nodes: Vec<Node>,
+    pub locals: Vec<Local>,
+    pub tail: FlowTail,
+}
+
+impl Parser<'_> {
+    fn flow_tail(&mut self, depth: u8) -> Result<FlowTail, Error> {
+        if depth >= 64 {
+            return Err(Error::new(self.peek()?.offset, "branch nesting limit"));
+        }
+        let token = self.take()?;
+        match &token.kind {
+            Kind::Name(name) if name == "return" => {
+                let value = self.expr(0, 0)?;
+                self.sym(b';')?;
+                Ok(FlowTail::Return(value))
+            }
+            Kind::Name(name) if name == "if" => {
+                self.sym(b'(')?;
+                let condition = self.expr(0, 0)?;
+                self.sym(b')')?;
+                self.sym(b'{')?;
+                let yes = Box::new(self.flow_tail(depth + 1)?);
+                self.sym(b'}')?;
+                self.word("else")?;
+                self.sym(b'{')?;
+                let no = Box::new(self.flow_tail(depth + 1)?);
+                self.sym(b'}')?;
+                Ok(FlowTail::If { condition, yes, no })
+            }
+            _ => Err(Error::new(token.offset, "expected return or exhaustive if")),
+        }
+    }
+}
+
+pub(crate) fn parse_flow(tokens: &[Token]) -> Result<FlowProgram, Error> {
+    let (mut p, locals) = prefix(tokens)?;
+    let tail = p.flow_tail(0)?;
+    finish(&mut p)?;
+    Ok(FlowProgram { nodes: p.nodes, locals, tail })
 }

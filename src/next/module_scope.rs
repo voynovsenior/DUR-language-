@@ -17,11 +17,26 @@ pub(super) struct Unit {
     pub(super) program: Program,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Function,
+    Enum,
+    Struct,
+}
+
+impl Kind {
+    fn is_type(self) -> bool {
+        matches!(self, Self::Enum | Self::Struct)
+    }
+}
+
 struct Symbol {
     lowered: String,
     public: bool,
+    kind: Kind,
 }
-type SymbolTable = BTreeMap<String, BTreeMap<String, Symbol>>;
+type Symbols = BTreeMap<String, Symbol>;
+type SymbolTable = BTreeMap<String, Symbols>;
 
 /// The separator cannot occur inside either hexadecimal component.
 fn symbol(module: &str, name: &str) -> String {
@@ -36,51 +51,67 @@ fn symbol(module: &str, name: &str) -> String {
     result
 }
 
+fn insert_symbol(unit: &Unit, table: &mut Symbols, name: &str, kind: Kind) -> Result<(), String> {
+    let file = unit.file.display();
+    let public = unit.exports.contains(name);
+    let is_function = kind == Kind::Function;
+    if name == "main" && (!unit.entry || public || !is_function) {
+        return Err(format!(
+            "{file}: only the entry module may define main, without pub"
+        ));
+    }
+    check::name_ok(name, is_function).map_err(|why| format!("{file}: {why}"))?;
+    if !parse::scoped_identifier(name) || name.starts_with(INTERNAL_PREFIX) {
+        return Err(format!("{file}: invalid scoped declaration name '{name}'"));
+    }
+    if is_function && builtins::resolve(name).is_some() {
+        return Err(format!("{file}: function name reserved by runtime: {name}"));
+    }
+    let lowered = if name == "main" {
+        "main".into()
+    } else {
+        symbol(&unit.name, name)
+    };
+    if let Some(previous) = table.insert(
+        name.to_string(),
+        Symbol {
+            lowered,
+            public,
+            kind,
+        },
+    ) {
+        let label = if is_function && previous.kind == Kind::Function {
+            "function"
+        } else {
+            "declaration"
+        };
+        return Err(format!(
+            "{file}: duplicate {label} '{name}' in module '{}'",
+            unit.name
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program, String> {
     let mut symbols = SymbolTable::new();
     for unit in &units {
         let file = unit.file.display();
         let p = &unit.program;
-        if !p.structs.is_empty()
-            || !p.enums.is_empty()
-            || !p.traits.is_empty()
-            || !p.static_methods.is_empty()
-            || !p.impls.is_empty()
-        {
+        if !p.traits.is_empty() || !p.static_methods.is_empty() || !p.impls.is_empty() {
             return Err(format!(
-                "{file}: scoped modules currently support only function declarations"
+                "{file}: scoped modules do not support trait or impl declarations"
             ));
         }
         let mut names = BTreeMap::new();
         for function in &p.functions {
-            let name = function.name.as_str();
-            let public = unit.exports.contains(name);
-            if name == "main" && (!unit.entry || public) {
-                return Err(format!(
-                    "{file}: only the entry module may define main, without pub"
-                ));
-            }
-            check::name_ok(name, true).map_err(|why| format!("{file}: {why}"))?;
-            if !parse::scoped_identifier(name) || name.starts_with(INTERNAL_PREFIX) {
-                return Err(format!("{file}: invalid scoped function name '{name}'"));
-            }
-            if builtins::resolve(name).is_some() {
-                return Err(format!("{file}: function name reserved by runtime: {name}"));
-            }
-            let lowered = if name == "main" {
-                "main".into()
-            } else {
-                symbol(&unit.name, name)
-            };
-            if names
-                .insert(name.to_string(), Symbol { lowered, public })
-                .is_some()
-            {
-                return Err(format!(
-                    "{file}: duplicate function '{name}' in module '{}'",
-                    unit.name
-                ));
-            }
+            insert_symbol(unit, &mut names, &function.name, Kind::Function)?;
+        }
+        for declaration in &p.enums {
+            insert_symbol(unit, &mut names, &declaration.name, Kind::Enum)?;
+        }
+        for declaration in &p.structs {
+            insert_symbol(unit, &mut names, &declaration.name, Kind::Struct)?;
         }
         if symbols.insert(unit.name.clone(), names).is_some() {
             return Err(format!("{file}: duplicate module '{}'", unit.name));
@@ -88,20 +119,41 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
     }
 
     for unit in &mut units {
+        let file = unit.file.display();
         let mut resolver = Resolver {
             name: &unit.name,
             imports: &unit.imports,
             symbols: &symbols,
             scopes: Vec::new(),
+            type_params: BTreeSet::new(),
         };
+        for mut declaration in unit.program.enums.drain(..) {
+            let item = &resolver.locals()[&declaration.name];
+            for (tag, types) in &mut declaration.variants {
+                for ty in types {
+                    resolver.ty(ty, item.public).map_err(|why| {
+                        format!("{file}: {}::{tag} payload: {why}", declaration.name)
+                    })?;
+                }
+            }
+            declaration.name = item.lowered.clone();
+            program.enums.push(declaration);
+        }
+        for mut declaration in unit.program.structs.drain(..) {
+            let item = &resolver.locals()[&declaration.name];
+            for (ty, field) in &mut declaration.fields {
+                resolver
+                    .ty(ty, item.public)
+                    .map_err(|why| format!("{file}: {}.{field} field: {why}", declaration.name))?;
+            }
+            declaration.name = item.lowered.clone();
+            program.structs.push(declaration);
+        }
         for mut function in unit.program.functions.drain(..) {
-            let parameters = function.params.iter().map(|(_, name)| name.as_str());
             resolver
-                .scope(parameters, &mut function.body)
-                .map_err(|why| format!("{}: {}: {why}", unit.file.display(), function.name))?;
-            function.name = resolver.symbols[resolver.name][function.name.as_str()]
-                .lowered
-                .clone();
+                .function(&mut function)
+                .map_err(|why| format!("{file}: {}: {why}", function.name))?;
+            function.name = resolver.locals()[&function.name].lowered.clone();
             program.functions.push(function);
         }
     }
@@ -113,37 +165,122 @@ struct Resolver<'a> {
     imports: &'a BTreeSet<String>,
     symbols: &'a SymbolTable,
     scopes: Vec<BTreeSet<String>>,
+    type_params: BTreeSet<String>,
 }
 
 impl Resolver<'_> {
-    fn call(&self, name: &str) -> Result<String, String> {
-        if let Some((module, function)) = name.rsplit_once('.') {
+    fn locals(&self) -> &Symbols {
+        &self.symbols[self.name]
+    }
+
+    fn item(
+        &self,
+        name: &str,
+        label: &str,
+        matches: impl Fn(Kind) -> bool,
+        exposed: bool,
+    ) -> Result<&Symbol, String> {
+        if let Some((module, member)) = name.rsplit_once('.') {
             if !self.imports.contains(module) {
                 return Err(format!("module '{module}' is not directly imported"));
             }
             let entry = self
                 .symbols
                 .get(module)
-                .and_then(|functions| functions.get(function))
-                .ok_or_else(|| format!("module '{module}' has no function '{function}'"))?;
+                .and_then(|items| items.get(member))
+                .filter(|item| matches(item.kind))
+                .ok_or_else(|| format!("module '{module}' has no {label} '{member}'"))?;
             if !entry.public {
-                return Err(format!("function '{name}' is private"));
+                return Err(format!("{label} '{name}' is private"));
             }
-            return Ok(entry.lowered.clone());
+            return Ok(entry);
         }
-        if self.scopes.iter().rev().any(|scope| scope.contains(name)) {
-            return Err(format!("local binding is not callable: {name}"));
+        let entry = self
+            .locals()
+            .get(name)
+            .filter(|item| matches(item.kind))
+            .ok_or_else(|| {
+                format!("unknown local {label} '{name}'; use a qualified name for an import")
+            })?;
+        if exposed && !entry.public {
+            return Err(format!("public declaration exposes private type '{name}'"));
         }
-        if let Some(entry) = self.symbols[self.name].get(name) {
-            return Ok(entry.lowered.clone());
-        }
-        if builtins::resolve(name).is_some() {
-            return Ok(name.into());
+        Ok(entry)
+    }
+
+    fn call(&self, name: &str) -> Result<String, String> {
+        if !name.contains('.') {
+            if self.scopes.iter().rev().any(|scope| scope.contains(name)) {
+                return Err(format!("local binding is not callable: {name}"));
+            }
+            if builtins::resolve(name).is_some() {
+                return Ok(name.into());
+            }
         }
         // No fallback to flat linking, even for guessed mangled names.
-        Err(format!(
-            "unknown local function '{name}'; use a qualified call for an import"
-        ))
+        self.item(name, "function", |kind| kind == Kind::Function, false)
+            .map(|symbol| symbol.lowered.clone())
+    }
+
+    fn ty(&self, ty: &mut Type, exposed: bool) -> Result<(), String> {
+        match ty {
+            Type::Named(name) if self.type_params.contains(name) => {}
+            Type::Named(name) => {
+                *name = self
+                    .item(name, "type", Kind::is_type, exposed)?
+                    .lowered
+                    .clone();
+            }
+            Type::Param(name) if !self.type_params.contains(name) => {
+                return Err(format!("unknown type parameter '{name}'"));
+            }
+            Type::Array(item, _) | Type::Option(item) => self.ty(item, exposed)?,
+            Type::Result(ok, err) => {
+                self.ty(ok, exposed)?;
+                self.ty(err, exposed)?;
+            }
+            Type::Param(_)
+            | Type::Int
+            | Type::Float
+            | Type::IntVec
+            | Type::IntResult
+            | Type::BytesResult
+            | Type::OwnBytes
+            | Type::RefBytes
+            | Type::MutRefBytes
+            | Type::Bool
+            | Type::Bytes
+            | Type::Text
+            | Type::Json => {}
+        }
+        Ok(())
+    }
+
+    fn function(&mut self, function: &mut Function) -> Result<(), String> {
+        for name in &function.type_params {
+            if name.starts_with(INTERNAL_PREFIX)
+                || self
+                    .locals()
+                    .get(name)
+                    .is_some_and(|item| item.kind.is_type())
+            {
+                return Err(format!(
+                    "type parameter {name} shadows a type or reserved symbol"
+                ));
+            }
+        }
+        self.type_params.clear();
+        self.type_params
+            .extend(function.type_params.iter().cloned());
+        let exposed = self.locals()[&function.name].public;
+        self.ty(&mut function.ret, exposed)
+            .map_err(|why| format!("return type: {why}"))?;
+        for (ty, name) in &mut function.params {
+            self.ty(ty, exposed)
+                .map_err(|why| format!("parameter {name}: {why}"))?;
+        }
+        let parameters = function.params.iter().map(|(_, name)| name.as_str());
+        self.scope(parameters, &mut function.body)
     }
 
     fn define(&mut self, name: &str) -> Result<(), String> {
@@ -151,6 +288,13 @@ impl Resolver<'_> {
             return Err(format!(
                 "binding name reserved for scoped module lowering: {name}"
             ));
+        }
+        if self
+            .locals()
+            .get(name)
+            .is_some_and(|item| item.kind.is_type())
+        {
+            return Err(format!("binding shadows type name: {name}"));
         }
         self.scopes
             .last_mut()
@@ -178,8 +322,11 @@ impl Resolver<'_> {
     fn body(&mut self, body: &mut [Stmt]) -> Result<(), String> {
         for statement in body {
             match statement {
-                Stmt::Let { name, value, .. } => {
+                Stmt::Let {
+                    ty, name, value, ..
+                } => {
                     // Initializers see the preceding scope, not this new binding.
+                    self.ty(ty, false)?;
                     self.expression(value)?;
                     self.define(name)?;
                 }
@@ -200,6 +347,12 @@ impl Resolver<'_> {
                 Stmt::Match { value, arms } => {
                     self.expression(value)?;
                     for arm in arms {
+                        if !matches!(arm.enum_name.as_str(), "Option" | "Result") {
+                            arm.enum_name = self
+                                .item(&arm.enum_name, "enum", |kind| kind == Kind::Enum, false)?
+                                .lowered
+                                .clone();
+                        }
                         self.scope(arm.bindings.iter().map(String::as_str), &mut arm.body)?;
                     }
                 }
@@ -225,7 +378,11 @@ impl Resolver<'_> {
                 self.expression(lhs)?;
                 self.expression(rhs)?;
             }
-            Expr::Record(_, fields) => {
+            Expr::Record(name, fields) => {
+                *name = self
+                    .item(name, "struct", |kind| kind == Kind::Struct, false)?
+                    .lowered
+                    .clone();
                 for (_, value) in fields {
                     self.expression(value)?;
                 }
@@ -236,7 +393,22 @@ impl Resolver<'_> {
                     self.expression(arg)?;
                 }
             }
-            Expr::Variant(_, _, args) | Expr::StdVariant(_, _, args) | Expr::Array(args) => {
+            Expr::Variant(name, _, args) => {
+                *name = self
+                    .item(name, "enum", |kind| kind == Kind::Enum, false)?
+                    .lowered
+                    .clone();
+                for arg in args {
+                    self.expression(arg)?;
+                }
+            }
+            Expr::StdVariant(ty, _, args) => {
+                self.ty(ty, false)?;
+                for arg in args {
+                    self.expression(arg)?;
+                }
+            }
+            Expr::Array(args) => {
                 for arg in args {
                     self.expression(arg)?;
                 }

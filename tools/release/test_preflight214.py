@@ -4,9 +4,10 @@ from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
+import stat
 from types import SimpleNamespace
 import unittest
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import preflight214 as p
 from stability import CANDIDATES, Invalid
@@ -43,9 +44,9 @@ class Preflight(unittest.TestCase):
         self.native_hosts = {}
         for index, variant in enumerate(sorted(p.HOSTS)):
             prefix = f"DUR-Next-{p.VERSION}-{variant}"
-            exe = "dur-next.exe" if variant.startswith("Windows") else "dur-next"
+            suffix = ".exe" if variant.startswith("Windows") else ""
             raw = self.zip({f"{prefix}/{name}": b"synthetic, never execute"
-                            for name in ("README-RU.md", "LICENSE.txt", exe)})
+                            for name in ("README-RU.md", "LICENSE.txt", "dur-next" + suffix, "dur" + suffix)})
             self.asset_refs[variant] = self.write(self.bundle / f"{prefix}.zip", raw)
             asset = p.verify_asset(raw, variant)
             self.assets[variant] = asset
@@ -53,7 +54,7 @@ class Preflight(unittest.TestCase):
                 "variant": variant, "compiler_version": p.CLI_VERSION, "clean_runner": True, "job_id": index + 10,
                 "host": p.repro214.VARIANTS[variant], "asset": asset,
                 "checks": dict.fromkeys(("compiler-tests", "host-library-tests", "fresh-install", "extract-zip",
-                                         "toolchain-free-check", "native-example-run"), True),
+                                         "toolchain-free-check", "native-example-run", "legacy-bytecode-roundtrip"), True),
             }
             build = {"rustc": f"release: {p.repro214.PIN}\nhost: {p.repro214.VARIANTS[variant]}", "image": "fixture"}
             archive = {k: v for k, v in asset.items() if k != "cli"}
@@ -88,11 +89,17 @@ class Preflight(unittest.TestCase):
                             "artifact_id": 3, "conclusion": "success"}}
 
     @staticmethod
-    def zip(files):
+    def zip(files, *, mode_overrides=None):
         target = BytesIO()
         with ZipFile(target, "w") as z:
             for name, value in files.items():
-                z.writestr(name, value)
+                entry = ZipInfo(name)
+                entry.create_system = 3
+                basename = name.rsplit("/", 1)[-1]
+                default = 0o755 if basename in {"dur", "dur-next", "dur.exe", "dur-next.exe"} else 0o644
+                mode = (mode_overrides or {}).get(name, default)
+                entry.external_attr = (stat.S_IFREG | mode) << 16
+                z.writestr(entry, value)
         return target.getvalue()
 
     def args(self):
@@ -194,6 +201,34 @@ class Preflight(unittest.TestCase):
         (self.bundle / "specification.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(Invalid, "changed evidence"):
             p.verify(args)
+
+    def test_zip_must_contain_both_native_tools(self):
+        for variant in ("Linux-x64", "Windows-x64"):
+            root = f"DUR-Next-{p.VERSION}-{variant}"
+            suffix = ".exe" if variant.startswith("Windows") else ""
+            names = ("README-RU.md", "LICENSE.txt", "dur-next" + suffix, "dur" + suffix)
+            for missing in names[-2:]:
+                with self.subTest(variant=variant, missing=missing):
+                    files = {f"{root}/{n}": b"fixture" for n in names if n != missing}
+                    with self.assertRaisesRegex(Invalid, "missing or empty native binary"):
+                        p.verify_asset(self.zip(files), variant)
+                    files[f"{root}/{missing}"] = b""
+                    with self.assertRaisesRegex(Invalid, "missing or empty native binary"):
+                        p.verify_asset(self.zip(files), variant)
+
+    def test_both_posix_tools_must_be_executable(self):
+        for variant in ("Linux-x64", "macOS-arm64", "macOS-x64"):
+            root = f"DUR-Next-{p.VERSION}-{variant}"
+            files = {f"{root}/{n}": b"fixture" for n in ("README-RU.md", "LICENSE.txt", "dur-next", "dur")}
+            for tool in ("dur", "dur-next"):
+                with self.subTest(variant=variant, tool=tool):
+                    with self.assertRaisesRegex(Invalid, "POSIX executable mode 0755"):
+                        p.verify_asset(self.zip(files, mode_overrides={f"{root}/{tool}": 0o644}), variant)
+
+    def test_native_receipt_requires_legacy_bytecode_roundtrip(self):
+        self.native["hosts"]["Linux-x64"]["checks"].pop("legacy-bytecode-roundtrip")
+        with self.assertRaisesRegex(Invalid, "native smoke tests"):
+            p.verify(self.args())
 
     def test_zip_lexical_traversal_and_development_name_rejected(self):
         for name in ("../escape", f"DUR-Next-{p.VERSION}-dev-Linux-x64/dur-next"):

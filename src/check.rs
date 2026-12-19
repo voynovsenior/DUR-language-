@@ -1,6 +1,6 @@
 use crate::{ast::{Expr, Program}, diagnostic::Error};
 use std::collections::BTreeSet;
-const RESERVED: &str = "main import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+pub(crate) const RESERVED: &str = "main import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 pub fn check(p: &Program) -> Result<(), Error> {
     let mut names = BTreeSet::new();
     let mut cursor = 0;

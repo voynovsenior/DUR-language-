@@ -1,8 +1,11 @@
-//! DUR0: the bounded, single-type bytecode for the legacy arithmetic language.
+//! Bounded portable integer bytecode: DUR0 arithmetic and opt-in DUR1 control flow.
 //! Decoding and structural verification finish before any instruction executes.
 
 use crate::{ast::Expr, diagnostic::Error};
 use std::collections::BTreeMap;
+
+mod flow;
+pub use flow::build_flow;
 
 const MAGIC: &[u8; 4] = b"DUR0";
 pub const MAX_BYTECODE_BYTES: usize = 100_000;
@@ -27,7 +30,8 @@ impl Register {
     }
 
     fn load(self, values: &[i64]) -> i64 {
-        // The verifier only makes a Register from an already-defined index.
+        // Verification guarantees the index is in bounds and defined along
+        // every structural path leading to this operation.
         values[self.0]
     }
 }
@@ -114,39 +118,92 @@ struct Instruction {
     operation: Operation,
 }
 
-/// Fully checked straight-line bytecode. Its private instructions cannot be
-/// mutated or initialized without verifying the wire bytes.
+impl Operation {
+    fn decode(
+        opcode: u8,
+        code: &[u8],
+        pos: &mut usize,
+        defined: usize,
+        offset: usize,
+    ) -> Result<Self, Error> {
+        Ok(match opcode {
+            1 => Self::Int(i64::from_le_bytes(read(code, pos)?)),
+            2 => Self::Copy(Register::decode(code, pos, defined)?),
+            3 => Self::Negate(Register::decode(code, pos, defined)?),
+            opcode => {
+                let op = Binary::decode(opcode).ok_or(Error::new(offset, "unknown opcode"))?;
+                let lhs = Register::decode(code, pos, defined)?;
+                let rhs = Register::decode(code, pos, defined)?;
+                Self::Binary(op, lhs, rhs)
+            }
+        })
+    }
+
+    fn operands(self) -> [Option<Register>; 2] {
+        match self {
+            Self::Int(_) => [None, None],
+            Self::Copy(a) | Self::Negate(a) => [Some(a), None],
+            Self::Binary(_, a, b) => [Some(a), Some(b)],
+        }
+    }
+
+    fn evaluate(self, values: &[i64], offset: usize) -> Result<i64, Error> {
+        Ok(match self {
+            Self::Int(value) => value,
+            Self::Copy(source) => source.load(values),
+            Self::Negate(source) => source
+                .load(values)
+                .checked_neg()
+                .ok_or(Error::new(offset, "overflow"))?,
+            Self::Binary(op, lhs, rhs) => op
+                .execute(lhs.load(values), rhs.load(values))
+                .ok_or(Error::new(offset, "arithmetic trap"))?,
+        })
+    }
+}
+
+#[derive(Debug)]
+enum VerifiedCode {
+    Legacy(Vec<Instruction>),
+    Flow(Vec<flow::Instruction>),
+}
+
+/// A fully checked bytecode program. The private instructions cannot be
+/// initialized or mutated without verifying the wire bytes.
 #[derive(Debug)]
 pub struct VerifiedProgram {
-    instructions: Vec<Instruction>,
+    code: VerifiedCode,
 }
 
 impl VerifiedProgram {
     pub fn instruction_count(&self) -> usize {
-        self.instructions.len()
+        match &self.code {
+            VerifiedCode::Legacy(code) => code.len(),
+            VerifiedCode::Flow(code) => code.len(),
+        }
     }
 
-    /// Run using only a bounded vector of i64 registers. There are no calls,
-    /// mutable host state, or host capabilities in this format.
+    /// Run with the default budget. No code has access to host capabilities.
     pub fn execute(&self) -> Result<i64, Error> {
-        let mut values = Vec::with_capacity(self.instructions.len());
-        for Instruction { offset, operation } in &self.instructions {
-            let value = match *operation {
-                Operation::Int(value) => value,
-                Operation::Copy(source) => source.load(&values),
-                Operation::Negate(source) => source
-                    .load(&values)
-                    .checked_neg()
-                    .ok_or(Error::new(*offset, "overflow"))?,
-                Operation::Binary(op, lhs, rhs) => op
-                    .execute(lhs.load(&values), rhs.load(&values))
-                    .ok_or(Error::new(*offset, "arithmetic trap"))?,
-            };
-            values.push(value);
+        self.execute_with_fuel(MAX_INSTRUCTIONS)
+    }
+
+    /// Charge one fuel unit per executed instruction, even if it traps.
+    /// The sentinel is not executed and does not cost fuel.
+    pub fn execute_with_fuel(&self, fuel: usize) -> Result<i64, Error> {
+        match &self.code {
+            VerifiedCode::Flow(code) => flow::execute(code, fuel),
+            VerifiedCode::Legacy(code) => {
+                let mut values = Vec::with_capacity(code.len());
+                for (pc, Instruction { offset, operation }) in code.iter().enumerate() {
+                    if pc >= fuel {
+                        return Err(Error::new(*offset, "fuel exhausted"));
+                    }
+                    values.push(operation.evaluate(&values, *offset)?);
+                }
+                values.last().copied().ok_or(Error::new(0, "empty program"))
+            }
         }
-        // Verification guarantees a nonempty instruction sequence. Keep a
-        // fallible return even if that invariant were accidentally broken.
-        values.last().copied().ok_or(Error::new(0, "empty program"))
     }
 }
 
@@ -202,6 +259,11 @@ fn read<const N: usize>(code: &[u8], pos: &mut usize) -> Result<[u8; N], Error> 
 /// Decode and verify the entire input before it may be executed. An
 /// arithmetic error is not structural; programs that trap are verifiable.
 pub fn verify(code: &[u8]) -> Result<VerifiedProgram, Error> {
+    if code.len() <= MAX_BYTECODE_BYTES && code.starts_with(flow::MAGIC) {
+        return Ok(VerifiedProgram {
+            code: VerifiedCode::Flow(flow::verify(code)?),
+        });
+    }
     if code.len() > MAX_BYTECODE_BYTES || !code.starts_with(MAGIC) {
         return Err(Error::new(0, "invalid bytecode header or size"));
     }
@@ -217,23 +279,15 @@ pub fn verify(code: &[u8]) -> Result<VerifiedProgram, Error> {
             if instructions.is_empty() {
                 return Err(Error::new(offset, "empty program"));
             }
-            return Ok(VerifiedProgram { instructions });
+            return Ok(VerifiedProgram {
+                code: VerifiedCode::Legacy(instructions),
+            });
         }
         let defined = instructions.len();
         if defined == MAX_INSTRUCTIONS {
             return Err(Error::new(offset, "instruction limit"));
         }
-        let operation = match opcode {
-            1 => Operation::Int(i64::from_le_bytes(read(code, &mut pos)?)),
-            2 => Operation::Copy(Register::decode(code, &mut pos, defined)?),
-            3 => Operation::Negate(Register::decode(code, &mut pos, defined)?),
-            opcode => {
-                let op = Binary::decode(opcode).ok_or(Error::new(offset, "unknown opcode"))?;
-                let lhs = Register::decode(code, &mut pos, defined)?;
-                let rhs = Register::decode(code, &mut pos, defined)?;
-                Operation::Binary(op, lhs, rhs)
-            }
-        };
+        let operation = Operation::decode(opcode, code, &mut pos, defined, offset)?;
         instructions.push(Instruction { offset, operation });
     }
 }

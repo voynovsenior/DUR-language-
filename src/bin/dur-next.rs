@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[path = "support/c_abi214.rs"]
+mod c_abi214;
 #[path = "support/profile214.rs"]
 mod profile214;
 use profile214::Profile;
@@ -198,13 +200,8 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let [source, namespace, output] = rest else {
         return Err(USAGE.into());
     };
-    if !cfg!(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
-    )) {
-        return Err("C ABI v1 currently targets Linux x86_64 GNU only".into());
-    }
+    let target = c_abi214::host_target()
+        .ok_or("C ABI v1 currently targets Linux x86_64 GNU and macOS ARM64/x86_64")?;
     let namespace = namespace
         .to_str()
         .ok_or("C ABI v1 namespace must be ASCII")?;
@@ -215,6 +212,7 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let library = durc::next::emit_c_abi_file(Path::new(source), namespace)?;
     let stage = Stage::new(&env::temp_dir())?;
     let input = stage.0.join("library.rs");
+    let response_name = format!("{}.link.rsp", library.stem);
     let archive_name = format!("lib{}.a", library.stem);
     let header_name = format!("{}.h", library.stem);
     let archive = stage.0.join(&archive_name);
@@ -225,20 +223,32 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         "--crate-type=staticlib",
         "--crate-name",
         &library.stem,
-        "--target=x86_64-unknown-linux-gnu",
+        "--target",
+        target,
+        "--color=never",
+        "--print=native-static-libs",
         "-C",
         "panic=unwind",
     ]);
     profile.rustc(&mut rustc);
-    let status = rustc
+    let compiled = rustc
         .arg(&input)
         .arg("-o")
         .arg(&archive)
-        .status()
+        .env("LC_ALL", "C")
+        .output()
         .map_err(|e| format!("could not start host rustc: {e}; install Rust with rustup"))?;
-    if !status.success() {
-        return Err(format!("host rustc failed ({status})").into());
+    let compiler_diagnostics = String::from_utf8_lossy(&compiled.stderr);
+    if !compiled.status.success() {
+        return Err(format!(
+            "host rustc failed ({}): {}",
+            compiled.status,
+            compiler_diagnostics.trim_end()
+        )
+        .into());
     }
+    let response = c_abi214::link_response(&compiler_diagnostics)?;
+    let mut built_archive = fs::File::open(archive)?;
     // Reserve the destination, never replacing an existing entry, only after
     // the archive was built successfully.
     fs::create_dir(output)?;
@@ -247,11 +257,16 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         .create_new(true)
         .open(output.join(header_name))?;
     header.write_all(library.header.as_bytes())?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output.join(response_name))?
+        .write_all(response.as_bytes())?;
     let mut archive_output = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(output.join(archive_name))?;
-    io::copy(&mut fs::File::open(archive)?, &mut archive_output)?;
+    io::copy(&mut built_archive, &mut archive_output)?;
     Ok(())
 }
 

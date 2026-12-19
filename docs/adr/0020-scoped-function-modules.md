@@ -1,5 +1,8 @@
 # ADR 0020: scoped function modules
 
+[ADR 0021](0021-scoped-data-types.md) extends scoped projects to structs and
+enums. The function rules and opt-in syntax below still apply.
+
 The draft calls for dotted module paths, private declarations and explicit
 public exports. This increment scopes ordinary function declarations and
 calls. Existing projects retain the original flat linking behavior unless

@@ -24,8 +24,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             durc::compile(std::str::from_utf8(&read(input, 65_536)?)?)?;
             println!("OK");
         }
-        [cmd, input, output] if cmd == "build" => {
-            let bytes = bytecode::build(std::str::from_utf8(&read(input, 65_536)?)?)?;
+        [cmd, input] if cmd == "check-flow" => {
+            bytecode::build_flow(std::str::from_utf8(&read(input, 65_536)?)?)?;
+            println!("OK");
+        }
+        [cmd, input, output] if cmd == "build" || cmd == "build-flow" => {
+            let input = read(input, 65_536)?;
+            let source = std::str::from_utf8(&input)?;
+            let bytes = if cmd == "build-flow" {
+                bytecode::build_flow(source)?
+            } else {
+                bytecode::build(source)?
+            };
             fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -41,7 +51,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb | dur --version"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb | dur --version"
                     .into(),
             )
         }

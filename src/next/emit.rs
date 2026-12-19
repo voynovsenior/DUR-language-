@@ -99,7 +99,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
     }
 }
 
-fn expr(out: &mut String, value: &Expr, features: &mut Features) {
+fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut Features) {
     match value {
         Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
         Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
@@ -127,12 +127,12 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
         }
         Expr::Unary(Unary::Neg, inner) => {
             out.push_str("dur_neg(");
-            expr(out, inner, features);
+            expr(out, inner, type_params, features);
             out.push(')');
         }
         Expr::Unary(Unary::Not, inner) => {
             out.push_str("(!(");
-            expr(out, inner, features);
+            expr(out, inner, type_params, features);
             out.push_str("))");
         }
         Expr::Binary(operator, lhs, rhs) => {
@@ -154,16 +154,16 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
             match lower {
                 Ok(call) => {
                     write!(out, "{call}(").unwrap();
-                    expr(out, lhs, features);
+                    expr(out, lhs, type_params, features);
                     out.push_str(", ");
-                    expr(out, rhs, features);
+                    expr(out, rhs, type_params, features);
                     out.push(')');
                 }
                 Err(infix) => {
                     out.push('(');
-                    expr(out, lhs, features);
+                    expr(out, lhs, type_params, features);
                     write!(out, " {infix} ").unwrap();
-                    expr(out, rhs, features);
+                    expr(out, rhs, type_params, features);
                     out.push(')');
                 }
             }
@@ -176,7 +176,7 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
                 if i != 0 {
                     out.push_str(", ");
                 }
-                expr(out, arg, features);
+                expr(out, arg, type_params, features);
             }
             out.push(')');
         }
@@ -185,7 +185,7 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
             if !arguments.is_empty() {
                 out.push('(');
                 for arg in arguments {
-                    expr(out, arg, features);
+                    expr(out, arg, type_params, features);
                     out.push_str(", ");
                 }
                 out.push(')');
@@ -194,15 +194,20 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
         Expr::StdVariant(kind, tag, arguments) => {
             let name = match kind {
                 Type::Option(item) => {
-                    write!(out, "::std::option::Option::<{}>", ty(item, &[], features)).unwrap();
+                    write!(
+                        out,
+                        "::std::option::Option::<{}>",
+                        ty(item, type_params, features)
+                    )
+                    .unwrap();
                     "Option"
                 }
                 Type::Result(ok, err) => {
                     write!(
                         out,
                         "::std::result::Result::<{}, {}>",
-                        ty(ok, &[], features),
-                        ty(err, &[], features)
+                        ty(ok, type_params, features),
+                        ty(err, type_params, features)
                     )
                     .unwrap();
                     "Result"
@@ -212,7 +217,7 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
             write!(out, "::{}", standard_tag(name, tag)).unwrap();
             if let Some(argument) = arguments.first() {
                 out.push('(');
-                expr(out, argument, features);
+                expr(out, argument, type_params, features);
                 out.push(')');
             }
         }
@@ -222,7 +227,7 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
             out.push_str("({ ");
             for (i, (_, value)) in entries.iter().enumerate() {
                 write!(out, "let dur_init_{i} = ").unwrap();
-                expr(out, value, features);
+                expr(out, value, type_params, features);
                 out.push_str("; ");
             }
             write!(out, "{} {{ ", record(name)).unwrap();
@@ -234,7 +239,7 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
         Expr::Array(entries) => {
             out.push('[');
             for item in entries {
-                expr(out, item, features);
+                expr(out, item, type_params, features);
                 out.push_str(", ");
             }
             out.push(']');
@@ -243,14 +248,14 @@ fn expr(out: &mut String, value: &Expr, features: &mut Features) {
             // Rust evaluates these operands left-to-right; the array is copied
             // before evaluating its index, never held as a mutable borrow.
             out.push_str("dur_index(");
-            expr(out, array, features);
+            expr(out, array, type_params, features);
             out.push_str(", ");
-            expr(out, index, features);
+            expr(out, index, type_params, features);
             out.push(')');
         }
         Expr::Field(base, name) => {
             out.push('(');
-            expr(out, base, features);
+            expr(out, base, type_params, features);
             write!(out, ").{}", field(name)).unwrap();
         }
     }
@@ -296,7 +301,7 @@ fn stmt(
                 ty(kind, type_params, features)
             )
             .unwrap();
-            expr(out, value, features);
+            expr(out, value, type_params, features);
             out.push_str(";\n");
         }
         Stmt::Assign { name, op, value } => {
@@ -306,7 +311,7 @@ fn stmt(
             if let Some(call) = call {
                 write!(out, "{call}({dst}, ").unwrap();
             }
-            expr(out, value, features);
+            expr(out, value, type_params, features);
             if call.is_some() {
                 out.push(')');
             }
@@ -320,7 +325,7 @@ fn stmt(
         } => {
             let dst = local(name);
             out.push_str("{ let dur_idx_value = ");
-            expr(out, index, features);
+            expr(out, index, type_params, features);
             write!(out, "; let dur_idx_slot = dur_offset(dur_idx_value, {dst}.len()); let dur_idx_result = ").unwrap();
             let call = assignment_helper(op);
             if let Some(call) = call {
@@ -328,7 +333,7 @@ fn stmt(
                 // not hold a mutable borrow while RHS may read this array.
                 write!(out, "{call}(dur_slot_value(&{dst}, dur_idx_slot), ").unwrap();
             }
-            expr(out, value, features);
+            expr(out, value, type_params, features);
             if call.is_some() {
                 out.push(')');
             }
@@ -340,12 +345,12 @@ fn stmt(
         }
         Stmt::Return(value) => {
             out.push_str("return ");
-            expr(out, value, features);
+            expr(out, value, type_params, features);
             out.push_str(";\n");
         }
         Stmt::If { cond, yes, no } => {
             out.push_str("if ");
-            expr(out, cond, features);
+            expr(out, cond, type_params, features);
             out.push(' ');
             block(out, yes, depth, type_params, features);
             if !no.is_empty() {
@@ -358,7 +363,7 @@ fn stmt(
             out.push_str("match ");
             // Parentheses also disambiguate constructors or block expressions.
             out.push('(');
-            expr(out, value, features);
+            expr(out, value, type_params, features);
             out.push_str(
                 ") {
 ",
@@ -401,7 +406,7 @@ fn stmt(
         }
         Stmt::While { cond, body } => {
             out.push_str("while { dur_tick(); ");
-            expr(out, cond, features);
+            expr(out, cond, type_params, features);
             out.push_str(" } ");
             block(out, body, depth, type_params, features);
             out.push('\n');

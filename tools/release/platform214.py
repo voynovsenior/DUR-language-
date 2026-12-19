@@ -46,20 +46,38 @@ def must_fail(out, expected, op):
                    f"{op} rejected for the wrong reason: {out.stderr[:400]}")
 
 
+def c_toolchain(system, machine):
+    if system == "Linux" and machine == "x86_64":
+        return ["cc"], None
+    if system == "Darwin":
+        arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64"}.get(machine)
+        if arch is not None:
+            return ["xcrun", "--sdk", "macosx", "clang", "-arch", arch], arch
+    raise ValueError(f"C ABI evidence lane does not support {system} {machine}")
+
+
 def supported_abi(root, tool, env):
     src = root / "functions.dur"
     src.write_text(C_SOURCE, encoding="utf-8")
     out = root / "c-result"
-    spec214.success(spec214.invoke([tool, "build-c", src, "spec", out], root, env, 180), "build-c")
+    spec214.success(spec214.invoke([tool, "build-c", "--profile", "speed", src, "spec", out],
+                                   root, env, 180), "build-c")
     header = out / "dur_abi_v1_spec.h"
     archive = out / "libdur_abi_v1_spec.a"
-    spec214.demand(header.is_file() and archive.is_file(), "build-c did not provide the documented files")
+    response = out / "dur_abi_v1_spec.link.rsp"
+    spec214.demand(all(path.is_file() for path in (header, archive, response)),
+                   "build-c did not provide the documented header, archive and response file")
+    command, arch = c_toolchain(platform.system(), platform.machine())
+    if arch is not None:
+        archs = spec214.invoke(["xcrun", "lipo", "-archs", archive], root, env, 20)
+        spec214.success(archs, "inspect archive architecture")
+        spec214.demand(archs.stdout.split() == [arch], f"expected archive architecture {arch}, got {archs.stdout!r}")
     caller = root / "caller.c"
     caller.write_text(C_CALLER, encoding="utf-8")
     exe = root / "caller"
-    spec214.success(spec214.invoke(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                                   "-I", out, caller, archive, "-ldl", "-lpthread", "-lm",
-                                   "-lrt", "-lutil", "-o", exe], root, env), "compile/link C caller")
+    spec214.success(spec214.invoke([*command, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                                   "-I", out, caller, archive, f"@{response}", "-o", exe],
+                                  root, env), "compile/link C caller")
     spec214.check_runtime(spec214.invoke([exe], root, env, 10), "C ABI contracts verified", None)
 
 
@@ -112,6 +130,40 @@ def trap_vm(root, tool, env):
     must_fail(spec214.invoke([tool, "run", program], root, env, 10), ("arithmetic trap",), "VM runtime")
 
 
+FLOW_CASES = (
+    ("nested-false-then-true",
+     "int main() { int x = 5; if (x - 5) { return 1 / 0; } else { if (x) { return x * 8; } else { return 3; } } }",
+     "40"),
+    ("nested-true-then-false",
+     "int main() { int x = -6; if (x) { if (x + 6) { return 1 / 0; } else { return 18; } } else { return 3; } }",
+     "18"),
+)
+
+
+def flow_sources(root, tool, env, code, expected, malformed=False):
+    src, vm = root / "flow.dur", root / "flow.durb"
+    src.write_text(code, encoding="utf-8")
+    spec214.check_runtime(spec214.invoke([tool, "check-flow", src], root, env, 10), "OK", None)
+    spec214.success(spec214.invoke([tool, "build-flow", src, vm], root, env, 20), "DVM control-flow compile")
+    raw = vm.read_bytes()
+    spec214.demand(raw.startswith(b"DUR1"), "branching build must emit separate DUR1 bytecode")
+    if malformed:
+        vm.write_bytes(raw + b"\x00")
+        for op in ("verify", "run"):
+            must_fail(spec214.invoke([tool, op, vm], root, env, 10), ("trailing",), op)
+    else:
+        verify_vm(root, tool, env, vm)
+        spec214.check_runtime(spec214.invoke([tool, "run", vm], root, env, 10), expected, None)
+
+
+def flow_source_error(root, tool, env, code, expected):
+    src, vm = root / "flow.dur", root / "flow.durb"
+    src.write_text(code, encoding="utf-8")
+    for args in (["check-flow", src], ["build-flow", src, vm]):
+        must_fail(spec214.invoke([tool, *args], root, env, 15), expected, str(args[0]))
+    spec214.demand(not vm.exists(), "rejected flow program published bytecode")
+
+
 def deterministic_case(root, tool, env, code, rejected=None):
     src = root / "deterministic.dur"
     src.write_text(code, encoding="utf-8")
@@ -140,7 +192,7 @@ DETERMINISTIC_CASES = (
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--compiler", type=Path, help="DUR Next binary for Linux x64 C ABI cases")
+    cli.add_argument("--compiler", type=Path, help="DUR Next binary for C ABI cases on Linux x64 or macOS")
     cli.add_argument("--vm", type=Path, help="legacy DUR binary for portable bytecode cases")
     cli.add_argument("--deterministic-compiler", type=Path, help="DUR Next binary for opt-in deterministic subset cases")
     opt = cli.parse_args(argv)
@@ -155,8 +207,7 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="dur214-platform-") as name:
             root = Path(name)
             if opt.compiler:
-                spec214.demand(platform.system() == "Linux" and platform.machine() == "x86_64",
-                               "C ABI evidence lane is scoped to GNU/Linux x86_64")
+                c_toolchain(platform.system(), platform.machine())
                 tool = opt.compiler.resolve(strict=True)
                 spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), spec214.TARGET, None)
                 cases += [
@@ -172,7 +223,17 @@ def main(argv=None):
                     ("VM-STRUCTURE", "reject-uninitialized-register", tool,
                      lambda p, t, e: malformed_vm(p, t, e, "register")),
                     ("VM-TRAP", "runtime-trap-after-successful-verification", tool, trap_vm),
+                    ("VM-FLOW", "reject-flow-without-else", tool, lambda p, t, e:
+                     flow_source_error(p, t, e, "int main() { if (0) { return 1; } }", ("unexpected token",))),
+                    ("VM-FLOW", "reject-invalid-untaken-branch", tool, lambda p, t, e:
+                     flow_source_error(p, t, e, "int main() { if (0) { return missing; } else { return 3; } }",
+                                       ("unknown variable",))),
+                    ("VM-FLOW", "reject-flow-trailing-byte", tool, lambda p, t, e:
+                     flow_sources(p, t, e, FLOW_CASES[0][1], None, malformed=True)),
                 ]
+                for ident, code, expected in FLOW_CASES:
+                    cases.append(("VM-FLOW", ident, tool,
+                                  lambda p, t, e, code=code, expected=expected: flow_sources(p, t, e, code, expected)))
             if opt.deterministic_compiler:
                 tool = opt.deterministic_compiler.resolve(strict=True)
                 spec214.check_runtime(spec214.invoke([tool, "--version"], root, env, 10), spec214.TARGET, None)

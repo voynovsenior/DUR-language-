@@ -19,7 +19,8 @@ OWN = "examples/ownership141.dur"
 REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
-EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur",
+PORTABLE_FLOW = "examples/portable_flow.dur"
+EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 GAPS_PROJECT = "examples/gaps214"
@@ -105,6 +106,10 @@ def test_extracted(folder, executable, work, vm_name=None):
         check([vm, "build", folder / LEGACY_SCALAR, bytecode], work, sans, "")
         check([vm, "verify", bytecode], work, sans, "OK")
         check([vm, "run", bytecode], work, sans, "42")
+        flow = work / "flow.durb"
+        check([vm, "build-flow", folder / PORTABLE_FLOW, flow], work, sans, "")
+        check([vm, "verify", flow], work, sans, "OK")
+        check([vm, "run", flow], work, sans, "40")
 
 
 def package(variant, binary, vm_binary=None):
@@ -125,6 +130,9 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0018-explicit-borrowed-byte-returns.md",
                    "docs/adr/0019-standard-option-result.md",
                    "docs/adr/0020-scoped-function-modules.md",
+                   "docs/adr/0021-scoped-data-types.md",
+                   "docs/adr/0022-parametric-standard-sum-types.md",
+                   "docs/adr/0023-dur1-bounded-control-flow.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",
                    "docs/evidence/DUR-2.1.4-dev-b247358-hosts.md"]}}

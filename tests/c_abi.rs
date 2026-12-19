@@ -1,8 +1,14 @@
-#![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#![cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    )
+))]
 
 use std::{
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{self, Command, Output},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -51,6 +57,41 @@ fn success(out: Output) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap()
+}
+
+#[cfg(target_os = "macos")]
+fn darwin_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    }
+}
+
+fn c_compiler(archive: &Path) -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        let actual = success(
+            Command::new("xcrun")
+                .args(["lipo", "-archs"])
+                .arg(archive)
+                .output()
+                .expect("Xcode Command Line Tools lipo is required for the ABI integration test"),
+        );
+        assert_eq!(
+            actual.trim(),
+            darwin_arch(),
+            "archive must be native Mach-O"
+        );
+        let mut cc = Command::new("xcrun");
+        cc.args(["--sdk", "macosx", "clang", "-arch", darwin_arch()]);
+        cc
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert!(archive.is_file(), "missing native archive");
+        Command::new("cc")
+    }
 }
 
 const EXAMPLE: &str = r#"
@@ -127,7 +168,7 @@ fn c_harness_links_and_matches_native_with_scoped_traps() {
     let native = success(dur().arg("run").arg(&src).output().unwrap());
     assert_eq!(native.trim(), "75");
     for profile in ["debug", "speed", "size"] {
-        let lib = dir.0.join(profile);
+        let lib = dir.0.join(format!("native {profile}"));
         success(
             dur()
                 .args(["build-c", "--profile", profile])
@@ -138,22 +179,20 @@ fn c_harness_links_and_matches_native_with_scoped_traps() {
                 .unwrap(),
         );
         let exe = dir.0.join(format!("linked-{profile}"));
+        let archive = lib.join("libdur_abi_v1_demo.a");
+        let response = lib.join("dur_abi_v1_demo.link.rsp");
+        // Preserve the path as an OS string (paths may include spaces).
+        let mut response_arg = std::ffi::OsString::from("@");
+        response_arg.push(&response);
+        assert!(response.is_file(), "missing native linker response file");
         success(
-            Command::new("cc")
+            c_compiler(&archive)
                 .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
                 .arg(&lib)
                 .arg(&harness)
-                .arg(lib.join("libdur_abi_v1_demo.a"))
-                .args([
-                    "-lgcc_s",
-                    "-lutil",
-                    "-lrt",
-                    "-lpthread",
-                    "-lm",
-                    "-ldl",
-                    "-lc",
-                    "-o",
-                ])
+                .arg(&archive)
+                .arg(response_arg)
+                .arg("-o")
                 .arg(&exe)
                 .output()
                 .expect("C compiler is required for the ABI integration test"),
@@ -188,6 +227,7 @@ fn a_library_does_not_need_a_cli_entry_and_never_overwrites() {
         .unwrap()
         .success());
     assert!(!out.join("dur_abi_v1_new.h").exists());
+    assert!(!out.join("dur_abi_v1_new.link.rsp").exists());
     assert_eq!(
         fs::read_to_string(out.join("dur_abi_v1_other2.h")).unwrap(),
         header

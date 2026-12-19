@@ -1,7 +1,12 @@
 # ADR 0015: explicit scalar C ABI v1 profile
 
 Status: development; the interface is versioned, not a declaration of full DUR ABI stability.
-The first enabled host/target is Linux x86_64 GNU.
+The implemented host/target pairs are Linux x86_64 GNU, macOS Apple Silicon
+ARM64 (`aarch64-apple-darwin`), and macOS Intel x86_64
+(`x86_64-apple-darwin`). A CLI builds a library for its own architecture,
+including an Intel CLI under Rosetta; use the ARM64 CLI on Apple Silicon
+to produce an ARM64 archive. This is native compilation, not a universal
+binary or a cross-compiler.
 
 ```text
 dur-next build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR
@@ -9,7 +14,10 @@ dur-next build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR
 
 This command uses the existing checked project front end and host `rustc`,
 but not Cargo. It produces `dur_abi_v1_NAMESPACE.h` and
-`libdur_abi_v1_NAMESPACE.a` in a new directory. Imported source follows the
+`libdur_abi_v1_NAMESPACE.a` plus `dur_abi_v1_NAMESPACE.link.rsp` in a new
+directory. The response file records that Rust compilation's ordered native
+archive dependencies; pass it to the C compiler **after** the archive. It is
+a compiler response file, not a shell script. Imported source follows the
 existing local project rules. `main` is optional and is never exported.
 Every other function is exported under `dur_abi_v1_NAMESPACE_FUNCTION`.
 Namespaces match `[a-z][a-z0-9]{0,23}`. Exported function names are portable ASCII
@@ -25,7 +33,13 @@ bool positive(int a) { return a > 0; }
 
 ```sh
 dur-next build-c --profile speed math.dur demo ./out
-cc main.c -Iout out/libdur_abi_v1_demo.a -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc -o demo
+# Linux GNU:
+cc main.c -Iout out/libdur_abi_v1_demo.a @out/dur_abi_v1_demo.link.rsp -o demo
+
+# Apple Silicon, with Xcode Command Line Tools installed:
+xcrun --sdk macosx clang -arch arm64 main.c -Iout \
+  out/libdur_abi_v1_demo.a @out/dur_abi_v1_demo.link.rsp -o demo
+# Use -arch x86_64 on an Intel Mac with the Intel DUR CLI.
 ```
 
 ```c
@@ -67,4 +81,9 @@ int main(void) {
   The archive contains the Rust standard runtime and links with system
   libraries. Building and linking later with an incompatible toolchain is
   outside the supported profile. The integration test links and runs a real
-  C11 harness with GNU `cc` on Linux x86_64.
+  C11 harness with `cc` on Linux x86_64 and SDK Clang on native macOS runners.
+  On macOS it also checks the archive architecture with `lipo` before linking.
+
+The targets and response-file mechanism follow the
+[Rust macOS target documentation](https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html)
+and [rustc native static library print option](https://doc.rust-lang.org/rustc/command-line-arguments/print-options.html#native-static-libs).

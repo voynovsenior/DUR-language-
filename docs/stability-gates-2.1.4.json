@@ -17,19 +17,19 @@
     {
       "id": "language.traits-generics",
       "status": "blocked",
-      "reason": "Explicit scalar static dispatch and defaults do not establish user-defined generic types, associated types, general receiver lifetimes, or coherence across arbitrary implementations.",
+      "reason": "Restricted Copy-like parameters in standard sum types extend the generic function profile; user-defined generic types, associated types, general receiver lifetimes and general coherence remain unverified.",
       "evidence": []
     },
     {
       "id": "language.algebraic-types",
       "status": "blocked",
-      "reason": "Built-in concrete nested Option and Result, bounded user Copy-payload enums, and exhaustive statement matches are implemented. Generic user-defined types, non-Copy payloads and general error propagation remain unverified.",
+      "reason": "Nested Option and Result, including generic function wrappers, and exhaustive statement matches are implemented in a bounded profile. User-defined generic types, non-Copy payloads and general error propagation remain unverified.",
       "evidence": []
     },
     {
       "id": "language.modules-visibility-packages",
       "status": "blocked",
-      "reason": "Opt-in scoped function modules enforce public exports and qualified direct imports while preserving flat legacy linking. Type/trait export rules, independent module compilation and locked external dependencies remain unverified.",
+      "reason": "Opt-in scoped modules expose functions and selected nominal data types while rejecting private leaks; trait export, independent module compilation and locked external dependencies remain unverified.",
       "evidence": []
     },
     {
@@ -47,13 +47,13 @@
     {
       "id": "compiler.native-abi",
       "status": "blocked",
-      "reason": "Versioned scalar C exports are tested on Linux x86_64 GNU. They do not establish cross-target interoperation, general data layout, complex types, or the complete native ABI.",
+      "reason": "Versioned scalar C exports support designated native Linux and macOS hosts. The full native ABI, cross-target interoperation, general data layout and complex types remain unverified.",
       "evidence": []
     },
     {
       "id": "compiler.deterministic-vm",
       "status": "blocked",
-      "reason": "Validated straight-line i64 DUR0 bytecode does not establish a complete deterministic DUR VM with general control flow, checked host effects and transactional state.",
+      "reason": "DUR0 and forward-only integer DUR1 bytecode have bounded validation and execution. This does not establish a complete deterministic DUR VM with general control flow, checked host effects and transactional state.",
       "evidence": []
     },
     {

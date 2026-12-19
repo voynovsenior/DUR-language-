@@ -167,6 +167,61 @@ ADT_CHECKS += [
      "int extract(Option<int> v) { match (v) { Option::Some(n) => { return n; } } } int main() { return 0; }",
      ("non-exhaustive match for option: missing none",)),
 ]
+GENERIC_OPTION_DECL = """
+Option<T> wrap<T>(T value) { return Option<T>::Some(value); }
+T unwrap_or<T>(Option<T> value, T fallback) {
+    match (value) {
+        Option::Some(found) => { return found; },
+        Option::None => { return fallback; }
+    }
+}
+"""
+GENERIC_OPTION_RESULT_RUNTIME = GENERIC_OPTION_DECL + """
+Result<T, E> checked<T, E>(T ok, E err, bool success) {
+    if (success) { return Result<T, E>::Ok(ok); }
+    return Result<T, E>::Err(err);
+}
+int value(Result<int, bool> result) {
+    match (result) {
+        Result::Ok(number) => { return number; },
+        Result::Err(error) => { if (error) { return 7; } return 3; }
+    }
+}
+bool nested_present<T, E>(Option<Result<T, E>> nested) {
+    match (nested) {
+        Option::None => { return false; },
+        Option::Some(result) => {
+            match (result) {
+                Result::Ok(number) => { return true; },
+                Result::Err(error) => { return false; }
+            }
+        }
+    }
+}
+int main() {
+    if (!nested_present(Option<Result<int, bool>>::Some(Result<int, bool>::Ok(1)))) { return 0; }
+    int a = unwrap_or(wrap(20), 0);
+    int b = unwrap_or(Option<int>::None, 2);
+    int c = value(checked(13, false, true));
+    return a + b + c + value(checked(9, true, false));
+}
+"""
+ADT_CHECKS += [
+    ("ADT-PARAMETRIC-WRAPPERS", "generic-wrappers-and-two-leaf-parameters", GENERIC_OPTION_RESULT_RUNTIME, ()),
+    ("ADT-PARAMETRIC-WRAPPERS", "infer-from-wrapper-alone",
+     "bool present<T>(Option<T> v) { match (v) { Option::Some(x) => { return true; }, "
+     "Option::None => { return false; } } } int main() { if (present(Option<int>::None)) { return 1; } return 0; }",
+     ()),
+    ("ADT-PARAMETRIC-WRAPPERS", "reject-conflicting-wrapper-and-leaf",
+     GENERIC_OPTION_DECL + "int main() { if (unwrap_or(Option<int>::None, true)) { return 1; } return 0; }",
+     ("type mismatch", "conflict", "incompatible")),
+    ("ADT-PARAMETRIC-WRAPPERS", "reject-return-only-type-parameter",
+     "Option<T> empty<T>() { return Option<T>::None; } int main() { return 0; }",
+     ("infer", "parameter")),
+    ("ADT-PARAMETRIC-WRAPPERS", "reject-wrapper-as-direct-leaf",
+     "T id<T>(T value) { return value; } int main() { Option<int> v = id(Option<int>::None); return 0; }",
+     ("generic", "copy", "unsupported")),
+]
 EXPECTED_STAGES = {
     "exclusive-parent-suspended": "ownership", "explicit-exclusivity-not-escalated": "type",
     **{ident: "type" for _, ident, _, hints in ADT_CHECKS if hints},
@@ -213,6 +268,35 @@ SCOPED_CHECKS = [
      SCOPED_APP + "import lib.helper; int main() { return lib.math.value(); }",
      SCOPED_FILES + (("lib/helper.dur", "module lib.helper; import lib.math; pub int helper() { return lib.math.value(); }"),),
      ("module 'lib.math' is not directly imported",)),
+]
+SCOPED_TYPES_FILE = (
+    "module lib.codec; pub enum Frame { Data(int), Empty } "
+    "enum Hidden { Data(int) } pub struct Point { int x; } "
+)
+SCOPED_TYPES_FILES = (("lib/codec.dur", SCOPED_TYPES_FILE),)
+SCOPED_TYPES_RUNTIME = SCOPED_APP + "import lib.codec; " + """
+int main() {
+    lib.codec.Frame f = lib.codec.Frame::Data(41);
+    lib.codec.Point p = lib.codec.Point { x: 1 };
+    match (f) {
+        lib.codec.Frame::Data(n) => { return n + p.x; },
+        lib.codec.Frame::Empty => { return 0; }
+    }
+}
+"""
+SCOPED_CHECKS += [
+    ("MOD-QUALIFIED-TYPES", "qualified-public-enum-and-record",
+     SCOPED_TYPES_RUNTIME, SCOPED_TYPES_FILES, ()),
+    ("MOD-QUALIFIED-TYPES", "qualified-private-type-rejected",
+     SCOPED_APP + "import lib.codec; int main() { lib.codec.Hidden value = lib.codec.Hidden::Data(4); return 0; }",
+     SCOPED_TYPES_FILES, ("type 'lib.codec.hidden' is private",)),
+    ("MOD-QUALIFIED-TYPES", "nested-private-type-cannot-leak",
+     SCOPED_APP + "import lib.codec; int main() { return 0; }",
+     (("lib/codec.dur", SCOPED_TYPES_FILE + "pub Option<Hidden> leak() { return Option<Hidden>::None; }"),),
+     ("public declaration exposes private type 'hidden'",)),
+    ("MOD-QUALIFIED-TYPES", "unqualified-imported-type-rejected",
+     SCOPED_APP + "import lib.codec; int main() { Frame value = lib.codec.Frame::Data(4); return 0; }",
+     SCOPED_TYPES_FILES, ("unknown local type", "unqualified")),
 ]
 BORROW_RETURN_CHECKS = [
     ("OWN-RETURN-ORIGIN", "return-annotated-input", RETURN_VIEW_RUNTIME, ()),
@@ -271,6 +355,7 @@ def runtime_cases():
         ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
         ("ADT-MATCH", "match-dispatch-both-variants", ENUM_OK, "42", None),
         ("ADT-OPTION-RESULT", "all-four-option-result-discriminants", OPTION_RESULT_RUNTIME, "42", None),
+        ("ADT-PARAMETRIC-WRAPPERS", "generic-wrapper-native-dispatch", GENERIC_OPTION_RESULT_RUNTIME, "42", None),
         ("NUM-DIV", "signed-min-divide-negative-one",
          "int main() { int min = -9223372036854775807 - 1; return min / -1; }", None, "division overflow"),
         ("NUM-CHECKED", "signed-min-negation",
@@ -453,6 +538,10 @@ def main(argv=None):
             path.mkdir()
             rows.append(record("MOD-QUALIFIED-VIS", "scoped-duplicate-names-native", "native-profiles-and-opt0-opt3",
                                lambda: native_equal(tool, path, env, SCOPED_RUNTIME, "42", None, SCOPED_SHARED_NAMES)))
+            path = root / "scoped-public-enum-and-record-native"
+            path.mkdir()
+            rows.append(record("MOD-QUALIFIED-TYPES", "scoped-public-enum-and-record-native", "native-profiles-and-opt0-opt3",
+                               lambda: native_equal(tool, path, env, SCOPED_TYPES_RUNTIME, "42", None, SCOPED_TYPES_FILES)))
             for rule, ident, source, value, trap in runtime_cases():
                 path = root / ident
                 path.mkdir()

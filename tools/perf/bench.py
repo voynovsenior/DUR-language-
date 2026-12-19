@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Measure the real dur-next CLI, never substitute estimates for missing data."""
+import argparse
+import hashlib
+import json
+import math
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SUFFIX = '.exe' if os.name == 'nt' else ''
+SCHEMA = 'dur-perf/1'
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def measurement(values):
+    if not values or any(not math.isfinite(x) or x < 0 for x in values):
+        raise ValueError('invalid timing samples')
+    ordered = sorted(values)
+    return {'samples_ms': values, 'median_ms': statistics.median(values),
+            'p95_ms': ordered[math.ceil(0.95 * len(values)) - 1]}
+
+
+def execute(args, cwd, env, expect=None, timeout=120):
+    start = time.perf_counter_ns()
+    p = subprocess.run([str(x) for x in args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, errors='replace', timeout=timeout)
+    elapsed = (time.perf_counter_ns() - start) / 1e6
+    if p.returncode != 0 or (expect is not None and p.stdout.strip() != expect):
+        raise RuntimeError(f'{Path(str(args[0])).name} {args[1:]}: exit {p.returncode}; '
+                           f'expected {expect!r}; stdout={p.stdout[-800:]!r}; stderr={p.stderr[-1200:]!r}')
+    return p.stdout.strip(), elapsed
+
+
+def meta_tool(args, env):
+    try:
+        return execute(args, ROOT, env, timeout=10)[0]
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return None
+
+
+def safe_env():
+    env = os.environ.copy()
+    for key in ('DUR_STORAGE_ROOT', 'DUR_NET_ADDR'):
+        env.pop(key, None)
+    env['CARGO_NET_OFFLINE'] = 'true'
+    return env
+
+
+def edit_inputs(folder, state):
+    opts = [('int answer(int n) { return n + 1; }', 'answer(40)'),
+            ('int answer(int n) { return n + 2; }', 'answer(40)'),
+            ('int answer(int n, int d) { return n + d; }', 'answer(40, 3)')]
+    decl, expr = opts[state]
+    root = folder / 'main.dur'
+    lib = folder / 'values.dur'
+    new = {root: f'import values;\nint main() {{ return {expr}; }}\n',
+           lib: f'module values;\n{decl}\n'}
+    for path, content in new.items():
+        if not path.exists() or path.read_text(encoding='utf-8') != content:
+            path.write_text(content, encoding='utf-8')
+    return root
+
+
+def run(compiler, samples):
+    if not 3 <= samples <= 101:
+        raise ValueError('samples must be in [3, 101]')
+    compiler = compiler.resolve(strict=True)
+    env = safe_env()
+    ledger = ROOT / 'examples' / 'ledger_batch.dur'
+    times = {}
+    def record(label, args, wd, expected=None):
+        _, elapsed = execute(args, wd, env, expected)
+        times.setdefault(label, []).append(elapsed)
+    sizes = {'compiler': compiler.stat().st_size, 'built_ledger_samples': []}
+    version, _ = execute([compiler, '--version'], ROOT, env)
+    with tempfile.TemporaryDirectory(prefix='dur-perf-') as tmp:
+        folder = Path(tmp)
+        for index in range(samples):
+            wd = folder / str(index)
+            wd.mkdir()
+            src = wd / 'ledger_batch.dur'
+            shutil.copyfile(ledger, src)
+            output = wd / ('ledger' + SUFFIX)
+            record('ledger.check_fresh_workspace', [compiler, 'check', src], wd, 'OK')
+            record('ledger.check_unchanged', [compiler, 'check', src], wd, 'OK')
+            record('ledger.build_fresh_output', [compiler, 'build', src, output], wd)
+            if not output.is_file() or output.stat().st_size == 0:
+                raise RuntimeError('build returned success without an executable')
+            sizes['built_ledger_samples'].append(output.stat().st_size)
+            record('ledger.native_process_start_to_exit', [output], wd, '910')
+            # Prepare the predecessor state before measuring the edit; the edit itself is not timed.
+            for state, tag in enumerate(('initial', 'local_body_edit', 'signature_and_consumer_edit')):
+                entry = edit_inputs(wd, state)
+                record('modules.check_' + tag, [compiler, 'check', entry], wd, 'OK')
+                # Validate each edited program's meaning outside the timed interval, at a new path.
+                exe = wd / (f'state{state}' + SUFFIX)
+                execute([compiler, 'build', entry, exe], wd, env)
+                execute([exe], wd, env, str(41 + state))
+        peak = None
+        # GNU time reports the maximum RSS, not aggregate concurrent RSS. Use a separate untimed run.
+        if sys.platform.startswith('linux') and Path('/usr/bin/time').is_file():
+            peak_file = folder / 'max-rss'
+            execute(['/usr/bin/time', '-f', '%M', '-o', peak_file, compiler, 'check', ledger], folder, env, 'OK')
+            peak = int(peak_file.read_text().strip())
+    return {'schema': SCHEMA, 'samples': samples, 'git_commit': meta_tool(['git', 'rev-parse', 'HEAD'], env),
+            'suite_sha256': digest(Path(__file__)), 'fixture_sha256': digest(ledger), 'compiler_sha256': digest(compiler), 'compiler_version': version,
+            'machine': {'system': platform.system(), 'release': platform.release(), 'architecture': platform.machine(),
+                        'processor': platform.processor() or None, 'logical_cpus': os.cpu_count(),
+                        'rustc': meta_tool(['rustc', '-vV'], env), 'python': platform.python_version()},
+            'method': 'Elapsed wall time per fresh CLI process, p95 nearest rank. Host caches not evicted. '
+                      'Fresh project/output is not cold hardware. Edited checks do not prove incremental reuse. '
+                      'Native time includes process startup. Informational baseline, no regression SLA.',
+            'timings': {name: measurement(vals) for name, vals in times.items()}, 'sizes_bytes': sizes,
+            'ledger_check_max_rss_kib_gnu_time': peak}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compiler', required=True, type=Path)
+    parser.add_argument('--samples', type=int, default=9)
+    parser.add_argument('--runner-id', help='stable, nonsecret label for a dedicated fixed machine; omit for hosted CI')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        report = run(args.compiler, args.samples)
+        report['runner_id'] = args.runner_id
+        args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n', encoding='utf-8')
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+        parser.exit(1, f'benchmark failed: {e}\n')
+    print(f'{report["compiler_version"]}: {args.samples} samples per scenario; {args.output}')
+    for name, result in report['timings'].items():
+        print(f'{name}: median {result["median_ms"]:.3f} ms, p95 {result["p95_ms"]:.3f} ms')
+
+
+if __name__ == '__main__':
+    main()

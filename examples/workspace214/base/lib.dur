@@ -1,0 +1,2 @@
+module vendor.base.lib;
+int workspace_major() { return 2; }

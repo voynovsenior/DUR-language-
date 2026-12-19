@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "root": "app",
+  "packages": {
+    "app": {"path": "app", "version": "2.1.4", "dependencies": {"calc": "1.0.0"}, "sources": ["main.dur"]},
+    "calc": {"path": "calc", "version": "1.0.0", "dependencies": {"base": "1.0.0"}, "sources": ["lib.dur"]},
+    "base": {"path": "base", "version": "1.0.0", "dependencies": {}, "sources": ["lib.dur"]}
+  }
+}

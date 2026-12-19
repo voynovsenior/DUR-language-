@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DUR 1.4.1 stable eligibility. This validates recorded evidence, not its authors' claims.
+"""DUR stable eligibility. This validates recorded evidence, not its authors' claims.
 
 Default: exit 0 for a valid inventory, even if blocked. With --require-stable:
 0 = all required gates verified; 1 = valid inventory, but not stable. Any mode:
@@ -50,6 +50,23 @@ REQUIRED = {
         "Specify and verify parser, verifier and runtime limits, capability restrictions and error behavior; run fuzz, regression and differential suites."),
     "safety.independent-review": (
         "Record completed independent review for the release candidate, including dependency inventory, trusted boundaries, resolved blocking findings and residual limitations."),
+}
+
+
+CANDIDATES = {
+    TARGET: (DEFAULT, REQUIRED),
+    "2.1.4": (
+        DEFAULT.with_name("stability-gates-2.1.4.json"),
+        {
+            **REQUIRED,
+            "compiler.performance-regression": (
+                "Publish a baseline and justified regression budgets on fixed runners for "
+                "clean and incremental builds, peak memory, executable size and representative workload performance."),
+            "ecosystem.reference-projects": (
+                "Build and test representative projects with the shipped tools and locked dependencies; "
+                "distinguish supported profiles and targets from experimental demos."),
+        },
+    ),
 }
 
 
@@ -107,7 +124,8 @@ def evidence_record(record, root, context):
     return name
 
 
-def read_manifest(path):
+def read_manifest(path, target=TARGET):
+    _, required = CANDIDATES[target]
     with path.open("rb") as stream:
         raw = stream.read(MAX_MANIFEST + 1)
     need(len(raw) <= MAX_MANIFEST, "manifest is too large")
@@ -116,16 +134,16 @@ def read_manifest(path):
     fields(obj, ("schema_version", "target", "gates"), "manifest")
     need(type(obj["schema_version"]) is int and obj["schema_version"] == 1,
          "unsupported manifest schema_version")
-    need(obj["target"] == TARGET, "expected stable target " + TARGET)
+    need(obj["target"] == target, "expected stable target " + target)
     gates = obj["gates"]
-    need(type(gates) is list and len(gates) == len(REQUIRED),
-         "expected the complete set of %d required gates" % len(REQUIRED))
+    need(type(gates) is list and len(gates) == len(required),
+         "expected the complete set of %d required gates" % len(required))
     root = path.resolve(strict=True).parent
     by_id = {}
     for gate in gates:
         fields(gate, ("id", "status", "reason", "evidence"), "gate")
         key = gate["id"]
-        need(type(key) is str and key in REQUIRED, "unknown or malformed gate id")
+        need(type(key) is str and key in required, "unknown or malformed gate id")
         need(key not in by_id, "duplicate gate id: " + key)
         status = gate["status"]
         need(status in ("blocked", "verified"), key + ": unknown status")
@@ -138,19 +156,21 @@ def read_manifest(path):
             name = evidence_record(record, root, "%s.evidence[%d]" % (key, index))
             need(name not in paths, key + ": duplicate evidence path")
             paths.add(name)
-        by_id[key] = dict(gate, criterion=REQUIRED[key])
-    need(set(by_id) == set(REQUIRED), "missing required gate")
-    return [by_id[key] for key in REQUIRED]
+        by_id[key] = dict(gate, criterion=required[key])
+    need(set(by_id) == set(required), "missing required gate")
+    return [by_id[key] for key in required]
 
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--manifest", type=Path, default=DEFAULT)
+    cli.add_argument("--candidate", choices=CANDIDATES, default=TARGET)
+    cli.add_argument("--manifest", type=Path)
     cli.add_argument("--json", action="store_true", help="emit a machine-readable report")
     cli.add_argument("--require-stable", action="store_true", help="exit 1 for a blocked target")
     options = cli.parse_args(argv)
     try:
-        gates = read_manifest(options.manifest)
+        default, _ = CANDIDATES[options.candidate]
+        gates = read_manifest(options.manifest or default, options.candidate)
     except (ValueError, OSError, RecursionError, RuntimeError) as exc:
         # Keep structured output valid even for malformed inputs and I/O failures.
         if options.json:
@@ -160,12 +180,12 @@ def main(argv=None):
         return 2
     blocked = [g["id"] for g in gates if g["status"] == "blocked"]
     if options.json:
-        print(json.dumps({"valid": True, "target": TARGET, "stable": not blocked,
+        print(json.dumps({"valid": True, "target": options.candidate, "stable": not blocked,
                           "verified": len(gates) - len(blocked),
                           "required": len(gates), "blocked": blocked, "gates": gates}))
     else:
         print("DUR %s: %s (%d/%d gates verified)" %
-              (TARGET, "BLOCKED" if blocked else "VERIFIED", len(gates)-len(blocked), len(gates)))
+              (options.candidate, "BLOCKED" if blocked else "VERIFIED", len(gates)-len(blocked), len(gates)))
         for g in gates:
             print("  %-8s %-35s %s" % (g["status"], g["id"], g["reason"]))
     return int(bool(blocked) and options.require_stable)

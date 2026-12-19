@@ -277,6 +277,9 @@ impl Project {
         }
         self.active.pop();
         self.program.traits.append(&mut program.traits);
+        self.program
+            .static_methods
+            .append(&mut program.static_methods);
         self.program.impls.append(&mut program.impls);
         self.program.structs.append(&mut program.structs);
         self.program.functions.append(&mut program.functions);
@@ -306,6 +309,7 @@ pub(super) fn load(entry: &Path) -> Result<Program, String> {
         bytes: 0,
         program: Program {
             traits: Vec::new(),
+            static_methods: Vec::new(),
             impls: Vec::new(),
             structs: Vec::new(),
             functions: Vec::new(),

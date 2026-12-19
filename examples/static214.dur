@@ -1,0 +1,10 @@
+trait Rank {
+    static int rank(Self value);
+}
+impl Rank for int {
+    static int rank(int value) { return value + 1; }
+}
+impl Rank for bool {
+    static int rank(bool value) { if (value) { return 1; } return 0; }
+}
+int main() { return Rank::int::rank(40) + Rank::bool::rank(true); }

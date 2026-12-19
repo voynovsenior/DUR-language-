@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Executed, explicitly partial DUR 2.1.4 specification evidence. This never approves a release."""
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+import spec_matrix as legacy
+
+TARGET = "DUR Next 2.1.4-dev"
+ROOT = Path(__file__).resolve().parents[2]
+RULE_DOC = ROOT / "docs" / "specification" / "DUR-2.1.4-selected-rules.md"
+HISTORICAL_RULES = {
+    "LEX-COMMENT": ("line-comment-decimal",), "LEX-STRING": ("unterminated-string",),
+    "TYPE-SCALAR": ("finite-scalar-types", "no-implicit-conversion", "mixed-array-elements"),
+    "DECL-BIND": ("mutable-binding", "immutable-binding", "duplicate-binding"),
+    "EXPR-INDEX": ("index-fixed-array", "boolean-index"), "CTRL-FLOW": ("both-branches-return", "non-bool-condition", "missing-return-path"),
+    "TRAIT-MARKER": ("scalar-marker-bound", "no-marker-implementation", "duplicate-marker-impl", "method-trait-not-supported"),
+    "TYPE-GENERIC": ("no-mixed-type-parameter",), "LEX-RESERVED": ("reserved-return-as-binding",),
+    "LIB-CODEC": ("bounded-byte-codec-surface",), "LIB-RESULT": ("selected-typed-conversion",),
+    "MOD-IMPORT": ("local-dotted-import", "missing-local-module", "wrong-module-header"),
+    "PKG-MANIFEST": ("valid-local-manifest", "malformed-local-manifest"),
+}
+# Entry labels identify the exact rule being sampled, not whole sections which conform.
+OWN = 'own Bytes owner = own_bytes(bytes_from_hex("2a")); '
+MUT = 'mut ' + OWN
+USE = 'return bytes_get(borrow_bytes(view), 0);'
+CHECKS = [
+    ("OWN-TRANSFER", "move-destination-live", OWN + 'own Bytes next = move owner; ref Bytes view = ref next; ' + USE, ()),
+    ("OWN-TRANSFER", "moved-source-unavailable", OWN + 'own Bytes next = move owner; ref Bytes view = ref owner; ' + USE, ('dur-o001:',)),
+    ("OWN-ALIAS", "two-shared-loans", OWN + 'ref Bytes first = ref owner; ref Bytes second = ref owner; return bytes_len(borrow_bytes(first)) + bytes_len(borrow_bytes(second));', ()),
+    ("OWN-ALIAS", "overlapping-loans", MUT + 'ref Bytes view = ref owner; mut ref Bytes writer = mut ref owner; int n = replace_bytes(writer, bytes_from_hex("35")); ' + USE, ('dur-o002:',)),
+    ("OWN-JOIN", "conditional-move-then-read", OWN + 'if (true) { own Bytes dest = move owner; } ref Bytes view = ref owner; ' + USE, ('dur-o001:',)),
+    ("OWN-LOAN-END", "last-use-before-new-loan", MUT + 'ref Bytes view = ref owner; Bytes snapshot = borrow_bytes(view); mut ref Bytes writer = mut ref owner; int x = replace_bytes(writer, snapshot); return x;', ()),
+]
+TRAIT = "trait Rank { static int rank(Self x); } "
+IMPL = "impl Rank for int { static int rank(int v) { return v + 1; } } "
+TRAIT_CHECKS = [
+    ("TRAIT-STATIC", "qualified-static-call", TRAIT + IMPL + "int main() { return Rank::int::rank(41); }", ()),
+    ("TRAIT-STATIC", "missing-method", TRAIT + "impl Rank for int {} int main() { return 0; }",
+     ("missing static method rank::rank",)),
+    ("TRAIT-STATIC", "unimplemented-receiver", TRAIT + IMPL + "int main() { return Rank::bool::rank(true); }",
+     ("unknown function: @rank::bool::rank",)),
+]
+# All paths and commands come from this suite. Native fixtures are scalar-only, have no
+# capabilities or external dependencies, and are executed with explicit timeouts.
+def trunc_div(a, b):
+    q = abs(a) // abs(b)
+    return -q if (a < 0) != (b < 0) else q
+
+def arithmetic_oracle():
+    # Exhaust all 19 x 8 signed pairs; constant expected results come from independent Python.
+    data = [(a, b) for a in range(-9, 10) for b in (-7, -4, -2, -1, 1, 2, 4, 7)]
+    lines = ["int pair(int a, int b, int q, int r) { if (a / b != q || a % b != r) { return 1; } return 0; }",
+             "int main() { mut int mismatches = 0;"]
+    for a, b in data:
+        q = trunc_div(a, b)
+        r = a - b * q
+        lines.append(f"mismatches += pair({a}, {b}, {q}, {r});")
+    return "\n".join(lines + ["return mismatches; }"])
+
+def runtime_cases():
+    return [
+        ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
+        ("TRAIT-STATIC", "static-dispatch-value", TRAIT + IMPL + "int main() { return Rank::int::rank(41); }", "42", None),
+        ("EXPR-SHORT", "skip-trapping-rhs",
+         "bool trouble(int x) { return 1 / x > 0; } int main() { if (false && trouble(0)) { return 3; } if (true || trouble(0)) { return 77; } return 2; }", "77", None),
+        ("EXPR-INDEX", "bounds-valid", "int main() { int[3] a = [5, 6, 8]; return a[2] + a[0]; }", "13", None),
+        ("EXPR-INDEX", "bounds-invalid", "int main() { int[2] a = [5, 6]; return a[2]; }", None, "index out of bounds"),
+        ("NUM-CHECKED", "signed-max-plus-one", "int main() { return 9223372036854775807 + 1; }", None, "addition overflow"),
+        ("NUM-DIV", "division-by-zero", "int main() { return 1 / 0; }", None, "division by zero"),
+        ("EXPR-ORDER", "first-argument-traps-first",
+         "int f(int a, int b) { return a + b; } int main() { return f(1 / 0, 1 % 0); }", None, "division by zero"),
+        ("NUM-FLOAT", "finite-round-trip",
+         "int main() { float64 v = 0.25 + 0.50; if (v == 0.75) { return 75; } return 0; }", "75", None),
+        ("NUM-FLOAT", "reject-infinite-result",
+         "int main() { float64 v = 1.0e308 * 2.0; if (v > 0.0) { return 1; } return 0; }", None, "multiplication overflow"),
+        ("NUM-FLOAT", "zero-over-negative-zero",
+         "int main() { float64 v = 0.0 / -0.0; if (v == 0.0) { return 1; } return 0; }", None, "division by zero"),
+    ]
+
+def demand(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+def linked_rules(groups, rules_text):
+    old = {case: rule for rule, cases in HISTORICAL_RULES.items() for case in cases}
+    count = sum(map(len, HISTORICAL_RULES.values()))
+    actual = [c["id"] for g in groups for c in g["cases"]]
+    demand(len(old) == count == len(actual) and set(actual) == set(old),
+           "historical fixture to rule mapping is incomplete or ambiguous")
+    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS} | {c[0] for c in runtime_cases()}
+    documented = re.findall(r"^### `([A-Z-]+)`$", rules_text, re.MULTILINE)
+    demand(set(documented) == required and len(documented) == len(required),
+           "rule document and tested rules differ; every selected rule needs one definition")
+    return old
+
+def invoke(argv, cwd, env, timeout=60):
+    return subprocess.run(list(map(str, argv)), cwd=cwd, env=env, encoding="utf-8",
+                          capture_output=True, timeout=timeout, check=False)
+
+def success(out, op):
+    demand(out.returncode == 0, f"{op} exit={out.returncode}: {out.stderr[:1800]}")
+
+def isolated_checker(tool, folder, env, empty, source, hints):
+    src = folder / 'main.dur'
+    src.write_text(source + "\n", encoding="utf-8")
+    isolated = {**env, "PATH": str(empty), "CARGO": str(empty / 'cargo'), "RUSTC": str(empty / 'rustc')}
+    out = invoke([tool, 'check-json', src], folder, isolated)
+    report = legacy.parse(out.stdout)
+    demand(isinstance(report, dict) and not out.stderr, "expected checker JSON without stderr")
+    if not hints:
+        demand(out.returncode == 0 and report.get('ok') is True and report.get('diagnostic', 1) is None,
+               f"expected successful isolated check: {report}")
+        return
+    diag = report.get('diagnostic')
+    demand(out.returncode == 1 and report.get('ok') is False and isinstance(diag, dict)
+           and diag.get('severity') == 'error', "expected an ordinary checker rejection")
+    msg = diag.get('message')
+    demand(isinstance(msg, str) and not any(s in msg.casefold() for s in (
+        'could not start host', 'no such file or directory', 'not found in path', 'toolchain not installed')),
+        f"invalid checker diagnostic: {msg}")
+    demand(any(s in msg.casefold() for s in hints), f"unexpected diagnostic: {msg}")
+
+def check_runtime(out, value, trap):
+    if trap is None:
+        demand(out.returncode == 0 and out.stdout.splitlines() == [value] and not out.stderr,
+               f"expected value {value!r}; got {out.returncode}, {out.stdout[:180]!r}, {out.stderr[:180]!r}")
+    else:
+        demand(out.returncode == 1 and not out.stdout and len(out.stderr.splitlines()) == 1
+               and out.stderr.strip() in (f"DUR: execution trap: {trap}", f"DUR: arithmetic trap: {trap}"),
+               f"expected DUR trap {trap!r}; got {out.returncode}, {out.stdout[:180]!r}, {out.stderr[:180]!r}")
+
+def native_equal(tool, folder, env, source, value, trap):
+    src = folder / "test.dur"
+    src.write_text(source, encoding="utf-8")
+    exe = ".exe" if os.name == "nt" else ""
+    for profile in (None, "debug", "speed", "size"):
+        build = folder / ("native-" + (profile or "default") + exe)
+        flags = ["--profile", profile] if profile else []
+        success(invoke([tool, "build", *flags, src, build], folder, env),
+                "DUR native build " + (profile or "default"))
+        check_runtime(invoke([build], folder, env, 10), value, trap)
+    generated = invoke([tool, "emit-rust", src], folder, env)
+    success(generated, "emit-rust")
+    rust = folder / "refimpl.rs"
+    rust.write_text(generated.stdout, encoding="utf-8")
+    for level in ("0", "3"):
+        path = folder / ("opt" + level + exe)
+        success(invoke(["rustc", "--edition=2021", "-C", f"opt-level={level}", "-C",
+                        "overflow-checks=yes", rust, "-o", path], folder, env), "rustc -O" + level)
+        check_runtime(invoke([path], folder, env, 10), value, trap)
+
+def record(rule, ident, operation, run):
+    try:
+        run()
+        return dict(rule=rule, id=ident, operation=operation, passed=True)
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as err:
+        return dict(rule=rule, id=ident, operation=operation, passed=False, error=str(err)[:2000])
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--compiler", required=True, type=Path)
+    cli.add_argument("--json", action="store_true")
+    cli.add_argument("--require-complete", action="store_true",
+                     help="exit 1 for any partial or unsupported group, even when all selected cases pass")
+    opt = cli.parse_args(argv)
+    try:
+        tool = opt.compiler.resolve(strict=True)
+        groups = legacy.matrix(legacy.MANIFEST, ROOT)
+        historical = linked_rules(groups, RULE_DOC.read_text(encoding='utf-8'))
+        env = os.environ.copy()
+        for key in ("DUR_STORAGE_ROOT", "DUR_NET_ADDR"):
+            env.pop(key, None)
+        with tempfile.TemporaryDirectory(prefix="dur214-spec-") as name:
+            root = Path(name)
+            version = invoke([tool, "--version"], root, env)
+            demand(version.returncode == 0 and version.stdout.strip() == TARGET and not version.stderr,
+                   "expected " + TARGET)
+            v = invoke(["rustc", "-V"], root, env)
+            success(v, "rustc -V")
+            # This lane tests evolution from the pinned 1.4.1 draft inventory. Its cases
+            # validate selected acceptance/rejection only; they do not prove a specification.
+            rows = []
+            for group in groups:
+                path = root / group["id"]
+                path.mkdir()
+                for case in group["cases"]:
+                    row = legacy.case_result(tool, path, env, case)
+                    rows.append(dict(rule=historical[case["id"]], group=group["id"], operation="legacy-check", **row))
+            empty = root / "no-tools"
+            empty.mkdir()
+            ownership_checks = [(r, i, "int main() { " + body + " }", h) for r, i, body, h in CHECKS]
+            for rule, ident, source, hints in ownership_checks + TRAIT_CHECKS:
+                path = root / ident
+                path.mkdir()
+                rows.append(record(rule, ident, "isolated-check", lambda: isolated_checker(tool, path, env, empty, source, hints)))
+            for rule, ident, source, value, trap in runtime_cases():
+                path = root / ident
+                path.mkdir()
+                rows.append(record(rule, ident, "native-profiles-and-opt0-opt3", lambda: native_equal(tool, path, env, source, value, trap)))
+        report = dict(target=TARGET, compiler=version.stdout.strip(), rustc=v.stdout.strip(),
+                      valid=True, complete=False, rules=len({r["rule"] for r in rows}), cases=len(rows), passed=sum(x["passed"] for x in rows),
+                      draft_groups={g["id"]: g["coverage"] for g in groups}, results=rows)
+        code = int(report["passed"] != len(rows) or opt.require_complete)
+    except (ValueError, OSError, subprocess.SubprocessError) as err:
+        report = dict(valid=False, complete=False, error=str(err))
+        code = 2
+    if opt.json:
+        print(json.dumps(report, ensure_ascii=True))
+    elif not report["valid"]:
+        print("invalid 2.1.4 conformance run:", report["error"], file=sys.stderr)
+    else:
+        print(f"{TARGET}: {report['passed']}/{report['cases']} selected cases; full conformance not established.")
+        for row in report["results"]:
+            if not row["passed"]:
+                print(f"FAIL {row['rule']} {row['id']}: {row['error']}")
+    return code
+
+if __name__ == "__main__":
+    sys.exit(main())

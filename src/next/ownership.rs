@@ -1,0 +1,381 @@
+//! Ownership-only CFG over resolved, typed, named byte places (ADR 0011).
+use super::ast::{Binary, Expr, Function, Program, Stmt, Type};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+type Id = usize;
+const MAX_NODES: usize = 32768;
+const MAX_WORK: usize = 1_000_000;
+const LIMIT: &str = "DUR-O004: byte ownership analysis budget exceeded";
+#[derive(Clone, Copy)]
+enum Binding {
+    Other,
+    Owner(Id),
+    Ref(Id),
+}
+#[derive(Clone, Copy)]
+struct Loan {
+    owner: Id,
+    exclusive: bool,
+}
+enum Event {
+    Nop,
+    Init(Id),
+    Move(Id),
+    Issue { loan: Id, via: Option<Id> },
+    Use(Vec<Id>),
+}
+struct Node {
+    ev: Event,
+    prev: Vec<Id>,
+    next: Vec<Id>,
+}
+struct Graph<'a> {
+    nodes: Vec<Node>,
+    at: Vec<Id>,
+    loans: Vec<Loan>,
+    owners: Vec<&'a str>,
+    scopes: Vec<BTreeMap<&'a str, Binding>>,
+    loops: Vec<(Id, Id)>,
+}
+
+impl<'a> Graph<'a> {
+    fn new() -> Self {
+        Self {
+            nodes: vec![Node {
+                ev: Event::Nop,
+                prev: vec![],
+                next: vec![],
+            }],
+            at: vec![0],
+            loans: vec![],
+            owners: vec![],
+            scopes: vec![BTreeMap::new()],
+            loops: vec![],
+        }
+    }
+    fn node(&mut self, ev: Event) -> Result<Id, String> {
+        let id = self.nodes.len();
+        if id >= MAX_NODES {
+            return Err(LIMIT.into());
+        }
+        self.nodes.push(Node {
+            ev,
+            prev: vec![],
+            next: vec![],
+        });
+        Ok(id)
+    }
+    fn edge(&mut self, a: Id, b: Id) {
+        self.nodes[a].next.push(b);
+        self.nodes[b].prev.push(a);
+    }
+    fn join(&mut self, to: Id) {
+        for pred in std::mem::take(&mut self.at) {
+            self.edge(pred, to)
+        }
+    }
+    fn step(&mut self, ev: Event) -> Result<Id, String> {
+        let n = self.node(ev)?;
+        self.join(n);
+        self.at.push(n);
+        Ok(n)
+    }
+    fn bind(&mut self, n: &'a str, b: Binding) {
+        self.scopes.last_mut().unwrap().insert(n, b);
+    }
+    fn lookup(&self, n: &str) -> Result<Binding, String> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.get(n).copied())
+            .ok_or_else(|| format!("DUR-O004: unresolved byte-analysis binding {n}"))
+    }
+    fn owner(&mut self, n: &'a str) -> Id {
+        let id = self.owners.len();
+        self.owners.push(n);
+        id
+    }
+    fn issue(&mut self, owner: Id, exclusive: bool, via: Option<Id>) -> Result<Id, String> {
+        let loan = self.loans.len();
+        self.loans.push(Loan { owner, exclusive });
+        self.step(Event::Issue { loan, via })?;
+        Ok(loan)
+    }
+    fn args(&mut self, vals: impl IntoIterator<Item = &'a Expr>) -> Result<(), String> {
+        let mut loans = Vec::new();
+        for v in vals {
+            if let Some(id) = self.expr(v)? {
+                loans.push(id);
+            }
+        }
+        if !loans.is_empty() {
+            self.step(Event::Use(loans))?;
+        }
+        Ok(())
+    }
+    fn expr(&mut self, e: &'a Expr) -> Result<Option<Id>, String> {
+        match e {
+            Expr::Name(n) => {
+                if let Binding::Ref(id) = self.lookup(n)? {
+                    let b = self.loans[id];
+                    return self.issue(b.owner, b.exclusive, Some(id)).map(Some);
+                }
+            }
+            Expr::Move(n) | Expr::Borrow(n) | Expr::BorrowMut(n) => {
+                let Binding::Owner(root) = self.lookup(n)? else {
+                    return Err("DUR-O004: expected owner".into());
+                };
+                if matches!(e, Expr::Move(_)) {
+                    self.step(Event::Move(root))?;
+                } else {
+                    return self
+                        .issue(root, matches!(e, Expr::BorrowMut(_)), None)
+                        .map(Some);
+                }
+            }
+            Expr::Call(_, args) | Expr::Array(args) => self.args(args)?,
+            Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
+            Expr::Unary(_, a) | Expr::Field(a, _) => {
+                self.expr(a)?;
+            }
+            Expr::Index(a, b) => {
+                self.expr(a)?;
+                self.expr(b)?;
+            }
+            Expr::Binary(op, a, b) => {
+                self.expr(a)?;
+                if matches!(op, Binary::And | Binary::Or) {
+                    let skip = self.at.clone();
+                    self.expr(b)?;
+                    self.at.extend(skip);
+                    self.step(Event::Nop)?;
+                } else {
+                    self.expr(b)?;
+                }
+            }
+            Expr::Int(_) | Expr::Bool(_) | Expr::Text(_) | Expr::Float(_) => {}
+        };
+        Ok(None)
+    }
+    fn block(&mut self, ss: &'a [Stmt]) -> Result<(), String> {
+        self.scopes.push(BTreeMap::new());
+        for s in ss {
+            self.stmt(s)?;
+        }
+        self.scopes.pop();
+        Ok(())
+    }
+    fn stmt(&mut self, s: &'a Stmt) -> Result<(), String> {
+        match s {
+            Stmt::Let {
+                ty, name, value, ..
+            } => {
+                let rhs = self.expr(value)?;
+                let b = match ty {
+                    Type::OwnBytes => {
+                        let id = self.owner(name);
+                        self.step(Event::Init(id))?;
+                        Binding::Owner(id)
+                    }
+                    Type::RefBytes | Type::MutRefBytes => {
+                        if *ty == Type::MutRefBytes && matches!(value, Expr::Name(_)) {
+                            return Err("DUR-O003: binding a mutable reference alias is unsupported; pass the existing reference directly".into());
+                        }
+                        Binding::Ref(rhs.ok_or("DUR-O004: missing loan initializer")?)
+                    }
+                    _ => Binding::Other,
+                };
+                self.bind(name, b)
+            }
+            Stmt::Assign { name, value, .. } => {
+                self.expr(value)?;
+                match self.lookup(name)? {
+                    Binding::Owner(id) => {
+                        self.step(Event::Init(id))?;
+                    }
+                    Binding::Ref(_) => {
+                        return Err(
+                            "DUR-O003: reassignment of a reference binding is unsupported".into(),
+                        )
+                    }
+                    Binding::Other => {}
+                }
+            }
+            Stmt::AssignIndex { index, value, .. } => {
+                self.expr(index)?;
+                self.expr(value)?;
+            }
+            Stmt::Return(e) => {
+                self.expr(e)?;
+                self.at.clear();
+            }
+            Stmt::Block(ss) => self.block(ss)?,
+            Stmt::If { cond, yes, no } => {
+                self.expr(cond)?;
+                let start = self.at.clone();
+                self.block(yes)?;
+                let yes = std::mem::replace(&mut self.at, start);
+                self.block(no)?;
+                self.at.extend(yes);
+                self.step(Event::Nop)?;
+            }
+            Stmt::While { cond, body } => {
+                let head = self.step(Event::Nop)?;
+                self.expr(cond)?;
+                let end = self.node(Event::Nop)?;
+                for p in self.at.clone() {
+                    self.edge(p, end)
+                }
+                self.loops.push((head, end));
+                self.block(body)?;
+                self.loops.pop();
+                self.join(head);
+                self.at.push(end);
+            }
+            Stmt::Break | Stmt::Continue => {
+                let (head, end) = *self.loops.last().ok_or("DUR-O004: missing loop target")?;
+                self.join(if matches!(s, Stmt::Break) { end } else { head });
+            }
+        };
+        Ok(())
+    }
+    fn lower(f: &'a Function) -> Result<Self, String> {
+        let mut g = Self::new();
+        for (t, n) in &f.params {
+            let b = match t {
+                Type::OwnBytes => {
+                    let owner = g.owner(n);
+                    Binding::Owner(owner)
+                }
+                Type::RefBytes | Type::MutRefBytes => {
+                    let owner = g.owner(n);
+                    Binding::Ref(g.issue(owner, *t == Type::MutRefBytes, None)?)
+                }
+                _ => Binding::Other,
+            };
+            g.bind(n, b)
+        }
+        g.block(&f.body)?;
+        Ok(g)
+    }
+    fn verify(&self) -> Result<(), String> {
+        let count = self.nodes.len();
+        let mut reached = vec![false; count];
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            if !reached[i] {
+                reached[i] = true;
+                stack.extend(&self.nodes[i].next);
+            }
+        }
+        let mut budget = MAX_WORK;
+        let mut charge = || {
+            if budget == 0 {
+                Err(LIMIT.to_owned())
+            } else {
+                budget -= 1;
+                Ok(())
+            }
+        };
+        // A loan is live immediately before a use. Carry that fact backwards
+        // through predecessors, stopping at its definition (including loop re-entry).
+        let mut live = vec![BTreeSet::<Id>::new(); count];
+        let mut queue = VecDeque::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            if !reached[i] {
+                continue;
+            }
+            match &n.ev {
+                Event::Use(ids) => queue.extend(ids.iter().map(|&id| (i, id))),
+                Event::Issue { via: Some(id), .. } => queue.push_back((i, *id)),
+                _ => {}
+            }
+        }
+        while let Some((i, id)) = queue.pop_front() {
+            charge()?;
+            if !reached[i]
+                || matches!(self.nodes[i].ev,Event::Issue{loan,..} if loan==id)
+                || !live[i].insert(id)
+            {
+                continue;
+            }
+            queue.extend(self.nodes[i].prev.iter().map(|&p| (p, id)));
+        }
+        for (i, n) in self.nodes.iter().enumerate() {
+            if !reached[i] {
+                continue;
+            }
+            let (owner, exclusive, via) = match n.ev {
+                Event::Issue { loan, via } => {
+                    (self.loans[loan].owner, self.loans[loan].exclusive, via)
+                }
+                Event::Init(id) | Event::Move(id) => (id, true, None),
+                _ => continue,
+            };
+            for id in &live[i] {
+                charge()?;
+                let loan = self.loans[*id];
+                if loan.owner == owner && (exclusive || loan.exclusive) && via != Some(*id) {
+                    return Err(format!(
+                        "DUR-O002: conflicting mutable borrow, move, or write for '{}'",
+                        self.owners[owner]
+                    ));
+                }
+            }
+        }
+        // A moved owner remains potentially uninitialized on every outgoing
+        // path until reinitialized. Union at joins; loops use the same edges.
+        for (i, n) in self.nodes.iter().enumerate() {
+            if reached[i] {
+                if let Event::Move(owner) = n.ev {
+                    queue.extend(n.next.iter().map(|&p| (p, owner)));
+                }
+            }
+        }
+        let mut moved = vec![BTreeSet::<Id>::new(); count];
+        while let Some((i, id)) = queue.pop_front() {
+            charge()?;
+            let n = &self.nodes[i];
+            if matches!(n.ev,Event::Init(v) if v==id) || !moved[i].insert(id) {
+                continue;
+            }
+            if matches!(n.ev,Event::Move(v) if v==id)
+                || matches!(n.ev,Event::Issue{loan,..} if self.loans[loan].owner==id)
+            {
+                return Err(format!("DUR-O001: use after move of '{}'", self.owners[id]));
+            }
+            queue.extend(n.next.iter().map(|&p| (p, id)));
+        }
+        Ok(())
+    }
+}
+fn ownership_type(t: &Type) -> bool {
+    matches!(t, Type::OwnBytes | Type::RefBytes | Type::MutRefBytes)
+}
+fn needed(ss: &[Stmt]) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Let { ty, .. } => ownership_type(ty),
+        Stmt::If { yes, no, .. } => needed(yes) || needed(no),
+        Stmt::While { body, .. } | Stmt::Block(body) => needed(body),
+        _ => false,
+    })
+}
+pub(super) fn check(p: &Program) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for f in &p.functions {
+        if !f.params.iter().any(|(t, _)| ownership_type(t)) && !needed(&f.body) {
+            continue;
+        }
+        if let Err(e) = Graph::lower(f).and_then(|g| g.verify()) {
+            errors.push(format!("{}: {e}", f.name));
+            if errors.len() >= 16 {
+                break;
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}

@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "packages": {
+    "app": {
+      "dependencies": {
+        "calc": "1.0.0"
+      },
+      "manifest_sha256": "b53456ca7f5bba3e28b9b915195c656c8b694f300d6d663815b7e386ffc47f6c",
+      "path": "app",
+      "sources": {
+        "main.dur": "215240245ac54e6ce376cffc6c32ce3d3caffe850047c847237046f3696ac4f1"
+      },
+      "version": "2.1.4"
+    },
+    "base": {
+      "dependencies": {},
+      "manifest_sha256": "4c38572918def005646467b71949037365f2580ba3246a97936782b08da619c9",
+      "path": "base",
+      "sources": {
+        "lib.dur": "0c92bff3b151e06656e95709a8f566eebff02a607a512386ca3fe18c979a798f"
+      },
+      "version": "1.0.0"
+    },
+    "calc": {
+      "dependencies": {
+        "base": "1.0.0"
+      },
+      "manifest_sha256": "e97c0f28ff0b7785f65edd71845c1b0dfa9f603b7dfdd04a4d50a18e494657bb",
+      "path": "calc",
+      "sources": {
+        "lib.dur": "9db76d59ddd730ea5264fe547f982194590311dde76092cba234a9edc5e7c397"
+      },
+      "version": "1.0.0"
+    }
+  },
+  "root": "app"
+}

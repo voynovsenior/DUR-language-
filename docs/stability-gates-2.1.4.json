@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "target": "2.1.4",
+  "gates": [
+    {
+      "id": "language.spec-conformance",
+      "status": "blocked",
+      "reason": "The native frontend accepts a documented subset. A frozen stable specification and complete conformance matrix have not been verified.",
+      "evidence": []
+    },
+    {
+      "id": "language.ownership-borrowing",
+      "status": "blocked",
+      "reason": "A bounded OwnBytes checker is not evidence for the general lifetime, escape, projected place, loop and resource-drop semantics of a stable profile.",
+      "evidence": []
+    },
+    {
+      "id": "language.traits-generics",
+      "status": "blocked",
+      "reason": "Copy-only generics and explicit marker traits do not establish user-defined generic types, trait methods, associated types or general coherence.",
+      "evidence": []
+    },
+    {
+      "id": "language.algebraic-types",
+      "status": "blocked",
+      "reason": "Dedicated typed host results do not establish user-defined generic algebraic types, exhaustive match or general error propagation.",
+      "evidence": []
+    },
+    {
+      "id": "language.modules-visibility-packages",
+      "status": "blocked",
+      "reason": "Local source imports and a local project entry do not establish visibility enforcement, namespaced exports or locked external dependency resolution.",
+      "evidence": []
+    },
+    {
+      "id": "language.effects-profiles",
+      "status": "blocked",
+      "reason": "Narrow runtime controls are not a static transitive effect checker or a validated deterministic language profile.",
+      "evidence": []
+    },
+    {
+      "id": "compiler.verified-ir",
+      "status": "blocked",
+      "reason": "The native compiler checks a subset of programs; typed IR verification and differential coverage for the full stable profile are unverified.",
+      "evidence": []
+    },
+    {
+      "id": "compiler.native-abi",
+      "status": "blocked",
+      "reason": "Generating native executables through Rust does not by itself establish the DUR ABI, interoperation or cross-target compatibility.",
+      "evidence": []
+    },
+    {
+      "id": "compiler.deterministic-vm",
+      "status": "blocked",
+      "reason": "The legacy bytecode pipeline is not a verified implementation of the specified deterministic DUR VM.",
+      "evidence": []
+    },
+    {
+      "id": "stdlib.portability",
+      "status": "blocked",
+      "reason": "Bytes, integer vectors, selected codecs, storage/TCP calls and library-backed crypto are useful slices, not a complete cross-platform library contract.",
+      "evidence": []
+    },
+    {
+      "id": "tooling.compatibility",
+      "status": "blocked",
+      "reason": "Existing command-line tools and diagnostics are not evidence of stable versioning, migration or clean-install compatibility.",
+      "evidence": []
+    },
+    {
+      "id": "release.host-matrix",
+      "status": "blocked",
+      "reason": "Prior prerelease assets or a single-host run cannot attest to the current candidate on every claimed host.",
+      "evidence": []
+    },
+    {
+      "id": "release.reproducibility",
+      "status": "blocked",
+      "reason": "No reports attest to independent matching builds of this candidate on every supported target.",
+      "evidence": []
+    },
+    {
+      "id": "safety.resource-limits",
+      "status": "blocked",
+      "reason": "Bounded helpers and passing examples do not validate worst-case limits or compiler/runtime regressions across the complete stable profile.",
+      "evidence": []
+    },
+    {
+      "id": "safety.independent-review",
+      "status": "blocked",
+      "reason": "No independent candidate-specific review and blocker disposition has been recorded; this is not a production-security certification.",
+      "evidence": []
+    },
+    {
+      "id": "compiler.performance-regression",
+      "status": "blocked",
+      "reason": "Development timing data alone cannot verify a fixed-runner regression budget for incremental builds, peak memory, binary sizes and representative runtime workloads.",
+      "evidence": []
+    },
+    {
+      "id": "ecosystem.reference-projects",
+      "status": "blocked",
+      "reason": "No released toolchain yet proves the proposed service, deterministic ledger, inference, game and bare-metal profiles with independently reproducible reference projects.",
+      "evidence": []
+    }
+  ]
+}

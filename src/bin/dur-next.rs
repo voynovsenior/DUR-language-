@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+#[path = "support/profile214.rs"]
+mod profile214;
+use profile214::Profile;
 use std::{
     env,
     error::Error,
@@ -12,8 +15,8 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const VERSION: &str = "DUR Next 1.4.1-dev";
-const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build FILE.dur OUTPUT | run FILE.dur | package [check|check-json|run] DIR | package [build|export-rust] DIR OUTPUT";
+const VERSION: &str = "DUR Next 2.1.4-dev";
+const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build [--profile debug|speed|size] FILE.dur OUTPUT | run [--profile debug|speed|size] FILE.dur | package [check|check-json] DIR | package run [--profile debug|speed|size] DIR | package build [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -50,9 +53,9 @@ impl Drop for Stage {
     }
 }
 
-fn compile(stage: &Stage, generated: &str) -> Result<PathBuf, Box<dyn Error>> {
+fn compile(stage: &Stage, generated: &str, profile: Profile) -> Result<PathBuf, Box<dyn Error>> {
     if generated.contains("\nmod dur_host {\n") {
-        return compile_with_host(stage, generated);
+        return compile_with_host(stage, generated, profile);
     }
     let input = stage.0.join("program.rs");
     let output = stage.0.join(if cfg!(windows) {
@@ -61,16 +64,10 @@ fn compile(stage: &Stage, generated: &str) -> Result<PathBuf, Box<dyn Error>> {
         "program"
     });
     fs::write(&input, generated)?;
-    let status = Command::new("rustc")
-        .args([
-            "--edition=2021",
-            "--crate-name",
-            "dur_program",
-            "-C",
-            "opt-level=1",
-            "-C",
-            "overflow-checks=yes",
-        ])
+    let mut rustc = Command::new("rustc");
+    rustc.args(["--edition=2021", "--crate-name", "dur_program"]);
+    profile.rustc(&mut rustc);
+    let status = rustc
         .arg(&input)
         .arg("-o")
         .arg(&output)
@@ -115,49 +112,30 @@ fn cargo_command(stage: &Stage, verb: &str, target: &Path) -> Command {
     command
 }
 
-fn verify_ownership(generated: &str) -> Result<(), String> {
-    if !generated.contains("\n// DUR: native ownership\n") {
-        return Ok(());
-    }
-    let stage = Stage::new(&env::temp_dir()).map_err(|e| e.to_string())?;
-    project_files(&stage.0, generated).map_err(|e| e.to_string())?;
-    let result = cargo_command(&stage, "check", &stage.0.join("target"))
-        .arg("--color=never")
-        .output()
-        .map_err(|e| format!("could not start host Cargo for ownership checking: {e}"))?;
-    if result.status.success() {
-        return Ok(());
-    }
-    let text = String::from_utf8_lossy(&result.stderr);
-    // Keep diagnostics bounded, and do not claim a type error when Cargo itself
-    // failed to load a dependency/toolchain.
-    let first: String = text.chars().take(16384).collect();
-    Err(format!(
-        "native ownership verification failed:\n{}",
-        first.trim_end()
-    ))
-}
-
 fn check_entry(path: &Path) -> Result<(), String> {
-    let code = durc::next::emit_rust_file(path)?;
-    verify_ownership(&code)
+    durc::next::check_file(path)
 }
 
 fn export(source: &OsStr, dest: &OsStr) -> Result<(), Box<dyn Error>> {
     let generated = durc::next::emit_rust_file(Path::new(source))?;
-    verify_ownership(&generated)?;
     let path = Path::new(dest);
     fs::create_dir(path).map_err(|e| format!("export requires a new directory: {e}"))?;
     project_files(path, &generated)?;
     Ok(())
 }
 
-fn compile_with_host(stage: &Stage, generated: &str) -> Result<PathBuf, Box<dyn Error>> {
+fn compile_with_host(
+    stage: &Stage,
+    generated: &str,
+    profile: Profile,
+) -> Result<PathBuf, Box<dyn Error>> {
     project_files(&stage.0, generated)?;
     let target = stage.0.join("target");
     // Run in a private temp directory, not beside the user source (where Cargo
     // would discover a project-controlled .cargo/config.toml).
-    let status = cargo_command(stage, "build", &target)
+    let mut cargo = cargo_command(stage, "build", &target);
+    profile.cargo(&mut cargo);
+    let status = cargo
         .status()
         .map_err(|e| format!("could not start host Cargo: {e}; install Rust with rustup"))?;
     if !status.success() {
@@ -170,7 +148,7 @@ fn compile_with_host(stage: &Stage, generated: &str) -> Result<PathBuf, Box<dyn 
     }))
 }
 
-fn build(source: &OsStr, output: &OsStr) -> Result<(), Box<dyn Error>> {
+fn build(source: &OsStr, output: &OsStr, profile: Profile) -> Result<(), Box<dyn Error>> {
     let path = Path::new(output);
     if path.file_name().is_none() {
         return Err("expected an output filename".into());
@@ -191,7 +169,7 @@ fn build(source: &OsStr, output: &OsStr) -> Result<(), Box<dyn Error>> {
         .filter(|x| !x.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let compilation = Stage::new(&env::temp_dir())?;
-    let executable = compile(&compilation, &generated)?;
+    let executable = compile(&compilation, &generated, profile)?;
     let publication = Stage::new(parent)?;
     let staged = publication
         .0
@@ -204,15 +182,33 @@ fn build(source: &OsStr, output: &OsStr) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn execute(source: &OsStr) -> Result<(), Box<dyn Error>> {
+fn execute(source: &OsStr, profile: Profile) -> Result<(), Box<dyn Error>> {
     let generated = durc::next::emit_rust_file(Path::new(source))?;
     let stage = Stage::new(&env::temp_dir())?;
-    let executable = compile(&stage, &generated)?;
+    let executable = compile(&stage, &generated, profile)?;
     let status = Command::new(executable).status()?;
     if !status.success() {
         return Err(format!("program failed ({status})").into());
     }
     Ok(())
+}
+
+fn native_command(op: &OsStr, args: &[OsString], package: bool) -> Result<(), Box<dyn Error>> {
+    let (profile, rest) = Profile::select(args)?;
+    let (source, output) = match rest {
+        [source] if op == "run" => (source, None),
+        [source, output] if op == "build" => (source, Some(output)),
+        _ => return Err(USAGE.into()),
+    };
+    let entry = if package {
+        durc::next::package_entry(Path::new(source))?
+    } else {
+        PathBuf::from(source)
+    };
+    match output {
+        Some(output) => build(entry.as_os_str(), output, profile),
+        None => execute(entry.as_os_str(), profile),
+    }
 }
 
 fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
@@ -234,13 +230,8 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
                 process::exit(1);
             }
         }
-        [cmd, op, dir] if cmd == "package" && op == "run" => {
-            let entry = durc::next::package_entry(Path::new(dir))?;
-            execute(entry.as_os_str())?;
-        }
-        [cmd, op, dir, output] if cmd == "package" && op == "build" => {
-            let entry = durc::next::package_entry(Path::new(dir))?;
-            build(entry.as_os_str(), output)?;
+        [cmd, op, rest @ ..] if cmd == "package" && (op == "run" || op == "build") => {
+            native_command(op, rest, true)?;
         }
         [cmd, op, dir, output] if cmd == "package" && op == "export-rust" => {
             let entry = durc::next::package_entry(Path::new(dir))?;
@@ -261,8 +252,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             io::stdout().write_all(durc::next::emit_rust_file(Path::new(file))?.as_bytes())?;
         }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
-        [cmd, file, output] if cmd == "build" => build(file, output)?,
-        [cmd, file] if cmd == "run" => execute(file)?,
+        [cmd, rest @ ..] if cmd == "build" || cmd == "run" => native_command(cmd, rest, false)?,
         _ => return Err(USAGE.into()),
     }
     Ok(())

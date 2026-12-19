@@ -19,6 +19,7 @@ pub enum Type {
 #[derive(Debug)]
 pub struct Program {
     pub traits: Vec<String>,
+    pub static_methods: Vec<StaticSignature>,
     pub impls: Vec<TraitImpl>,
     pub structs: Vec<StructDef>,
     pub functions: Vec<Function>,
@@ -27,6 +28,7 @@ pub struct Program {
 pub struct TraitImpl {
     pub trait_name: String,
     pub ty: Type,
+    pub methods: Vec<String>,
 }
 #[derive(Debug)]
 pub struct StructDef {
@@ -122,4 +124,27 @@ pub enum AssignOp {
     Mul,
     Div,
     Rem,
+}
+
+/// 2.1.4-dev: scalar method interfaces. Implementations lower to ordinary functions.
+#[derive(Debug)]
+pub struct StaticSignature {
+    pub trait_name: String,
+    pub method: String,
+    pub ret: Type,
+    pub params: Vec<Type>,
+}
+
+pub fn scalar_tag(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Int => Some("int"),
+        Type::Float => Some("float64"),
+        Type::Bool => Some("bool"),
+        _ => None,
+    }
+}
+
+/// Separators are not valid DUR identifier characters; components are identifiers.
+pub fn method_symbol(tr: &str, ty: &Type, method: &str) -> Option<String> {
+    Some(format!("@{tr}::{}::{method}", scalar_tag(ty)?))
 }

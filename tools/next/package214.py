@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Build a native 2.1.4-dev ZIP; smoke-test its extracted contents before publishing it."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from package141 import check, host_variant, run, VARIANTS
+
+ROOT = Path(__file__).resolve().parents[2]
+VERSION = "2.1.4-dev"
+PROJECT = "examples/readiness14"
+OWN = "examples/ownership141.dur"
+EXAMPLES = [OWN, "examples/inference_int.dur", "examples/static214.dur",
+            *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
+GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
+WORKSPACE = "examples/workspace214"
+WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
+WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
+                   *(f"{WORKSPACE}/{p}" for p in (".gitattributes", "dur.workspace.json", "dur.lock",
+                       "app/dur.project", "app/main.dur", "calc/dur.project", "calc/lib.dur",
+                       "base/dur.project", "base/lib.dur"))]
+
+
+def make_archive(path, sources, folder, executable):
+    with ZipFile(path, "x", ZIP_DEFLATED) as z:
+        for name, source in sorted(sources.items()):
+            if source.is_symlink() or not source.is_file() or source.stat().st_size == 0:
+                raise ValueError(f"invalid artifact input for {name}: {source}")
+            entry = ZipInfo(f"{folder}/{name}", date_time=(1980, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            mode = 0o755 if name == executable else 0o644
+            entry.external_attr = (stat.S_IFREG | mode) << 16
+            entry.compress_type = ZIP_DEFLATED
+            z.writestr(entry, source.read_bytes())
+
+
+def extract(path, destination, expected):
+    with ZipFile(path) as z:
+        if len(z.infolist()) != len(expected) or set(z.namelist()) != expected or z.testzip():
+            raise ValueError("invalid archive inventory or CRC")
+        for entry in z.infolist():
+            file = Path(z.extract(entry, destination))
+            if os.name != "nt":
+                file.chmod(stat.S_IMODE(entry.external_attr >> 16))
+
+
+def test_extracted(folder, executable, work):
+    cli = folder / executable
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in ("DUR_STORAGE_ROOT", "DUR_NET_ADDR")}
+    env["CARGO_NET_OFFLINE"] = "true"
+    empty = work / "empty-tool-path"
+    empty.mkdir()
+    sans = {k: v for k, v in env.items()
+            if k.upper() not in ("PATH", "CARGO", "RUSTC", "RUSTUP_HOME", "CARGO_HOME")}
+    sans.update(PATH=str(empty), CARGO=str(empty / "cargo"), RUSTC=str(empty / "rustc"),
+                CARGO_HOME=str(empty / "cargo-home"), RUSTUP_HOME=str(empty / "rustup-home"))
+    check([cli, "--version"], work, sans, f"DUR Next {VERSION}")
+    check([cli, "check", folder / OWN], work, sans, "OK")
+    check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
+    check([cli, "check-json", folder / OWN], work, sans, '{"ok":true,"diagnostic":null}')
+    bad = work / "rejected move.dur"
+    bad.write_text(
+        'int main() { own Bytes x = own_bytes(bytes_from_hex("2a")); '
+        'own Bytes y = move x; ref Bytes r = ref x; '
+        'return bytes_get(borrow_bytes(r), 0); }\n', encoding="utf-8")
+    result = run([cli, "check-json", bad], work, sans)
+    if result.returncode != 1:
+        raise ValueError(f"expected source diagnostic, got {result.returncode}: {result.stderr!r}")
+    report = json.loads(result.stdout)
+    diagnostic = report.get("diagnostic") or {}
+    code_and_message = f"{diagnostic.get('code', '')} {diagnostic.get('message', '')}"
+    if report.get("ok") is not False or "DUR-O001" not in code_and_message:
+        raise ValueError(f"expected a move diagnostic without a host toolchain: {report!r}")
+    workspace = folder / WORKSPACE
+    helper = folder / WORKSPACE_TOOL
+    check([sys.executable, helper, "verify", workspace], work, sans, "verified")
+    check([sys.executable, helper, "check", workspace, "--compiler", cli], work, sans, "OK")
+    check([sys.executable, helper, "run", workspace, "--compiler", cli], work, env, "214", timeout=600)
+    check([cli, "check", folder / "examples/static214.dur"], work, sans, "OK")
+    for source, expected in ((folder / OWN, "142"),
+                             (folder / "examples/static214.dur", "42"),
+                             (folder / "examples/inference_int.dur", "11")):
+        check([cli, "run", source], work, env, expected, timeout=600)
+    check([cli, "package", "run", folder / PROJECT], work, env, "141", timeout=600)
+
+
+def package(variant, binary):
+    if host_variant() != variant:
+        raise ValueError(f"cannot package {host_variant()} executable as {variant}")
+    executable = "dur-next.exe" if os.name == "nt" else "dur-next"
+    sources = {executable: binary, "LICENSE.txt": ROOT / "LICENSE",
+               "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
+               "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
+               "tools/perf/README.md": ROOT / "tools/perf/README.md",
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + [
+                   "docs/adr/0010-scalar-static-trait-methods.md",
+                   "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md"]}}
+    folder = f"DUR-Next-{VERSION}-{variant}"
+    output = ROOT / "dist-next" / f"{folder}.zip"
+    output.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="stage214-", dir=output.parent) as tmp:
+        stage = Path(tmp).resolve()
+        pending = stage / output.name
+        make_archive(pending, sources, folder, executable)
+        extract(pending, stage / "extract", {f"{folder}/{name}" for name in sources})
+        work = stage / "foreign cwd"
+        work.mkdir()
+        test_extracted(stage / "extract" / folder, executable, work)
+        # Reproducible packaging for the same inputs; **not** a reproducible build claim.
+        digest = hashlib.sha256(pending.read_bytes()).hexdigest()
+        sums = stage / (output.name + ".sha256")
+        sums.write_bytes(f"{digest}  {output.name}\n".encode("ascii"))
+        os.replace(pending, output)
+        os.replace(sums, output.with_suffix(".zip.sha256"))
+    print(f"Verified extracted development ZIP: {output.name} SHA-256={digest}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("variant", choices=VARIANTS)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    package(args.variant, args.binary)

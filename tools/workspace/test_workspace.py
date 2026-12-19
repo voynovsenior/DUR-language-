@@ -1,0 +1,151 @@
+"""CLI tests: python3 tools/workspace/test_workspace.py [DUR_TEST_COMPILER=... via env]."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOL = Path(__file__).with_name("dur_workspace.py").resolve()
+EXAMPLE = TOOL.parents[2] / "examples/workspace214"
+
+
+class WorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "workspace"
+        shutil.copytree(EXAMPLE, self.root)
+
+    def invoke(self, action, *extra, error=None):
+        p = subprocess.run([sys.executable, str(TOOL), action, str(self.root), *extra],
+                           capture_output=True, text=True, timeout=90)
+        if error is None:
+            self.assertEqual(p.returncode, 0, p.stderr)
+        else:
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(error, p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+        return p.stdout.strip()
+
+    def config(self, edit):
+        path = self.root / "dur.workspace.json"
+        cfg = json.loads(path.read_text())
+        edit(cfg)
+        path.write_text(json.dumps(cfg), encoding="utf-8")
+
+    def test_verify_then_order_and_relocation_independent_lock(self):
+        initial = (self.root / "dur.lock").read_bytes()
+        self.assertEqual(self.invoke("verify"), "verified")
+        self.config(lambda c: c.update(packages=dict(reversed(list(c["packages"].items())))))
+        self.invoke("lock")
+        self.assertEqual(initial, (self.root / "dur.lock").read_bytes())
+
+    def test_stale_transitive_data_and_manifest_block_even_check(self):
+        for path in ["base/lib.dur", "calc/dur.project"]:
+            f = self.root / path
+            f.write_bytes(f.read_bytes() + b"\n")
+            self.invoke("check", "--compiler", "no_such_compiler_dur", error="dur.lock is stale")
+            self.invoke("lock")
+            self.invoke("verify")
+
+    def test_missing_and_modified_lock(self):
+        path = self.root / "dur.lock"
+        path.unlink()
+        self.invoke("verify", error="dur.lock")
+        self.assertFalse(path.exists())
+        self.invoke("lock")
+        path.write_text("{}\n")
+        self.invoke("verify", error="dur.lock is stale")
+
+    def test_diamond_shared_local_dependency_and_pinned_conflict(self):
+        other = self.root / "other"
+        other.mkdir()
+        (other / "dur.project").write_text("name=other\nversion=1.0.0\nentry=lib.dur\n")
+        (other / "lib.dur").write_text("import vendor.base.lib; int plus_one() { return workspace_major() + 1; }")
+        (self.root / "app/main.dur").write_text("import vendor.calc.lib; import vendor.other.lib; int main() { return workspace_release() + plus_one(); }")
+        def diamond(cfg):
+            cfg["packages"]["other"] = dict(path="other", version="1.0.0",
+                                             sources=["lib.dur"], dependencies={"base": "1.0.0"})
+            cfg["packages"]["app"]["dependencies"]["other"] = "1.0.0"
+        self.config(diamond)
+        self.invoke("lock")
+        self.invoke("verify")
+        if "DUR_TEST_COMPILER" in os.environ:
+            self.assertEqual(self.invoke("run", "--compiler", os.environ["DUR_TEST_COMPILER"]), "217")
+        self.config(lambda c: c["packages"]["other"]["dependencies"].update(base="0.9.9"))
+        self.invoke("lock", error="version conflict: other -> base")
+
+    def test_unknown_dependency_version_and_cycle(self):
+        self.config(lambda c: c["packages"]["calc"]["dependencies"].update(base="0.9.9"))
+        self.invoke("lock", error="version conflict")
+        self.config(lambda c: c["packages"]["calc"]["dependencies"].update(base="1.0.0"))
+        self.config(lambda c: c["packages"]["base"]["dependencies"].update(app="2.1.4"))
+        self.invoke("lock", error="app -> calc -> base -> app")
+        self.config(lambda c: c["packages"]["base"].update(dependencies={"other": "1.0.0"}))
+        self.invoke("lock", error="missing dependency")
+
+    def test_unknown_unreachable_and_duplicate_json(self):
+        self.config(lambda c: c["packages"]["calc"]["dependencies"].clear())
+        self.invoke("lock", error="unreachable")
+        cfg = self.root / "dur.workspace.json"
+        cfg.write_bytes(b'{"root":"a","root":"b"}')
+        self.invoke("lock", error="duplicate JSON key")
+        cfg.write_bytes(b'[]')
+        self.invoke("lock", error="invalid fields")
+
+    def test_identity_entry_and_fields(self):
+        manifest = self.root / "calc/dur.project"
+        for text, error in [
+            ("name=other\nversion=1.0.0\nentry=lib.dur", "identity/version mismatch"),
+            ("name=calc\nversion=1.0.0\nentry=not_declared.dur", "entry missing"),
+            ("name=calc\nversion=1.0.0\nentry=lib.dur\nscript=foo", "invalid fields"),
+        ]:
+            manifest.write_text(text)
+            self.invoke("lock", error=error)
+
+    def test_refuse_source_traversal_devices_reserved_duplicate_and_oversize(self):
+        for path, error in [("../other.dur", "nonportable"), ("lib.dur", "duplicate source"),
+                            ("con.dur", "nonportable"), ("bad\\other.dur", "nonportable"),
+                            ("vendor/base/lib.dur", "vendor is reserved")]:
+            self.config(lambda c: c["packages"]["base"].update(sources=["lib.dur", path]))
+            self.invoke("lock", error=error)
+        self.config(lambda c: c["packages"]["base"].update(sources=["lib.dur"]))
+        (self.root / "base/lib.dur").write_bytes(b"\n" * 65537)
+        self.invoke("lock", error="file too large")
+
+    def test_overlapping_package_dir(self):
+        self.config(lambda c: c["packages"]["base"].update(path="app"))
+        self.invoke("lock", error="overlapping")
+
+    @unittest.skipIf(os.name == "nt", "Windows symlink privileges vary")
+    def test_reject_referenced_symlink_and_lock_destination(self):
+        lib = self.root / "base/lib.dur"
+        lib.unlink()
+        lib.symlink_to(self.root / "calc/lib.dur")
+        self.invoke("lock", error="links/reparse")
+        lib.unlink()
+        shutil.copyfile(EXAMPLE / "base/lib.dur", lib)
+        lock = self.root / "dur.lock"
+        lock.unlink()
+        lock.symlink_to(self.root / "calc/lib.dur")
+        self.invoke("lock", error="links/reparse")
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_check_build_run_real_compiler_and_exclude_unlisted_files(self):
+        compiler = os.environ["DUR_TEST_COMPILER"]
+        self.assertEqual(self.invoke("check", "--compiler", compiler), "OK")
+        self.assertEqual(self.invoke("run", "--compiler", compiler), "214")
+        out = Path(self.temp.name) / ("program.exe" if os.name == "nt" else "program")
+        self.invoke("build", str(out), "--compiler", compiler)
+        self.assertEqual(subprocess.check_output([out], text=True, timeout=30).strip(), "214")
+        (self.root / "app/main.dur").write_text("import hidden; int main() { return hidden_answer(); }")
+        (self.root / "app/hidden.dur").write_text("int hidden_answer() { return 1; }")
+        self.invoke("lock")
+        self.invoke("check", "--compiler", compiler, error="hidden")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -665,6 +665,25 @@ pub fn check(p: &Program) -> Result<(), String> {
             return Err(format!("duplicate marker trait: {name}"));
         }
     }
+    // Qualified symbols begin with @ (not an identifier byte in source).
+    let mut signatures: BTreeMap<&str, BTreeMap<&str, &StaticSignature>> = BTreeMap::new();
+    for sig in &p.static_methods {
+        name_ok(&sig.method, false)?;
+        let methods = signatures.entry(&sig.trait_name).or_default();
+        if methods.insert(&sig.method, sig).is_some() {
+            return Err(format!(
+                "duplicate static method {}::{}",
+                sig.trait_name, sig.method
+            ));
+        }
+    }
+    let lowered: BTreeMap<&str, &Function> = p
+        .functions
+        .iter()
+        .filter(|f| f.name.starts_with('@'))
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    let mut validated = BTreeSet::new();
     for imp in &p.impls {
         let name = imp.trait_name.as_str();
         if !c.traits.contains(name) {
@@ -678,6 +697,47 @@ pub fn check(p: &Program) -> Result<(), String> {
         })?;
         if !c.trait_impls.insert((name, ty)) {
             return Err(format!("duplicate marker impl {name} for {:?}", imp.ty));
+        }
+        let expected = signatures.get(name);
+        let mut supplied = BTreeSet::new();
+        if expected.is_some() && scalar_tag(&imp.ty).is_none() {
+            return Err(format!("static impl {name} requires a scalar type"));
+        }
+        for method in &imp.methods {
+            let sig = expected
+                .and_then(|m| m.get(method.as_str()))
+                .ok_or_else(|| format!("undeclared static method {name}::{method}"))?;
+            if !supplied.insert(method.as_str()) {
+                return Err(format!("duplicate static method {name}::{method}"));
+            }
+            let symbol = method_symbol(name, &imp.ty, method).ok_or("invalid static target")?;
+            let fun = lowered
+                .get(symbol.as_str())
+                .ok_or("missing lowered static method")?;
+            let resolve = |t: &Type| {
+                if matches!(t, Type::Named(n) if n=="Self") {
+                    imp.ty.clone()
+                } else {
+                    t.clone()
+                }
+            };
+            if resolve(&sig.ret) != fun.ret
+                || !sig
+                    .params
+                    .iter()
+                    .map(resolve)
+                    .eq(fun.params.iter().map(|(t, _)| t.clone()))
+            {
+                return Err(format!(
+                    "static method signature mismatch for {name}::{method}"
+                ));
+            }
+            validated.insert(symbol);
+        }
+        if let Some(methods) = expected {
+            if let Some(key) = methods.keys().find(|k| !supplied.contains(**k)) {
+                return Err(format!("missing static method {name}::{key}"));
+            }
         }
     }
     for s in &p.structs {
@@ -716,7 +776,9 @@ pub fn check(p: &Program) -> Result<(), String> {
         }
     }
     for f in &p.functions {
-        name_ok(&f.name, true)?;
+        if !validated.contains(&f.name) {
+            name_ok(&f.name, true)?;
+        }
         if builtins::resolve(&f.name).is_some() {
             return Err(format!("function name reserved by runtime: {}", f.name));
         }

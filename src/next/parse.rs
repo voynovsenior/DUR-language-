@@ -4,6 +4,7 @@ const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 10_000;
 const MAX_DEPTH: usize = 64;
 const MAX_TYPE_PARAMS: usize = 8;
+type ParsedMethod = (Type, String, Vec<(Type, String)>);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Token<'a> {
@@ -486,16 +487,58 @@ impl<'a> Parser<'a> {
         let mut functions = Vec::new();
         let mut traits = Vec::new();
         let mut impls = Vec::new();
+        let mut static_methods = Vec::new();
         while self.peek() != Token::Eof {
             if self.accept(Token::Name("trait")) {
-                traits.push(self.name()?);
-                self.marker_body()?;
+                let name = self.name()?;
+                self.sym("{")?;
+                let mut count = 0;
+                while !self.accept(Token::Sym("}")) {
+                    self.expect(Token::Name("static"), "'static' or '}' in trait")?;
+                    let (ret, method, params) = self.static_signature(true)?;
+                    if count >= 16 {
+                        return Err(self.fail("maximum 16 trait methods"));
+                    }
+                    count += 1;
+                    self.sym(";")?;
+                    static_methods.push(StaticSignature {
+                        trait_name: name.clone(),
+                        method,
+                        ret,
+                        params: params.into_iter().map(|(t, _)| t).collect(),
+                    });
+                }
+                traits.push(name);
             } else if self.accept(Token::Name("impl")) {
                 let trait_name = self.name()?;
                 self.expect(Token::Name("for"), "'for'")?;
                 let ty = self.ty()?;
-                self.marker_body()?;
-                impls.push(TraitImpl { trait_name, ty });
+                self.sym("{")?;
+                let mut methods = Vec::new();
+                while !self.accept(Token::Sym("}")) {
+                    self.expect(Token::Name("static"), "'static' or '}' in impl")?;
+                    let (ret, method, params) = self.static_signature(false)?;
+                    if methods.len() >= 16 {
+                        return Err(self.fail("maximum 16 trait methods"));
+                    }
+                    let name = method_symbol(&trait_name, &ty, &method)
+                        .ok_or_else(|| self.fail("static impl requires scalar target"))?;
+                    let body = self.block(0)?;
+                    functions.push(Function {
+                        name,
+                        type_params: Vec::new(),
+                        type_bounds: Vec::new(),
+                        params,
+                        ret,
+                        body,
+                    });
+                    methods.push(method);
+                }
+                impls.push(TraitImpl {
+                    trait_name,
+                    ty,
+                    methods,
+                });
             } else if self.accept(Token::Name("struct")) {
                 let name = self.name()?;
                 self.sym("{")?;
@@ -538,18 +581,46 @@ impl<'a> Parser<'a> {
         }
         Ok(Program {
             structs,
+            static_methods,
             functions,
             traits,
             impls,
         })
     }
 
-    fn marker_body(&mut self) -> Result<(), String> {
-        self.sym("{")?;
-        self.expect(
-            Token::Sym("}"),
-            "'}' (marker traits and impls have empty bodies)",
-        )
+    fn static_signature(&mut self, allow_self: bool) -> Result<ParsedMethod, String> {
+        let scalar_or_self = |ty: &Type| {
+            scalar_tag(ty).is_some() || (allow_self && matches!(ty, Type::Named(n) if n=="Self"))
+        };
+        let ret = self.ty()?;
+        if !scalar_or_self(&ret) {
+            return Err(self.fail("unsupported static method result type"));
+        }
+        let method = self.name()?;
+        self.sym("(")?;
+        let mut params: Vec<(Type, String)> = Vec::new();
+        loop {
+            let ty = self.ty()?;
+            if !scalar_or_self(&ty) {
+                return Err(self.fail("unsupported static method parameter type"));
+            }
+            if allow_self && params.is_empty() && !matches!(&ty, Type::Named(n) if n=="Self") {
+                return Err(self.fail("first static trait parameter must be Self"));
+            }
+            if params.len() >= 8 {
+                return Err(self.fail("maximum 8 static method parameters"));
+            }
+            let name = self.name()?;
+            if params.iter().any(|(_, n)| n == &name) {
+                return Err(self.fail("duplicate static method parameter"));
+            }
+            params.push((ty, name));
+            if !self.accept(Token::Sym(",")) {
+                break;
+            }
+        }
+        self.sym(")")?;
+        Ok((ret, method, params))
     }
 
     fn guard_depth(&self, depth: usize, what: &str) -> Result<(), String> {
@@ -776,6 +847,22 @@ impl<'a> Parser<'a> {
         byte: usize,
         recursion: usize,
     ) -> Result<Measured, String> {
+        let qualified;
+        let name = if self.accept(Token::Sym(":")) {
+            self.sym(":")?;
+            let ty = self.ty()?;
+            self.sym(":")?;
+            self.sym(":")?;
+            let method = self.name()?;
+            qualified = method_symbol(name, &ty, &method)
+                .ok_or_else(|| self.fail("static call requires scalar target"))?;
+            if self.peek() != Token::Sym("(") {
+                return Err(self.fail("expected static method call arguments"));
+            }
+            qualified.as_str()
+        } else {
+            name
+        };
         if self.accept(Token::Sym("(")) {
             let mut args = Vec::new();
             let mut depth = 1;

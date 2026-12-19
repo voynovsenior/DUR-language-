@@ -1,0 +1,3 @@
+*.dur text eol=lf
+dur.project text eol=lf
+dur.lock text eol=lf

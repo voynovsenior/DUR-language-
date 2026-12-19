@@ -1,0 +1,29 @@
+name: DUR 2.1.4 development performance baseline
+on:
+  push:
+    branches: ['dev/dur-2.1.4*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dur214-perf-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bench:
+    if: github.repository == 'voynovsenior/DUR-language-'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tools/perf -p 'test_*.py'
+      - run: cargo build --locked --offline --release --bin dur-next
+      - name: Measure CLI on checked inputs and execute compiled outputs
+        run: python3 tools/perf/bench.py --compiler target/release/dur-next --samples 21 --output dur-perf.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DUR-2.1.4-dev-perf-linux-${{ github.run_attempt }}
+          path: dur-perf.json
+          if-no-files-found: error
+          retention-days: 30

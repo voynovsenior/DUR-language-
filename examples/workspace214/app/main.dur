@@ -1,0 +1,2 @@
+import vendor.calc.lib;
+int main() { return workspace_release(); }

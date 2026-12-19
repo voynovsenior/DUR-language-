@@ -1,0 +1,7 @@
+# ADR 0010: explicit scalar static trait methods (2.1.4-dev)
+
+Status: experimental, additive to ADR 0008. The draft's general receiver and lifetime examples are **not** implemented by this slice.
+
+A trait may declare up to 16 methods using `static Return name(Self first, ...);`. The first parameter must be the implementation type `Self`; other parameters and the result may be `Self`, `int` (alias `int64`), `bool` or `float64`. Each method takes 1–8 parameters with distinct names. An implementation provides every method exactly once with an explicit concrete signature and a body: `impl Rank for int { static int rank(int value) { return value; } }`. Parameter names may differ, not parameter or result types. Implementations of method-bearing traits support just the three scalar types; empty marker traits retain their original target domain.
+
+An explicit call `Rank::int::rank(value)` resolves the unique concrete implementation for that trait and scalar type across the same local project. There is no implicit receiver, lookup by the value's type, generic trait-method invocation, dynamic dispatch, default body, associated type, blanket impl, extra method in an impl, unsafe code or new ABI. Scalar methods lower to ordinary DUR functions in a namespace not spellable as a DUR identifier. Their bodies are checked even if never called. Ordinary expression evaluation, recursion/metering and ownership checks still apply. The private lowered symbols are not an ABI.

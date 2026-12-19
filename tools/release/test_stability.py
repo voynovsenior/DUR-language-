@@ -62,6 +62,19 @@ class GateTests(unittest.TestCase):
         self.assertEqual(state["required"], len(stability.REQUIRED))
         self.assertTrue(all(g["criterion"].strip() for g in state["gates"]))
 
+    def test_214_selects_a_distinct_policy(self):
+        result = self.run_cli("--candidate", "2.1.4", "--require-stable", "--json", default=True)
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["target"], "2.1.4")
+        self.assertEqual(report["required"], len(stability.REQUIRED) + 2)
+        self.assertIn("compiler.performance-regression", [g["id"] for g in report["gates"]])
+        self.save()
+        self.expect(2, flags=("--candidate", "2.1.4", "--json"))
+        self.obj["target"] = "2.1.4"
+        self.save()
+        self.expect(2, flags=("--candidate", "2.1.4", "--json"))
+
     def test_intentionally_blocked_inventory(self):
         self.save()
         report = self.expect(1)

@@ -35,6 +35,6 @@ arguments     = expression, { ",", expression } ;
 
 (* Lexical terminals by predicates over complete maximal tokens:
    identifier: ASCII [A-Za-z_][A-Za-z_0-9]*, excluding reserved names;
-   ordinary-integer: decimal digits, numeric value 0..9223372036854775807;
-   min-magnitude: decimal digits, numeric value exactly 9223372036854775808.
+   ordinary-integer: integer spelling of DUR-SCALAR-BASES, numeric value 0..9223372036854775807;
+   min-magnitude: same integer spelling, numeric value exactly 9223372036854775808.
    The latter is not a primary; see DUR-SCALAR-DECIMAL for its only use. *)

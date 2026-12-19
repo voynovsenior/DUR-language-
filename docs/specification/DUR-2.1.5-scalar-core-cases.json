@@ -37,6 +37,11 @@
     "DUR-SCALAR-LIMITS": [
       "check-accept",
       "check-reject"
+    ],
+    "DUR-SCALAR-BASES": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -210,32 +215,6 @@
       "expected": {
         "stage": "load",
         "message": "main.dur: byte 21: integer literal out of int64 range"
-      }
-    },
-    {
-      "id": "binary-base-prefix-rejected",
-      "rule": "DUR-SCALAR-DECIMAL",
-      "operation": "check-reject",
-      "entry": "source",
-      "files": {
-        "main.dur": "int main() { return 0b10; }"
-      },
-      "expected": {
-        "stage": "load",
-        "message": "main.dur: byte 21: numeric suffixes, bases and separators are not supported"
-      }
-    },
-    {
-      "id": "numeric-separator-rejected",
-      "rule": "DUR-SCALAR-DECIMAL",
-      "operation": "check-reject",
-      "entry": "source",
-      "files": {
-        "main.dur": "int main() { return 4_2; }"
-      },
-      "expected": {
-        "stage": "load",
-        "message": "main.dur: byte 21: numeric suffixes, bases and separators are not supported"
       }
     },
     {
@@ -782,6 +761,213 @@
       "expected": {
         "stage": "type",
         "message": "main: function binding capacity exceeded (512 scalar cells)"
+      }
+    },
+    {
+      "id": "integer-same-value-in-four-bases",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){ if(0b10_1010!=0o5_2 || 0o52!=0x2_A || 0x2a!=00_42){return -1;} return 0x2a;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "integer-signed-radix-limits",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){ if(0x7fff_ffff_ffff_ffff!=9223372036854775807){return -1;} if(- /* π */ 0x8000_0000_0000_0000 != -0o1000000000000000000000){return -2;} return -0x8000_0000_0000_0000;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "-9223372036854775808\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "integer-base-can-size-fixed-array",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int[0x2] a=[0o25,0b10_101]; return a[0]+a[1];}"
+      },
+      "expected": null
+    },
+    {
+      "id": "integer-prefix-with-no-digits",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0x; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 30: expected digit in base-16 integer literal"
+      }
+    },
+    {
+      "id": "integer-separator-after-prefix",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0x_1; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 30: integer separator must be between digits"
+      }
+    },
+    {
+      "id": "integer-separator-doubled",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 4__2; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 29: integer separator must be between digits"
+      }
+    },
+    {
+      "id": "integer-separator-at-tail",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 42_; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 30: integer separator must be between digits"
+      }
+    },
+    {
+      "id": "integer-separator-before-invalid-digit",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0o7_8; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 31: integer separator must be between digits"
+      }
+    },
+    {
+      "id": "integer-binary-invalid-digit",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0b102; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: invalid digit in base-2 integer literal"
+      }
+    },
+    {
+      "id": "integer-octal-invalid-digit",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0o78; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 31: invalid digit in base-8 integer literal"
+      }
+    },
+    {
+      "id": "integer-hex-invalid-digit",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0x1g; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 31: invalid digit in base-16 integer literal"
+      }
+    },
+    {
+      "id": "integer-hex-i64-overflow",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0x8000_0000_0000_0001; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 28: integer literal out of int64 range"
+      }
+    },
+    {
+      "id": "integer-hex-positive-minimum",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0x8000_0000_0000_0000; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 28: integer literal out of int64 range"
+      }
+    },
+    {
+      "id": "integer-non-decimal-float",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 0x1.2; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 31: prefixed float literals are not supported"
+      }
+    },
+    {
+      "id": "integer-separator-not-in-float",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 1_2e3; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 29: separators are not supported in float64 literals"
+      }
+    },
+    {
+      "id": "integer-numeric-suffix",
+      "rule": "DUR-SCALAR-BASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){ return 42i64; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 30: numeric suffixes are not supported"
       }
     }
   ]

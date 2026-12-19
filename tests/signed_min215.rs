@@ -126,3 +126,54 @@ fn only_a_direct_unary_minus_admits_the_minimum_magnitude() {
         "{out:?}"
     );
 }
+
+#[test]
+fn next_integer_bases_run_and_build_without_expanding_legacy_sources() {
+    let dir = Work::new();
+    fs::write(
+        dir.0.join("bases.dur"),
+        "int main(){int[0x2] a=[0o2_5,0b10_101]; if (-0x8000_0000_0000_0000 != -9_223_372_036_854_775_808){return -1;} return a[0]+a[1];}",
+    ).unwrap();
+    ok(call(NEXT, &dir.0, &["check", "bases.dur"]), "OK");
+    ok(call(NEXT, &dir.0, &["run", "bases.dur"]), "42");
+    fs::write(
+        dir.0.join("det-bases.dur"),
+        "int main(){if(-0x8000_0000_0000_0000 != -9_223_372_036_854_775_808){return -1;} return 0o2_5+0b10_101;}",
+    )
+    .unwrap();
+    ok(
+        call(NEXT, &dir.0, &["check-deterministic", "det-bases.dur"]),
+        "OK",
+    );
+    ok(
+        call(NEXT, &dir.0, &["run-deterministic", "det-bases.dur"]),
+        "42",
+    );
+    let out = format!("bases{}", std::env::consts::EXE_SUFFIX);
+    let built = call(NEXT, &dir.0, &["build", "bases.dur", &out]);
+    assert!(built.status.success(), "{built:?}");
+    let result = Command::new(dir.0.join(out)).output().unwrap();
+    ok(result, "42");
+
+    for literal in ["0x2a", "0o52", "0b101010", "4_2"] {
+        fs::write(
+            dir.0.join("legacy.dur"),
+            format!("int main(){{return {literal};}}"),
+        )
+        .unwrap();
+        for (tool, args) in [
+            (LEGACY, &["legacy.dur"][..]),
+            (DUR, &["check", "legacy.dur"]),
+            (DUR, &["check-flow", "legacy.dur"]),
+            (DUR, &["check-loop", "legacy.dur"]),
+            (DUR, &["check-transaction", "legacy.dur"]),
+        ] {
+            let rejected = call(tool, &dir.0, args);
+            assert_eq!(
+                rejected.status.code(),
+                Some(1),
+                "{literal} {args:?}: {rejected:?}"
+            );
+        }
+    }
+}

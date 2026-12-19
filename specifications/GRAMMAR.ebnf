@@ -36,4 +36,17 @@ product = unary, { ("*" | "/" | "%"), unary } ;
 unary = ("!" | "~" | "-" | "move" | "ref"), unary | postfix ;
 postfix = primary, { "(", [ expression, { ",", expression } ], ")" | "[", expression, "]" | ".", identifier | "?" } ;
 primary = identifier | integer | string_literal | char_literal | "true" | "false" | "(", expression, ")" ;
-(* Lexical terminals defined in LANGUAGE.md. *)
+(* These productions describe one token: no intervening whitespace or
+   comments. Unary "-" belongs to the expression grammar, not this token.
+   Value/range constraints are defined by the particular numeric type. *)
+integer = decimal_integer | binary_integer | octal_integer | hex_integer ;
+decimal_integer = decimal_digit, { [ "_" ], decimal_digit } ;
+binary_integer = "0b", binary_digit, { [ "_" ], binary_digit } ;
+octal_integer = "0o", octal_digit, { [ "_" ], octal_digit } ;
+hex_integer = "0x", hex_digit, { [ "_" ], hex_digit } ;
+binary_digit = "0" | "1" ;
+octal_digit = binary_digit | "2" | "3" | "4" | "5" | "6" | "7" ;
+decimal_digit = octal_digit | "8" | "9" ;
+hex_digit = decimal_digit | "a" | "b" | "c" | "d" | "e" | "f"
+          | "A" | "B" | "C" | "D" | "E" | "F" ;
+(* Other lexical terminals are defined in LANGUAGE.md. *)

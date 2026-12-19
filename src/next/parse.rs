@@ -132,15 +132,106 @@ fn text_literal(raw: &str, at: usize) -> Result<String, String> {
     Ok(out)
 }
 
+fn integer_digit(byte: u8, radix: u64) -> Option<u64> {
+    let value = match byte {
+        b'0'..=b'9' => byte - b'0',
+        b'a'..=b'f' => byte - b'a' + 10,
+        b'A'..=b'F' => byte - b'A' + 10,
+        _ => return None,
+    };
+    (u64::from(value) < radix).then_some(u64::from(value))
+}
+
+// Scan the whole digit sequence before evaluating its value. This keeps
+// the separator position independent of overflow and doesn't allocate.
+fn integer_digits(
+    bytes: &[u8],
+    start: usize,
+    radix: u64,
+) -> Result<(usize, Option<usize>), String> {
+    let mut end = start;
+    let mut first_separator = None;
+    while let Some(&byte) = bytes.get(end) {
+        if integer_digit(byte, radix).is_some() {
+            end += 1;
+        } else if byte == b'_' {
+            if end == start
+                || bytes
+                    .get(end + 1)
+                    .and_then(|&next| integer_digit(next, radix))
+                    .is_none()
+            {
+                return Err(error(end, "integer separator must be between digits"));
+            }
+            first_separator.get_or_insert(end);
+            end += 1;
+        } else {
+            break;
+        }
+    }
+    Ok((end, first_separator))
+}
+
+fn integer_token(raw: &[u8], start: usize, radix: u64) -> Result<Token<'static>, String> {
+    let limit = i64::MIN.unsigned_abs();
+    let mut value = 0u64;
+    for &byte in raw {
+        if byte == b'_' {
+            continue;
+        }
+        let digit =
+            integer_digit(byte, radix).ok_or_else(|| error(start, "invalid integer literal"))?;
+        value = value
+            .checked_mul(radix)
+            .and_then(|v| v.checked_add(digit))
+            .filter(|&v| v <= limit)
+            .ok_or_else(|| error(start, "integer literal out of int64 range"))?;
+    }
+    if value == limit {
+        Ok(Token::IntMinMagnitude)
+    } else {
+        Ok(Token::Int(value as i64))
+    }
+}
+
 // A numeric token starts with an ASCII digit. Only the exponent may
 // contain a sign: unary minus remains an expression operator.
 fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
     let bytes = source.as_bytes();
-    let mut end = start + 1;
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
+    let radix = match bytes.get(start..start + 2) {
+        Some(b"0b") => 2,
+        Some(b"0o") => 8,
+        Some(b"0x") => 16,
+        _ => 10,
+    };
+    let digits = if radix == 10 { start } else { start + 2 };
+    let (mut end, first_separator) = integer_digits(bytes, digits, radix)?;
+    if radix != 10 {
+        if bytes.get(end).is_some_and(|b| b.is_ascii_alphanumeric()) {
+            return Err(error(
+                end,
+                format!("invalid digit in base-{radix} integer literal"),
+            ));
+        }
+        if end == digits {
+            return Err(error(
+                end,
+                format!("expected digit in base-{radix} integer literal"),
+            ));
+        }
+        if bytes.get(end) == Some(&b'.') {
+            return Err(error(end, "prefixed float literals are not supported"));
+        }
+        return Ok((integer_token(&bytes[digits..end], start, radix)?, end));
     }
     let fraction = bytes.get(end) == Some(&b'.');
+    let exponent_starts_here = matches!(bytes.get(end), Some(b'e' | b'E'));
+    if let Some(at) = first_separator.filter(|_| fraction || exponent_starts_here) {
+        return Err(error(
+            at,
+            "separators are not supported in float64 literals",
+        ));
+    }
     if fraction {
         end += 1;
         if !bytes.get(end).is_some_and(u8::is_ascii_digit) {
@@ -163,15 +254,17 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
             end += 1;
         }
     }
-    if bytes.get(end).is_some_and(|b| start_name(*b)) {
+    if bytes.get(end) == Some(&b'_') {
         return Err(error(
             end,
-            "numeric suffixes, bases and separators are not supported",
+            "separators are not supported in float64 literals",
         ));
     }
-    let raw = &source[start..end];
+    if bytes.get(end).is_some_and(|b| start_name(*b)) {
+        return Err(error(end, "numeric suffixes are not supported"));
+    }
     let token = if fraction || exponent {
-        let value: f64 = raw
+        let value: f64 = source[start..end]
             .parse()
             .map_err(|_| error(start, "invalid float64 literal"))?;
         if !value.is_finite() {
@@ -179,11 +272,7 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
         }
         Token::Float(value)
     } else {
-        match raw.parse::<u64>() {
-            Ok(magnitude) if magnitude == i64::MIN.unsigned_abs() => Token::IntMinMagnitude,
-            Ok(magnitude) if magnitude <= i64::MAX as u64 => Token::Int(magnitude as i64),
-            _ => return Err(error(start, "integer literal out of int64 range")),
-        }
+        integer_token(&bytes[digits..end], start, radix)?
     };
     Ok((token, end))
 }
@@ -2271,11 +2360,62 @@ mod tests {
     }
 
     #[test]
+    fn integer_base_tokens_are_spanned_and_checked() {
+        for (src, expected) in [
+            ("0x2_A", Token::Int(42)),
+            ("0o5_2", Token::Int(42)),
+            ("0b10_1010", Token::Int(42)),
+            ("00_42", Token::Int(42)),
+            ("0x7fff_ffff_ffff_ffff", Token::Int(i64::MAX)),
+            ("0x8000_0000_0000_0000", Token::IntMinMagnitude),
+            ("0o1000000000000000000000", Token::IntMinMagnitude),
+            ("9_223_372_036_854_775_808", Token::IntMinMagnitude),
+        ] {
+            let tokens = lex(src).unwrap();
+            assert_eq!(tokens[0].token, expected, "{src}");
+            assert_eq!((tokens[0].byte, tokens[0].end), (0, src.len()), "{src}");
+        }
+        for (src, expected) in [
+            ("0x", "byte 2: expected digit in base-16 integer literal"),
+            ("0x_1", "byte 2: integer separator must be between digits"),
+            ("0b102", "byte 4: invalid digit in base-2 integer literal"),
+            ("0o78", "byte 3: invalid digit in base-8 integer literal"),
+            ("0x1g", "byte 3: invalid digit in base-16 integer literal"),
+            ("1__2", "byte 1: integer separator must be between digits"),
+            ("42_", "byte 2: integer separator must be between digits"),
+            (
+                "1_2.0",
+                "byte 1: separators are not supported in float64 literals",
+            ),
+            (
+                "1.2_0",
+                "byte 3: separators are not supported in float64 literals",
+            ),
+            (
+                "1e2_0",
+                "byte 3: separators are not supported in float64 literals",
+            ),
+            ("0x1.2", "byte 3: prefixed float literals are not supported"),
+            ("0B1", "byte 1: numeric suffixes are not supported"),
+            (
+                "0x8000000000000001",
+                "byte 0: integer literal out of int64 range",
+            ),
+        ] {
+            assert_eq!(lex(src).unwrap_err(), expected, "{src}");
+        }
+        let mut long = "0b".to_string();
+        long.extend(std::iter::repeat_n('0', MAX_SOURCE - 3));
+        long.push('1');
+        assert_eq!(lex(&long).unwrap()[0].token, Token::Int(1));
+    }
+
+    #[test]
     fn rejects_future_features_with_offsets() {
         for program in [
             "import std.io; int main() { return 0; }",
-            "int main() { return 0x10; }",
-            "int main() { return 1_000; }",
+            "int main() { return 0x; }",
+            "int main() { return 1__000; }",
             "int main() { mut int a = 0; ++a; return a; }",
             "int main() { return --1; }",
             "int main() { if true { return 1; } return 0; }",

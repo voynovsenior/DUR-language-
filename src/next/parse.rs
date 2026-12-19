@@ -783,6 +783,8 @@ impl<'a> Parser<'a> {
         let at = self.take().byte; // '<'
         let concrete = match self.peek() {
             Token::Name("int" | "int64") => Some("int"),
+            Token::Name("uint" | "uint64") => Some("uint64"),
+            Token::Name("char") => Some("char"),
             Token::Name("bool") => Some("bool"),
             Token::Name("float64") => Some("float64"),
             _ => None,
@@ -921,6 +923,7 @@ impl<'a> Parser<'a> {
         let (signature, pending) = self.scalar_type_arguments(
             generic_records::MAX_PARAMS,
             "maximum two generic type arguments",
+            false,
         )?;
         Ok(if pending {
             super::associated::pending_nominal(name, &signature)
@@ -933,6 +936,7 @@ impl<'a> Parser<'a> {
         &mut self,
         maximum: usize,
         limit: &str,
+        extended: bool,
     ) -> Result<(String, bool), String> {
         self.sym("<")?;
         use std::borrow::Cow;
@@ -940,20 +944,26 @@ impl<'a> Parser<'a> {
         let mut pending = false;
         loop {
             let byte = self.cursor().byte;
-            let scalar = || error(byte, "generic type arguments must be int, bool or float64");
+            let scalar = || error(byte, if extended {
+                "generic function arguments must be int, bool, float64, uint64 or char"
+            } else {
+                "generic type arguments must be int, bool or float64"
+            });
             let arg = if self.peek() == Token::Sym("<") {
                 let ty = self.projected_type()?;
                 if let Type::Named(encoded) = ty {
                     pending = true;
                     Cow::Owned(encoded)
                 } else {
-                    Cow::Borrowed(scalar_tag(&ty).ok_or_else(scalar)?)
+                    Cow::Borrowed(scalar_tag(&ty).filter(|tag| extended || !matches!(*tag, "uint64" | "char")).ok_or_else(scalar)?)
                 }
             } else {
                 Cow::Borrowed(match self.take().token {
                     Token::Name("int" | "int64") => "int",
                     Token::Name("bool") => "bool",
                     Token::Name("float64") => "float64",
+                    Token::Name("uint" | "uint64") if extended => "uint64",
+                    Token::Name("char") if extended => "char",
                     _ => return Err(scalar()),
                 })
             };
@@ -1052,7 +1062,7 @@ impl<'a> Parser<'a> {
                             let ty = self.ty()?;
                             if scalar_tag(&ty).is_none() {
                                 return Err(
-                                    self.fail("associated equality requires int, bool or float64")
+                                    self.fail("associated equality requires int, bool or float64, or uint64 or char")
                                 );
                             }
                             params.equalities.push(BoundEquality {
@@ -1178,7 +1188,7 @@ impl<'a> Parser<'a> {
                         let binding = self.ty()?;
                         if scalar_tag(&binding).is_none() {
                             return Err(
-                                self.fail("associated type binding requires int, bool or float64")
+                                self.fail("associated type binding requires int, bool or float64, or uint64 or char")
                             );
                         }
                         self.sym(";")?;
@@ -2267,6 +2277,7 @@ impl<'a> Parser<'a> {
                 let (signature, _) = self.scalar_type_arguments(
                     super::associated::MAX_EXPLICIT_TYPE_ARGS,
                     "maximum eight explicit generic type arguments",
+                    true,
                 )?;
                 if self.peek() != Token::Sym("(") {
                     return Err(self.fail("expected explicit generic call arguments"));

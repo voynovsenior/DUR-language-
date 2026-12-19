@@ -537,6 +537,8 @@ pub struct StaticSignature {
 pub fn scalar_tag(ty: &Type) -> Option<&'static str> {
     match ty {
         Type::Int => Some("int"),
+        Type::UInt => Some("uint64"),
+        Type::Char => Some("char"),
         Type::Float => Some("float64"),
         Type::Bool => Some("bool"),
         _ => None,

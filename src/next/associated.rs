@@ -286,6 +286,8 @@ pub(super) fn explicit_call_parts(name: &str) -> Option<(&str, &str)> {
 pub(super) fn explicit_scalar(tag: &str) -> Option<Type> {
     match tag {
         "int" => Some(Type::Int),
+        "uint64" => Some(Type::UInt),
+        "char" => Some(Type::Char),
         "bool" => Some(Type::Bool),
         "float64" => Some(Type::Float),
         _ => None,
@@ -299,7 +301,7 @@ pub(super) fn projection_name(tag: &str, owner: &str, member: &str) -> String {
 pub(super) fn projection_parts(name: &str) -> Option<(&str, &str, &str)> {
     let (tag, rest) = name.strip_prefix(PROJECTION)?.split_once('$')?;
     let (owner, member) = rest.split_once('$')?;
-    if !matches!(tag, "int" | "bool" | "float64")
+    if !matches!(tag, "int" | "bool" | "float64" | "uint64" | "char")
         || owner.is_empty()
         || member.is_empty()
         || member.contains(['$', ':', ','])
@@ -356,7 +358,7 @@ fn map_projection_args(
         let mapped = if let Some((tag, owner, member)) = projection_parts(arg) {
             projected = true;
             on_projection(tag, owner, member)?
-        } else if matches!(arg, "int" | "bool" | "float64") {
+        } else if matches!(arg, "int" | "bool" | "float64" | "uint64" | "char") {
             arg.to_owned()
         } else {
             return Err("invalid concrete type argument".into());

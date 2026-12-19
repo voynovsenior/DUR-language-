@@ -173,6 +173,8 @@ fn record_layout<'a>(
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Argument {
     Int,
+    UInt,
+    Char,
     Float,
     Bool,
     Text,
@@ -188,6 +190,8 @@ impl Argument {
     fn from_type(ty: &Type, owner: Option<&Function>) -> Option<Self> {
         Some(match ty {
             Type::Int => Self::Int,
+            Type::UInt => Self::UInt,
+            Type::Char => Self::Char,
             Type::Float => Self::Float,
             Type::Bool => Self::Bool,
             Type::Text => Self::Text,
@@ -202,8 +206,6 @@ impl Argument {
             | Type::Never
             | Type::CastError
             | Type::StorageReadCap
-            | Type::Char
-            | Type::UInt
             | Type::Vector(_)
             | Type::Array(..)
             | Type::Option(_)
@@ -698,7 +700,7 @@ impl<'a> Checker<'a> {
                 require(&self.expr(arg)?, &want, &format!("{name} argument {label}"))?;
             }
             if let Some(caller) = self.current {
-                for tag in ["int", "bool", "float64"] {
+                for tag in ["int", "bool", "float64", "uint64", "char"] {
                     if let Some(target) = self
                         .funcs
                         .get(format!("@{owner}::{tag}::{method}").as_str())
@@ -715,7 +717,7 @@ impl<'a> Checker<'a> {
             ref value => value.clone(),
         };
         let target = method_symbol(owner, &target_type, method).ok_or_else(|| {
-            format!("{name}: receiver requires int, bool, or float64 (or ref int or ref bool)")
+            format!("{name}: receiver requires int, bool, or float64, or uint64 or char (or ref int or ref bool)")
         })?;
         let f = self
             .funcs

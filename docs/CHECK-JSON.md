@@ -29,8 +29,10 @@ stable code.
 Read fields with a JSON parser rather than matching field order or interpreting
 `message`. Message wording and human-readable offsets are not API fields.
 The report describes the first failed stage, and the message can give multiple
-errors from that stage. This interface does not add structured source ranges,
-per-rule codes, or parser recovery. Older DUR Next builds do not supply the two
+errors from that stage. Ownership conflicts can additionally carry optional structured primary and
+related source ranges, with half-open byte offsets in the original file. These
+fields do not constitute full parser recovery or per-rule diagnostics.
+Older DUR Next builds do not supply the two
 added fields.
 
 For tool version discovery without loading a project, use

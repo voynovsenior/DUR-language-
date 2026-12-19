@@ -85,6 +85,10 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/typed_inventory215.py --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Exercise local editor diagnostics over stdio
+        run: ${{ matrix.python }} -B tools/lsp/test_dur_lsp.py
+        env:
+          DUR_TEST_COMPILER: ${{ github.workspace }}/${{ matrix.binary }}
       - name: Verify native CLI diagnostics without an external toolchain
         run: ${{ matrix.python }} -B tools/release/protocol215.py --suite 2.1.5-dev --compiler ${{ matrix.binary }} --vm ${{ matrix.vm }}
       - name: Audit the pinned draft rule inventory (not a stable release)

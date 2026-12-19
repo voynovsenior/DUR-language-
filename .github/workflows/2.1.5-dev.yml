@@ -77,6 +77,11 @@ jobs:
         run: cargo test --manifest-path runtime/host/Cargo.toml --locked --offline --all-targets
       - name: Build native CLI
         run: cargo build --locked --offline --release --bin dur-next --bin dur
+      - name: Verify native CLI diagnostics without an external toolchain
+        run: ${{ matrix.python }} -B tools/release/protocol215.py --suite 2.1.5-dev --compiler ${{ matrix.binary }} --vm ${{ matrix.vm }}
+      - name: Audit the pinned draft rule inventory (not a stable release)
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/draft_inventory215.py --commit "${{ github.sha }}"
       - name: Test release evidence producers and the real CLI fixture
         if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s tools/release -p 'test_*.py'

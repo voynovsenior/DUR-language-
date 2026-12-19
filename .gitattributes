@@ -1,0 +1,2 @@
+# Scalar interfaces are byte-canonical and require LF even on Windows.
+*.duri text eol=lf

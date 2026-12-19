@@ -50,6 +50,49 @@ def discover(tool, binary, suite, folder, env):
     return info
 
 
+def check_utf8_inputs(compiler, folder, env):
+    """Exercise raw file decoding through both public diagnostic commands."""
+    src = folder / "main.dur"
+    imported = folder / "values.dur"
+    manifest = folder / "dur.project"
+    manifest_bytes = manifest.read_bytes()
+    src.write_bytes(b"import values; int main(){return answer();}\n")
+    prefix = "module values; int answer(){return 42;}\r\n// café 🦀 ".encode("utf-8")
+    direct = ["check-json", src]
+    package = ["package", "check-json", folder]
+
+    def check(args, stage=None):
+        info = checker.parse(run(compiler, args, folder, env, code=int(stage is not None)))
+        if stage is None:
+            checker.need(info == {"ok": True, "diagnostic": None} and info["ok"] is True,
+                         "valid UTF-8 project rejected")
+            return
+        checker.fields(info, ("ok", "diagnostic"), "UTF-8 check response")
+        checker.need(info["ok"] is False, "invalid UTF-8 accepted")
+        diagnostic = info["diagnostic"]
+        checker.validate_diagnostic_fields(diagnostic, stage)
+        checker.need(diagnostic["severity"] == "error", "missing UTF-8 error severity")
+        return diagnostic
+
+    imported.write_bytes(prefix + "€".encode("utf-8"))
+    check(direct)
+    check(package)
+    for invalid in (b"\x80", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf0\x9f"):
+        imported.write_bytes(prefix + invalid)
+        diagnostic = check(direct, "load")
+        checker.need(check(package, "load") == diagnostic, "source/package decoding disagrees")
+        checker.need(f"values.dur: byte {len(prefix)}: invalid UTF-8" in diagnostic["message"],
+                     "incorrect imported source or UTF-8 byte offset")
+
+    imported.write_bytes(prefix)
+    manifest.write_bytes(manifest_bytes + b"\xff")
+    check(direct)
+    diagnostic = check(package, "project")
+    checker.need(f"dur.project: byte {len(manifest_bytes)}: invalid UTF-8" in diagnostic["message"],
+                 "incorrect manifest decoding diagnostic")
+    manifest.write_bytes(manifest_bytes)
+
+
 def verify(compiler, vm, suite):
     compiler, vm = compiler.resolve(strict=True), vm.resolve(strict=True)
     env = {k: v for k, v in os.environ.items() if k.upper() not in
@@ -74,6 +117,7 @@ def verify(compiler, vm, suite):
             checker.fields(info, ("ok", "diagnostic"), "check-json response")
             checker.need(info["ok"] is False, "unexpected accepted invalid program")
             checker.validate_diagnostic_fields(info["diagnostic"], "type")
+        check_utf8_inputs(compiler, folder, env)
         provider = folder / "provider.dur"
         provider.write_bytes(b"module lib.math; pub pure int answer(int x){return x+1;}\n")
         contract = "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int"

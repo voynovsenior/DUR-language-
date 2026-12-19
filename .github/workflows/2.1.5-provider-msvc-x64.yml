@@ -6,12 +6,14 @@ on:
       - "src/**"
       - "tools/workspace/**"
       - "examples/separate_provider215/**"
+      - ".gitattributes"
       - ".github/workflows/2.1.5-provider-msvc-x64.yml"
   pull_request:
     paths:
       - "src/**"
       - "tools/workspace/**"
       - "examples/separate_provider215/**"
+      - ".gitattributes"
       - ".github/workflows/2.1.5-provider-msvc-x64.yml"
 
 permissions:

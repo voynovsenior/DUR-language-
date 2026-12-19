@@ -20,6 +20,16 @@ class SuiteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.linked_rules(groups, doc)
 
+    def test_diagnostic_metadata(self):
+        old = dict(severity="error", message="incorrect")
+        new = dict(old, stage="ownership", code="DUR-E-OWNERSHIP")
+        s.legacy.validate_diagnostic_fields(old)
+        s.legacy.validate_diagnostic_fields(new, "ownership")
+        for bad, stage in [(old, "ownership"), (new, "load"), (dict(new, code="DUR-E-LOAD"), None),
+                           (dict(new, stage=[]), None), (dict(old, stage="load"), None)]:
+            with self.assertRaises(ValueError):
+                s.legacy.validate_diagnostic_fields(bad, stage)
+
     def test_signed_oracle(self):
         self.assertEqual(s.trunc_div(-7, 3), -2)
         self.assertEqual(s.trunc_div(7, -3), -2)

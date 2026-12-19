@@ -57,9 +57,64 @@ fn call_argument_and_last_use_loans() {
     fail("ref Bytes r = ref x; x = own_bytes(bytes_from_hex(\"00\")); return bytes_get(borrow_bytes(r),0);","DUR-O002");
     pass("ref Bytes r = ref x; ref Bytes r2 = r; int a = both(r,r2); return take(move x);");
     fail(
-        "mut ref Bytes r = mut ref x; mut ref Bytes b = r; return 0;",
+        "mut mut ref Bytes r = mut ref x; r = mut ref x; return 0;",
         "DUR-O003",
     );
+}
+#[test]
+fn nested_mutable_reborrows_check_live_ancestors_siblings_and_owner() {
+    let setup = "mut ref Bytes parent = mut ref x; mut ref Bytes child = parent; mut ref Bytes leaf = child;";
+    let use_leaf = r#"int first = replace_bytes(leaf, bytes_from_hex("01"));"#;
+    let use_parent = r#"int last = replace_bytes(parent, bytes_from_hex("02"));"#;
+    pass(&format!(
+        "{setup} {use_leaf} {use_parent} return take(move x);"
+    ));
+    fail(
+        &format!("{setup} {use_parent} {use_leaf} return 0;"),
+        "DUR-O002",
+    );
+    fail(
+        &format!("{setup} mut ref Bytes sibling = child; {use_leaf} return 0;"),
+        "DUR-O002",
+    );
+    fail(
+        &format!("{setup} int moved = take(move x); {use_leaf} return 0;"),
+        "DUR-O002",
+    );
+    fail(
+        &format!(
+            r#"{setup} int replaced = replace_bytes(mut ref x, bytes_from_hex("03")); {use_leaf} return 0;"#
+        ),
+        "DUR-O002",
+    );
+    fail(
+        &format!(
+            r#"{setup} while (true) {{ {use_leaf} int second = replace_bytes(parent, bytes_from_hex("02")); }} return 0;"#
+        ),
+        "DUR-O002",
+    );
+    pass(&format!(
+        r#"{setup} while (true) {{ {use_leaf} break; }} {use_parent} return 0;"#
+    ));
+    pass(&format!(
+        r#"{setup} if (true) {{ {use_leaf} return 1; }} {use_parent} return 0;"#
+    ));
+    pass(
+        r#"mut ref Bytes parent = mut ref x; { mut ref Bytes child = parent; int wrote = replace_bytes(child, bytes_from_hex("42")); } return replace_bytes(parent, bytes_from_hex("07"));"#,
+    );
+    next::check(
+        r#"
+        int write(mut ref Bytes incoming) {
+            mut ref Bytes child = incoming;
+            return replace_bytes(child, bytes_from_hex("21"));
+        }
+        int main() {
+            mut own Bytes x = own_bytes(bytes_from_hex("2a"));
+            return write(mut ref x);
+        }
+    "#,
+    )
+    .unwrap();
 }
 #[test]
 fn loop_carried_loan_and_short_lived_calls() {

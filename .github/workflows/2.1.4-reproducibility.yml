@@ -1,0 +1,83 @@
+name: DUR 2.1.4 reproducibility evidence (no release)
+on:
+  push:
+    branches: [dev/dur-2.1.4-stability]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dur214-repro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Clean ${{ matrix.platform.variant }} build ${{ matrix.lane }}
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-2.1.4-stability'
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [a, b]
+        platform:
+          - os: ubuntu-24.04
+            variant: Linux-x64
+            python: python3
+          - os: macos-15
+            variant: macOS-arm64
+            python: python3
+          - os: macos-15-intel
+            variant: macOS-x64
+            python: python3
+          - os: windows-2022
+            variant: Windows-x64
+            python: python
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install exact Rust toolchain from the candidate
+        shell: bash
+        run: |
+          pinned="$("${{ matrix.platform.python }}" tools/release/repro214.py pin)"
+          rustup toolchain install "$pinned" --profile minimal
+      - name: Independently build, extract-test and hash
+        run: ${{ matrix.platform.python }} tools/release/repro214.py build --variant ${{ matrix.platform.variant }} --lane ${{ matrix.lane }} --commit "${{ github.sha }}" --output report.json
+      - name: Store only the evidence, not the package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repro214-${{ matrix.platform.variant }}-${{ matrix.lane }}-attempt-${{ github.run_attempt }}
+          path: report.json
+          if-no-files-found: error
+          retention-days: 30
+
+  compare:
+    name: Compare both build lanes per native host
+    needs: build
+    if: ${{ always() && !cancelled() && github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-2.1.4-stability' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download candidate evidence from this run only
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: repro214-*-attempt-${{ github.run_attempt }}
+          path: evidence
+          merge-multiple: false
+      - name: Run evidence comparison unit tests
+        run: python3 -m unittest discover -s tools/release -p test_repro214.py
+      - name: Compare exact binary and archive digests
+        run: python3 tools/release/repro214.py compare --input evidence --attempt "${{ github.run_attempt }}" --commit "${{ github.sha }}" --output reproducibility.json
+      - name: Store the aggregate, even when any host does not verify
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dur214-reproducibility-${{ github.run_attempt }}
+          path: reproducibility.json
+          if-no-files-found: warn
+          retention-days: 30

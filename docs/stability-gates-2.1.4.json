@@ -11,13 +11,13 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "A bounded OwnBytes checker is not evidence for the general lifetime, escape, projected place, loop and resource-drop semantics of a stable profile.",
+      "reason": "Owner moves and same-type local reborrows of named Bytes do not establish general regions and escapes, projected places, partial moves, or deterministic destructor order.",
       "evidence": []
     },
     {
       "id": "language.traits-generics",
       "status": "blocked",
-      "reason": "Copy-only generics and explicit marker traits do not establish user-defined generic types, trait methods, associated types or general coherence.",
+      "reason": "Explicit scalar static dispatch and defaults do not establish user-defined generic types, associated types, general receiver lifetimes, or coherence across arbitrary implementations.",
       "evidence": []
     },
     {

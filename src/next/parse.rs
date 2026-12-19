@@ -1,4 +1,5 @@
 use super::ast::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 10_000;
@@ -292,6 +293,7 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
 struct Parser<'a> {
     tokens: Vec<Spanned<'a>>,
     pos: usize,
+    in_default: bool,
 }
 
 #[derive(Default)]
@@ -500,12 +502,20 @@ impl<'a> Parser<'a> {
                         return Err(self.fail("maximum 16 trait methods"));
                     }
                     count += 1;
-                    self.sym(";")?;
+                    let default_body = if self.accept(Token::Sym(";")) {
+                        None
+                    } else {
+                        self.in_default = true;
+                        let body = self.block(0)?;
+                        self.in_default = false;
+                        Some(body)
+                    };
                     static_methods.push(StaticSignature {
                         trait_name: name.clone(),
                         method,
                         ret,
-                        params: params.into_iter().map(|(t, _)| t).collect(),
+                        params,
+                        default_body,
                     });
                 }
                 traits.push(name);
@@ -854,8 +864,12 @@ impl<'a> Parser<'a> {
             self.sym(":")?;
             self.sym(":")?;
             let method = self.name()?;
-            qualified = method_symbol(name, &ty, &method)
-                .ok_or_else(|| self.fail("static call requires scalar target"))?;
+            qualified = if self.in_default && matches!(&ty, Type::Named(t) if t == "Self") {
+                format!("@{name}::Self::{method}")
+            } else {
+                method_symbol(name, &ty, &method)
+                    .ok_or_else(|| self.fail("static call requires scalar target"))?
+            };
             if self.peek() != Token::Sym("(") {
                 return Err(self.fail("expected static method call arguments"));
             }
@@ -879,6 +893,12 @@ impl<'a> Parser<'a> {
             self.sym(")")?;
             Measured::new(Expr::Call(name.into(), args), depth, byte)
         } else if self.accept(Token::Sym("{")) {
+            if self.in_default && name == "Self" {
+                return Err(error(
+                    byte,
+                    "Self cannot construct a record in a static default",
+                ));
+            }
             let mut fields = Vec::new();
             let mut depth = 1;
             while self.peek() != Token::Sym("}") {
@@ -931,11 +951,149 @@ fn assignment(token: Token<'_>) -> Option<AssignOp> {
 }
 
 pub fn parse(source: &str) -> Result<Program, String> {
+    let mut program = parse_unlinked(source)?;
+    materialize_defaults(&mut program);
+    Ok(program)
+}
+
+pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
     Parser {
         tokens: lex(source)?,
         pos: 0,
+        in_default: false,
     }
     .program()
+}
+
+/// Materialize after all imports have been loaded, never per file.
+/// Do not duplicate work for malformed repeated trait/type pairs; the
+/// ordinary checker will reject those unconditionally.
+pub(super) fn materialize_defaults(program: &mut Program) {
+    let mut defaults = BTreeMap::<&str, BTreeMap<&str, &StaticSignature>>::new();
+    for sig in &program.static_methods {
+        if sig.default_body.is_some() {
+            defaults
+                .entry(&sig.trait_name)
+                .or_default()
+                .insert(&sig.method, sig);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for implementation in &mut program.impls {
+        let Some(tag) = scalar_tag(&implementation.ty) else {
+            continue;
+        };
+        let name = implementation.trait_name.as_str();
+        let Some(methods) = defaults.get(name) else {
+            continue;
+        };
+        if !seen.insert((name, tag)) {
+            continue;
+        }
+        let explicit = implementation
+            .methods
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        let mut inherited = Vec::new();
+        for (method, signature) in methods {
+            if explicit.contains(method) {
+                continue;
+            }
+            let mut body = signature
+                .default_body
+                .clone()
+                .expect("only defaults in map");
+            substitute_block(&mut body, &implementation.ty, tag);
+            let mut ret = signature.ret.clone();
+            substitute_type(&mut ret, &implementation.ty);
+            let mut params = signature.params.clone();
+            for (ty, _) in &mut params {
+                substitute_type(ty, &implementation.ty);
+            }
+            program.functions.push(Function {
+                name: format!("@{name}::{tag}::{method}"),
+                type_params: Vec::new(),
+                type_bounds: Vec::new(),
+                params,
+                ret,
+                body,
+            });
+            inherited.push((*method).to_owned());
+        }
+        implementation.methods.extend(inherited);
+    }
+}
+
+fn substitute_type(ty: &mut Type, concrete: &Type) {
+    match ty {
+        Type::Named(name) if name == "Self" => *ty = concrete.clone(),
+        Type::Array(inner, _) => substitute_type(inner, concrete),
+        _ => {}
+    }
+}
+
+fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
+    for statement in body {
+        match statement {
+            Stmt::Let { ty, value, .. } => {
+                substitute_type(ty, concrete);
+                substitute_calls(value, tag);
+            }
+            Stmt::Assign { value, .. } | Stmt::Return(value) => substitute_calls(value, tag),
+            Stmt::AssignIndex { index, value, .. } => {
+                substitute_calls(index, tag);
+                substitute_calls(value, tag);
+            }
+            Stmt::If { cond, yes, no } => {
+                substitute_calls(cond, tag);
+                substitute_block(yes, concrete, tag);
+                substitute_block(no, concrete, tag);
+            }
+            Stmt::While { cond, body } => {
+                substitute_calls(cond, tag);
+                substitute_block(body, concrete, tag);
+            }
+            Stmt::Block(body) => substitute_block(body, concrete, tag),
+            Stmt::Break | Stmt::Continue => {}
+        }
+    }
+}
+
+fn substitute_calls(expr: &mut Expr, tag: &str) {
+    match expr {
+        Expr::Call(name, args) => {
+            if let Some((head, tail)) = name.split_once("::Self::") {
+                *name = format!("{head}::{tag}::{tail}");
+            }
+            for arg in args {
+                substitute_calls(arg, tag);
+            }
+        }
+        Expr::Unary(_, inner) | Expr::Field(inner, _) => substitute_calls(inner, tag),
+        Expr::Binary(_, left, right) | Expr::Index(left, right) => {
+            substitute_calls(left, tag);
+            substitute_calls(right, tag);
+        }
+        Expr::Record(_, fields) => {
+            for (_, value) in fields {
+                substitute_calls(value, tag);
+            }
+        }
+        Expr::Array(items) => {
+            for value in items {
+                substitute_calls(value, tag);
+            }
+        }
+        Expr::Int(_)
+        | Expr::Float(_)
+        | Expr::Bool(_)
+        | Expr::Text(_)
+        | Expr::Name(_)
+        | Expr::Move(_)
+        | Expr::Borrow(_)
+        | Expr::BorrowMut(_) => {}
+    }
 }
 
 #[cfg(test)]

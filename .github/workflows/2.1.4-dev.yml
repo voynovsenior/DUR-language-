@@ -1,17 +1,17 @@
 name: DUR Next 2.1.4 readiness (development only)
 on:
   push:
-    branches: [dev/dur-2.1.4-readiness]
+    branches: [dev/dur-2.1.4-readiness, dev/dur-2.1.4-stability]
 permissions:
   contents: read
 concurrency:
-  group: dur-next-2.1.4-readiness
+  group: dur-next-2.1.4-readiness-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   development:
     name: 2.1.4-dev (${{ matrix.variant }})
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-2.1.4-readiness'
+    if: github.repository == 'voynovsenior/DUR-language-' && (github.ref == 'refs/heads/dev/dur-2.1.4-readiness' || github.ref == 'refs/heads/dev/dur-2.1.4-stability')
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +65,7 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
       - name: Check the executed subset against the pinned draft inventory
         if: runner.os == 'Linux'
-        run: python3 tools/release/spec214.py --compiler target/release/dur-next --json
+        run: python3 tools/release/spec214.py --compiler target/release/dur-next --host-runtime --json
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Run reproducible generative scalar checks
@@ -76,6 +76,7 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Store development ZIP only in this Actions run
+        if: github.ref == 'refs/heads/dev/dur-2.1.4-readiness'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: DUR-Next-2.1.4-dev-${{ matrix.variant }}-attempt-${{ github.run_attempt }}
@@ -85,3 +86,52 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+  stable-eligibility:
+    name: Stable eligibility (no publication)
+    needs: development
+    if: always() && github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-2.1.4-stability'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fail closed unless all native jobs succeeded
+        if: needs.development.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --offline --release --bin dur-next
+      - name: Fetch pinned runtime dependencies for fresh conformance check
+        run: cargo fetch --manifest-path runtime/host/Cargo.toml --locked
+      - name: Require complete conformance and reviewed evidence
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if python3 tools/release/stability.py --candidate 2.1.4 --require-stable --json > gate-214.json; then
+            gates=0
+          else
+            gates=$?
+          fi
+          if python3 tools/release/spec214.py --compiler target/release/dur-next --host-runtime --require-complete --json > conformance-214.json; then
+            spec=0
+          else
+            spec=$?
+          fi
+          jq '{target, valid, stable, verified, required, blocked}' gate-214.json
+          jq '{target, valid, complete, passed, cases}' conformance-214.json
+          test "$gates" -eq 0
+          test "$spec" -eq 0
+          jq -es 'length == 1 and (.[0] | .valid == true and .stable == true and .required == 17 and .verified == .required and (.blocked | length == 0))' gate-214.json
+          jq -es 'length == 1 and (.[0] | .valid == true and .complete == true and .cases > 0 and .passed == .cases)' conformance-214.json
+      - name: Preserve eligibility reports even when blocked
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DUR-2.1.4-stability-eligibility-${{ github.run_attempt }}
+          path: |
+            gate-214.json
+            conformance-214.json
+          if-no-files-found: warn
+          retention-days: 30

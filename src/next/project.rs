@@ -264,7 +264,8 @@ impl Project {
             )
         })?;
         let parsed = source(src, expected).map_err(|e| format!("{here}: {e}"))?;
-        let mut program = parse::parse(&parsed.body).map_err(|e| format!("{here}: {e}"))?;
+        let mut program =
+            parse::parse_unlinked(&parsed.body).map_err(|e| format!("{here}: {e}"))?;
         self.active.push(rel.to_owned());
         let mut height = 1;
         for (byte, import) in parsed.imports {
@@ -316,6 +317,7 @@ pub(super) fn load(entry: &Path) -> Result<Program, String> {
         },
     };
     project.visit(Path::new(name), None)?;
+    parse::materialize_defaults(&mut project.program);
     Ok(project.program)
 }
 

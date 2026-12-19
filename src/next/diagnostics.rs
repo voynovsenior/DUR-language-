@@ -1,18 +1,69 @@
 //! Dependency-free serialization of the stable check-json response.
-//! Only the diagnostic message the checker actually returned is reported.
+//! Stages are assigned by the compiler, never inferred from message text.
 
-/// Return one JSON document (without a line terminator) and whether checking passed.
-pub(super) fn check_report(result: Result<(), String>) -> (String, bool) {
-    match result {
-        Ok(()) => (r#"{"ok":true,"diagnostic":null}"#.to_owned(), true),
-        Err(message) => {
-            let mut out =
-                String::from(r#"{"ok":false,"diagnostic":{"severity":"error","message":"#);
-            append_json_string(&mut out, &message);
-            out.push_str("}}");
-            (out, false)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stage {
+    Project,
+    Load,
+    Type,
+    Ownership,
+}
+
+impl Stage {
+    const fn fields(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Project => ("project", "DUR-E-PROJECT"),
+            Self::Load => ("load", "DUR-E-LOAD"),
+            Self::Type => ("type", "DUR-E-TYPE"),
+            Self::Ownership => ("ownership", "DUR-E-OWNERSHIP"),
         }
     }
+
+    pub(super) fn failure(self, message: String) -> Failure {
+        Failure {
+            stage: self,
+            message,
+        }
+    }
+}
+
+pub(super) struct Failure {
+    stage: Stage,
+    pub(super) message: String,
+}
+
+/// Return one JSON document (without a line terminator) and whether checking passed.
+pub(super) fn check_report(result: Result<(), Failure>) -> (String, bool) {
+    match result {
+        Ok(()) => success(),
+        Err(failure) => error(&failure.message, Some(failure.stage)),
+    }
+}
+
+/// Render a caller-provided message without pretending it came from a DUR stage.
+pub(super) fn legacy_report(result: Result<(), String>) -> (String, bool) {
+    match result {
+        Ok(()) => success(),
+        Err(message) => error(&message, None),
+    }
+}
+
+fn success() -> (String, bool) {
+    (r#"{"ok":true,"diagnostic":null}"#.to_owned(), true)
+}
+
+fn error(message: &str, stage: Option<Stage>) -> (String, bool) {
+    let mut out = String::from(r#"{"ok":false,"diagnostic":{"severity":"error","message":"#);
+    append_json_string(&mut out, message);
+    if let Some(stage) = stage {
+        let (stage, code) = stage.fields();
+        out.push_str(r#","stage":"#);
+        append_json_string(&mut out, stage);
+        out.push_str(r#","code":"#);
+        append_json_string(&mut out, code);
+    }
+    out.push_str("}}");
+    (out, false)
 }
 
 fn append_json_string(out: &mut String, message: &str) {
@@ -45,7 +96,7 @@ fn append_json_string(out: &mut String, message: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::check_report;
+    use super::{check_report, legacy_report, Stage};
 
     #[test]
     fn success_has_only_the_documented_fields() {
@@ -58,9 +109,9 @@ mod tests {
     #[test]
     fn empty_error_is_not_success() {
         assert_eq!(
-            check_report(Err(String::new())),
+            check_report(Err(Stage::Load.failure(String::new()))),
             (
-                r#"{"ok":false,"diagnostic":{"severity":"error","message":""}}"#.into(),
+                r#"{"ok":false,"diagnostic":{"severity":"error","message":"","stage":"load","code":"DUR-E-LOAD"}}"#.into(),
                 false
             )
         );
@@ -69,7 +120,7 @@ mod tests {
     #[test]
     fn controls_are_json_escapes_not_rust_debug_escapes() {
         let controls = (0u8..32).map(char::from).collect::<String>();
-        let (doc, ok) = check_report(Err(controls));
+        let (doc, ok) = check_report(Err(Stage::Type.failure(controls)));
         assert!(!ok);
         assert_eq!(
             doc,
@@ -77,15 +128,27 @@ mod tests {
                 r#"{"ok":false,"diagnostic":{"severity":"error","message":""#,
                 r"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f",
                 r"\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f",
-                r#""}}"#
+                r#"","stage":"type","code":"DUR-E-TYPE"}}"#
             )
+        );
+    }
+
+    #[test]
+    fn text_cannot_select_or_spoof_stage() {
+        let (doc, ok) = check_report(Err(
+            Stage::Project.failure(r#"DUR-E-OWNERSHIP","stage":"ownership"#.into())
+        ));
+        assert!(!ok);
+        assert_eq!(
+            doc,
+            r#"{"ok":false,"diagnostic":{"severity":"error","message":"DUR-E-OWNERSHIP\",\"stage\":\"ownership","stage":"project","code":"DUR-E-PROJECT"}}"#,
         );
     }
 
     #[test]
     fn unicode_and_quotes_stay_data() {
         let msg = "путь: \"C:\\код\" / 🦀\u{0085}\u{2028}\u{2029}";
-        let (doc, ok) = check_report(Err(msg.into()));
+        let (doc, ok) = legacy_report(Err(msg.into()));
         assert!(!ok);
         assert_eq!(
             doc,

@@ -725,7 +725,7 @@ pub fn check(p: &Program) -> Result<(), String> {
                 || !sig
                     .params
                     .iter()
-                    .map(resolve)
+                    .map(|(ty, _)| resolve(ty))
                     .eq(fun.params.iter().map(|(t, _)| t.clone()))
             {
                 return Err(format!(

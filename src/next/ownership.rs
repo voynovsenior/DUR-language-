@@ -16,12 +16,13 @@ enum Binding {
 struct Loan {
     owner: Id,
     exclusive: bool,
+    parent: Option<Id>,
 }
 enum Event {
     Nop,
     Init(Id),
     Move(Id),
-    Issue { loan: Id, via: Option<Id> },
+    Issue(Id),
     Use(Vec<Id>),
 }
 struct Node {
@@ -95,10 +96,14 @@ impl<'a> Graph<'a> {
         self.owners.push(n);
         id
     }
-    fn issue(&mut self, owner: Id, exclusive: bool, via: Option<Id>) -> Result<Id, String> {
+    fn issue(&mut self, owner: Id, exclusive: bool, parent: Option<Id>) -> Result<Id, String> {
         let loan = self.loans.len();
-        self.loans.push(Loan { owner, exclusive });
-        self.step(Event::Issue { loan, via })?;
+        self.loans.push(Loan {
+            owner,
+            exclusive,
+            parent,
+        });
+        self.step(Event::Issue(loan))?;
         Ok(loan)
     }
     fn args(&mut self, vals: impl IntoIterator<Item = &'a Expr>) -> Result<(), String> {
@@ -178,9 +183,6 @@ impl<'a> Graph<'a> {
                         Binding::Owner(id)
                     }
                     Type::RefBytes | Type::MutRefBytes => {
-                        if *ty == Type::MutRefBytes && matches!(value, Expr::Name(_)) {
-                            return Err("DUR-O003: binding a mutable reference alias is unsupported; pass the existing reference directly".into());
-                        }
                         Binding::Ref(rhs.ok_or("DUR-O004: missing loan initializer")?)
                     }
                     _ => Binding::Other,
@@ -258,6 +260,32 @@ impl<'a> Graph<'a> {
         g.block(&f.body)?;
         Ok(g)
     }
+    // Number the loan forest in preorder. A reborrow may use ancestors
+    // of its own loan, but never a live sibling or descendant. Intervals
+    // test that relation in constant time regardless of reborrow depth.
+    fn relation_intervals(&self) -> Vec<(usize, usize)> {
+        let root = self.loans.len();
+        let mut children = vec![Vec::new(); root + 1];
+        for (i, loan) in self.loans.iter().enumerate() {
+            children[loan.parent.unwrap_or(root)].push(i);
+        }
+        let mut intervals = vec![(0, 0); root + 1];
+        let mut actions = vec![(root, false)];
+        let mut clock = 0;
+        while let Some((id, exit)) = actions.pop() {
+            if exit {
+                intervals[id].1 = clock;
+            } else {
+                intervals[id].0 = clock;
+                clock += 1;
+                actions.push((id, true));
+                actions.extend(children[id].iter().map(|&child| (child, false)));
+            }
+        }
+        intervals.pop();
+        intervals
+    }
+
     fn verify(&self) -> Result<(), String> {
         let count = self.nodes.len();
         let mut reached = vec![false; count];
@@ -287,35 +315,47 @@ impl<'a> Graph<'a> {
             }
             match &n.ev {
                 Event::Use(ids) => queue.extend(ids.iter().map(|&id| (i, id))),
-                Event::Issue { via: Some(id), .. } => queue.push_back((i, *id)),
+                Event::Issue(loan) => {
+                    if let Some(parent) = self.loans[*loan].parent {
+                        queue.push_back((i, parent));
+                    }
+                }
                 _ => {}
             }
         }
         while let Some((i, id)) = queue.pop_front() {
             charge()?;
             if !reached[i]
-                || matches!(self.nodes[i].ev,Event::Issue{loan,..} if loan==id)
+                || matches!(self.nodes[i].ev, Event::Issue(loan) if loan == id)
                 || !live[i].insert(id)
             {
                 continue;
             }
             queue.extend(self.nodes[i].prev.iter().map(|&p| (p, id)));
         }
+        let intervals = self.relation_intervals();
         for (i, n) in self.nodes.iter().enumerate() {
             if !reached[i] {
                 continue;
             }
-            let (owner, exclusive, via) = match n.ev {
-                Event::Issue { loan, via } => {
-                    (self.loans[loan].owner, self.loans[loan].exclusive, via)
-                }
+            let (owner, exclusive, issued) = match n.ev {
+                Event::Issue(loan) => (
+                    self.loans[loan].owner,
+                    self.loans[loan].exclusive,
+                    Some(loan),
+                ),
                 Event::Init(id) | Event::Move(id) => (id, true, None),
                 _ => continue,
             };
             for id in &live[i] {
                 charge()?;
                 let loan = self.loans[*id];
-                if loan.owner == owner && (exclusive || loan.exclusive) && via != Some(*id) {
+                let ancestor = issued.is_some_and(|new| {
+                    let (lo, hi) = intervals[*id];
+                    let new_start = intervals[new].0;
+                    lo < new_start && new_start < hi
+                });
+                if loan.owner == owner && (exclusive || loan.exclusive) && !ancestor {
                     return Err(format!(
                         "DUR-O002: conflicting mutable borrow, move, or write for '{}'",
                         self.owners[owner]
@@ -340,7 +380,7 @@ impl<'a> Graph<'a> {
                 continue;
             }
             if matches!(n.ev,Event::Move(v) if v==id)
-                || matches!(n.ev,Event::Issue{loan,..} if self.loans[loan].owner==id)
+                || matches!(n.ev, Event::Issue(loan) if self.loans[loan].owner == id)
             {
                 return Err(format!("DUR-O001: use after move of '{}'", self.owners[id]));
             }

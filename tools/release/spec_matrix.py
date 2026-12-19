@@ -199,6 +199,26 @@ def command(tool, args, cwd, env):
                           capture_output=True, timeout=30, check=False)
 
 
+DIAGNOSTIC_CODES = {
+    "project": "DUR-E-PROJECT",
+    "load": "DUR-E-LOAD",
+    "type": "DUR-E-TYPE",
+    "ownership": "DUR-E-OWNERSHIP",
+}
+
+
+def validate_diagnostic_fields(report, require_stage=None):
+    need(type(report) is dict, "checker diagnostic must be an object")
+    if set(report) == {"severity", "message"} and require_stage is None:
+        return
+    fields(report, ("severity", "message", "stage", "code"), "checker diagnostic")
+    stage = report["stage"]
+    need(type(stage) is str and stage in DIAGNOSTIC_CODES
+         and DIAGNOSTIC_CODES[stage] == report["code"], "checker diagnostic stage/code disagree")
+    need(require_stage is None or require_stage == stage,
+         f"expected checker diagnostic stage {require_stage}, got {stage}")
+
+
 def case_result(tool, root, env, case):
     path = root / case["id"]
     path.mkdir()
@@ -219,7 +239,7 @@ def case_result(tool, root, env, case):
         else:
             need(out.returncode == 1 and r["ok"] is False, "expected ordinary checker rejection")
             why = r["diagnostic"]
-            fields(why, ("severity", "message"), "checker diagnostic")
+            validate_diagnostic_fields(why)
             message = why["message"]
             need(why["severity"] == "error" and type(message) is str
                  and any(hint.casefold() in message.casefold()

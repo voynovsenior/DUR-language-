@@ -67,3 +67,82 @@ fn rejects_missing_extra_duplicate_and_wrong_methods_even_if_unused() {
         assert!(err.contains(reason),"{source}: {err}");
     }
 }
+
+#[test]
+fn cli_inherits_static_defaults_across_files_and_uses_selected_overrides() {
+    let dir = Fixture::new();
+    let demo = include_str!("../examples/defaults214.dur");
+    let (api, main) = demo.split_once("impl Rank for int").unwrap();
+    // Import/method resolution must not happen until declarations merge.
+    fs::write(dir.0.join("api.dur"), format!("module api;\n{api}")).unwrap();
+    let entry = dir.0.join("entry.dur");
+    fs::write(&entry, format!("import api;\nimpl Rank for int{main}")).unwrap();
+    let mut ok = Command::new(env!("CARGO_BIN_EXE_dur-next"));
+    let out = ok.arg("run").arg(&entry).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .args(["check-json"])
+        .arg(&entry)
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn checks_inherited_methods_and_keeps_explicit_coherence() {
+    let inherited = "trait R {static Self f(Self x){return x;}}";
+    let returns_wrong_concrete_type = "trait R {static Self f(Self x){return 12;}}";
+    for (definition, implementation, main, reason) in [
+        (inherited, "", "R::int::f(1)", "unknown function"),
+        (
+            inherited,
+            "impl R for int {}",
+            "R::Self::f(1)",
+            "requires scalar",
+        ),
+        (
+            inherited,
+            "impl R for int {} impl R for int64 {}",
+            "0",
+            "duplicate marker impl",
+        ),
+        (inherited, "impl R for Bytes {}", "0", "requires a scalar"),
+        (
+            inherited,
+            "impl R for int {static bool f(int x){return true;}}",
+            "0",
+            "signature mismatch",
+        ),
+        (
+            returns_wrong_concrete_type,
+            "impl R for bool {}",
+            "0",
+            "type mismatch",
+        ),
+        (
+            "trait R { static int f(Self x){return R::Self::g(x);} static int g(Self x); }",
+            "impl R for int {}",
+            "0",
+            "missing static method",
+        ),
+    ] {
+        let source = format!("{definition} {implementation} int main(){{return {main};}}");
+        let err = durc::next::check(&source).unwrap_err();
+        assert!(err.contains(reason), "{source}: {err}");
+    }
+    let override_ignores_template = format!("{returns_wrong_concrete_type} impl R for bool {{static bool f(bool x){{return x;}}}} int main(){{return 0;}}");
+    durc::next::check(&override_ignores_template).unwrap();
+    // Ordinary markers still accept the original Copy domain.
+    durc::next::check("trait Mark {} impl Mark for Bytes {} int main(){return 0;}").unwrap();
+}

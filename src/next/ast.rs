@@ -44,7 +44,7 @@ pub struct Function {
     pub ret: Type,
     pub body: Vec<Stmt>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Stmt {
     Let {
         mutable: bool,
@@ -77,7 +77,7 @@ pub enum Stmt {
     Break,
     Continue,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Expr {
     Int(i64),
     Float(f64),
@@ -132,7 +132,8 @@ pub struct StaticSignature {
     pub trait_name: String,
     pub method: String,
     pub ret: Type,
-    pub params: Vec<Type>,
+    pub params: Vec<(Type, String)>,
+    pub default_body: Option<Vec<Stmt>>,
 }
 
 pub fn scalar_tag(ty: &Type) -> Option<&'static str> {

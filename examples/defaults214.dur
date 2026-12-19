@@ -1,0 +1,17 @@
+trait Rank {
+    static int base(Self value);
+    static Self identity(Self value) {
+        Self copy = value;
+        return copy;
+    }
+    static int rank(Self value) {
+        return Rank::Self::base(Rank::Self::identity(value)) + 1;
+    }
+}
+impl Rank for int {
+    static int base(int value) { return value; }
+}
+impl Rank for bool {
+    static int base(bool value) { return 0; }
+}
+int main() { return Rank::int::rank(40) + Rank::bool::rank(true); }

@@ -37,6 +37,29 @@ CHECKS = [
     ("OWN-JOIN", "conditional-move-then-read", OWN + 'if (true) { own Bytes dest = move owner; } ref Bytes view = ref owner; ' + USE, ('dur-o001:',)),
     ("OWN-LOAN-END", "last-use-before-new-loan", MUT + 'ref Bytes view = ref owner; Bytes snapshot = borrow_bytes(view); mut ref Bytes writer = mut ref owner; int x = replace_bytes(writer, snapshot); return x;', ()),
 ]
+REBORROW = MUT + 'mut ref Bytes parent = mut ref owner; mut ref Bytes child = parent; '
+REBORROW_CHAIN = REBORROW + 'mut ref Bytes leaf = child; '
+REPLACE_LEAF = 'int z = replace_bytes(leaf, bytes_from_hex("22")); '
+REBORROW_RUNTIME = (
+    "int main() { " + REBORROW_CHAIN + REPLACE_LEAF
+    + 'int k = replace_bytes(parent, bytes_from_hex("63")); '
+    + 'return bytes_get(borrow_bytes(ref owner), 0); }'
+)
+CHECKS += [
+    ("OWN-REBORROW", "nested-last-use", REBORROW_CHAIN + REPLACE_LEAF
+     + 'return replace_bytes(parent, bytes_from_hex("29"));', ()),
+    ("OWN-REBORROW", "parent-suspended-by-live-leaf", REBORROW_CHAIN
+     + 'int n = replace_bytes(parent, bytes_from_hex("01")); ' + REPLACE_LEAF + 'return n;', ("dur-o002:",)),
+    ("OWN-REBORROW", "sibling-overlap", REBORROW + 'mut ref Bytes sibling = parent; '
+     + 'int a = replace_bytes(child, bytes_from_hex("22")); return replace_bytes(sibling, bytes_from_hex("29"));',
+     ("dur-o002:",)),
+    ("OWN-REBORROW", "two-sequential-children", REBORROW
+     + 'int a = replace_bytes(child, bytes_from_hex("22")); '
+     + 'mut ref Bytes sibling = parent; return replace_bytes(sibling, bytes_from_hex("29"));', ()),
+    ("OWN-JOIN", "owner-reinitialized-at-join", MUT
+     + 'if (true) { own Bytes dest = move owner; owner = own_bytes(bytes_from_hex("63")); } '
+     + 'ref Bytes view = ref owner; ' + USE, ()),
+]
 TRAIT = "trait Rank { static int rank(Self x); } "
 IMPL = "impl Rank for int { static int rank(int v) { return v + 1; } } "
 TRAIT_CHECKS = [
@@ -45,6 +68,32 @@ TRAIT_CHECKS = [
      ("missing static method rank::rank",)),
     ("TRAIT-STATIC", "unimplemented-receiver", TRAIT + IMPL + "int main() { return Rank::bool::rank(true); }",
      ("unknown function: @rank::bool::rank",)),
+]
+DEFAULT = ("trait Calc { static int base(Self x); "
+           "static int plus(Self x) { return Calc::Self::base(x) + 1; } } ")
+REQUIRED = "static int base(int x) { return x; } "
+INHERIT = DEFAULT + "impl Calc for int { " + REQUIRED + "} "
+OVERRIDE = DEFAULT + "impl Calc for int { " + REQUIRED + "static int plus(int x) { return x - 1; } } "
+DEFAULT_CALL = "int main() { return Calc::int::plus(41); }"
+TRAIT_CHECKS += [
+    ("TRAIT-DEFAULT", "inherit-required-dispatch", INHERIT + DEFAULT_CALL, ()),
+    ("TRAIT-DEFAULT", "explicit-override", OVERRIDE + DEFAULT_CALL, ()),
+    ("TRAIT-DEFAULT", "missing-required-with-default", DEFAULT + "impl Calc for int {} int main() { return 0; }",
+     ("missing static method calc::base",)),
+    ("TRAIT-STATIC", "wrong-concrete-signature", TRAIT
+     + "impl Rank for int { static int rank(bool x) { return 0; } } int main() { return 0; }",
+     ("signature mismatch",)),
+]
+HOST_RUNTIME = [
+    ("OWN-REBORROW", "new-value-after-chain", REBORROW_RUNTIME, "99"),
+    ("OWN-LOAN-END", "snapshots-survive-move", (ROOT / "examples" / "ownership141.dur").read_text(encoding="utf-8"), "142"),
+]
+STAGES = [
+    ("LEX-UTF", "invalid-utf8-input", b"int main() { return 0; } // bad byte \xff", ("utf-8",), "load"),
+    ("TYPE-SCALAR", "bad-type-diagnostic-stage", "int main() { int x = true; return x; }", ("type mismatch",), "type"),
+    ("OWN-TRANSFER", "moved-source-diagnostic-stage",
+     "int main() { " + OWN + 'own Bytes next = move owner; ref Bytes view = ref owner; ' + USE + " }",
+     ("dur-o001:",), "ownership"),
 ]
 # All paths and commands come from this suite. Native fixtures are scalar-only, have no
 # capabilities or external dependencies, and are executed with explicit timeouts.
@@ -66,6 +115,14 @@ def arithmetic_oracle():
 def runtime_cases():
     return [
         ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
+        ("NUM-DIV", "signed-min-divide-negative-one",
+         "int main() { int min = -9223372036854775807 - 1; return min / -1; }", None, "division overflow"),
+        ("NUM-CHECKED", "signed-min-negation",
+         "int main() { int min = -9223372036854775807 - 1; return -min; }", None, "negation overflow"),
+        ("EXPR-INDEX", "bounds-negative",
+         "int main() { int[2] a = [5, 6]; return a[-1]; }", None, "index out of bounds"),
+        ("TRAIT-DEFAULT", "native-inherited-implementation", INHERIT + DEFAULT_CALL, "42", None),
+        ("TRAIT-DEFAULT", "native-overridden-implementation", OVERRIDE + DEFAULT_CALL, "40", None),
         ("TRAIT-STATIC", "static-dispatch-value", TRAIT + IMPL + "int main() { return Rank::int::rank(41); }", "42", None),
         ("EXPR-SHORT", "skip-trapping-rhs",
          "bool trouble(int x) { return 1 / x > 0; } int main() { if (false && trouble(0)) { return 3; } if (true || trouble(0)) { return 77; } return 2; }", "77", None),
@@ -93,7 +150,7 @@ def linked_rules(groups, rules_text):
     actual = [c["id"] for g in groups for c in g["cases"]]
     demand(len(old) == count == len(actual) and set(actual) == set(old),
            "historical fixture to rule mapping is incomplete or ambiguous")
-    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS} | {c[0] for c in runtime_cases()}
+    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS + HOST_RUNTIME + runtime_cases()} | {c[0] for c in STAGES}
     documented = re.findall(r"^### `([A-Z-]+)`$", rules_text, re.MULTILINE)
     demand(set(documented) == required and len(documented) == len(required),
            "rule document and tested rules differ; every selected rule needs one definition")
@@ -106,9 +163,10 @@ def invoke(argv, cwd, env, timeout=60):
 def success(out, op):
     demand(out.returncode == 0, f"{op} exit={out.returncode}: {out.stderr[:1800]}")
 
-def isolated_checker(tool, folder, env, empty, source, hints):
+def isolated_checker(tool, folder, env, empty, source, hints, expected_stage=None):
     src = folder / 'main.dur'
-    src.write_text(source + "\n", encoding="utf-8")
+    fixture = source.encode("utf-8") if isinstance(source, str) else source
+    src.write_bytes(fixture + b"\n")
     isolated = {**env, "PATH": str(empty), "CARGO": str(empty / 'cargo'), "RUSTC": str(empty / 'rustc')}
     out = invoke([tool, 'check-json', src], folder, isolated)
     report = legacy.parse(out.stdout)
@@ -120,6 +178,7 @@ def isolated_checker(tool, folder, env, empty, source, hints):
     diag = report.get('diagnostic')
     demand(out.returncode == 1 and report.get('ok') is False and isinstance(diag, dict)
            and diag.get('severity') == 'error', "expected an ordinary checker rejection")
+    legacy.validate_diagnostic_fields(diag, expected_stage)
     msg = diag.get('message')
     demand(isinstance(msg, str) and not any(s in msg.casefold() for s in (
         'could not start host', 'no such file or directory', 'not found in path', 'toolchain not installed')),
@@ -155,6 +214,15 @@ def native_equal(tool, folder, env, source, value, trap):
                         "overflow-checks=yes", rust, "-o", path], folder, env), "rustc -O" + level)
         check_runtime(invoke([path], folder, env, 10), value, trap)
 
+def host_runtime(tool, folder, env, source, value):
+    src = folder / "test.dur"
+    src.write_text(source, encoding="utf-8")
+    # The lockfile and cached host dependencies are required. No test can fetch
+    # network data (the program is given neither storage nor network capability).
+    isolated = {**env, "CARGO_NET_OFFLINE": "true"}
+    result = invoke([tool, "run", src], folder, isolated, 300)
+    check_runtime(result, value, None)
+
 def record(rule, ident, operation, run):
     try:
         run()
@@ -166,6 +234,8 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--compiler", required=True, type=Path)
     cli.add_argument("--json", action="store_true")
+    cli.add_argument("--host-runtime", action="store_true",
+                     help="also run ownership programs with locked, cached Rust host dependencies")
     cli.add_argument("--require-complete", action="store_true",
                      help="exit 1 for any partial or unsupported group, even when all selected cases pass")
     opt = cli.parse_args(argv)
@@ -199,12 +269,22 @@ def main(argv=None):
                 path = root / ident
                 path.mkdir()
                 rows.append(record(rule, ident, "isolated-check", lambda: isolated_checker(tool, path, env, empty, source, hints)))
+            for rule, ident, source, hints, stage in STAGES:
+                path = root / ident
+                path.mkdir()
+                rows.append(record(rule, ident, "isolated-diagnostic-stage",
+                                   lambda: isolated_checker(tool, path, env, empty, source, hints, stage)))
             for rule, ident, source, value, trap in runtime_cases():
                 path = root / ident
                 path.mkdir()
                 rows.append(record(rule, ident, "native-profiles-and-opt0-opt3", lambda: native_equal(tool, path, env, source, value, trap)))
+            if opt.host_runtime:
+                for rule, ident, source, value in HOST_RUNTIME:
+                    path = root / ident
+                    path.mkdir()
+                    rows.append(record(rule, ident, "native-host-run", lambda: host_runtime(tool, path, env, source, value)))
         report = dict(target=TARGET, compiler=version.stdout.strip(), rustc=v.stdout.strip(),
-                      valid=True, complete=False, rules=len({r["rule"] for r in rows}), cases=len(rows), passed=sum(x["passed"] for x in rows),
+                      valid=True, complete=False, host_runtime=opt.host_runtime, rules=len({r["rule"] for r in rows}), cases=len(rows), passed=sum(x["passed"] for x in rows),
                       draft_groups={g["id"]: g["coverage"] for g in groups}, results=rows)
         code = int(report["passed"] != len(rows) or opt.require_complete)
     except (ValueError, OSError, subprocess.SubprocessError) as err:

@@ -221,10 +221,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             println!("OK");
         }
         [cmd, op, dir] if cmd == "package" && op == "check-json" => {
-            let (report, good) = match durc::next::package_entry(Path::new(dir)) {
-                Ok(entry) => durc::next::diagnostic_report(check_entry(&entry)),
-                Err(message) => durc::next::diagnostic_report(Err(message)),
-            };
+            let (report, good) = durc::next::check_json_package(Path::new(dir));
             println!("{report}");
             if !good {
                 process::exit(1);
@@ -242,7 +239,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             println!("OK");
         }
         [cmd, file] if cmd == "check-json" => {
-            let (report, good) = durc::next::diagnostic_report(check_entry(Path::new(file)));
+            let (report, good) = durc::next::check_json_file(Path::new(file));
             println!("{report}");
             if !good {
                 process::exit(1);

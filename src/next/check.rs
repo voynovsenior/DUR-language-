@@ -2,7 +2,7 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main array_get char_code_point cast CastError Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -203,6 +203,7 @@ impl Argument {
             | Type::CastError
             | Type::Char
             | Type::UInt
+            | Type::Vector(_)
             | Type::Array(..)
             | Type::Option(_)
             | Type::Result(..)
@@ -823,6 +824,32 @@ impl<'a> Checker<'a> {
                     ));
                 };
                 scalar.value_type()
+            }
+            Expr::VectorNew(kind) => Type::Vector(*kind),
+            Expr::VectorOp(op, args) => {
+                if args.len() != op.arity() {
+                    return Err(format!("{} expects {} arguments", op.name(), op.arity()));
+                }
+                let Type::Vector(kind) = self.expr(&args[0])? else {
+                    return Err(format!("{} requires a Vec operand", op.name()));
+                };
+                let item = kind.value_type();
+                match op {
+                    VectorOp::Len => Type::Int,
+                    VectorOp::Push => {
+                        require(&self.expr(&args[1])?, &item, "vector_push element")?;
+                        Type::Vector(kind)
+                    }
+                    VectorOp::Get => {
+                        require(&self.expr(&args[1])?, &Type::Int, "vector_get index")?;
+                        Type::Option(Box::new(item))
+                    }
+                    VectorOp::Set => {
+                        require(&self.expr(&args[1])?, &Type::Int, "vector_set index")?;
+                        require(&self.expr(&args[2])?, &item, "vector_set element")?;
+                        Type::Option(Box::new(Type::Vector(kind)))
+                    }
+                }
             }
             Expr::Array(values) => {
                 if values.is_empty() || values.len() > 64 {

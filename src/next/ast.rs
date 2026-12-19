@@ -32,6 +32,7 @@ pub enum Type {
     UInt,
     Float,
     IntVec,
+    Vector(VectorElement),
     IntResult,
     BytesResult,
     OwnBytes,
@@ -50,6 +51,64 @@ pub enum Type {
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorElement {
+    Int,
+    UInt,
+    Float,
+    Bool,
+    Char,
+}
+
+impl VectorElement {
+    pub(super) fn value_type(self) -> Type {
+        match self {
+            Self::Int => Type::Int,
+            Self::UInt => Type::UInt,
+            Self::Float => Type::Float,
+            Self::Bool => Type::Bool,
+            Self::Char => Type::Char,
+        }
+    }
+
+    pub(super) fn rust_type(self) -> &'static str {
+        match self {
+            Self::Int => "i64",
+            Self::UInt => "u64",
+            Self::Float => "f64",
+            Self::Bool => "bool",
+            Self::Char => "char",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorOp {
+    Len,
+    Get,
+    Push,
+    Set,
+}
+
+impl VectorOp {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Len => "vector_len",
+            Self::Get => "vector_get",
+            Self::Push => "vector_push",
+            Self::Set => "vector_set",
+        }
+    }
+
+    pub(super) fn arity(self) -> usize {
+        match self {
+            Self::Len => 1,
+            Self::Get | Self::Push => 2,
+            Self::Set => 3,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScalarPlace {
     Int,
@@ -119,6 +178,7 @@ impl Type {
                 | Self::Text
                 | Self::Json
                 | Self::IntVec
+                | Self::Vector(_)
                 | Self::IntResult
                 | Self::BytesResult
         )
@@ -390,6 +450,8 @@ pub enum Expr {
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     ArrayGet(Box<Expr>, Box<Expr>),
+    VectorNew(VectorElement),
+    VectorOp(VectorOp, Vec<Expr>),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unary {

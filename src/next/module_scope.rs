@@ -400,6 +400,7 @@ impl Resolver<'_> {
             | Type::Int
             | Type::Float
             | Type::IntVec
+            | Type::Vector(_)
             | Type::IntResult
             | Type::BytesResult
             | Type::OwnBytes
@@ -555,6 +556,7 @@ impl Resolver<'_> {
             | Expr::Float(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+            | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::CastError
             | Expr::Text(_)
@@ -598,7 +600,7 @@ impl Resolver<'_> {
                     self.expression(arg)?;
                 }
             }
-            Expr::Array(args) => {
+            Expr::Array(args) | Expr::VectorOp(_, args) => {
                 for arg in args {
                     self.expression(arg)?;
                 }

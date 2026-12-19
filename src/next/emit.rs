@@ -107,6 +107,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         }
         Type::Float => "f64".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
+        Type::Vector(kind) => format!("dur_host::collections::ScalarVec<{}>", kind.rust_type()),
         Type::Bool => "bool".into(),
         Type::Char => "char".into(),
         Type::Void => "()".into(),
@@ -337,6 +338,15 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
                 write!(out, "{}: dur_init_{i}, ", field(name)).unwrap();
             }
             out.push_str("} })");
+        }
+        Expr::VectorNew(kind) => write!(out, "dur_host::collections::vector_new::<{}>()", kind.rust_type()).unwrap(),
+        Expr::VectorOp(op, args) => {
+            write!(out, "dur_host::collections::{}(", op.name()).unwrap();
+            for (i, arg) in args.iter().enumerate() {
+                if i != 0 {out.push_str(", ");}
+                expr(out, arg, type_params, features);
+            }
+            out.push(')');
         }
         Expr::Array(entries) => {
             out.push('[');

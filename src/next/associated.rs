@@ -240,7 +240,7 @@ fn visit_expr_calls(
                 visit_expr_calls(value, visit)?;
             }
         }
-        Expr::Variant(_, _, args) | Expr::StdVariant(_, _, args) | Expr::Array(args) => {
+        Expr::Variant(_, _, args) | Expr::StdVariant(_, _, args) | Expr::Array(args) | Expr::VectorOp(_, args) => {
             for arg in args {
                 visit_expr_calls(arg, visit)?;
             }
@@ -250,6 +250,7 @@ fn visit_expr_calls(
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Char(_)
+        | Expr::VectorNew(_)
         | Expr::UInt(_)
         | Expr::CastError
         | Expr::Text(_)
@@ -522,7 +523,7 @@ impl<'a> Projections<'a> {
                     self.expr(arg)?;
                 }
             }
-            Expr::Array(args) => {
+            Expr::Array(args) | Expr::VectorOp(_, args) => {
                 for arg in args {
                     self.expr(arg)?;
                 }
@@ -532,6 +533,7 @@ impl<'a> Projections<'a> {
             | Expr::Float(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+        | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::CastError
             | Expr::Text(_)

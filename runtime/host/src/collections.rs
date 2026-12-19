@@ -223,3 +223,147 @@ mod tests {
         assert_eq!(int_to_float(9_007_199_254_740_993), 9_007_199_254_740_992.0);
     }
 }
+
+// A typed view of the existing bounded immutable word-vector arena. The
+// underlying handle is private: a word written using one element ABI cannot
+// be obtained through a handle of another ABI.
+#[derive(Clone, Copy, Debug)]
+pub struct ScalarVec<T: VectorWord>(IntVec, PhantomData<T>);
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for i64 {}
+    impl Sealed for u64 {}
+    impl Sealed for f64 {}
+    impl Sealed for bool {}
+    impl Sealed for char {}
+}
+
+pub trait VectorWord: Copy + sealed::Sealed {
+    fn pack(self) -> i64;
+    fn unpack(value: i64) -> Self;
+}
+
+impl VectorWord for i64 {
+    fn pack(self) -> i64 {
+        self
+    }
+    fn unpack(value: i64) -> Self {
+        value
+    }
+}
+impl VectorWord for u64 {
+    fn pack(self) -> i64 {
+        i64::from_ne_bytes(self.to_ne_bytes())
+    }
+    fn unpack(value: i64) -> Self {
+        Self::from_ne_bytes(value.to_ne_bytes())
+    }
+}
+impl VectorWord for f64 {
+    fn pack(self) -> i64 {
+        if !self.is_finite() {
+            trap("non-finite vector element");
+        }
+        self.to_bits().pack()
+    }
+    fn unpack(value: i64) -> Self {
+        Self::from_bits(u64::unpack(value))
+    }
+}
+impl VectorWord for bool {
+    fn pack(self) -> i64 {
+        i64::from(self)
+    }
+    fn unpack(value: i64) -> Self {
+        value != 0
+    }
+}
+impl VectorWord for char {
+    fn pack(self) -> i64 {
+        i64::from(u32::from(self))
+    }
+    fn unpack(value: i64) -> Self {
+        u32::try_from(value)
+            .ok()
+            .and_then(char::from_u32)
+            .unwrap_or_else(|| trap("invalid character vector element"))
+    }
+}
+
+// Bound total history walks, not only the cost of one lookup. This is
+// independent of host timing, pointer width and source statement fuel.
+const MAX_TYPED_WALK_STEPS: usize = 1 << 20;
+thread_local! {
+    static TYPED_WALK_LEFT: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(MAX_TYPED_WALK_STEPS)
+    };
+}
+
+pub fn vector_new<T: VectorWord>() -> ScalarVec<T> {
+    ScalarVec(vec_new(), PhantomData)
+}
+
+pub fn vector_len<T: VectorWord>(v: ScalarVec<T>) -> i64 {
+    vec_len(v.0)
+}
+
+pub fn vector_push<T: VectorWord>(v: ScalarVec<T>, item: T) -> ScalarVec<T> {
+    ScalarVec(vec_push(v.0, item.pack()), PhantomData)
+}
+
+pub fn vector_get<T: VectorWord>(v: ScalarVec<T>, at: i64) -> Option<T> {
+    VERSIONS.with(|arena| {
+        let versions = arena.borrow();
+        let wanted = valid_index(at, length(&versions, v.0))?;
+        TYPED_WALK_LEFT.with(|left| {
+            let mut remaining = left.get();
+            let mut next = v.0;
+            while let Some(item) = change(&versions, next) {
+                remaining = remaining
+                    .checked_sub(1)
+                    .unwrap_or_else(|| trap("vector history walk limit"));
+                if item.index == wanted {
+                    left.set(remaining);
+                    return Some(T::unpack(item.value));
+                }
+                next = item.parent;
+            }
+            trap("invalid typed vector history")
+        })
+    })
+}
+
+pub fn vector_set<T: VectorWord>(v: ScalarVec<T>, at: i64, item: T) -> Option<ScalarVec<T>> {
+    valid_index(at, usize::try_from(vec_len(v.0)).ok()?)?;
+    Some(ScalarVec(vec_set(v.0, at, item.pack()), PhantomData))
+}
+
+#[cfg(test)]
+mod typed_vectors {
+    use super::*;
+
+    #[test]
+    fn typed_reads_preserve_words_and_persistent_branches() {
+        let first = vector_push(vector_new::<u64>(), u64::MAX);
+        let next = vector_push(first, 9);
+        let patched = vector_set(next, 0, 42).unwrap();
+        assert_eq!(vector_len(first), 1);
+        assert_eq!(vector_len(patched), 2);
+        assert_eq!(vector_get(first, 0), Some(u64::MAX));
+        assert_eq!(vector_get(patched, 0), Some(42));
+        assert_eq!(vector_get(patched, 1), Some(9));
+        assert_eq!(vector_get(first, -1), None);
+        assert_eq!(vector_get(first, i64::MAX), None);
+        assert!(vector_set(first, 1, 0).is_none());
+        let signed_zero = vector_push(vector_new::<f64>(), -0.0);
+        assert!(vector_get(signed_zero, 0).unwrap().is_sign_negative());
+        let scalars = vector_push(vector_new::<char>(), '\u{10ffff}');
+        assert_eq!(vector_get(scalars, 0), Some('\u{10ffff}'));
+        let flags = vector_push(vector_new::<bool>(), false);
+        assert_eq!(vector_get(flags, 0), Some(false));
+        // Misses used no history work: exactly six valid gets, of which
+        // the non-last patched value traverses two versions.
+        TYPED_WALK_LEFT.with(|left| assert_eq!(left.get(), MAX_TYPED_WALK_STEPS - 7));
+    }
+}

@@ -356,7 +356,7 @@ impl<'a> Graph<'a> {
                 self.pointee_access(name, false, *range)?;
             }
             Expr::Call(callee, args) => return self.call(callee, args),
-            Expr::Array(args) | Expr::Variant(_, _, args) => self.args(args)?,
+            Expr::Array(args) | Expr::VectorOp(_, args) | Expr::Variant(_, _, args) => self.args(args)?,
             Expr::StdVariant(_, _, args) => self.args(args)?,
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
             Expr::Field(_, _, range) => self.projected_read(e, *range)?,
@@ -393,6 +393,7 @@ impl<'a> Graph<'a> {
             | Expr::Int(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+            | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::CastError
             | Expr::Text(_)
@@ -846,7 +847,7 @@ fn ownership_expr(expr: &Expr) -> bool {
         Expr::Binary(_, first, second)
         | Expr::Index(first, second)
         | Expr::ArrayGet(first, second) => ownership_expr(first) || ownership_expr(second),
-        Expr::Call(_, args) | Expr::Array(args) | Expr::Variant(_, _, args) => {
+        Expr::Call(_, args) | Expr::Array(args) | Expr::VectorOp(_, args) | Expr::Variant(_, _, args) => {
             args.iter().any(ownership_expr)
         }
         Expr::StdVariant(ty, _, args) => ownership_type(ty) || args.iter().any(ownership_expr),

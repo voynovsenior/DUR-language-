@@ -60,6 +60,12 @@ fn reserved(name: &str) -> bool {
         name,
         "int"
             | "array_get"
+            | "Vec"
+            | "vector_new"
+            | "vector_len"
+            | "vector_get"
+            | "vector_push"
+            | "vector_set"
             | "char_code_point"
             | "cast"
             | "CastError"
@@ -809,6 +815,21 @@ impl<'a> Parser<'a> {
         Ok(proof.ty.clone())
     }
 
+    fn vector_element(&mut self) -> Result<VectorElement, String> {
+        self.sym("<")?;
+        let item = self.take();
+        let kind = match item.token {
+            Token::Name("int" | "int64") => VectorElement::Int,
+            Token::Name("uint" | "uint64") => VectorElement::UInt,
+            Token::Name("float64") => VectorElement::Float,
+            Token::Name("bool") => VectorElement::Bool,
+            Token::Name("char") => VectorElement::Char,
+            _ => return Err(error(item.byte, "Vec element must be int, uint64, float64, bool or char")),
+        };
+        self.sym(">")?;
+        Ok(kind)
+    }
+
     fn ty_at(&mut self, depth: usize) -> Result<Type, String> {
         let element = if self.peek() == Token::Sym("<") {
             self.projected_type()?
@@ -839,6 +860,8 @@ impl<'a> Parser<'a> {
             Type::Never
         } else if self.accept(Token::Name("char")) {
             Type::Char
+        } else if self.accept(Token::Name("Vec")) {
+            Type::Vector(self.vector_element()?)
         } else if self.accept(Token::Name("IntVec")) {
             Type::IntVec
         } else if self.accept(Token::Name("Bytes")) {
@@ -1922,6 +1945,29 @@ impl<'a> Parser<'a> {
                     start.byte,
                 )?
             }
+            Token::Name("vector_new") => {
+                let item = self.vector_element()?;
+                self.sym("(")?;
+                self.sym(")")?;
+                Measured::leaf(Expr::VectorNew(item))
+            }
+            Token::Name(name @ ("vector_len" | "vector_get" | "vector_push" | "vector_set")) => {
+                let op = match name {
+                    "vector_len" => VectorOp::Len,
+                    "vector_get" => VectorOp::Get,
+                    "vector_push" => VectorOp::Push,
+                    "vector_set" => VectorOp::Set,
+                    _ => unreachable!(),
+                };
+                self.sym("(")?;
+                let mut depth = 1;
+                let args = self.separated(op.arity(), ")", "vector arguments", false, |parser| {
+                    let item = parser.expr(1, recursion + 1)?;
+                    depth = depth.max(item.depth + 1);
+                    Ok(item.expr)
+                })?;
+                Measured::new(Expr::VectorOp(op, args), depth, start.byte)?
+            }
             Token::Name("array_get") => {
                 self.sym("(")?;
                 let array = self.expr(1, recursion + 1)?;
@@ -2522,7 +2568,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
                 substitute_calls(value, concrete, tag);
             }
         }
-        Expr::Array(items) | Expr::Variant(_, _, items) => {
+        Expr::Array(items) | Expr::VectorOp(_, items) | Expr::Variant(_, _, items) => {
             for value in items {
                 substitute_calls(value, concrete, tag);
             }
@@ -2532,6 +2578,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Char(_)
+        | Expr::VectorNew(_)
         | Expr::UInt(_)
         | Expr::CastError
         | Expr::Text(_)

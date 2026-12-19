@@ -27,6 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - run: cargo fetch --locked
       - run: cargo build --locked --offline --release --bin dur
       - name: Replay accepted and rejected vectors through the installed compiler
         env:

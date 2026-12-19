@@ -4,6 +4,14 @@ use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::io::{self as stdio, Write};
 
+// The host manifest deliberately shares one pinned dependency set between
+// ordinary and uint256 programs. A type alias makes that contract explicit
+// without executing or linking arithmetic into programs that do not use it.
+pub mod numeric {
+    pub type U256 = ethnum::U256;
+}
+
+
 pub const BLOB_LIMIT: usize = 1 << 20;
 const ARENA_LIMIT: usize = 16 << 20;
 const HANDLE_LIMIT: usize = 4096;

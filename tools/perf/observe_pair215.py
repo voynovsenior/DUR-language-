@@ -52,6 +52,7 @@ def build(repo, identity, lane, cargo, variant):
     src = repro.fresh_sources(lane, identity["commit"], export=lambda out, commit:
                               p.git(repo, "archive", "--format=zip", "--output", str(out), commit))
     env, build_dir = repro.build_env(lane, src, cargo.parent, identity["epoch"], variant)
+    repro.fetch_compiler_deps(cargo, src, env)
     repro.cmd([cargo, "build", "--release", "--bin", "dur-next", "--locked", "--offline"],
               src, env, capture=True)
     binary = build_dir / "release" / ("dur-next" + SUFFIX)

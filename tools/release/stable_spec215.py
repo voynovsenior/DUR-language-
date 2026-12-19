@@ -247,6 +247,7 @@ def observe(args, identity, info):
         for key in ("DUR_STORAGE_ROOT", "DUR_NET_ADDR", "GH_TOKEN", "GITHUB_TOKEN"):
             env.pop(key, None)
         env["LC_ALL"] = "C.UTF-8"
+        r.fetch_compiler_deps(cargo, src, env)
         r.cmd([cargo, "build", "--release", "--bin", "dur-next", "--locked", "--offline"], src, env, capture=True)
         compiler = target / "release" / "dur-next"
         version = run([compiler, "--version"], temp, env)

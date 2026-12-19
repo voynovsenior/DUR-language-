@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import repro214 as repro
 
@@ -26,6 +27,18 @@ def sample(lane):
 class ReproTests(unittest.TestCase):
     def setUp(self):
         self.a, self.b = sample("a"), sample("b")
+
+    def test_fetch_is_pinned_and_does_not_change_offline_build_environment(self):
+        src = Path("exact-source")
+        environment = {"CARGO_HOME": "isolated-cargo", "CARGO_NET_OFFLINE": "true"}
+        with patch.object(repro, "cmd", return_value="") as cmd:
+            repro.fetch_compiler_deps(Path("pinned-cargo"), src, environment)
+        cmd.assert_called_once_with(
+            [Path("pinned-cargo"), "fetch", "--locked"], src,
+            {"CARGO_HOME": "isolated-cargo", "CARGO_NET_OFFLINE": "false"},
+            capture=True,
+        )
+        self.assertEqual(environment["CARGO_NET_OFFLINE"], "true")
 
     def test_equal_records(self):
         r = repro.compare_pair(self.a, self.b)

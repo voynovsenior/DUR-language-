@@ -37,6 +37,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$PREVIOUS" != "$GITHUB_SHA"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo fetch --locked
+          cargo fetch --manifest-path compatibility-baseline/Cargo.toml --locked
           cargo build --locked --offline --release --bin dur
           cargo build --manifest-path compatibility-baseline/Cargo.toml --locked --offline --release --bin dur --target-dir compatibility-baseline/target
       - name: Exchange native-tool-produced artifacts without a toolchain

@@ -93,6 +93,12 @@ def build_env(temp, src, rustbin, epoch, variant):
     return env, target
 
 
+def fetch_compiler_deps(cargo, src, env):
+    # This subprocess cannot alter the offline environment of the compilation.
+    return cmd([cargo, "fetch", "--locked"], src, {**env, "CARGO_NET_OFFLINE": "false"},
+               capture=True)
+
+
 def platform_tooling(variant):
     if variant.startswith("macOS-"):
         commands = {"clang": ["cc", "--version"], "xcode": ["xcodebuild", "-version"],
@@ -136,8 +142,9 @@ def build(args):
         temp = Path(tmp).resolve()
         src = fresh_sources(temp, commit)
         env, target = build_env(temp, src, rustc.parent, epoch, args.variant)
-        # Registry downloads serve the separate native smoke fixture, and are
-        # deliberately not part of CLI compilation (offline, locked, no deps).
+        # Each clean lane fetches from its own exported lock before running
+        # an offline build. No compiled target or cache is shared across lanes.
+        fetch_compiler_deps(cargo, src, env)
         cmd([cargo, "build", "--release", "--bin", "dur-next", "--bin", "dur", "--locked", "--offline"], src, env)
         exe = target / "release" / ("dur-next.exe" if os.name == "nt" else "dur-next")
         vm = target / "release" / ("dur.exe" if os.name == "nt" else "dur")

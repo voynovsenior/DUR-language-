@@ -18,6 +18,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tools/perf -p 'test_*.py'
+      - run: cargo fetch --locked
+      - run: cargo fetch --locked --manifest-path runtime/host/Cargo.toml
       - run: cargo build --locked --offline --release --bin dur-next --bin dur
       - name: Measure CLI on checked inputs and execute compiled outputs
         run: python3 tools/perf/bench.py --compiler target/release/dur-next --samples 21 --output dur-perf.json

@@ -78,6 +78,7 @@ def build(args):
         for key in tuple(env):
             if key.upper() in ("DUR_NET_ADDR", "DUR_STORAGE_ROOT"):
                 del env[key]
+        r.fetch_compiler_deps(cargo, src, env)
         r.cmd([cargo, "build", "--release", "--bin", "dur-next", "--bin", "dur",
                "--locked", "--offline"], src, env, capture=True)
         suffix = ".exe" if os.name == "nt" else ""

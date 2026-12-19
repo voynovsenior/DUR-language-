@@ -1348,9 +1348,6 @@ enum {} {{",
             out.push_str(include_str!("../../runtime/host/src/ownership.rs"));
         }
         let numeric = out.contains("dur_host::numeric::");
-        if numeric {
-            out.push_str("\n}\npub mod numeric { pub use ethnum::U256;");
-        }
         out.push_str("\n}\n}\n#[cfg(test)]\npub(crate) use dur_host::text_literal;\n");
         if numeric { out.push_str(U256_HOST); }
         if features.ownership {

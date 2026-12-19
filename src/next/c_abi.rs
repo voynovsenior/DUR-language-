@@ -10,12 +10,12 @@ const MAX_PARAMS: usize = 8;
 const MAX_NODES: usize = 256; // Per function, including expressions.
 const MAX_CALL_DEPTH: usize = 16;
 
-const RESULT_SIZE: usize = 16;
-const RESULT_ALIGN: usize = 8;
-const VALUE_OFFSET: usize = 0;
-const STATUS_OFFSET: usize = 8;
-const FAILURE_VALUE: i64 = 0;
-const STATUS_CODES: [(&str, i64); 5] = [
+pub(super) const RESULT_SIZE: usize = 16;
+pub(super) const RESULT_ALIGN: usize = 8;
+pub(super) const VALUE_OFFSET: usize = 0;
+pub(super) const STATUS_OFFSET: usize = 8;
+pub(super) const FAILURE_VALUE: i64 = 0;
+pub(super) const STATUS_CODES: [(&str, i64); 5] = [
     ("OK", 0),
     ("ARITHMETIC", 1),
     ("FUEL", 2),

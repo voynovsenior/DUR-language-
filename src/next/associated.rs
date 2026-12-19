@@ -36,6 +36,17 @@ pub(super) fn check_signature(
     signature: &StaticSignature,
     declared: Option<&Members<'_>>,
 ) -> Result<(), String> {
+    if signature.pure
+        && matches!(
+            signature.params.first(),
+            Some((StaticType::SelfRef(true), _))
+        )
+    {
+        return Err(format!(
+            "{}::{}: pure static method cannot have an exclusive receiver",
+            signature.trait_name, signature.method
+        ));
+    }
     let kinds = std::iter::once(&signature.ret).chain(signature.params.iter().map(|(ty, _)| ty));
     for kind in kinds {
         if let StaticType::Associated(name) = kind {
@@ -92,6 +103,14 @@ impl StaticSignature {
         let resolve = |ty: &StaticType| match ty {
             StaticType::Concrete(ty) => Ok(ty.clone()),
             StaticType::SelfType => Ok(implementation.ty.clone()),
+            StaticType::SelfRef(exclusive) => ScalarPlace::from_type(&implementation.ty)
+                .map(|scalar| Type::ScalarRef(scalar, *exclusive))
+                .ok_or_else(|| {
+                    format!(
+                        "{}::{} borrowed static receiver requires int or bool target",
+                        self.trait_name, self.method
+                    )
+                }),
             StaticType::Associated(name) => implementation
                 .associated_types
                 .iter()

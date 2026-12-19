@@ -1,0 +1,23 @@
+trait Counter {
+    pure static int get(ref Self cell) {
+        return *cell;
+    }
+
+    static int bump(mut ref Self cell) {
+        *cell = *cell + 1;
+        return *cell;
+    }
+}
+
+impl Counter for int {}
+
+int raise_twice(mut ref int cell) {
+    int first = Counter::auto::bump(mut ref cell);
+    return Counter::int::bump(cell);
+}
+
+int main() {
+    mut int value = 40;
+    int updated = raise_twice(mut ref value);
+    return Counter::auto::get(ref value);
+}

@@ -1,9 +1,10 @@
 //! Typed control-flow IR for native scalar functions.
 //! Deterministic admission checks the entire program; general emission also
 //! verifies compatible individual bodies after normal frontend validation.
-use super::ast::{AssignOp, Binary, Expr, Function, Program, Stmt, Type, Unary};
+use super::ast::{AssignOp, Binary, Expr, Function, Program, Stmt, Type, Unary, MAX_RECORD_FIELDS};
 use std::collections::{BTreeMap, VecDeque};
 
+mod provider_bridge;
 mod rust_backend;
 
 type R<T> = Result<T, String>;
@@ -16,6 +17,7 @@ enum Ty {
     Bool,
     Float,
     Array(Atom, usize),
+    Record(Id),
     CheckedIndex(Id), // Internal operand for exactly one array local.
 }
 
@@ -35,20 +37,82 @@ enum Mode {
     Native,
 }
 
+#[derive(Default)]
+struct RecordTable<'a> {
+    ids: BTreeMap<&'a str, Id>,
+    layouts: Vec<RecordLayout>,
+    field_ids: BTreeMap<&'a str, Id>,
+    field_symbols: Vec<String>,
+}
+
+struct RecordLayout {
+    symbol: String,
+    fields: Vec<(Id, Atom)>,
+}
+
+impl<'a> RecordTable<'a> {
+    fn from_program(p: &'a Program) -> Self {
+        let mut table = Self::default();
+        for def in &p.structs {
+            if !(1..=MAX_RECORD_FIELDS).contains(&def.fields.len())
+                || !def
+                    .fields
+                    .iter()
+                    .all(|(ty, _)| Atom::from_type(ty).is_some())
+            {
+                continue;
+            }
+
+            table.ids.insert(&def.name, table.layouts.len());
+            let fields = def
+                .fields
+                .iter()
+                .map(|(ty, name)| {
+                    let field = *table.field_ids.entry(name).or_insert_with(|| {
+                        let id = table.field_symbols.len();
+                        table.field_symbols.push(super::emit::field(name));
+                        id
+                    });
+                    (field, Atom::from_type(ty).expect("scalar layout"))
+                })
+                .collect();
+            table.layouts.push(RecordLayout {
+                symbol: super::emit::record(&def.name),
+                fields,
+            });
+        }
+        table
+    }
+
+    fn get(&self, id: Id) -> R<&RecordLayout> {
+        self.layouts
+            .get(id)
+            .ok_or_else(|| "unknown IR record layout".into())
+    }
+}
+
+impl Atom {
+    fn from_type(kind: &Type) -> Option<Self> {
+        match kind {
+            Type::Int => Some(Self::Int),
+            Type::Bool => Some(Self::Bool),
+            Type::Float => Some(Self::Float),
+            _ => None,
+        }
+    }
+}
+
 impl Ty {
-    fn from_type(kind: &Type, mode: Mode) -> Option<Self> {
+    fn from_type(kind: &Type, mode: Mode, records: &RecordTable<'_>) -> Option<Self> {
         match kind {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
             Type::Float if mode == Mode::Native => Some(Self::Float),
+            Type::Named(name) if mode == Mode::Native => {
+                Some(Self::Record(*records.ids.get(name.as_str())?))
+            }
             Type::Array(item, len) if mode == Mode::Native && (1..=MAX_ARRAY_LEN).contains(len) => {
-                let atom = match **item {
-                    Type::Int => Atom::Int,
-                    Type::Bool => Atom::Bool,
-                    Type::Float => Atom::Float,
-                    _ => return None,
-                };
-                Some(Self::Array(atom, *len))
+                Some(Self::Array(Atom::from_type(item)?, *len))
             }
             _ => None,
         }
@@ -59,7 +123,7 @@ impl Ty {
             Self::Int => Some(Atom::Int),
             Self::Bool => Some(Atom::Bool),
             Self::Float => Some(Atom::Float),
-            Self::Array(..) | Self::CheckedIndex(_) => None,
+            Self::Array(..) | Self::Record(_) | Self::CheckedIndex(_) => None,
         }
     }
 
@@ -71,14 +135,15 @@ impl Ty {
         }
     }
 
-    fn array_cells(self) -> usize {
+    fn aggregate_cells(self, records: &RecordTable<'_>) -> usize {
         match self {
             Self::Array(_, len) => len,
+            Self::Record(id) => records.layouts[id].fields.len(),
             _ => 0,
         }
     }
 
-    fn check_mode(self, mode: Mode, context: &str) -> R<()> {
+    fn check_mode(self, mode: Mode, context: &str, records: &RecordTable<'_>) -> R<()> {
         match self {
             Self::CheckedIndex(_) => {
                 Err("checked IR offset cannot appear in a slot or signature".into())
@@ -86,6 +151,10 @@ impl Ty {
             Self::Float if mode == Mode::Deterministic => Err(format!(
                 "Float {context} are not allowed in deterministic IR"
             )),
+            Self::Record(_) if mode == Mode::Deterministic => Err(format!(
+                "record {context} are not allowed in deterministic IR"
+            )),
+            Self::Record(id) => records.get(id).map(|_| ()),
             Self::Array(..) if mode == Mode::Deterministic => Err(format!(
                 "array {context} are not allowed in deterministic IR"
             )),
@@ -101,7 +170,7 @@ impl Ty {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Op {
     Tick,
     Int(i64),
@@ -112,6 +181,8 @@ enum Op {
     Unary(Unary),
     Binary(Binary),
     MakeArray(usize),
+    MakeRecord(Id, Box<[usize]>), // Layout and literal field indices in source order.
+    Field(Id),                    // Global field ID, checked against operand layout.
     Index,
     CheckIndex(Id),
     ReadIndexed(Id),
@@ -142,8 +213,12 @@ struct Signature {
 /// Only lowering plus successful verification can construct this artifact.
 pub(super) struct VerifiedProgram {
     signatures: Vec<Signature>,
-    functions: Vec<VerifiedFunction>,
+    functions: Vec<LinkedFunction>,
     entry: Id,
+}
+enum LinkedFunction {
+    Local(VerifiedFunction),
+    Provider(String),
 }
 struct VerifiedFunction {
     graph: Graph,
@@ -152,16 +227,34 @@ struct VerifiedFunction {
 
 impl VerifiedProgram {
     pub(super) fn emit_rust(&self) -> String {
-        rust_backend::emit(self)
+        let (source, bridge) = rust_backend::emit(self);
+        assert!(
+            bridge.is_none(),
+            "regular compiler path cannot emit provider bindings"
+        );
+        source
+    }
+
+    pub(super) fn emit_provider_rust(&self) -> R<(String, String)> {
+        let (source, bridge) = rust_backend::emit(self);
+        Ok((source, bridge.ok_or("no linked provider bindings")?))
     }
 }
 
-fn scalar(t: &Type, mode: Mode) -> R<Ty> {
-    Ty::from_type(t, mode).ok_or_else(|| format!("non-scalar type: {t:?}"))
+fn scalar(t: &Type, mode: Mode, records: &RecordTable<'_>) -> R<Ty> {
+    Ty::from_type(t, mode, records).ok_or_else(|| format!("non-scalar type: {t:?}"))
 }
 
 pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
+    compile_with_provider(p, &BTreeMap::new())
+}
+
+pub(super) fn compile_with_provider(
+    p: &Program,
+    provider: &BTreeMap<String, String>,
+) -> R<VerifiedProgram> {
     let mode = Mode::Deterministic;
+    let records = RecordTable::default();
     let ids: BTreeMap<_, _> = p
         .functions
         .iter()
@@ -176,9 +269,9 @@ pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
                 params: f
                     .params
                     .iter()
-                    .map(|(t, _)| scalar(t, mode))
+                    .map(|(t, _)| scalar(t, mode, &records))
                     .collect::<R<_>>()?,
-                ret: scalar(&f.ret, mode)?,
+                ret: scalar(&f.ret, mode, &records)?,
             })
         })
         .collect::<R<Vec<_>>>()?;
@@ -187,13 +280,38 @@ pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
     if !signature.params.is_empty() || signature.ret != Ty::Int {
         return Err("invalid main signature".into());
     }
+    for (name, symbol) in provider {
+        let id = *ids
+            .get(name.as_str())
+            .ok_or("provider binding not present in the linked program")?;
+        let signature = &sigs[id];
+        if id == entry
+            || !matches!(signature.ret, Ty::Int | Ty::Bool)
+            || signature
+                .params
+                .iter()
+                .any(|ty| !matches!(ty, Ty::Int | Ty::Bool))
+            || !symbol.starts_with("dur_provider_v1_")
+            || !symbol
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err("invalid provider binding signature or export".into());
+        }
+    }
     let mut budget = VerifyBudget(MAX_VERIFY_WORK);
     let functions = p
         .functions
         .iter()
         .zip(&sigs)
         .map(|(f, sig)| {
-            lower_and_verify(f, &ids, sig, &sigs, mode, &mut budget)
+            if let Some(symbol) = provider.get(&f.name) {
+                // Source admission uses the checked external declaration only.
+                // No declaration stand-in body enters the verified native IR.
+                return Ok(LinkedFunction::Provider(symbol.clone()));
+            }
+            lower_and_verify(f, &ids, sig, &sigs, &records, mode, &mut budget)
+                .map(LinkedFunction::Local)
                 .map_err(|error| format!("{}: {}", f.name, error.diagnostic()))
         })
         .collect::<R<_>>()?;
@@ -211,6 +329,7 @@ pub(super) struct GeneralScalars<'a> {
     names: Vec<String>,
     signatures: Vec<Signature>,
     verified: BTreeMap<Id, VerifiedFunction>,
+    records: RecordTable<'a>,
 }
 
 impl GeneralScalars<'_> {
@@ -224,7 +343,7 @@ impl GeneralScalars<'_> {
         // Initialization in Rust is an implementation detail of the verified
         // block state machine, not a user-visible DUR write or warning.
         out.push_str("#[allow(unused_assignments)]\n");
-        rust_backend::emit_function(out, *id, body, &self.signatures, &self.names);
+        rust_backend::emit_function(out, *id, body, &self.signatures, &self.names, &self.records);
         true
     }
 }
@@ -240,6 +359,7 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
         names: Vec::new(),
         signatures: Vec::new(),
         verified: BTreeMap::new(),
+        records: RecordTable::from_program(p),
     };
     for function in &p.functions {
         if !function.type_params.is_empty()
@@ -251,9 +371,11 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
         let params = function
             .params
             .iter()
-            .map(|(t, _)| Ty::from_type(t, mode))
+            .map(|(t, _)| Ty::from_type(t, mode, &result.records))
             .collect::<Option<Vec<_>>>();
-        if let (Some(params), Some(ret)) = (params, Ty::from_type(&function.ret, mode)) {
+        if let (Some(params), Some(ret)) =
+            (params, Ty::from_type(&function.ret, mode, &result.records))
+        {
             let id = result.signatures.len();
             result.ids.insert(&function.name, id);
             result.names.push(super::emit::function(&function.name));
@@ -266,8 +388,11 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
         let Some(&id) = result.ids.get(function.name.as_str()) else {
             continue;
         };
-        if !super::deterministic::admits_scalar_body(function, |name| result.ids.contains_key(name))
-        {
+        if !super::deterministic::admits_scalar_body(
+            function,
+            |name| result.ids.contains_key(name),
+            |name| result.records.ids.contains_key(name),
+        ) {
             continue;
         }
         match lower_and_verify(
@@ -275,13 +400,14 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
             &result.ids,
             &result.signatures[id],
             &result.signatures,
+            &result.records,
             mode,
             &mut budget,
         ) {
-            Ok(body) if body.fits_array_projection(&result.signatures) => {
+            Ok(body) if body.fits_aggregate_projection(&result.signatures, &result.records) => {
                 result.verified.insert(id, body);
             }
-            Ok(_) => {} // A wider array-copy frame keeps the checked AST.
+            Ok(_) => {} // A wider aggregate-copy frame keeps the checked AST.
             Err(VerifyError::WorkLimit) => break,
             Err(error) => {
                 return Err(format!(
@@ -296,23 +422,32 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
 }
 
 impl VerifiedFunction {
-    // Conservative sum of explicit array slots rendered for this function,
+    // Conservative sum of explicit aggregate slots rendered for this function,
     // not a byte estimate of the host compiler's machine stack frame.
-    fn fits_array_projection(&self, signatures: &[Signature]) -> bool {
+    fn fits_aggregate_projection(
+        &self,
+        signatures: &[Signature],
+        records: &RecordTable<'_>,
+    ) -> bool {
         let mut cells = self
             .graph
             .locals
             .iter()
             .copied()
-            .map(Ty::array_cells)
+            .map(|ty| ty.aggregate_cells(records))
             .sum::<usize>();
         for (block, stack) in self.graph.blocks.iter().zip(&self.block_stacks) {
-            cells += stack.iter().copied().map(Ty::array_cells).sum::<usize>();
-            for &op in &block.ops {
-                cells += match op {
+            cells += stack
+                .iter()
+                .copied()
+                .map(|ty| ty.aggregate_cells(records))
+                .sum::<usize>();
+            for op in &block.ops {
+                cells += match *op {
                     Op::MakeArray(len) => len,
-                    Op::Read(id) => self.graph.locals[id].array_cells(),
-                    Op::Call(id) => signatures[id].ret.array_cells(),
+                    Op::MakeRecord(id, _) => records.layouts[id].fields.len(),
+                    Op::Read(id) => self.graph.locals[id].aggregate_cells(records),
+                    Op::Call(id) => signatures[id].ret.aggregate_cells(records),
                     _ => 0,
                 };
             }
@@ -329,11 +464,12 @@ fn lower_and_verify(
     ids: &BTreeMap<&str, Id>,
     signature: &Signature,
     signatures: &[Signature],
+    records: &RecordTable<'_>,
     mode: Mode,
     budget: &mut VerifyBudget,
 ) -> VerifyResult<VerifiedFunction> {
-    let graph = lower(function, ids, mode)?;
-    let block_stacks = verify(&graph, signature, signatures, mode, budget)?;
+    let graph = lower(function, ids, records, mode)?;
+    let block_stacks = verify(&graph, signature, signatures, records, mode, budget)?;
     Ok(VerifiedFunction {
         graph,
         block_stacks,
@@ -344,9 +480,15 @@ struct Builder<'a> {
     ids: &'a BTreeMap<&'a str, Id>,
     g: Graph,
     scopes: Vec<BTreeMap<String, Id>>,
+    records: &'a RecordTable<'a>,
     mode: Mode,
 }
-fn lower(f: &Function, ids: &BTreeMap<&str, Id>, mode: Mode) -> R<Graph> {
+fn lower(
+    f: &Function,
+    ids: &BTreeMap<&str, Id>,
+    records: &RecordTable<'_>,
+    mode: Mode,
+) -> R<Graph> {
     let mut b = Builder {
         ids,
         g: Graph {
@@ -354,11 +496,12 @@ fn lower(f: &Function, ids: &BTreeMap<&str, Id>, mode: Mode) -> R<Graph> {
             locals: Vec::new(),
         },
         scopes: vec![BTreeMap::new()],
+        records,
         mode,
     };
     let entry = b.block();
     for (t, n) in &f.params {
-        b.define(n, scalar(t, mode)?)?;
+        b.define(n, scalar(t, mode, records)?)?;
     }
     b.body(&f.body, Some(entry), None)?;
     Ok(b.g)
@@ -414,7 +557,7 @@ impl Builder<'_> {
                     ty, name, value, ..
                 } => {
                     i = self.expr(i, value)?;
-                    let slot = self.define(name, scalar(ty, self.mode)?)?;
+                    let slot = self.define(name, scalar(ty, self.mode, self.records)?)?;
                     self.g.blocks[i].ops.push(Op::Write(slot));
                 }
                 Stmt::Assign {
@@ -516,6 +659,40 @@ impl Builder<'_> {
                     i = self.expr(i, item)?;
                 }
                 Op::MakeArray(items.len())
+            }
+            Expr::Record(name, fields) => {
+                let records = self.records;
+                let layout_id = *records
+                    .ids
+                    .get(name.as_str())
+                    .ok_or("unsupported IR record")?;
+                let layout = records.get(layout_id)?;
+                let mut order = Vec::with_capacity(fields.len());
+                for (field, value) in fields {
+                    let field = *self
+                        .records
+                        .field_ids
+                        .get(field.as_str())
+                        .ok_or("unknown IR record field")?;
+                    let index = layout
+                        .fields
+                        .iter()
+                        .position(|&(id, _)| id == field)
+                        .ok_or("IR field not in named layout")?;
+                    i = self.expr(i, value)?;
+                    order.push(index);
+                }
+                Op::MakeRecord(layout_id, order.into_boxed_slice())
+            }
+            Expr::Field(base, name, _) => {
+                i = self.expr(i, base)?;
+                Op::Field(
+                    *self
+                        .records
+                        .field_ids
+                        .get(name.as_str())
+                        .ok_or("unknown IR field")?,
+                )
             }
             Expr::Index(array, index) => {
                 i = self.expr(i, array)?;
@@ -638,6 +815,7 @@ fn verify(
     g: &Graph,
     sig: &Signature,
     sigs: &[Signature],
+    records: &RecordTable<'_>,
     mode: Mode,
     budget: &mut VerifyBudget,
 ) -> VerifyResult<Vec<Vec<Ty>>> {
@@ -647,9 +825,9 @@ fn verify(
     budget.charge(sig.params.len())?;
     // The setup charge already counts the initialization words; scanning
     // scalar slot types costs at most 64 checks per word.
-    sig.ret.check_mode(mode, "types")?;
+    sig.ret.check_mode(mode, "types", records)?;
     for &ty in &g.locals {
-        ty.check_mode(mode, "types")?;
+        ty.check_mode(mode, "types", records)?;
     }
     if !g.locals.starts_with(&sig.params) {
         return Err("parameter slot type mismatch".into());
@@ -756,6 +934,44 @@ fn verify(
                     }
                     stack.push(Ty::Array(atom, len));
                 }
+                Op::MakeRecord(id, ref order) => {
+                    Ty::Record(id).check_mode(mode, "constructors", records)?;
+                    let layout = records.get(id)?;
+                    if order.len() != layout.fields.len() {
+                        return Err("IR record constructor has wrong field count".into());
+                    }
+                    budget.charge(order.len())?;
+                    let mut seen = 0u32;
+                    for &index in order.iter().rev() {
+                        let &(_, atom) = layout
+                            .fields
+                            .get(index)
+                            .ok_or("IR record field index out of bounds")?;
+                        let bit = 1u32 << index;
+                        if seen & bit != 0 {
+                            return Err("duplicate field in IR record constructor".into());
+                        }
+                        seen |= bit;
+                        pop(&mut stack, Ty::from_atom(atom))?;
+                    }
+                    stack.push(Ty::Record(id));
+                }
+                Op::Field(field) => {
+                    if mode == Mode::Deterministic {
+                        return Err("record projection is not allowed in deterministic IR".into());
+                    }
+                    let Some(Ty::Record(layout)) = stack.pop() else {
+                        return Err("IR field projection requires a record".into());
+                    };
+                    let layout = records.get(layout)?;
+                    budget.charge(layout.fields.len())?;
+                    let &(_, atom) = layout
+                        .fields
+                        .iter()
+                        .find(|&&(id, _)| id == field)
+                        .ok_or("IR field is not in the operand layout")?;
+                    stack.push(Ty::from_atom(atom));
+                }
                 Op::Index => {
                     if mode == Mode::Deterministic {
                         return Err("array indexing is not allowed in deterministic IR".into());
@@ -794,9 +1010,9 @@ fn verify(
                 Op::Call(id) => {
                     let f = sigs.get(id).ok_or("unknown callee")?;
                     budget.charge(f.params.len())?;
-                    f.ret.check_mode(mode, "calls")?;
+                    f.ret.check_mode(mode, "calls", records)?;
                     for &t in f.params.iter().rev() {
-                        t.check_mode(mode, "calls")?;
+                        t.check_mode(mode, "calls", records)?;
                         pop(&mut stack, t)?
                     }
                     stack.push(f.ret);
@@ -923,6 +1139,7 @@ mod tests {
                 params: vec![Ty::Bool, Ty::Int],
                 ret: Ty::Int,
             }],
+            &RecordTable::default(),
             Mode::Deterministic,
             &mut VerifyBudget(MAX_VERIFY_WORK),
         )
@@ -958,13 +1175,14 @@ mod tests {
                     ret,
                 },
                 sigs,
+                &RecordTable::default(),
                 mode,
                 &mut VerifyBudget(MAX_VERIFY_WORK),
             )
             .map_err(VerifyError::diagnostic)
         };
-        let float = Op::Float(1); // The smallest positive finite subnormal.
-        let sum = vec![float, float, Op::Binary(Binary::Add)];
+        let float = || Op::Float(1); // The smallest positive finite subnormal.
+        let sum = vec![float(), float(), Op::Binary(Binary::Add)];
         assert!(verify_one(Mode::Native, vec![], Ty::Float, sum, &[]).is_ok());
         let rejects = |mode, locals, ret, ops, sigs, reason: &str| {
             let message = verify_one(mode, locals, ret, ops, sigs).unwrap_err();
@@ -988,7 +1206,7 @@ mod tests {
             Mode::Native,
             vec![],
             Ty::Float,
-            vec![Op::Int(1), float, Op::Binary(Binary::Add)],
+            vec![Op::Int(1), float(), Op::Binary(Binary::Add)],
             &[],
             "expected Float",
         );
@@ -996,7 +1214,7 @@ mod tests {
             Mode::Native,
             vec![],
             Ty::Bool,
-            vec![float, Op::Unary(Unary::Not)],
+            vec![float(), Op::Unary(Unary::Not)],
             &[],
             "expected Bool",
         );
@@ -1004,7 +1222,7 @@ mod tests {
             Mode::Deterministic,
             vec![],
             Ty::Int,
-            vec![float],
+            vec![float()],
             &[],
             "Float constants",
         );
@@ -1052,6 +1270,7 @@ mod tests {
                     ret,
                 },
                 sigs,
+                &RecordTable::default(),
                 mode,
                 &mut VerifyBudget(MAX_VERIFY_WORK),
             )
@@ -1152,6 +1371,7 @@ mod tests {
                 },
                 &sig,
                 &[],
+                &RecordTable::default(),
                 Mode::Native,
                 &mut VerifyBudget(MAX_VERIFY_WORK),
             )
@@ -1225,6 +1445,7 @@ mod tests {
                 &forged,
                 &signature,
                 &[],
+                &RecordTable::default(),
                 Mode::Native,
                 &mut VerifyBudget(MAX_VERIFY_WORK),
             )
@@ -1248,6 +1469,117 @@ mod tests {
             &wrong_join,
             &sig,
             &[],
+            &RecordTable::default(),
+            Mode::Native,
+            &mut VerifyBudget(MAX_VERIFY_WORK),
+        )
+        .unwrap_err()
+        .diagnostic();
+        assert_eq!(error, "unequal stack at control-flow join");
+    }
+
+    #[test]
+    fn record_ir_verifies_nominal_layout_permutation_projection_and_profile() {
+        let p = super::super::parse::parse(
+            "struct A { int x; bool y; } struct B { int x; bool z; } int main(){return 0;}",
+        )
+        .unwrap();
+        let records = RecordTable::from_program(&p);
+        let a = records.ids["A"];
+        let b = records.ids["B"];
+        let x = records.field_ids["x"];
+        let z = records.field_ids["z"];
+        let run = |mode, ret, ops: Vec<Op>, sigs: &[Signature]| {
+            verify(
+                &Graph {
+                    locals: vec![],
+                    blocks: vec![block(ops, Exit::Return)],
+                },
+                &Signature {
+                    params: vec![],
+                    ret,
+                },
+                sigs,
+                &records,
+                mode,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map_err(VerifyError::diagnostic)
+        };
+        use Op::{Bool, Call, Field, Int, MakeRecord};
+        let literal = vec![Bool(true), Int(42), MakeRecord(a, Box::new([1, 0]))];
+        assert!(run(Mode::Native, Ty::Record(a), literal.clone(), &[]).is_ok());
+        assert!(run(
+            Mode::Native,
+            Ty::Int,
+            [literal.clone(), vec![Field(x)]].concat(),
+            &[]
+        )
+        .is_ok());
+        for (ops, reason) in [
+            (
+                vec![Int(42), MakeRecord(999, Box::new([0]))],
+                "unknown IR record layout",
+            ),
+            (
+                vec![Int(42), MakeRecord(a, Box::new([0]))],
+                "wrong field count",
+            ),
+            (
+                vec![Int(0), Int(42), MakeRecord(a, Box::new([0, 0]))],
+                "duplicate field",
+            ),
+            (
+                vec![Int(0), Int(42), MakeRecord(a, Box::new([0, 2]))],
+                "field index out of bounds",
+            ),
+            (
+                vec![Int(0), Int(42), MakeRecord(a, Box::new([1, 0]))],
+                "expected Bool",
+            ),
+            (
+                [literal.clone(), vec![Field(z)]].concat(),
+                "field is not in the operand layout",
+            ),
+        ] {
+            let error = run(Mode::Native, Ty::Int, ops, &[]).unwrap_err();
+            assert!(error.contains(reason), "{error:?} lacked {reason:?}");
+        }
+        let callee = [Signature {
+            params: vec![Ty::Record(b)],
+            ret: Ty::Int,
+        }];
+        let bad_call = run(
+            Mode::Native,
+            Ty::Int,
+            [literal.clone(), vec![Call(0)]].concat(),
+            &callee,
+        )
+        .unwrap_err();
+        assert!(bad_call.contains("expected Record(1)"), "{bad_call:?}");
+        assert!(run(Mode::Deterministic, Ty::Int, literal.clone(), &[])
+            .unwrap_err()
+            .contains("record constructors"));
+        let branch = Graph {
+            locals: vec![],
+            blocks: vec![
+                block(vec![Bool(true)], Exit::If(1, 2)),
+                block(literal, Exit::Jump(3)),
+                block(
+                    vec![Int(42), Bool(true), MakeRecord(b, Box::new([0, 1]))],
+                    Exit::Jump(3),
+                ),
+                block(vec![Field(x)], Exit::Return),
+            ],
+        };
+        let error = verify(
+            &branch,
+            &Signature {
+                params: vec![],
+                ret: Ty::Int,
+            },
+            &[],
+            &records,
             Mode::Native,
             &mut VerifyBudget(MAX_VERIFY_WORK),
         )
@@ -1349,6 +1681,7 @@ mod tests {
                     &g,
                     &sig,
                     &[],
+                    &RecordTable::default(),
                     Mode::Deterministic,
                     &mut VerifyBudget(MAX_VERIFY_WORK)
                 )
@@ -1376,6 +1709,7 @@ mod tests {
                 &graph,
                 &sig,
                 &[],
+                &RecordTable::default(),
                 Mode::Deterministic,
                 &mut VerifyBudget(MAX_VERIFY_WORK)
             )
@@ -1412,7 +1746,7 @@ mod tests {
             .map(|(i, f)| (f.name.as_str(), i))
             .collect();
         let f = p.functions.iter().find(|f| f.name == "main").unwrap();
-        let g = lower(f, &ids, Mode::Deterministic).unwrap();
+        let g = lower(f, &ids, &RecordTable::default(), Mode::Deterministic).unwrap();
         let Exit::If(rhs, skip) = g.blocks[0].exit else {
             panic!("missing short-circuit edges")
         };

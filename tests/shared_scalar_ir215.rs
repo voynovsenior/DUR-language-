@@ -58,9 +58,9 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
     ] {
         let source = format!(
             r#"
-            struct BridgeGuard {{ bool ok; }}
+            struct BridgeGuard {{ bool[1] ok; }}
             int legacy(bool fail) {{
-                if ((BridgeGuard {{ ok: true }}).ok) {{ {outcome} }}
+                if ((BridgeGuard {{ ok: [true] }}).ok[0]) {{ {outcome} }}
                 return 0;
             }}
             int scalar(bool flag) {{
@@ -74,7 +74,7 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
                 return 0;
             }}
             int main() {{
-                if ((BridgeGuard {{ ok: true }}).ok) {{ return scalar({condition}); }}
+                if ((BridgeGuard {{ ok: [true] }}).ok[0]) {{ return scalar({condition}); }}
                 return 0;
             }}
         "#
@@ -83,10 +83,10 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; }} {}",
+                "struct Guard {{ bool[1] ok; }} {}",
                 source.replace(
                     "flag || !false",
-                    "(Guard { ok: true }).ok && (flag || !false)"
+                    "(Guard { ok: [true] }).ok[0] && (flag || !false)"
                 )
             ),
         )
@@ -140,8 +140,8 @@ fn common_scalar_build_and_legacy_ast_agree_on_exact_runtime_fuel() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; }} {}",
-                source.replace("n < 499997", "(Guard { ok: true }).ok && n < 499997")
+                "struct Guard {{ bool[1] ok; }} {}",
+                source.replace("n < 499997", "(Guard { ok: [true] }).ok[0] && n < 499997")
             ),
         )
         .unwrap();
@@ -201,10 +201,10 @@ fn float_ir_and_checked_ast_agree_on_subnormals_short_circuit_and_traps() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; }} {}",
+                "struct Guard {{ bool[1] ok; }} {}",
                 source
-                    .replace("if (!pick)", "if ((Guard { ok: true }).ok && !pick)")
-                    .replace("if (v ==", "if ((Guard { ok: true }).ok && v ==")
+                    .replace("if (!pick)", "if ((Guard { ok: [true] }).ok[0] && !pick)")
+                    .replace("if (v ==", "if ((Guard { ok: [true] }).ok[0] && v ==")
             ),
         )
         .unwrap();
@@ -281,14 +281,14 @@ fn array_ir_matches_ast_value_and_evaluation_order_across_profiles() {
     fs::write(
         &reference,
         format!(
-            "struct Guard {{ bool ok; }} {}",
+            "struct Guard {{ bool[1] ok; }} {}",
             program
                 .replace(
                     "return a;",
-                    "if ((Guard { ok: true }).ok) { return a; } return [0,0];"
+                    "if ((Guard { ok: [true] }).ok[0]) { return a; } return [0,0];"
                 )
-                .replace("if (pick)", "if ((Guard { ok: true }).ok && pick)")
-                .replace("if (ok[1])", "if ((Guard { ok: true }).ok && ok[1])")
+                .replace("if (pick)", "if ((Guard { ok: [true] }).ok[0] && pick)")
+                .replace("if (ok[1])", "if ((Guard { ok: [true] }).ok[0] && ok[1])")
         ),
     )
     .unwrap();
@@ -328,7 +328,7 @@ fn array_ir_matches_ast_value_and_evaluation_order_across_profiles() {
     ] {
         fs::write(&main, format!("int main() {{ return {expression}; }}")).unwrap();
         fs::write(&reference, format!(
-            "struct Guard {{ bool ok; }} int main() {{ if ((Guard {{ ok:true }}).ok) {{ return {expression}; }} return 0; }}"
+            "struct Guard {{ bool[1] ok; }} int main() {{ if ((Guard {{ ok:[true] }}).ok[0]) {{ return {expression}; }} return 0; }}"
         )).unwrap();
         let actual = cli("run", Some("speed"), &main);
         let legacy = cli("run", Some("speed"), &reference);
@@ -390,8 +390,8 @@ fn indexed_mutation_keeps_offset_live_across_short_circuit_and_matches_ast() {
     fs::write(
         &reference,
         format!(
-            "struct Guard {{ bool ok; }} {}",
-            program.replace("if (b[1])", "if ((Guard { ok: true }).ok && b[1])")
+            "struct Guard {{ bool[1] ok; }} {}",
+            program.replace("if (b[1])", "if ((Guard { ok: [true] }).ok[0] && b[1])")
         ),
     )
     .unwrap();
@@ -448,7 +448,7 @@ fn indexed_mutation_traps_before_rhs_and_keeps_exact_runtime_fuel() {
         let tail = format!("mut int[1] a=[9223372036854775807]; {mutation} return a[0];");
         fs::write(&main, format!("int main(){{{tail}}}")).unwrap();
         fs::write(&reference, format!(
-            "struct Guard {{ bool ok; }} int main(){{if ((Guard {{ ok:true }}).ok) {{{tail}}} return 0;}}"
+            "struct Guard {{ bool[1] ok; }} int main(){{if ((Guard {{ ok:[true] }}).ok[0]) {{{tail}}} return 0;}}"
         )).unwrap();
         let actual = cli("run", Some("speed"), &main);
         let legacy = cli("run", Some("speed"), &reference);
@@ -469,8 +469,11 @@ fn indexed_mutation_traps_before_rhs_and_keeps_exact_runtime_fuel() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; }} {}",
-                source.replace("a[0] < 499997", "(Guard { ok:true }).ok && a[0] < 499997")
+                "struct Guard {{ bool[1] ok; }} {}",
+                source.replace(
+                    "a[0] < 499997",
+                    "(Guard { ok:[true] }).ok[0] && a[0] < 499997"
+                )
             ),
         )
         .unwrap();
@@ -489,5 +492,129 @@ fn indexed_mutation_traps_before_rhs_and_keeps_exact_runtime_fuel() {
                 Some("DUR: execution limit: statement and loop budget exhausted")
             );
         }
+    }
+}
+
+#[test]
+fn flat_record_ir_preserves_nominal_values_calls_and_field_order() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let hybrid = dir.0.join("hybrid.dur");
+    let reference = dir.0.join("ref.dur");
+    let program = r#"
+        struct Pair { bool ready; float64 tag; int n; }
+        Pair seed(int n) { return Pair { n: n, tag: 0.25, ready: true }; }
+        int eval(Pair q, bool condition, Pair other) {
+            if (condition && q.ready && q.tag == other.tag) { return q.n; }
+            return 0;
+        }
+        int main() {
+            Pair p = seed(40);
+            mut Pair q = p;
+            q = Pair { n: q.n + 2, ready: p.ready, tag: 0.25 };
+            return eval(q, true || 1 / 0 == 0, p);
+        }
+    "#;
+    fs::write(&main, program).unwrap();
+    let mixed = format!(
+        "struct Guard {{ bool[1] ok; }} {}",
+        program.replace(
+            "return Pair { n: n, tag: 0.25, ready: true };",
+            "if ((Guard { ok:[true] }).ok[0]) { return Pair { n:n, tag:0.25, ready:true }; } return Pair { n:0,tag:0.0,ready:false };"
+        )
+    );
+    fs::write(&hybrid, &mixed).unwrap();
+    fs::write(&reference, mixed
+        .replace("if (condition &&", "if ((Guard { ok:[true] }).ok[0] && condition &&")
+        .replace(
+            "return eval(q, true || 1 / 0 == 0, p);",
+            "if ((Guard { ok:[true] }).ok[0]) { return eval(q, true || 1 / 0 == 0, p); } return 0;"
+        )
+    ).unwrap();
+    for (file, expected) in [
+        (&main, [true, true, true]),
+        (&hybrid, [false, true, true]),
+        (&reference, [false, false, false]),
+    ] {
+        let generated = cli("emit-rust", None, file);
+        assert!(generated.status.success(), "{generated:?}");
+        let rust = String::from_utf8(generated.stdout).unwrap();
+        let functions = ["dur_fn_73656564", "dur_fn_6576616c", "dur_fn_6d61696e"];
+        for (name, selected) in functions.into_iter().zip(expected) {
+            assert_eq!(
+                rust_body(&rust, name).contains("enum DurBlock"),
+                selected,
+                "{name}"
+            );
+        }
+        if expected[2] {
+            assert!(rust_body(&rust, functions[2]).contains("(dur_ty_50616972, bool)"));
+        }
+    }
+    let deterministic = cli("emit-rust-deterministic", None, &main);
+    assert_eq!(deterministic.status.code(), Some(1));
+    assert!(deterministic.stdout.is_empty());
+
+    for profile in ["debug", "speed", "size"] {
+        let actual = cli("run", Some(profile), &main);
+        assert!(actual.status.success(), "{actual:?}");
+        assert_eq!(actual.stdout, b"42\n");
+        assert!(actual.stderr.is_empty());
+        for file in [&hybrid, &reference] {
+            let result = cli("run", Some(profile), file);
+            assert_eq!(actual.status, result.status, "{result:?}");
+            assert_eq!(actual.stdout, result.stdout);
+            assert_eq!(actual.stderr, result.stderr);
+        }
+    }
+
+    for (fields, header) in [
+        (
+            "second: 1 / 0, first: 9223372036854775807 + 1",
+            "DUR: arithmetic trap: division by zero",
+        ),
+        (
+            "first: 9223372036854775807 + 1, second: 1 / 0",
+            "DUR: arithmetic trap: addition overflow",
+        ),
+    ] {
+        let declarations = "struct R { int first; int second; }";
+        let literal = format!("R r = R {{{fields}}}; return r.first;");
+        fs::write(&main, format!("{declarations} int main(){{{literal}}}")).unwrap();
+        fs::write(&reference, format!(
+            "{declarations} struct Guard{{bool[1] ok;}} int main(){{if ((Guard{{ok:[true]}}).ok[0]) {{{literal}}} return 0;}}"
+        )).unwrap();
+        let actual = cli("run", Some("speed"), &main);
+        let legacy = cli("run", Some("speed"), &reference);
+        assert_eq!(actual.status.code(), Some(1), "{actual:?}");
+        assert_eq!(actual.status, legacy.status, "{legacy:?}");
+        assert!(actual.stdout.is_empty() && legacy.stdout.is_empty());
+        assert_eq!(actual.stderr, legacy.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&actual.stderr).lines().next(),
+            Some(header)
+        );
+    }
+}
+
+#[test]
+fn flat_record_projection_cap_and_nested_record_fallback_are_local() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let fields = (0..32).map(|i| format!("int f{i};")).collect::<String>();
+    for reads in [15, 16] {
+        let expression = "v.f0+".repeat(reads - 1) + "v.f0";
+        fs::write(&main, format!(
+            "struct Wide{{ {fields} }} struct Nested{{ Wide inner; }} int sum(Wide v){{return {expression};}} int nested(Nested v){{return v.inner.f0;}} int main(){{return 42;}}"
+        )).unwrap();
+        let generated = cli("emit-rust", None, &main);
+        assert!(generated.status.success(), "{generated:?}");
+        let rust = String::from_utf8(generated.stdout).unwrap();
+        assert_eq!(
+            rust_body(&rust, "dur_fn_73756d").contains("enum DurBlock"),
+            reads == 15
+        );
+        assert!(!rust_body(&rust, "dur_fn_6e6573746564").contains("enum DurBlock"));
+        assert!(rust_body(&rust, "dur_fn_6d61696e").contains("enum DurBlock"));
     }
 }

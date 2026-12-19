@@ -2,15 +2,18 @@ use crate::diagnostic::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Relation { Eq, Ne, Lt, Le, Gt, Ge }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Logic { And, Or, Not }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kind { Int(i64), IntMinMagnitude, Name(String), Symbol(u8), Rel(Relation), Eof }
+pub enum Kind { Int(i64), IntMinMagnitude, Name(String), Symbol(u8), Rel(Relation), Logic(Logic), Eof }
 #[derive(Debug, Clone)]
 pub struct Token { pub kind: Kind, pub offset: usize }
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
     lex_profile(source, false)
 }
 
-// Commas and relational operators are admitted only by the transaction frontend. Do not change the token stream or diagnostics of DUR0/1/2.
+// Commas, relations, and logical operators belong to the transaction frontend. Do not change the token stream or diagnostics of DUR0/1/2.
 pub(crate) fn lex_transaction(source: &str) -> Result<Vec<Token>, Error> {
     lex_profile(source, true)
 }
@@ -60,6 +63,13 @@ fn lex_profile(source: &str, transaction: bool) -> Result<Vec<Token>, Error> {
                 (b'>', false) => Relation::Gt,
                 (b'>', true) => Relation::Ge,
                 _ => return Err(Error::new(start, "unsupported relation")),
+            })
+        } else if transaction && (c == b'!' || matches!(c, b'&' | b'|') && b.get(i + 1) == Some(&c)) {
+            i += if c == b'!' { 1 } else { 2 };
+            Kind::Logic(match c {
+                b'&' => Logic::And,
+                b'|' => Logic::Or,
+                _ => Logic::Not,
             })
         } else if b"{}();=+-*/%".contains(&c) || (transaction && c == b',') {
             i += 1; Kind::Symbol(c)

@@ -40,7 +40,7 @@ type Symbols = BTreeMap<String, Symbol>;
 type SymbolTable = BTreeMap<String, Symbols>;
 
 /// The separator cannot occur inside either hexadecimal component.
-fn symbol(module: &str, name: &str) -> String {
+pub(super) fn symbol(module: &str, name: &str) -> String {
     let mut result = String::from(INTERNAL_PREFIX);
     for byte in module.bytes() {
         write!(result, "{byte:02x}").unwrap();

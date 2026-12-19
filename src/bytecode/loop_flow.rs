@@ -126,6 +126,7 @@ struct LoopHead {
 struct BranchEdges {
     yes: Vec<Register>,
     no: Vec<Register>,
+    fallthrough: Option<bool>,
 }
 
 struct Lower<'a> {
@@ -223,6 +224,53 @@ impl<'a> Lower<'a> {
         self.arithmetic(Binary::Add, sign, one, at)
     }
 
+    // If implicit fallthrough means the opposite of the path about to be
+    // laid out, make it an explicit pending jump. Otherwise keep old bytes.
+    fn route_fallthrough(
+        &mut self,
+        edges: &mut BranchEdges,
+        next: bool,
+        at: usize,
+    ) -> Result<(), Error> {
+        if let Some(accept) = edges.fallthrough.take() {
+            if accept != next {
+                let jump = self.add(Step::Jump(0), at)?;
+                if accept {
+                    edges.yes.push(jump);
+                } else {
+                    edges.no.push(jump);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn compose_condition(
+        &mut self,
+        tests: &[LoopCondition],
+        conjunction: bool,
+        at: usize,
+    ) -> Result<BranchEdges, Error> {
+        let (last, prefix) = tests.split_last().expect("nonempty logical operands");
+        let mut composed = BranchEdges::default();
+        for test in prefix {
+            let mut edges = self.condition(test, at)?;
+            self.route_fallthrough(&mut edges, conjunction, at)?;
+            if conjunction {
+                self.resolve_edges(edges.yes);
+                composed.no.extend(edges.no);
+            } else {
+                self.resolve_edges(edges.no);
+                composed.yes.extend(edges.yes);
+            }
+        }
+        let last = self.condition(last, at)?;
+        composed.yes.extend(last.yes);
+        composed.no.extend(last.no);
+        composed.fallthrough = last.fallthrough;
+        Ok(composed)
+    }
+
     fn condition(&mut self, test: &LoopCondition, at: usize) -> Result<BranchEdges, Error> {
         let (lhs, rhs, op, at) = match *test {
             LoopCondition::NonZero(root) => {
@@ -230,8 +278,17 @@ impl<'a> Lower<'a> {
                 return Ok(BranchEdges {
                     yes: Vec::new(),
                     no: vec![self.add(Step::IfZero(reg, 0), at)?],
+                    fallthrough: Some(true),
                 });
             }
+            LoopCondition::Not(ref value) => {
+                let mut edges = self.condition(value, at)?;
+                std::mem::swap(&mut edges.yes, &mut edges.no);
+                edges.fallthrough = edges.fallthrough.map(|accept| !accept);
+                return Ok(edges);
+            }
+            LoopCondition::All(ref values) => return self.compose_condition(values, true, at),
+            LoopCondition::Any(ref values) => return self.compose_condition(values, false, at),
             LoopCondition::Compare {
                 lhs,
                 op,
@@ -342,7 +399,8 @@ impl<'a> Lower<'a> {
                 false
             }
             LoopKind::If { condition, yes, no } => {
-                let edges = self.condition(condition, at)?;
+                let mut edges = self.condition(condition, at)?;
+                self.route_fallthrough(&mut edges, true, at)?;
                 self.resolve_edges(edges.yes);
                 let yes_falls = self.block(yes)?;
                 let over_else = if yes_falls && !no.is_empty() {
@@ -359,7 +417,8 @@ impl<'a> Lower<'a> {
             }
             LoopKind::While { condition, body } => {
                 let head = self.steps.len();
-                let edges = self.condition(condition, at)?;
+                let mut edges = self.condition(condition, at)?;
+                self.route_fallthrough(&mut edges, true, at)?;
                 self.resolve_edges(edges.yes);
                 self.loops.push(LoopHead {
                     condition: head,

@@ -311,6 +311,31 @@ pub fn expected_provider_symbols(expected: &Path, namespace: &str) -> Result<Vec
     provider_symbols(&Interface::load(expected)?, namespace)
 }
 
+/// Generate a checked executable and its isolated ABI bridge as separate Rust crates.
+/// The pinned link driver verifies the object itself before invoking this emitter.
+pub fn emit_consumer(
+    entry: &Path,
+    expected: &Path,
+    namespace: &str,
+) -> Result<(String, String), String> {
+    let contract = Interface::load(expected)?;
+    let stem = c_abi::provider_stem(namespace)?;
+    let aliases = contract.provider_aliases()?;
+    let bindings = aliases
+        .into_iter()
+        .map(|(name, suffix)| {
+            (module_scope::symbol(&contract.module, &name), format!("{stem}_{suffix}"))
+        })
+        .collect();
+    let program = project::load_with_interfaces(
+        entry,
+        BTreeMap::from([(contract.module.clone(), contract.declaration_source())]),
+    )?;
+    super::check_program(&program).map_err(|why| why.message)?;
+    super::deterministic::check(&program).map_err(|why| format!("provider consumer profile: {why}"))?;
+    super::scalar_ir::compile_with_provider(&program, &bindings)?.emit_provider_rust()
+}
+
 pub fn check(entry: &Path, pairs: &[PathBuf]) -> Result<(), String> {
     if pairs.is_empty() || pairs.len() > 2 * MAX_MODULES || !pairs.len().is_multiple_of(2) {
         return Err("provide 1..=16 expected/supplied interface file pairs".into());

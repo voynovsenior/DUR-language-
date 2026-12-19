@@ -933,7 +933,18 @@ impl<'a> Parser<'a> {
         Ok(Stmt::Match { value, arms })
     }
 
-    fn static_type(&mut self, allow_self: bool, error: &str) -> Result<StaticType, String> {
+    fn static_type(
+        &mut self,
+        allow_self: bool,
+        receiver: bool,
+        error: &str,
+    ) -> Result<StaticType, String> {
+        if allow_self && receiver && matches!(self.peek(), Token::Name("ref" | "mut")) {
+            let exclusive = self.accept(Token::Name("mut"));
+            self.expect(Token::Name("ref"), "'ref' in borrowed static receiver")?;
+            self.expect(Token::Name("Self"), "'Self' in borrowed static receiver")?;
+            return Ok(StaticType::SelfRef(exclusive));
+        }
         if allow_self && self.accept(Token::Name("Self")) {
             if self.accept(Token::Sym(":")) {
                 self.sym(":")?;
@@ -942,21 +953,31 @@ impl<'a> Parser<'a> {
             return Ok(StaticType::SelfType);
         }
         let ty = self.ty()?;
-        if scalar_tag(&ty).is_none() {
+        let concrete_receiver = !allow_self && receiver && matches!(ty, Type::ScalarRef(..));
+        if scalar_tag(&ty).is_none() && !concrete_receiver {
             return Err(self.fail(error));
         }
         Ok(StaticType::Concrete(ty))
     }
 
     fn static_signature(&mut self, allow_self: bool) -> Result<ParsedMethod, String> {
-        let ret = self.static_type(allow_self, "unsupported static method result type")?;
+        let ret = self.static_type(allow_self, false, "unsupported static method result type")?;
         let method = self.name()?;
         self.sym("(")?;
         let mut params: Vec<(StaticType, String)> = Vec::new();
         loop {
-            let ty = self.static_type(allow_self, "unsupported static method parameter type")?;
-            if allow_self && params.is_empty() && !matches!(ty, StaticType::SelfType) {
-                return Err(self.fail("first static trait parameter must be Self"));
+            let receiver = params.is_empty();
+            let ty = self.static_type(
+                allow_self,
+                receiver,
+                "unsupported static method parameter type",
+            )?;
+            if allow_self
+                && receiver
+                && !matches!(ty, StaticType::SelfType | StaticType::SelfRef(_))
+            {
+                return Err(self
+                    .fail("first static trait parameter must be Self, ref Self or mut ref Self"));
             }
             if params.len() >= 8 {
                 return Err(self.fail("maximum 8 static method parameters"));

@@ -402,9 +402,10 @@ impl<'a> Graph<'a> {
                     }
                     Type::Named(_) => {
                         let place = self.owner(name);
-                        if matches!(value, Expr::Record(..) | Expr::Move(..)) {
-                            self.step(Event::Init(place))?;
-                        }
+                        // This executes after the RHS, including a call
+                        // returning an affine record. A loop creates a fresh
+                        // lexical instance regardless of initializer syntax.
+                        self.step(Event::Init(place))?;
                         Binding::Place(place)
                     }
                     _ if ScalarPlace::from_type(ty).is_some() => Binding::Place(self.owner(name)),

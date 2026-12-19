@@ -137,5 +137,6 @@ pub(crate) fn parse_flow(tokens: &[Token]) -> Result<FlowProgram, Error> {
     Ok(FlowProgram { nodes: p.nodes, locals, tail })
 }
 
+mod condition;
 mod loops;
 pub(crate) use loops::{parse_loop, parse_transaction, LoopCondition, LoopKind, LoopProgram, LoopStmt, StateParameter};

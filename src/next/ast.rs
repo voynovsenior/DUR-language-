@@ -367,6 +367,7 @@ pub struct AssociatedType {
 pub enum StaticType {
     Concrete(Type),
     SelfType,
+    SelfRef(bool),
     Associated(String),
 }
 

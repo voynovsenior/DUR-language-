@@ -1,0 +1,1232 @@
+{
+  "schema": "module-interfaces-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": [
+    "DUR-INTERFACE-PROVIDER",
+    "DUR-INTERFACE-CANONICAL",
+    "DUR-INTERFACE-BOUNDS",
+    "DUR-INTERFACE-PIN",
+    "DUR-INTERFACE-CONSUMER",
+    "DUR-INTERFACE-ISOLATION"
+  ],
+  "cases": [
+    {
+      "id": "interface-valid-producer-private-helper",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-provider-needs-module-header",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "pub pure int answer(){return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: standalone interface provider requires a module header\n"
+      }
+    },
+    {
+      "id": "interface-provider-forbids-scoped-header",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math scoped; pub pure int answer(){return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: standalone interface provider requires an ordinary module header and no imports\n"
+      }
+    },
+    {
+      "id": "interface-provider-forbids-imports",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; import dep; pub pure int answer(){return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: standalone interface provider requires an ordinary module header and no imports\n"
+      }
+    },
+    {
+      "id": "interface-provider-forbids-main",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(){return 42;} int main(){return 0;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: standalone interface provider cannot declare main\n"
+      }
+    },
+    {
+      "id": "interface-provider-needs-export",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pure int answer(){return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: interface provider requires 1..=64 public functions\n"
+      }
+    },
+    {
+      "id": "interface-provider-needs-explicit-pure",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub int answer(){return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: answer: interface exports must be pure nongeneric scalar functions with at most eight parameters\n"
+      }
+    },
+    {
+      "id": "interface-provider-forbids-generic-export",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure T answer<T>(T a){return a;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: answer: interface exports must be pure nongeneric scalar functions with at most eight parameters\n"
+      }
+    },
+    {
+      "id": "interface-provider-forbids-nonscalar-param",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(float64 a){return 1;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: answer: non-scalar interface parameter\n"
+      }
+    },
+    {
+      "id": "interface-provider-forbids-nonscalar-result",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure float64 answer(){return 1.0;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: answer: non-scalar interface result\n"
+      }
+    },
+    {
+      "id": "interface-provider-checks-unused-private-body",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(){return 42;} int miss(){return false;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: miss: type mismatch in return: expected Int, found Bool\n"
+      }
+    },
+    {
+      "id": "interface-provider-disallows-floating-private-body",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(){return 42;} int miss(float64 f){return 1;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: deterministic profile: miss: parameter type must use int or bool, found Float\n"
+      }
+    },
+    {
+      "id": "interface-provider-disallows-private-host-effect",
+      "rule": "DUR-INTERFACE-PROVIDER",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(){return 42;} int miss(){return print_text(\"unused\");}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: deterministic profile: miss: host/runtime call 'print_text' is not allowed\n"
+      }
+    },
+    {
+      "id": "interface-canonical-sorts-and-normalizes-aliases",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int64 zulu(int64 a,bool flag){return a;} pub pure bool alpha(bool b){return b;} int hidden(){return 1;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nbool alpha bool\nint zulu int bool\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-canonical-ignores-private-names-and-parameter-names",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure bool alpha(bool changed){return !changed;} int helper(){return 2;} pub pure int zulu(int input,bool enabled){return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nbool alpha bool\nint zulu int bool\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-wire-requires-terminal-lf",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: interface requires terminal LF\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-crlf-header",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\r\nlib.math\r\nint answer int bool\r\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: unknown scalar interface version\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-unknown-version",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-2\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: unknown scalar interface version\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-empty-path-component",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib..math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid interface module path\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-explicit-int64-alias",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint64 answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid interface result\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-repeated-space",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint  answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid interface export name\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-tab-separated-fields",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint\tanswer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid interface result\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-trailing-space",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool \n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid interface parameter type\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-unsorted-rows",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint zulu\nint alpha\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: interface exports must be ordered and unique\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-duplicate-export",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: interface exports must be ordered and unique\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-no-exports",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: interface must have a public export\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-source-main-as-export",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint main\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid interface export name\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-nonascii-identifier",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint é\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid interface export name\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-invalid-utf8",
+      "rule": "DUR-INTERFACE-CANONICAL",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": {
+          "hex": "4455522d505552452d5343414c41522d494e544552464143452d310a6c69622e6d6174680a696e7420616e7377657220696e7420626f6f6c0aff"
+        }
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: invalid UTF-8\n"
+      }
+    },
+    {
+      "id": "interface-provider-admits-sixty-four-exports",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int f00(){return 0;}pub pure int f01(){return 1;}pub pure int f02(){return 2;}pub pure int f03(){return 3;}pub pure int f04(){return 4;}pub pure int f05(){return 5;}pub pure int f06(){return 6;}pub pure int f07(){return 7;}pub pure int f08(){return 8;}pub pure int f09(){return 9;}pub pure int f10(){return 10;}pub pure int f11(){return 11;}pub pure int f12(){return 12;}pub pure int f13(){return 13;}pub pure int f14(){return 14;}pub pure int f15(){return 15;}pub pure int f16(){return 16;}pub pure int f17(){return 17;}pub pure int f18(){return 18;}pub pure int f19(){return 19;}pub pure int f20(){return 20;}pub pure int f21(){return 21;}pub pure int f22(){return 22;}pub pure int f23(){return 23;}pub pure int f24(){return 24;}pub pure int f25(){return 25;}pub pure int f26(){return 26;}pub pure int f27(){return 27;}pub pure int f28(){return 28;}pub pure int f29(){return 29;}pub pure int f30(){return 30;}pub pure int f31(){return 31;}pub pure int f32(){return 32;}pub pure int f33(){return 33;}pub pure int f34(){return 34;}pub pure int f35(){return 35;}pub pure int f36(){return 36;}pub pure int f37(){return 37;}pub pure int f38(){return 38;}pub pure int f39(){return 39;}pub pure int f40(){return 40;}pub pure int f41(){return 41;}pub pure int f42(){return 42;}pub pure int f43(){return 43;}pub pure int f44(){return 44;}pub pure int f45(){return 45;}pub pure int f46(){return 46;}pub pure int f47(){return 47;}pub pure int f48(){return 48;}pub pure int f49(){return 49;}pub pure int f50(){return 50;}pub pure int f51(){return 51;}pub pure int f52(){return 52;}pub pure int f53(){return 53;}pub pure int f54(){return 54;}pub pure int f55(){return 55;}pub pure int f56(){return 56;}pub pure int f57(){return 57;}pub pure int f58(){return 58;}pub pure int f59(){return 59;}pub pure int f60(){return 60;}pub pure int f61(){return 61;}pub pure int f62(){return 62;}pub pure int f63(){return 63;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint f00\nint f01\nint f02\nint f03\nint f04\nint f05\nint f06\nint f07\nint f08\nint f09\nint f10\nint f11\nint f12\nint f13\nint f14\nint f15\nint f16\nint f17\nint f18\nint f19\nint f20\nint f21\nint f22\nint f23\nint f24\nint f25\nint f26\nint f27\nint f28\nint f29\nint f30\nint f31\nint f32\nint f33\nint f34\nint f35\nint f36\nint f37\nint f38\nint f39\nint f40\nint f41\nint f42\nint f43\nint f44\nint f45\nint f46\nint f47\nint f48\nint f49\nint f50\nint f51\nint f52\nint f53\nint f54\nint f55\nint f56\nint f57\nint f58\nint f59\nint f60\nint f61\nint f62\nint f63\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-provider-rejects-sixty-five-exports",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int f00(){return 0;}pub pure int f01(){return 1;}pub pure int f02(){return 2;}pub pure int f03(){return 3;}pub pure int f04(){return 4;}pub pure int f05(){return 5;}pub pure int f06(){return 6;}pub pure int f07(){return 7;}pub pure int f08(){return 8;}pub pure int f09(){return 9;}pub pure int f10(){return 10;}pub pure int f11(){return 11;}pub pure int f12(){return 12;}pub pure int f13(){return 13;}pub pure int f14(){return 14;}pub pure int f15(){return 15;}pub pure int f16(){return 16;}pub pure int f17(){return 17;}pub pure int f18(){return 18;}pub pure int f19(){return 19;}pub pure int f20(){return 20;}pub pure int f21(){return 21;}pub pure int f22(){return 22;}pub pure int f23(){return 23;}pub pure int f24(){return 24;}pub pure int f25(){return 25;}pub pure int f26(){return 26;}pub pure int f27(){return 27;}pub pure int f28(){return 28;}pub pure int f29(){return 29;}pub pure int f30(){return 30;}pub pure int f31(){return 31;}pub pure int f32(){return 32;}pub pure int f33(){return 33;}pub pure int f34(){return 34;}pub pure int f35(){return 35;}pub pure int f36(){return 36;}pub pure int f37(){return 37;}pub pure int f38(){return 38;}pub pure int f39(){return 39;}pub pure int f40(){return 40;}pub pure int f41(){return 41;}pub pure int f42(){return 42;}pub pure int f43(){return 43;}pub pure int f44(){return 44;}pub pure int f45(){return 45;}pub pure int f46(){return 46;}pub pure int f47(){return 47;}pub pure int f48(){return 48;}pub pure int f49(){return 49;}pub pure int f50(){return 50;}pub pure int f51(){return 51;}pub pure int f52(){return 52;}pub pure int f53(){return 53;}pub pure int f54(){return 54;}pub pure int f55(){return 55;}pub pure int f56(){return 56;}pub pure int f57(){return 57;}pub pure int f58(){return 58;}pub pure int f59(){return 59;}pub pure int f60(){return 60;}pub pure int f61(){return 61;}pub pure int f62(){return 62;}pub pure int f63(){return 63;}pub pure int f64(){return 64;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: interface provider requires 1..=64 public functions\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-sixty-five-exports",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint f00\nint f01\nint f02\nint f03\nint f04\nint f05\nint f06\nint f07\nint f08\nint f09\nint f10\nint f11\nint f12\nint f13\nint f14\nint f15\nint f16\nint f17\nint f18\nint f19\nint f20\nint f21\nint f22\nint f23\nint f24\nint f25\nint f26\nint f27\nint f28\nint f29\nint f30\nint f31\nint f32\nint f33\nint f34\nint f35\nint f36\nint f37\nint f38\nint f39\nint f40\nint f41\nint f42\nint f43\nint f44\nint f45\nint f46\nint f47\nint f48\nint f49\nint f50\nint f51\nint f52\nint f53\nint f54\nint f55\nint f56\nint f57\nint f58\nint f59\nint f60\nint f61\nint f62\nint f63\nint f64\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: interface export limit\n"
+      }
+    },
+    {
+      "id": "interface-provider-admits-eight-parameters",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int x0,int x1,int x2,int x3,int x4,int x5,int x6,int x7){return x7;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int int int int int int int int\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-provider-rejects-nine-parameters",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "emit-interface",
+        "provider.dur"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int x0,int x1,int x2,int x3,int x4,int x5,int x6,int x7,int x8){return x8;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: answer: interface exports must be pure nongeneric scalar functions with at most eight parameters\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-nine-parameters",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int int int int int int int int int\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: interface parameter limit\n"
+      }
+    },
+    {
+      "id": "interface-wire-rejects-oversized-artifact",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: expected.duri: file size limit (24576 bytes)\n"
+      }
+    },
+    {
+      "id": "interface-rejects-no-pairs",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "check-with-interfaces",
+        "main.dur"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: provide 1..=16 expected/supplied interface file pairs\n"
+      }
+    },
+    {
+      "id": "interface-rejects-odd-argument-count",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: provide 1..=16 expected/supplied interface file pairs\n"
+      }
+    },
+    {
+      "id": "interface-rejects-seventeen-pairs",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: provide 1..=16 expected/supplied interface file pairs\n"
+      }
+    },
+    {
+      "id": "interface-rejects-duplicate-module-pair",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: duplicate interface binding for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-accepts-sixteen-distinct-pairs",
+      "rule": "DUR-INTERFACE-BOUNDS",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "m00_expected.duri",
+        "m00_supplied.duri",
+        "m01_expected.duri",
+        "m01_supplied.duri",
+        "m02_expected.duri",
+        "m02_supplied.duri",
+        "m03_expected.duri",
+        "m03_supplied.duri",
+        "m04_expected.duri",
+        "m04_supplied.duri",
+        "m05_expected.duri",
+        "m05_supplied.duri",
+        "m06_expected.duri",
+        "m06_supplied.duri",
+        "m07_expected.duri",
+        "m07_supplied.duri",
+        "m08_expected.duri",
+        "m08_supplied.duri",
+        "m09_expected.duri",
+        "m09_supplied.duri",
+        "m10_expected.duri",
+        "m10_supplied.duri",
+        "m11_expected.duri",
+        "m11_supplied.duri",
+        "m12_expected.duri",
+        "m12_supplied.duri",
+        "m13_expected.duri",
+        "m13_supplied.duri",
+        "m14_expected.duri",
+        "m14_supplied.duri",
+        "m15_expected.duri",
+        "m15_supplied.duri"
+      ],
+      "files": {
+        "m00_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm00\nint read\n",
+        "m00_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm00\nint read\n",
+        "m01_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm01\nint read\n",
+        "m01_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm01\nint read\n",
+        "m02_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm02\nint read\n",
+        "m02_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm02\nint read\n",
+        "m03_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm03\nint read\n",
+        "m03_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm03\nint read\n",
+        "m04_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm04\nint read\n",
+        "m04_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm04\nint read\n",
+        "m05_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm05\nint read\n",
+        "m05_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm05\nint read\n",
+        "m06_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm06\nint read\n",
+        "m06_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm06\nint read\n",
+        "m07_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm07\nint read\n",
+        "m07_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm07\nint read\n",
+        "m08_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm08\nint read\n",
+        "m08_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm08\nint read\n",
+        "m09_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm09\nint read\n",
+        "m09_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm09\nint read\n",
+        "m10_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm10\nint read\n",
+        "m10_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm10\nint read\n",
+        "m11_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm11\nint read\n",
+        "m11_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm11\nint read\n",
+        "m12_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm12\nint read\n",
+        "m12_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm12\nint read\n",
+        "m13_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm13\nint read\n",
+        "m13_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm13\nint read\n",
+        "m14_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm14\nint read\n",
+        "m14_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm14\nint read\n",
+        "m15_expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm15\nint read\n",
+        "m15_supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nm15\nint read\n",
+        "main.dur": "module app scoped; import m00; import m01; import m02; import m03; import m04; import m05; import m06; import m07; import m08; import m09; import m10; import m11; import m12; import m13; import m14; import m15; int main(){return m00.read()+m01.read()+m02.read()+m03.read()+m04.read()+m05.read()+m06.read()+m07.read()+m08.read()+m09.read()+m10.read()+m11.read()+m12.read()+m13.read()+m14.read()+m15.read();}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "OK (interface check only)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-verify-actual-source-against-contract",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "OK (provider interface verified)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-verify-same-signature-different-body-not-a-behavior-attestation",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int renamed,bool gate){return 0;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "OK (provider interface verified)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-verify-wrong-provider-module",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.other; pub pure int answer(int a,bool b){if(b){return inc(a);}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: provider does not match expected interface for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-verify-producer-body-not-ignored",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "verify-interface",
+        "provider.dur",
+        "expected.duri"
+      ],
+      "files": {
+        "provider.dur": "module lib.math; pub pure int answer(int a,bool b){if(b){return false;}return 0;} int inc(int c){return c+1;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: answer: type mismatch in return: expected Int, found Bool\n"
+      }
+    },
+    {
+      "id": "interface-pair-rejects-different-module",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "not a valid consumer program",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.other\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: supplied interface does not match expected interface for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-pair-rejects-different-argument-order",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "not a valid consumer program",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer bool int\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: supplied interface does not match expected interface for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-pair-rejects-different-result",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "not a valid consumer program",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nbool answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: supplied interface does not match expected interface for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-pair-rejects-missing-export",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "not a valid consumer program",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint also\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: supplied interface does not match expected interface for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-pair-rejects-additional-export",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "not a valid consumer program",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint also\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: supplied interface does not match expected interface for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-pair-rejects-malformed-supplied-before-consumer",
+      "rule": "DUR-INTERFACE-PIN",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "not a valid consumer program",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: supplied.duri: interface exports must be ordered and unique\n"
+      }
+    },
+    {
+      "id": "interface-consumer-checks-qualified-public-call",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "OK (interface check only)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-consumer-rejects-flat-mode",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app; int main(){return 0;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: main.dur: separate interfaces require a scoped entry module\n"
+      }
+    },
+    {
+      "id": "interface-consumer-rejects-unused-binding",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; int main(){return 0;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: unused separate interface binding for lib.math\n"
+      }
+    },
+    {
+      "id": "interface-consumer-no-unqualified-alias",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: main.dur: main: unknown local function 'answer'; use a qualified name for an import\n"
+      }
+    },
+    {
+      "id": "interface-consumer-no-private-function",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.inc(41);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: main.dur: main: module 'lib.math' has no function 'inc'\n"
+      }
+    },
+    {
+      "id": "interface-consumer-enforces-order-and-types",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(true,41);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: main: type mismatch in __dur_module_6c69622e6d617468_616e73776572 argument argument_0: expected Int, found Bool\n"
+      }
+    },
+    {
+      "id": "interface-consumer-no-transitive-alias",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import relay; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "relay.dur": "module relay; import lib.math; pub pure int answer(int v){return lib.math.answer(v,true);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: main.dur: main: module 'lib.math' is not directly imported\n"
+      }
+    },
+    {
+      "id": "interface-consumer-can-call-local-relay-with-own-direct-import",
+      "rule": "DUR-INTERFACE-CONSUMER",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import relay; pure int main(){return relay.answer(41);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "relay.dur": "module relay; import lib.math; pub pure int answer(int v){return lib.math.answer(v,true);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "OK (interface check only)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-check-only-needs-no-source",
+      "rule": "DUR-INTERFACE-ISOLATION",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "OK (interface check only)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-check-only-does-not-open-provider-source",
+      "rule": "DUR-INTERFACE-ISOLATION",
+      "args": [
+        "check-with-interfaces",
+        "main.dur",
+        "expected.duri",
+        "supplied.duri"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "lib/math.dur": "module lib.math; pub pure int answer(int a,bool b){return false;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "OK (interface check only)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "interface-ordinary-emission-checks-real-provider-body",
+      "rule": "DUR-INTERFACE-ISOLATION",
+      "args": [
+        "emit-rust",
+        "main.dur"
+      ],
+      "files": {
+        "main.dur": "module app scoped; import lib.math; pure int main(){return lib.math.answer(41,true);}",
+        "lib/math.dur": "module lib.math; pub pure int answer(int a,bool b){return false;}",
+        "expected.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+        "supplied.duri": "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR Next: __dur_module_6c69622e6d617468_616e73776572: type mismatch in return: expected Int, found Bool\n"
+      }
+    }
+  ]
+}

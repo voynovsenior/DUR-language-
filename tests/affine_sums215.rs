@@ -270,8 +270,8 @@ fn nested_sums_use_prefix_state_and_keep_affine_type_boundaries() {
             "invalid Option/Result payload",
         ),
         (
-            "int f(Carrier x){return 0;}",
-            "cannot accept a whole record",
+            "int f(Carrier x){Carrier duplicate=x;return 0;}",
+            "requires an explicit move",
         ),
     ] {
         let entry = dir.put(&format!(

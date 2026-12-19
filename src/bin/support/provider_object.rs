@@ -116,3 +116,25 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     }
     Ok(())
 }
+
+pub(super) fn emit_consumer(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    host()?;
+    let [entry, expected, ns, output] = args else {
+        return Err(super::USAGE.into());
+    };
+    let output = Path::new(output);
+    if fs::symlink_metadata(output).is_ok() {
+        return Err("provider consumer source output must be a new directory".into());
+    }
+    let (consumer, bridge) =
+        durc::next::emit_provider_consumer(Path::new(entry), Path::new(expected), namespace(ns)?)?;
+    fs::create_dir(output)?;
+    for (name, data) in [("consumer.rs", consumer), ("bridge.rs", bridge)] {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join(name))?
+            .write_all(data.as_bytes())?;
+    }
+    Ok(())
+}

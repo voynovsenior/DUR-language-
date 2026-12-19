@@ -522,6 +522,10 @@ impl<'a> Checker<'a> {
         matches!(ty, Type::Named(name) if self.record_layouts.get(name.as_str()).is_some_and(|layout| layout.owns_bytes))
     }
 
+    fn explicit_only(&self, ty: &Type) -> bool {
+        *ty == Type::OwnBytes || ty.is_affine_byte_wrapper() || self.affine_record(ty)
+    }
+
     fn record_literal(&self, name: &str, entries: &[(String, Expr)]) -> Result<Type, String> {
         let def = self
             .structs
@@ -537,17 +541,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|(_, n)| n == key)
                 .ok_or_else(|| format!("unknown field {name}.{key}"))?;
-            let actual = if self.affine_record(t) {
-                let Expr::Record(child, fields) = value else {
-                    return Err(format!(
-                        "affine field {name}.{key} requires a nested record initializer"
-                    ));
-                };
-                self.record_literal(child, fields)?
-            } else {
-                self.expr(value)?
-            };
-            require(&actual, t, &format!("initializer {name}.{key}"))?;
+            require(&self.expr(value)?, t, &format!("initializer {name}.{key}"))?;
         }
         for (_, key) in &def.fields {
             if !seen.contains(key.as_str()) {
@@ -573,6 +567,11 @@ impl<'a> Checker<'a> {
         }
         let receiver = self.expr(&args[0])?;
         if let Type::Param(parameter) = &receiver {
+            if matches!(sig.params[0].0, StaticType::SelfRef(_)) {
+                return Err(format!(
+                    "{name}: a borrowed static method requires ref int or ref bool"
+                ));
+            }
             self.prove_bound(&receiver, owner, &format!("{name} receiver"))?;
             if !sig.pure {
                 return Err(format!(
@@ -583,6 +582,7 @@ impl<'a> Checker<'a> {
                 match kind {
                 StaticType::Concrete(t) => Ok(t.clone()),
                 StaticType::SelfType => Ok(receiver.clone()),
+                StaticType::SelfRef(_) => Err(format!("{name}: a borrowed static method requires ref int or ref bool")),
                 StaticType::Associated(member) => self.abstract_equality(parameter, owner, member)
                     .cloned()
                     .ok_or_else(|| format!("{name}: an associated type requires a concrete receiver or proven equality for {owner}::{member}")),
@@ -606,12 +606,18 @@ impl<'a> Checker<'a> {
             return Ok(out);
         }
 
-        let target = method_symbol(owner, &receiver, method)
-            .ok_or_else(|| format!("{name}: receiver requires int, bool, or float64"))?;
+        let target_type = match receiver {
+            Type::ScalarRef(scalar, _) => scalar.value_type(),
+            ref value => value.clone(),
+        };
+        let target = method_symbol(owner, &target_type, method).ok_or_else(|| {
+            format!("{name}: receiver requires int, bool, or float64 (or ref int or ref bool)")
+        })?;
         let f = self
             .funcs
             .get(target.as_str())
             .ok_or_else(|| format!("{name}: no implementation for receiver {receiver:?}"))?;
+        require(&receiver, &f.params[0].0, &format!("{name} receiver"))?;
         if let Some(caller) = self.current {
             self.calls.borrow_mut().insert((&caller.name, &f.name));
         }
@@ -642,7 +648,7 @@ impl<'a> Checker<'a> {
                 }
                 if self.affine_record(&b.ty) {
                     return Err(format!(
-                        "record {n} with owned Bytes cannot be used as a whole value"
+                        "record {n} with owned Bytes requires an explicit move"
                     ));
                 }
                 if b.ty.is_affine_byte_wrapper() {
@@ -654,14 +660,14 @@ impl<'a> Checker<'a> {
             }
             Expr::Move(n, _) => {
                 let ty = &self.lookup(n)?.ty;
-                if !ty.is_affine_byte_wrapper() {
+                if !self.explicit_only(ty) {
                     require(ty, &Type::OwnBytes, "move operand")?;
                 }
                 ty.clone()
             }
             Expr::MoveField { root, path, .. } => {
                 let ty = self.field_path_type(&self.lookup(root)?.ty, path)?;
-                if !ty.is_affine_byte_wrapper() {
+                if !self.explicit_only(ty) {
                     require(ty, &Type::OwnBytes, "move field")?;
                 }
                 ty.clone()
@@ -904,15 +910,7 @@ impl<'a> Checker<'a> {
                 }
                 ty
             }
-            Expr::Record(name, entries) => {
-                let ty = Type::Named(name.clone());
-                if self.affine_record(&ty) {
-                    return Err(
-                        "a record with owned Bytes requires a local record initializer".into(),
-                    );
-                }
-                self.record_literal(name, entries)?
-            }
+            Expr::Record(name, entries) => self.record_literal(name, entries)?,
             Expr::Field(object, field, _) => {
                 // Starting at a local place is not a read of the whole record.
                 let ty = self.field_operand_type(object)?;
@@ -924,7 +922,7 @@ impl<'a> Checker<'a> {
                 }
                 if self.affine_record(result) {
                     return Err(format!(
-                        "affine field {field} cannot be used as a whole value"
+                        "affine record field {field} requires an explicit move"
                     ));
                 }
                 if result.is_affine_byte_wrapper() {
@@ -1028,21 +1026,7 @@ impl<'a> Checker<'a> {
                     value,
                 } => {
                     let ty = self.local_type(ty)?;
-                    let actual = if self.affine_record(&ty) {
-                        match value {
-                            Expr::Record(record, fields) => self.record_literal(record, fields)?,
-                            // Whole affine transfers are restricted to this initializer.
-                            // The normal expression checker still rejects using an affine
-                            // record as a call argument, return, or temporary.
-                            Expr::Move(source, _) => self.lookup(source)?.ty.clone(),
-                            _ => return Err(
-                                "a record with owned Bytes requires a local record initializer or explicit move".into()
-                            ),
-                        }
-                    } else {
-                        self.expr(value)?
-                    };
-                    require(&actual, &ty, &format!("initializer {name}"))?;
+                    require(&self.expr(value)?, &ty, &format!("initializer {name}"))?;
                     self.define(name, &ty, *mutable)?;
                     false
                 }
@@ -1056,11 +1040,6 @@ impl<'a> Checker<'a> {
                     let var = self.lookup(name)?;
                     if !var.mutable {
                         return Err(format!("assignment to immutable binding: {name}"));
-                    }
-                    if self.affine_record(&var.ty) {
-                        return Err(
-                            "cannot assign a record with owned Bytes as a whole value".into()
-                        );
                     }
                     if *op != AssignOp::Set {
                         require_numeric(&var.ty, "compound assignment")?;
@@ -1082,7 +1061,7 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     let ty = self.field_path_type(&var.ty, path)?;
-                    if !ty.is_affine_byte_wrapper() {
+                    if !self.explicit_only(ty) {
                         require(ty, &Type::OwnBytes, "field assignment target")?;
                     }
                     require(&self.expr(value)?, ty, "field assignment value")?;
@@ -1434,6 +1413,17 @@ pub fn check(p: &Program) -> Result<(), String> {
         if expected.is_some() && scalar_tag(&imp.ty).is_none() {
             return Err(format!("static impl {name} requires a scalar type"));
         }
+        if ScalarPlace::from_type(&imp.ty).is_none()
+            && expected.is_some_and(|methods| {
+                methods
+                    .values()
+                    .any(|sig| matches!(sig.params.first(), Some((StaticType::SelfRef(_), _))))
+            })
+        {
+            return Err(format!(
+                "borrowed static trait receiver requires int or bool target: {name}"
+            ));
+        }
         for method in &imp.methods {
             let sig = expected
                 .and_then(|m| m.get(method.as_str()))
@@ -1673,16 +1663,10 @@ pub fn check(p: &Program) -> Result<(), String> {
                 (None, None) => {}
             }
             let ret = c.local_type(&f.ret)?;
-            if c.affine_record(&ret) {
-                return Err("a function cannot return a whole record with owned Bytes".into());
-            }
             c.frame_cells = 0;
             c.scopes.push(BTreeMap::new());
             for (ty, name) in &f.params {
                 let resolved = c.local_type(ty)?;
-                if c.affine_record(&resolved) {
-                    return Err("a function cannot accept a whole record with owned Bytes".into());
-                }
                 c.define(name, &resolved, false)?;
             }
             let definite = c.body(&f.body, &ret)?;
@@ -2272,8 +2256,8 @@ mod tests {
                 "returning borrowed Bytes",
             ),
             (
-                "struct Inner {own Bytes v;} struct Outer {Inner rec;} int f(Outer r){return 0;} int main(){return 0;}",
-                "cannot accept a whole record with owned Bytes",
+                "struct Inner {own Bytes v;} struct Outer {Inner rec;} ref Bytes f(Outer r) from r {return ref r.rec.v;} int main(){return 0;}",
+                "must name a borrowed Bytes parameter",
             ),
             (
                 "struct Rec {ref Bytes v;} int main(){return 0;}",

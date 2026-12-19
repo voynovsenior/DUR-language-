@@ -1,42 +1,90 @@
 //! Translate verified blocks to native Rust control flow. Compiler-generated
 //! identifiers refer to numbered functions, locals, blocks and temporaries.
-use super::{Binary, Exit, Graph, Id, Op, Signature, Ty, Unary, VerifiedFunction, VerifiedProgram};
+use super::{
+    Binary, Exit, Graph, Id, LinkedFunction, Op, RecordTable, Signature, Ty, Unary,
+    VerifiedFunction, VerifiedProgram,
+};
 use std::borrow::Cow;
 use std::fmt::{Arguments, Write as _};
 
-pub(super) fn emit(program: &VerifiedProgram) -> String {
+pub(super) fn emit(program: &VerifiedProgram) -> (String, Option<String>) {
     // Verified local initialization spans Rust match arms. Initializers do
     // not change DUR semantics; generated Rust cannot read them prematurely.
     let mut out = "#![allow(unused_assignments)]\n".to_owned();
     out.push_str(super::super::emit::PRELUDE);
+    let mut bridge = None;
     let names = (0..program.functions.len())
         .map(|id| format!("dur_ir_fn_{id}"))
         .collect::<Vec<_>>();
+    let records = RecordTable::default();
     for (id, function) in program.functions.iter().enumerate() {
-        emit_function(&mut out, id, function, &program.signatures, &names);
+        match function {
+            LinkedFunction::Local(function) => {
+                emit_function(
+                    &mut out,
+                    id,
+                    function,
+                    &program.signatures,
+                    &names,
+                    &records,
+                );
+            }
+            LinkedFunction::Provider(symbol) => {
+                let code = bridge.get_or_insert_with(|| {
+                    out.push_str("extern crate dur_provider_bridge;\n");
+                    super::provider_bridge::start()
+                });
+                super::provider_bridge::function(
+                    &mut out,
+                    code,
+                    id,
+                    symbol,
+                    &program.signatures[id],
+                    &names[id],
+                );
+            }
+        }
     }
     let entry = &names[program.entry];
     writeln!(out, "fn main() {{ println!(\"{{}}\", {entry}()); }}").unwrap();
-    out
+    (out, bridge.map(super::provider_bridge::finish))
 }
 
-fn ty(t: Ty) -> Cow<'static, str> {
+fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
     match t {
         Ty::Int => "i64".into(),
         Ty::Bool => "bool".into(),
         Ty::CheckedIndex(_) => "usize".into(),
         Ty::Float => "f64".into(),
-        Ty::Array(atom, len) => format!("[{}; {len}]", ty(Ty::from_atom(atom))).into(),
+        Ty::Record(id) => records.layouts[id].symbol.as_str().into(),
+        Ty::Array(atom, len) => format!("[{}; {len}]", ty(Ty::from_atom(atom), records)).into(),
     }
 }
 
-fn default_value(t: Ty) -> Cow<'static, str> {
+fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
         Ty::Bool => "false".into(),
         Ty::CheckedIndex(_) => unreachable!("checked offsets are never local slots"),
         Ty::Float => "0.0f64".into(),
-        Ty::Array(atom, len) => format!("[{}; {len}]", default_value(Ty::from_atom(atom))).into(),
+        Ty::Array(atom, len) => {
+            format!("[{}; {len}]", default_value(Ty::from_atom(atom), records)).into()
+        }
+        Ty::Record(id) => {
+            let layout = &records.layouts[id];
+            let mut value = format!("{} {{ ", layout.symbol);
+            for &(field, atom) in &layout.fields {
+                write!(
+                    value,
+                    "{}: {}, ",
+                    records.field_symbols[field],
+                    default_value(Ty::from_atom(atom), records)
+                )
+                .unwrap();
+            }
+            value.push('}');
+            value.into()
+        }
     }
 }
 
@@ -46,6 +94,7 @@ pub(super) fn emit_function(
     function: &VerifiedFunction,
     signatures: &[Signature],
     names: &[String],
+    records: &RecordTable<'_>,
 ) {
     let sig = &signatures[id];
     let name = &names[id];
@@ -55,16 +104,16 @@ pub(super) fn emit_function(
     } = function;
     write!(out, "fn {name}(").unwrap();
     for (slot, &kind) in sig.params.iter().enumerate() {
-        write!(out, "dur_slot_{slot}: {}, ", ty(kind)).unwrap();
+        write!(out, "dur_slot_{slot}: {}, ", ty(kind, records)).unwrap();
     }
-    writeln!(out, ") -> {} {{", ty(sig.ret)).unwrap();
+    writeln!(out, ") -> {} {{", ty(sig.ret, records)).unwrap();
     out.push_str("    let _dur_depth = dur_enter();\n");
     for (slot, &kind) in locals.iter().enumerate().skip(sig.params.len()) {
         writeln!(
             out,
             "    let mut dur_slot_{slot}: {} = {};",
-            ty(kind),
-            default_value(kind)
+            ty(kind, records),
+            default_value(kind, records)
         )
         .unwrap();
     }
@@ -77,7 +126,7 @@ pub(super) fn emit_function(
                 "({})",
                 inputs
                     .iter()
-                    .map(|&kind| ty(kind))
+                    .map(|&kind| ty(kind, records))
                     .collect::<Vec<_>>()
                     .join(", ")
             )
@@ -95,8 +144,8 @@ pub(super) fn emit_function(
         out.push_str("            ");
         target(out, block_id, &stack);
         out.push_str(" => {\n");
-        for (i, &op) in block.ops.iter().enumerate() {
-            match op {
+        for (i, op) in block.ops.iter().enumerate() {
+            match *op {
                 Op::Tick => out.push_str("                dur_tick();\n"),
                 Op::Int(i64::MIN) => push(out, &mut stack, i, format_args!("i64::MIN")),
                 Op::Int(n) => push(out, &mut stack, i, format_args!("{n}i64")),
@@ -142,6 +191,22 @@ pub(super) fn emit_function(
                 Op::MakeArray(len) => {
                     let items = stack.split_off(stack.len() - len).join(", ");
                     push(out, &mut stack, i, format_args!("[{items}]"));
+                }
+                Op::MakeRecord(id, ref order) => {
+                    let layout = &records.layouts[id];
+                    let items = stack.split_off(stack.len() - order.len());
+                    let mut literal = format!("{} {{ ", layout.symbol);
+                    for (&field_index, item) in order.iter().zip(items) {
+                        let field = &records.field_symbols[layout.fields[field_index].0];
+                        write!(literal, "{field}: {item}, ").unwrap();
+                    }
+                    literal.push('}');
+                    push(out, &mut stack, i, format_args!("{literal}"));
+                }
+                Op::Field(id) => {
+                    let record = pop(&mut stack);
+                    let field = &records.field_symbols[id];
+                    push(out, &mut stack, i, format_args!("{record}.{field}"));
                 }
                 Op::Index => {
                     let index = pop(&mut stack);

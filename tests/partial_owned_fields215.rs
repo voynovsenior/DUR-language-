@@ -104,20 +104,34 @@ fn refuses_missing_path_initialization_and_aliasing_without_rust() {
 fn rejects_implicit_affine_values_and_non_owned_destinations() {
     let dir = Fixture::new();
     for (add, body, reason) in [
-        ("", "Packet copy=p; return 0;", "local record initializer"),
+        ("", "Packet copy=p; return 0;", "requires an explicit move"),
         ("", "return read(ref (p));", "expected identifier"),
-        ("", "own Bytes copy=p.left; return 0;", "move or an explicit borrow"),
+        (
+            "",
+            "own Bytes copy=p.left; return 0;",
+            "move or an explicit borrow",
+        ),
         ("", "int tag=move p.tag; return tag;", "move field"),
         ("", "p.tag=1; return 0;", "field assignment target"),
-        ("", "p=Packet{left:move p.left,right:move p.right,tag:1}; return 0;", "cannot assign a record"),
         ("", "return take(move p.left.deep);", "requires a structure"),
-        ("int bad(Packet p){return p.tag;}", "return 0;", "cannot accept a whole record"),
-        ("Packet bad(){return Packet{left:own_bytes(bytes_from_hex(\"00\")),right:own_bytes(bytes_from_hex(\"00\")),tag:0};}", "return 0;", "cannot return a whole record"),
+        (
+            "ref Bytes bad(Packet p) from p {return ref p.left;}",
+            "return 0;",
+            "must name a borrowed Bytes parameter",
+        ),
+        (
+            "Packet bad(Packet owned){return owned;}",
+            "return 0;",
+            "requires an explicit move",
+        ),
     ] {
-        let path=dir.put(&format!("{PRE}{add} int main(){{{INITIAL}{body}}}"));
-        let checked=dir.without_tools("check-json",&path);
-        let doc=String::from_utf8_lossy(&checked.stdout);
-        assert!(checked.status.code()==Some(1) && doc.contains(reason),"{body}: {doc}");
+        let path = dir.put(&format!("{PRE}{add} int main(){{{INITIAL}{body}}}"));
+        let checked = dir.without_tools("check-json", &path);
+        let doc = String::from_utf8_lossy(&checked.stdout);
+        assert!(
+            checked.status.code() == Some(1) && doc.contains(reason),
+            "{body}: {doc}"
+        );
     }
     let path = dir.put(&format!(
         "{PRE} int main(){{ {} p.left={NEW}; return 0;}}",
@@ -190,8 +204,8 @@ fn whole_local_transfers_reject_every_moved_or_borrowed_path_without_backend() {
             "mut ref int r=mut ref p.tag; Packet q=move p; return *r;",
             "DUR-O002",
         ),
-        ("Packet q=p; return 0;", "local record initializer"),
-        ("int a=1; Packet q=move a; return 0;", "initializer q"),
+        ("Packet q=p; return 0;", "requires an explicit move"),
+        ("int a=1; Packet q=move a; return 0;", "move operand"),
     ] {
         let path = dir.put(&format!("{PRE} int main(){{{INITIAL}{body}}}"));
         let checked = dir.without_tools("check-json", &path);
@@ -286,9 +300,8 @@ fn nested_affine_places_reject_partial_initialization_aliases_and_escapes() {
         ("ref Bytes prior=relay(ref bus.data.front.octet); return take(move bus.data.front.octet)+read(prior);", "DUR-O002"),
         ("ref Bytes prior=relay(ref bus.data.front.octet); bus.data.front.octet=own_bytes(bytes_from_hex(\"15\")); return read(prior);", "DUR-O002"),
         ("ref int r=ref bus.data.front.count; Bus p=move bus; return *r;", "DUR-O002"),
-        ("Cell p=bus.data.front; return 0;", "local record initializer"),
-        ("Cell p=move bus.data.front; return 0;", "local record initializer"),
-        ("bus.data.front=Cell{octet:move bus.data.back.octet,count:0}; return 0;", "field assignment target"),
+        ("Cell p=bus.data.front; return 0;", "requires an explicit move"),
+        ("bus.data.front=own_bytes(bytes_from_hex(\"15\")); return 0;", "field assignment value"),
         ("return take(move bus.data.front.octet[0]);", "named owned field path"),
         ("return take(move bus.data.a.b.c.d.e.f.g.h);", "record move path exceeds"),
         ("bus.data.a.b.c.d.e.f.g.h=own_bytes(bytes_from_hex(\"15\")); return 0;", "record assignment path exceeds")

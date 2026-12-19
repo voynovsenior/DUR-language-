@@ -20,7 +20,7 @@ fn local(name: &str) -> String {
 pub(super) fn function(name: &str) -> String {
     identifier("dur_fn_", name)
 }
-fn record(name: &str) -> String {
+pub(super) fn record(name: &str) -> String {
     identifier("dur_ty_", name)
 }
 fn type_parameter(name: &str) -> String {
@@ -35,7 +35,7 @@ fn dispatch_method(name: &str) -> String {
 fn associated_name(name: &str) -> String {
     identifier("DurAssoc_", name)
 }
-fn field(name: &str) -> String {
+pub(super) fn field(name: &str) -> String {
     identifier("dur_field_", name)
 }
 
@@ -745,6 +745,7 @@ fn dispatch_type(owner: &str, value: &StaticType, features: &mut Features) -> St
     match value {
         StaticType::Concrete(t) => ty(t, &[], features),
         StaticType::SelfType => "Self".into(),
+        StaticType::SelfRef(exclusive) => if *exclusive { "&mut Self" } else { "&Self" }.into(),
         StaticType::Associated(t) => {
             format!("<Self as {}>::{}", marker_trait(owner), associated_name(t))
         }

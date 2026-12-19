@@ -24,7 +24,8 @@ ENUMS = "examples/enums214.dur"
 NESTED_LOANS = "examples/nested-record-loans214.dur"
 EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215.dur",
                 "examples/generic_enums215.dur", "examples/deferred-owner215.dur",
-                "examples/partial-owned-fields215.dur", "examples/decimal-text215.dur")
+                "examples/partial-owned-fields215.dur", "examples/decimal-text215.dur",
+                "examples/borrowed-receivers215.dur")
 WAREHOUSE_215 = "examples/warehouse215"
 WAREHOUSE_215_FILES = tuple(f"{WAREHOUSE_215}/{name}" for name in
                             ("README.md", "dur.project", "main.dur", "lib/stock.dur"))
@@ -398,10 +399,13 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0072-pinned-native-workspace-artifacts.md",
                      "docs/adr/0078-locked-package-import-edges.md",
                      "docs/adr/0082-d3b1-atomic-transaction-batches.md",
+                     "docs/adr/0093-borrowed-scalar-trait-receivers.md",
                      "docs/adr/0086-separate-scalar-module-interfaces.md",
                      "docs/adr/0090-separate-linux-provider-objects.md",
+                     "docs/adr/0095-dur-provider-native-consumers.md",
                      "tools/workspace/dur_provider.py",
                      "examples/separate_provider215/math.dur",
+                     "examples/separate_provider215/main.dur",
                      "examples/separate_provider215/math.duri",
                      "examples/separate_provider215/harness.c",
                      "docs/specification/DUR-2.1.5-generic-enums.md",

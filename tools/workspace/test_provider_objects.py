@@ -56,6 +56,57 @@ class ProviderObjects(unittest.TestCase):
                       "--artifact-pin", pin, error="already exists")
         self.assertEqual(program.read_bytes(), original)
 
+    def test_dur_main_links_real_external_provider_without_any_c_main(self):
+        provider = self.root / "provider.dur"
+        provider.write_bytes((EXAMPLE / "math.dur").read_bytes())
+        artifact = self.root / "provider.zip"
+        pin = self.run_tool("build", provider, self.interface, "math", artifact)
+        provider.unlink()
+        self.assertFalse((self.root / "lib").exists())
+        entry = self.root / "main.dur"
+        entry.write_bytes((EXAMPLE / "main.dur").read_bytes())
+        output = self.root / "dur consumer"
+        self.assertEqual(self.run_tool("link-dur", self.interface, "math", artifact, entry,
+                                       output, "--artifact-pin", pin), "linked")
+        self.assertEqual(subprocess.check_output([output], timeout=30), b"42\n")
+        generated = self.root / "lowered"
+        subprocess.run([self.compiler, "emit-provider-consumer", entry, self.interface, "math", generated],
+                       check=True, timeout=30)
+        consumer = (generated / "consumer.rs").read_text()
+        bridge = (generated / "bridge.rs").read_text()
+        self.assertIn("#![forbid(unsafe_code)]", consumer)
+        self.assertNotIn("unsafe {", consumer)
+        self.assertIn("dur_provider_bridge::call_", consumer)
+        self.assertIn("dur_provider_v1_math_m6c69622e6d617468_f616e73776572_ri_pib", bridge)
+        invalid = self.root / "not-linked"
+        entry.write_bytes(entry.read_bytes().replace(b"answer(41, true)", b"answer(true, 41)"))
+        self.run_tool("link-dur", self.interface, "math", artifact, entry, invalid,
+                      "--artifact-pin", pin, error="type mismatch")
+        self.assertFalse(invalid.exists())
+
+    def test_dur_linked_provider_canonical_bool_and_arithmetic_trap(self):
+        source = self.root / "provider.dur"
+        source.write_bytes(b"module lib.math; pub pure bool ready(bool v){return !v;} "
+                           b"pub pure int divide(int divisor){return 42/divisor;}\n")
+        contract = self.root / "provider.duri"
+        contract.write_bytes(subprocess.check_output([self.compiler, "emit-interface", source], timeout=30))
+        artifact = self.root / "provider.zip"
+        pin = self.run_tool("build", source, contract, "math", artifact)
+        source.unlink()
+        entry = self.root / "main.dur"
+        entry.write_bytes(b"module app scoped; import lib.math; pure int main(){"
+                          b"if(lib.math.ready(false)){return lib.math.divide(1);} return 0;}")
+        accepted = self.root / "accepted"
+        self.run_tool("link-dur", contract, "math", artifact, entry, accepted, "--artifact-pin", pin)
+        self.assertEqual(subprocess.check_output([accepted], timeout=30), b"42\n")
+        entry.write_bytes(entry.read_bytes().replace(b"divide(1)", b"divide(0)"))
+        trap = self.root / "trap"
+        self.run_tool("link-dur", contract, "math", artifact, entry, trap, "--artifact-pin", pin)
+        failed = subprocess.run([trap], capture_output=True, timeout=30)
+        self.assertEqual(failed.returncode, 1)
+        self.assertEqual(failed.stdout, b"")
+        self.assertIn(b"provider trap: arithmetic", failed.stderr)
+
     def test_wrong_interface_object_and_artifact_cannot_be_substituted(self):
         provider = self.root / "other.dur"
         provider.write_bytes(b"module lib.math; pub pure bool answer(int x,bool enabled){return enabled;}\n")

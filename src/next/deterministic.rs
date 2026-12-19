@@ -27,6 +27,7 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
     let allowed = |name: &str| allowed.contains(name);
     let profile = Profile {
         allowed: &allowed,
+        record: &|_| false,
         native: false,
     };
     for function in &program.functions {
@@ -39,9 +40,14 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
 
 /// Reuse the body subset without requiring all other declarations or callees
 /// to be deterministic. Ordinary native emission has only verified their ABI.
-pub(super) fn admits_scalar_body(function: &Function, allowed: impl Fn(&str) -> bool) -> bool {
+pub(super) fn admits_scalar_body(
+    function: &Function,
+    allowed: impl Fn(&str) -> bool,
+    record: impl Fn(&str) -> bool,
+) -> bool {
     Profile {
         allowed: &allowed,
+        record: &record,
         native: true,
     }
     .function(function)
@@ -50,6 +56,7 @@ pub(super) fn admits_scalar_body(function: &Function, allowed: impl Fn(&str) -> 
 
 struct Profile<'a> {
     allowed: &'a dyn Fn(&str) -> bool,
+    record: &'a dyn Fn(&str) -> bool,
     native: bool,
 }
 
@@ -58,6 +65,7 @@ impl Profile<'_> {
         let admitted = match value {
             Type::Int | Type::Bool => true,
             Type::Float => self.native,
+            Type::Named(name) => self.native && (self.record)(name),
             Type::Array(item, len) if self.native => {
                 (1..=64).contains(len) && matches!(**item, Type::Int | Type::Bool | Type::Float)
             }
@@ -133,6 +141,13 @@ impl Profile<'_> {
                 }
                 Ok(())
             }
+            Expr::Record(name, fields) if self.native && (self.record)(name) => {
+                for (_, value) in fields {
+                    self.expression(value)?;
+                }
+                Ok(())
+            }
+            Expr::Field(value, _, _) if self.native => self.expression(value),
             Expr::Index(array, index) if self.native => {
                 self.expression(array)?;
                 self.expression(index)

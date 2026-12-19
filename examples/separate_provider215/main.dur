@@ -1,0 +1,6 @@
+module app scoped;
+import lib.math;
+
+pure int main() {
+    return lib.math.answer(41, true);
+}

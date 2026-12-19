@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a native scalar provider bundle and link a checked Linux C consumer (ADR 0090)."""
+"""Build a native scalar provider bundle and link a checked Linux C or DUR consumer."""
 import argparse
 import io
 import json
@@ -101,21 +101,39 @@ def link(args):
     require(not os.path.lexists(args.output), "link destination already exists")
     # Resolve trusted tools before changing cwd to the private build directory.
     compiler = executable(args.compiler)
-    cc = executable("cc")
+    dur = args.action == "link-dur"
+    if dur:
+        # Keep the rustc proxy basename: resolving a rustup symlink would run
+        # the rustup CLI rather than selecting its pinned rustc toolchain.
+        rustc = shutil.which("rustc")
+        require(rustc is not None, "trusted tool not found: rustc")
+        driver = Path(rustc).absolute()
+    else:
+        driver = executable("cc")
     expected = read(args.expected, LIMITS["module.duri"])
-    consumer = read(args.consumer, MAX_SOURCE)
+    consumer = args.consumer.absolute() if dur else read(args.consumer, MAX_SOURCE)
     files = verified_members(args.artifact, args.artifact_pin, expected, args.namespace)
     # Stage beside the output to allow same-filesystem no-clobber publication.
     with tempfile.TemporaryDirectory(prefix=".dur-link-provider-", dir=args.output.parent) as directory:
         work = Path(directory).resolve(strict=True)
         for name, data in files.items():
             (work / name).write_bytes(data)
-        (work / "consumer.c").write_bytes(consumer)
         command([compiler, "verify-interface-object", "module.duri", args.namespace, "module.o"],
                 work, b"OK (provider object verified)\n")
-        command([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIE", "-c",
-                 "consumer.c", "-o", "consumer.o"], work)
-        command([cc, "-pie", "-Wl,-z,noexecstack", "consumer.o", "module.o", "-o", "program"], work)
+        if dur:
+            command([compiler, "emit-provider-consumer", consumer, "module.duri", args.namespace, "lowered"], work)
+            common = [driver, "--edition=2021", "--target", "x86_64-unknown-linux-gnu",
+                      "-C", "panic=abort", "-C", "overflow-checks=yes", "-C", "opt-level=2"]
+            command([*common, "--crate-name", "dur_provider_bridge", "--crate-type", "rlib",
+                     "lowered/bridge.rs", "-o", "libdur_provider_bridge.rlib"], work)
+            command([*common, "--crate-name", "dur_consumer", "lowered/consumer.rs",
+                     "--extern", "dur_provider_bridge=libdur_provider_bridge.rlib",
+                     "-C", "link-arg=module.o", "-C", "link-arg=-Wl,-z,noexecstack", "-o", "program"], work)
+        else:
+            (work / "consumer.c").write_bytes(consumer)
+            command([driver, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIE", "-c",
+                     "consumer.c", "-o", "consumer.o"], work)
+            command([driver, "-pie", "-Wl,-z,noexecstack", "consumer.o", "module.o", "-o", "program"], work)
         program = work / "program"
         require(program.is_file() and 0 < program.stat().st_size <= MAX_NATIVE, "missing or oversized linker result")
         try:
@@ -134,14 +152,15 @@ def main(argv=None):
     producer.add_argument("namespace")
     producer.add_argument("output", type=Path)
     producer.add_argument("--compiler", default="dur-next")
-    consumer = sub.add_parser("link")
-    consumer.add_argument("expected", type=Path)
-    consumer.add_argument("namespace")
-    consumer.add_argument("artifact", type=Path)
-    consumer.add_argument("consumer", type=Path)
-    consumer.add_argument("output", type=Path)
-    consumer.add_argument("--artifact-pin", required=True)
-    consumer.add_argument("--compiler", default="dur-next")
+    for action in ("link", "link-dur"):
+        consumer = sub.add_parser(action)
+        consumer.add_argument("expected", type=Path)
+        consumer.add_argument("namespace")
+        consumer.add_argument("artifact", type=Path)
+        consumer.add_argument("consumer", type=Path)
+        consumer.add_argument("output", type=Path)
+        consumer.add_argument("--artifact-pin", required=True)
+        consumer.add_argument("--compiler", default="dur-next")
     args = parser.parse_args(argv)
     require(sys.platform == "linux" and platform.machine() == "x86_64",
             "provider objects currently require Linux x86-64 GNU")

@@ -130,6 +130,9 @@ jobs:
         run: python3 -B tools/release/native_draft215.py --tranche scalar-arrays --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Exercise standalone scalar interfaces and source isolation
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/module_interfaces215.py --compiler target/release/dur-next
       - name: Verify the named ownership specification cases
         if: runner.os == 'Linux'
         run: python3 -B tools/release/named_ownership215.py --compiler target/release/dur-next

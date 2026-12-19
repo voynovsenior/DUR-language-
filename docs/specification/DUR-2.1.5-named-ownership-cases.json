@@ -55,6 +55,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-OWN-AFFINE-RECORD-VALUES": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -776,6 +781,69 @@
       "expected": {
         "stage": "type",
         "message": "main: affine Option/Result field part requires an explicit move"
+      }
+    },
+    {
+      "id": "affine-record-boundary-subtree-move-restore-native",
+      "rule": "DUR-OWN-AFFINE-RECORD-VALUES",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Piece{own Bytes content; int tag;} struct Packet{Piece left; Piece right;}\nPiece piece(){return Piece{content:own_bytes(bytes_from_hex(\"15\")),tag:0};}\nPacket packet(){return Packet{left:piece(),right:piece()};}\nint read(Piece p){return bytes_get(borrow_bytes(ref p.content),0)+p.tag;}\nPacket change(Packet p){mut Packet local=move p;Piece x=move local.left;int n=read(move x);local.left=Piece{content:own_bytes(bytes_from_hex(\"00\")),tag:n};return move local;}\nint main(){mut Packet p=packet();p=change(move p);return read(move p.left)+read(move p.right);}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "affine-return-value-initialization-repeats-in-loop",
+      "rule": "DUR-OWN-AFFINE-RECORD-VALUES",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Piece{own Bytes content; int tag;} struct Packet{Piece left; Piece right;}\nPiece piece(){return Piece{content:own_bytes(bytes_from_hex(\"15\")),tag:0};}\nPacket packet(){return Packet{left:piece(),right:piece()};}\nint read(Piece p){return bytes_get(borrow_bytes(ref p.content),0)+p.tag;}\nint main(){mut int i=0;while(i<2){Packet p=packet();Piece x=move p.left;i+=1+read(move x);}return 42;}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "affine-parent-transfer-after-subtree-move-rejected",
+      "rule": "DUR-OWN-AFFINE-RECORD-VALUES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Piece{own Bytes content; int tag;} struct Packet{Piece left; Piece right;}\nPiece piece(){return Piece{content:own_bytes(bytes_from_hex(\"15\")),tag:0};}\nPacket packet(){return Packet{left:piece(),right:piece()};}\nint read(Piece p){return bytes_get(borrow_bytes(ref p.content),0)+p.tag;}\nPacket pass(Packet x){return move x;}\nint main(){Packet p=packet();Piece x=move p.left;Packet q=pass(move p);return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'p.left'"
+      }
+    },
+    {
+      "id": "affine-record-callee-field-loan-may-not-escape",
+      "rule": "DUR-OWN-AFFINE-RECORD-VALUES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Piece{own Bytes content; int tag;} struct Packet{Piece left; Piece right;}\nPiece piece(){return Piece{content:own_bytes(bytes_from_hex(\"15\")),tag:0};}\nPacket packet(){return Packet{left:piece(),right:piece()};}\nint read(Piece p){return bytes_get(borrow_bytes(ref p.content),0)+p.tag;}\nref Bytes bad(ref Bytes caller,Packet p) from caller {return ref p.left.content;}\nint main(){return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "bad: DUR-O005: returned reference does not originate from borrowed parameter 'caller' with the declared loan kind"
+      }
+    },
+    {
+      "id": "affine-subtree-cannot-be-revived-by-descendant-write",
+      "rule": "DUR-OWN-AFFINE-RECORD-VALUES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Piece{own Bytes content; int tag;} struct Packet{Piece left; Piece right;}\nPiece piece(){return Piece{content:own_bytes(bytes_from_hex(\"15\")),tag:0};}\nPacket packet(){return Packet{left:piece(),right:piece()};}\nint read(Piece p){return bytes_get(borrow_bytes(ref p.content),0)+p.tag;}\nint main(){mut Packet p=packet();Piece x=move p.left;p.left.content=own_bytes(bytes_from_hex(\"00\"));return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'p.left'"
       }
     }
   ],

@@ -161,10 +161,49 @@ def verify(previous, candidate):
                      "fuel exhaustion after staged write changed snapshot or trap")
                 receipts.append((result, trap))
             need(receipts[0] == receipts[1], "baseline and candidate comparison replay disagree")
+        # Pin the prior source encoding as well as running a new composition
+        # through both old and new portable VMs with no toolchain in PATH.
+        old_logic = root / "old-relations.dur"
+        old_logic.write_text(
+            "int main(mut int mark, int a) { if (a) { mark = mark + 1; } "
+            "while (mark > 0) { mark = mark - 1; } return mark; }", encoding="utf-8")
+        old_code = []
+        for vm_index, vm in enumerate(tools):
+            wire_file = root / f"prior-condition-{vm_index}.durb"
+            need(call(vm, "build-transaction", old_logic, wire_file) == "", "prior branch source rejected")
+            old_code.append(wire_file.read_bytes())
+        need(old_code[0] == old_code[1], "prior integer/relational source changed emitted bytes")
+
+        logic = root / "short-circuit.dur"
+        logic.write_text(
+            "int main(mut int mark, int gate) { mark = mark + 1; "
+            "if (gate && 1/0) { return 11; } return mark; }", encoding="utf-8")
+        logic_wire = root / "short-circuit.durb"
+        need(call(tools[1], "build-transaction", logic, logic_wire) == ""
+             and logic_wire.read_bytes().startswith(b"DUR3"), "short-circuit bytecode is not DUR3")
+        for gate in (0, 1):
+            initial = root / f"short-{gate}.d3s"
+            input_bytes = state(41, gate)
+            initial.write_bytes(input_bytes)
+            observed = []
+            for vm_index, vm in enumerate(tools):
+                after = root / f"short-{gate}-{vm_index}.d3s"
+                case = call(vm, "run-dur3-v1", logic_wire, initial, after)
+                observed.append(case)
+                if gate:
+                    need(parse(case) == {"profile": "dur3-transaction-v1", "outcome": "rolled_back",
+                                         "trap": 3, "pc": 8, "offset": 72, "fuel_used": 9}
+                         and not after.exists(), "evaluated short-circuit operand failed to roll back")
+                else:
+                    need(parse(case) == {"profile": "dur3-transaction-v1", "outcome": "committed",
+                                         "value": 42, "fuel_used": 8} and after.read_bytes() == state(42, 0),
+                         "skipped short-circuit operand trapped or consumed fuel")
+                need(initial.read_bytes() == input_bytes, "short-circuit mutated caller input")
+            need(observed[0] == observed[1], "baseline and candidate short-circuit replay disagree")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
             "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
-            "stable_release_verified": False}
+            "dur3_logic_cases": 2, "stable_release_verified": False}
 
 
 def main():

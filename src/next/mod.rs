@@ -14,7 +14,8 @@ mod generic_records;
 mod import_graph;
 mod interfaces;
 pub use interfaces::{
-    check as check_with_interfaces, emit as emit_interface, emit_provider_object,
+    check as check_with_interfaces, emit as emit_interface, emit_consumer as emit_provider_consumer,
+    emit_provider_object,
     expected_provider_symbols, verify as verify_interface,
 };
 mod manifest;

@@ -259,7 +259,7 @@ fn compile_provider(entry: &Path) -> Result<(Interface, Program), String> {
         source_file: None,
         body: vec![Stmt::Return(Expr::Int(0))],
     });
-    let _verified = super::check_deterministic_program(&program)?;
+    let _verified = super::check_deterministic_program(&mut program)?;
     Ok((Interface { module, signatures }, program))
 }
 
@@ -363,8 +363,8 @@ pub fn emit_consumer_set(
             inventory.insert((contract.module.clone(), namespace.clone(), symbol));
         }
     }
-    let program = project::load_with_interfaces(entry, sources)?;
-    super::check_program(&program).map_err(|why| why.message)?;
+    let mut program = project::load_with_interfaces(entry, sources)?;
+    super::check_program(&mut program).map_err(|why| why.message)?;
     super::deterministic::check(&program)
         .map_err(|why| format!("provider consumer profile: {why}"))?;
     let (consumer, bridge) =
@@ -402,6 +402,6 @@ pub fn check(entry: &Path, pairs: &[PathBuf]) -> Result<(), String> {
             ));
         }
     }
-    let program = project::load_with_interfaces(entry, sources)?;
-    super::check_program(&program).map_err(|failure| failure.message)
+    let mut program = project::load_with_interfaces(entry, sources)?;
+    super::check_program(&mut program).map_err(|failure| failure.message)
 }

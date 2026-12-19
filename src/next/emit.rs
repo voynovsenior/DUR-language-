@@ -81,6 +81,7 @@ const OWNERSHIP_PATH: &str = "dur_host::ownership::";
 
 fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
     match value {
+        Type::Auto(_) => unreachable!("checked auto local must be materialized before emission"),
         Type::Int => "i64".into(),
         Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => {
             features.ownership = true;

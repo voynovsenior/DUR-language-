@@ -42,6 +42,7 @@ struct Checker<'a> {
     calls: RefCell<BTreeSet<(&'a str, &'a str)>>,
     external_effects: RefCell<BTreeMap<&'a str, &'static str>>,
     instance_calls: RefCell<InstanceCalls<'a>>,
+    inferred_locals: super::inference::Types,
     loops: usize,
     frame_cells: usize,
 }
@@ -180,7 +181,8 @@ impl Argument {
             Type::IntResult => Self::IntResult,
             Type::BytesResult => Self::BytesResult,
             Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
-            Type::Array(..)
+            Type::Auto(_)
+            | Type::Array(..)
             | Type::Option(_)
             | Type::Result(..)
             | Type::Named(_)
@@ -1136,10 +1138,26 @@ impl<'a> Checker<'a> {
                     if *mutable && matches!(ty, Type::RecordRef(..)) {
                         return Err("record reference bindings cannot be mutable".into());
                     }
-                    let ty = self.local_type(ty)?;
+                    let (ty, actual) = if let Type::Auto(at) = ty {
+                        let actual = self.expr(value)?;
+                        let function = self.current.ok_or("auto binding requires a function")?;
+                        let slots = self
+                            .inferred_locals
+                            .entry(function.name.clone())
+                            .or_default();
+                        if slots.insert(*at, actual.clone()).is_some() {
+                            return Err("duplicate inferred local source position".into());
+                        }
+                        (actual.clone(), actual)
+                    } else {
+                        (self.local_type(ty)?, self.expr(value)?)
+                    };
+                    if *mutable && matches!(ty, Type::RecordRef(..)) {
+                        return Err("record reference bindings cannot be mutable".into());
+                    }
                     let at = super::parse::range_slot_role(name)
                         .map_or_else(|| format!("initializer {name}"), str::to_owned);
-                    require(&self.expr(value)?, &ty, &at)?;
+                    require(&actual, &ty, &at)?;
                     self.define(name, &ty, *mutable)?;
                     false
                 }
@@ -1479,7 +1497,12 @@ fn trait_hierarchy<'a>(
         .collect())
 }
 
+#[cfg(test)]
 pub fn check(p: &Program) -> Result<(), String> {
+    infer_types(p).map(|_| ())
+}
+
+pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
         record_layouts: BTreeMap::new(),
@@ -1498,6 +1521,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         calls: RefCell::default(),
         external_effects: RefCell::default(),
         instance_calls: RefCell::default(),
+        inferred_locals: BTreeMap::new(),
         loops: 0,
         frame_cells: 0,
     };
@@ -1876,7 +1900,8 @@ pub fn check(p: &Program) -> Result<(), String> {
     let calls = c.calls.into_inner();
     reject_generic_cycles(p, &calls)?;
     super::effects::check(p, &calls, c.external_effects.into_inner(), &pure_methods)?;
-    bound_instances(p, &c.instance_calls.into_inner())
+    bound_instances(p, &c.instance_calls.into_inner())?;
+    Ok(c.inferred_locals)
 }
 
 #[cfg(test)]
@@ -1902,6 +1927,7 @@ mod tests {
             calls: RefCell::default(),
             external_effects: RefCell::default(),
             instance_calls: RefCell::default(),
+            inferred_locals: BTreeMap::new(),
             loops: 0,
             frame_cells: 0,
         }
@@ -2056,6 +2082,7 @@ mod tests {
                         calls: RefCell::default(),
                         external_effects: RefCell::default(),
                         instance_calls: RefCell::default(),
+                        inferred_locals: BTreeMap::new(),
                         loops: 0,
                         frame_cells: 0,
                     };

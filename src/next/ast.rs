@@ -23,6 +23,8 @@ impl TextRange {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
+    /// Source-only local placeholder; erased after normal type checking.
+    Auto(usize),
     Int,
     Float,
     IntVec,

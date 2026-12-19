@@ -1601,7 +1601,11 @@ impl<'a> Parser<'a> {
         // A leading 'mut' is binding mutability except in the two-token
         // prefix 'mut ref', which belongs to the ownership type.
         let mutable = self.next_token() != Token::Name("ref") && self.accept(Token::Name("mut"));
-        let ty = self.ty()?;
+        let ty = if self.peek() == Token::Name("auto") {
+            Type::Auto(self.take().byte)
+        } else {
+            self.ty()?
+        };
         let name = self.name()?;
         if self.peek() == Token::Sym(";") && mutable && ty == Type::OwnBytes {
             self.sym(";")?;

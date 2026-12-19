@@ -12,7 +12,7 @@ scalar-type   = "int" | "int64" | "bool" ;
 block         = "{", { statement }, "}" ;
 statement     = declaration | constant | assignment | return | conditional | while | range-for | loop
               | "break", ";" | "continue", ";" | block ;
-declaration   = [ "mut" ], scalar-type, identifier, "=", expression, ";" ;
+declaration   = [ "mut" ], (scalar-type | "auto"), identifier, "=", expression, ";" ;
 constant      = "const", scalar-type, identifier, "=", expression, ";" ;
 assignment    = identifier, assign-op, expression, ";" ;
 assign-op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;

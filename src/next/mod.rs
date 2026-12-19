@@ -13,6 +13,7 @@ mod effects;
 mod emit;
 mod generic_records;
 mod import_graph;
+mod inference;
 mod interfaces;
 pub use interfaces::{
     check as check_with_interfaces, emit as emit_interface,
@@ -29,8 +30,9 @@ mod scalar_ir;
 use diagnostics::{Failure, Stage};
 use std::path::Path;
 
-fn check_program(program: &ast::Program) -> Result<(), Failure> {
-    check::check(program).map_err(|message| Stage::Type.failure(message))?;
+fn check_program(program: &mut ast::Program) -> Result<(), Failure> {
+    let inferred = check::infer_types(program).map_err(|message| Stage::Type.failure(message))?;
+    inference::apply(program, inferred).map_err(|message| Stage::Type.failure(message))?;
     ownership::check(program).map_err(|error| {
         let mut failure = Stage::Ownership.failure(error.message);
         failure.locations = error.locations;
@@ -40,37 +42,37 @@ fn check_program(program: &ast::Program) -> Result<(), Failure> {
 
 /// Parse, resolve and type-check the supported DUR Next subset.
 pub fn check(source: &str) -> Result<(), String> {
-    let program = parse::parse(source)?;
-    check_program(&program).map_err(|failure| failure.message)
+    let mut program = parse::parse(source)?;
+    check_program(&mut program).map_err(|failure| failure.message)
 }
 
 /// Emit restricted safe Rust source after checking the DUR program.
 pub fn emit_rust(source: &str) -> Result<String, String> {
-    let program = parse::parse(source)?;
-    check_program(&program).map_err(|failure| failure.message)?;
+    let mut program = parse::parse(source)?;
+    check_program(&mut program).map_err(|failure| failure.message)?;
     emit::emit(&program)
 }
 
 /// Validate the opt-in deterministic scalar profile without compiling or
 /// executing the program.
 pub fn check_deterministic(source: &str) -> Result<(), String> {
-    check_deterministic_program(&parse::parse(source)?).map(|_| ())
+    check_deterministic_program(&mut parse::parse(source)?).map(|_| ())
 }
 
 /// Validate the deterministic scalar profile against the whole local project.
 pub fn check_deterministic_file(entry: &Path) -> Result<(), String> {
-    check_deterministic_program(&project::load(entry)?).map(|_| ())
+    check_deterministic_program(&mut project::load(entry)?).map(|_| ())
 }
 
 /// Emit the exact typed program accepted by the deterministic scalar profile.
 /// Loading, type checking and admission happen before any backend invocation.
 pub fn emit_deterministic_rust_file(entry: &Path) -> Result<String, String> {
-    let program = project::load(entry)?;
-    Ok(check_deterministic_program(&program)?.emit_rust())
+    let mut program = project::load(entry)?;
+    Ok(check_deterministic_program(&mut program)?.emit_rust())
 }
 
 fn check_deterministic_program(
-    program: &ast::Program,
+    program: &mut ast::Program,
 ) -> Result<scalar_ir::VerifiedProgram, String> {
     check_program(program).map_err(|failure| failure.message)?;
     deterministic::check(program).map_err(|message| format!("deterministic profile: {message}"))?;
@@ -84,14 +86,14 @@ pub fn check_file(entry: &Path) -> Result<(), String> {
 }
 
 fn check_file_with_stage(entry: &Path) -> Result<(), Failure> {
-    let program = project::load(entry).map_err(|message| Stage::Load.failure(message))?;
-    check_program(&program)
+    let mut program = project::load(entry).map_err(|message| Stage::Load.failure(message))?;
+    check_program(&mut program)
 }
 
 /// Emit safe Rust for a fully resolved local project.
 pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
-    let program = project::load(entry)?;
-    check_program(&program).map_err(|failure| failure.message)?;
+    let mut program = project::load(entry)?;
+    check_program(&mut program).map_err(|failure| failure.message)?;
     emit::emit(&program)
 }
 
@@ -134,7 +136,7 @@ fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, Stri
             body: vec![ast::Stmt::Return(ast::Expr::Int(0))],
         });
     }
-    check_program(&program).map_err(|failure| failure.message)?;
+    check_program(&mut program).map_err(|failure| failure.message)?;
     Ok(program)
 }
 

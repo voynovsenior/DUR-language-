@@ -392,6 +392,10 @@ impl Resolver<'_> {
                 self.ty_with_mode(ok, exposed, projections_only)?;
                 self.ty_with_mode(err, exposed, projections_only)?;
             }
+            Type::Auto(_) if exposed => {
+                return Err("auto is only available for local bindings".into())
+            }
+            Type::Auto(_) => {}
             Type::Param(_)
             | Type::Int
             | Type::Float

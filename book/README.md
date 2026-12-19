@@ -1,4 +1,7 @@
 # The DUR Book
+
+> **Start with the runnable edition:** [DUR с нуля — учебник на русском](ru/README.md), [PDF](ru/DUR-uchebnik.pdf), or [example ZIP](ru/DUR-primery.zip). The original sketches below are retained for the language-design context.
+
 All examples beyond the small integer interpreter are proposed syntax.
 ## 1. Hello world
 ```c

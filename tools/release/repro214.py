@@ -50,9 +50,12 @@ def digest(raw):
     return {"size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def fresh_sources(temp, commit):
+def fresh_sources(temp, commit, *, export=None):
     archive = temp / "sources.zip"
-    cmd(["git", "archive", "--format=zip", "--output", archive, commit])
+    if export is None:
+        cmd(["git", "archive", "--format=zip", "--output", archive, commit])
+    else:
+        export(archive, commit)
     src = temp / "checkout"
     src.mkdir()
     with ZipFile(archive) as z:
@@ -169,7 +172,7 @@ def build(args):
     print(f"{args.variant} lane {args.lane}: CLI and tested ZIP digests recorded")
 
 
-def validate_record(report, variant, lane, commit):
+def validate_record(report, variant, lane, commit, *, archive_version="2.1.4-dev"):
     require(type(report) is dict and report.get("schema") == 1 and report.get("profile") == PROFILE,
             "unexpected evidence schema/profile")
     require((report.get("variant"), report.get("lane"), report.get("commit")) == (variant, lane, commit),
@@ -180,6 +183,12 @@ def validate_record(report, variant, lane, commit):
             "invalid pinned toolchain")
     require(type(report["archive"]["members"]) is dict and bool(report["archive"]["members"]),
             "invalid archive inventory")
+    require(archive_version in ("2.1.4-dev", "2.1.4"), "unknown archive version")
+    folder = f"DUR-Next-{archive_version}-{variant}"
+    executable = "dur-next.exe" if variant == "Windows-x64" else "dur-next"
+    require(report["archive"]["name"] == f"{folder}.zip", "unexpected archive name or version")
+    require(report["archive"]["members"].get(f"{folder}/{executable}") == report["cli"],
+            "archive inventory does not contain the measured executable")
     for item in (report["cli"], report["archive"], *report["archive"]["members"].values()):
         require(type(item["size"]) is int and item["size"] > 0
                 and bool(re.fullmatch(r"[a-f0-9]{64}", item["sha256"])), "invalid artifact digest")

@@ -41,10 +41,16 @@ jobs:
           python3 tools/release/consensus_compare214.py collect \
             --report profile.json --cpu "$EXPECTED_CPU" --commit "$GITHUB_SHA" \
             --rust "$RUSTUP_TOOLCHAIN" > native-receipt.json
+          python3 tools/release/core_acceptance214.py --dur target/release/dur --commit "$GITHUB_SHA" > transaction.json
+          python3 tools/release/consensus_compare214.py collect \
+            --profile dur3-transaction-v1 --report transaction.json --cpu "$EXPECTED_CPU" \
+            --commit "$GITHUB_SHA" --rust "$RUSTUP_TOOLCHAIN" > transaction-receipt.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: consensus-v1-${{ matrix.cpu }}-${{ github.run_attempt }}
-          path: native-receipt.json
+          path: |
+            native-receipt.json
+            transaction-receipt.json
           if-no-files-found: error
           retention-days: 30
   compare:
@@ -69,9 +75,16 @@ jobs:
             --x64 "replay-evidence/consensus-v1-x86_64-${GITHUB_RUN_ATTEMPT}/native-receipt.json" \
             --arm64 "replay-evidence/consensus-v1-aarch64-${GITHUB_RUN_ATTEMPT}/native-receipt.json" \
             --commit "$GITHUB_SHA" --rust "$RUSTUP_TOOLCHAIN" | tee consensus-cross-arch.json
+          python3 tools/release/consensus_compare214.py compare \
+            --profile dur3-transaction-v1 \
+            --x64 "replay-evidence/consensus-v1-x86_64-${GITHUB_RUN_ATTEMPT}/transaction-receipt.json" \
+            --arm64 "replay-evidence/consensus-v1-aarch64-${GITHUB_RUN_ATTEMPT}/transaction-receipt.json" \
+            --commit "$GITHUB_SHA" --rust "$RUSTUP_TOOLCHAIN" | tee transaction-cross-arch.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: consensus-cross-arch-${{ github.run_attempt }}
-          path: consensus-cross-arch.json
+          path: |
+            consensus-cross-arch.json
+            transaction-cross-arch.json
           if-no-files-found: error
           retention-days: 30

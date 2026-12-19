@@ -1,0 +1,3 @@
+// Negative probe: linked and booted normally, but the assembly oracle must fail.
+int sum(int a, int b) { return a + b - 1; }
+int divide(int a, int b) { return a / b; }

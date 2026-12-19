@@ -15,6 +15,7 @@ PAIR = {
 }
 MAX_REPORT = 512 * 1024
 PROFILE = "dur-consensus-v1"
+TRANSACTION_PROFILE = "dur3-transaction-v1"
 
 
 def require(condition, message):
@@ -52,9 +53,9 @@ def canonical(doc):
     return json.dumps(doc, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("ascii")
 
 
-def validate_report(doc, commit, mandatory):
+def validate_report(doc, commit, mandatory, profile=PROFILE):
     require(doc.get("schema") == 1 and type(doc["schema"]) is int
-            and doc.get("profile") == PROFILE and doc.get("commit") == commit
+            and doc.get("profile") == profile and doc.get("commit") == commit
             and doc.get("passed") is True, "wrong or failed profile report")
     cases = doc.get("cases")
     require(type(cases) is list and 0 < len(cases) <= 1024, "expected executed profile vectors")
@@ -76,17 +77,17 @@ def toolchain():
     return rows.get("host"), rows.get("release")
 
 
-def collect(path, commit, cpu, rust, mandatory):
+def collect(path, commit, cpu, rust, mandatory, profile=PROFILE):
     exact_commit(commit)
     require(platform.system() == "Linux" and platform.machine() == cpu, "runner CPU/OS does not match the lane")
     host, version = toolchain()
     require(host == PAIR[cpu] and version == rust, "native Rust host or pinned release mismatch")
     report = read(path)
-    validate_report(report, commit, mandatory)
+    validate_report(report, commit, mandatory, profile)
     return {"schema": 1, "linux_cpu": cpu, "rust_host": host, "rust_release": version, "profile_report": report}
 
 
-def compare(x64, arm64, commit, rust, mandatory):
+def compare(x64, arm64, commit, rust, mandatory, profile=PROFILE):
     exact_commit(commit)
     payloads = []
     for path, cpu in ((x64, "x86_64"), (arm64, "aarch64")):
@@ -97,9 +98,9 @@ def compare(x64, arm64, commit, rust, mandatory):
                 "same, wrong or unpinned native architecture")
         report = doc["profile_report"]
         require(type(report) is dict, "profile report must be an object")
-        payloads.append(validate_report(report, commit, mandatory))
+        payloads.append(validate_report(report, commit, mandatory, profile))
     require(payloads[0] == payloads[1], "replay evidence differs across native architectures")
-    return {"schema": 1, "profile": PROFILE, "commit": commit, "passed": True, "stable_release_verified": False,
+    return {"schema": 1, "profile": profile, "commit": commit, "passed": True, "stable_release_verified": False,
             "architectures": list(PAIR), "cases": len(json.loads(payloads[0])["cases"]),
             "profile_report_sha256": hashlib.sha256(payloads[0]).hexdigest()}
 
@@ -115,17 +116,23 @@ def main():
     comparison.add_argument("--arm64", type=Path, required=True)
     for command in (capture, comparison):
         command.add_argument("--commit", required=True)
+        command.add_argument("--profile", default=PROFILE, choices=(PROFILE, TRANSACTION_PROFILE))
         command.add_argument("--rust", required=True)
         command.add_argument("--require-case", action="append", default=[])
     args = cli.parse_args()
-    # The consensus runner pins the complete vector inventory for this profile.
-    from consensus214 import REQUIRED_LEDGER_IDS, REQUIRED_VM_IDS
-    mandatory = set(REQUIRED_VM_IDS) | set(REQUIRED_LEDGER_IDS) | set(args.require_case)
+    # The named runner pins a complete vector inventory for its bounded profile.
+    if args.profile == TRANSACTION_PROFILE:
+        from core_acceptance214 import REQUIRED_TX
+        mandatory = set(REQUIRED_TX)
+    else:
+        from consensus214 import REQUIRED_LEDGER_IDS, REQUIRED_VM_IDS
+        mandatory = set(REQUIRED_VM_IDS) | set(REQUIRED_LEDGER_IDS)
+    mandatory.update(args.require_case)
     try:
         require(bool(mandatory), "require explicitly named acceptance vectors")
-        report = (collect(args.report, args.commit, args.cpu, args.rust, mandatory)
+        report = (collect(args.report, args.commit, args.cpu, args.rust, mandatory, args.profile)
                   if args.action == "collect"
-                  else compare(args.x64, args.arm64, args.commit, args.rust, mandatory))
+                  else compare(args.x64, args.arm64, args.commit, args.rust, mandatory, args.profile))
     except (ValueError, KeyError, TypeError, RecursionError, OSError, subprocess.SubprocessError) as err:
         print(json.dumps({"passed": False, "stable_release_verified": False, "error": str(err)}, sort_keys=True))
         return 1

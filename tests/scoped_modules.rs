@@ -381,3 +381,85 @@ fn flat_trait_projects_keep_their_unchanged_behavior() {
     assert!(execution.status.success(), "{execution:?}");
     assert_eq!(execution.stdout, b"42\n");
 }
+
+#[test]
+fn scoped_trait_parameter_names_are_checked_independently_of_inheritance() {
+    let f = Fixture::new();
+    for name in ["main", "Option", "Result"] {
+        for (body, implementation) in [
+            (";", ""),
+            (" { return 7; }", "impl lib.Rank for int {}"),
+            (
+                " { return 7; }",
+                "impl lib.Rank for int { static int rank(int value) { return value; } }",
+            ),
+        ] {
+            f.put(
+                "lib.dur",
+                &format!("module lib; pub trait Rank {{ static int rank(Self {name}){body} }}"),
+            );
+            f.rejects(
+                &format!(
+                    "module app scoped; import lib; {implementation} int main() {{ return 42; }}"
+                ),
+                &format!("invalid or reserved name: {name}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn scoped_nested_bound_uses_trait_identity_across_forwarding_and_aliases() {
+    let f = Fixture::new();
+    f.put(
+        "rank.dur",
+        r#"
+        module rank;
+        pub trait Ready { static int answer(Self n) { return bonus() + n; } }
+        int bonus() { return 2; }
+        pub Option<Result<T,E>> keep<T:Ready,E>(Option<Result<T,E>> x){return x;}
+    "#,
+    );
+    f.put(
+        "other.dur",
+        "module other; pub trait Ready {} impl Ready for bool {}",
+    );
+    let source = r#"
+        module app scoped; import rank; import other;
+        impl rank.Ready for int64 {}
+        int bonus(){return 100;}
+        Option<Result<V,F>> relay<F,V:rank.Ready>(Option<Result<V,F>> x){return rank.keep(x);}
+        int main(){
+            Option<Result<int,bool>> v=relay(Option<Result<int,bool>>::Some(Result<int,bool>::Ok(40)));
+            match(v){
+                Option::Some(r)=>{match(r){
+                    Result::Ok(n)=>{return rank.Ready::int::answer(n);},
+                    Result::Err(e)=>{return 0;},
+                }},
+                Option::None=>{return 0;},
+            }
+        }
+    "#;
+    let entry = f.entry(source);
+    let checked = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .env("PATH", "")
+        .arg("check")
+        .arg(&entry)
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+    let out = cli("run", &entry);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+    f.rejects(
+        &source.replace("V:rank.Ready", "V:other.Ready"),
+        "does not satisfy marker trait",
+    );
+    f.rejects(
+        &source.replace(
+            "impl rank.Ready for int64 {}",
+            "impl rank.Ready for int64 {} impl rank.Ready for int {}",
+        ),
+        "duplicate marker impl",
+    );
+}

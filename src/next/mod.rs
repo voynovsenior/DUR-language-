@@ -13,6 +13,7 @@ mod module_scope;
 mod ownership;
 mod parse;
 mod project;
+mod scalar_ir;
 
 use diagnostics::{Failure, Stage};
 use std::path::Path;
@@ -56,7 +57,8 @@ pub fn emit_deterministic_rust_file(entry: &Path) -> Result<String, String> {
 
 fn check_deterministic_program(program: &ast::Program) -> Result<(), String> {
     check_program(program).map_err(|failure| failure.message)?;
-    deterministic::check(program).map_err(|message| format!("deterministic profile: {message}"))
+    deterministic::check(program).map_err(|message| format!("deterministic profile: {message}"))?;
+    scalar_ir::check(program).map_err(|message| format!("deterministic control flow: {message}"))
 }
 
 /// Check the DUR front-end rules for a bounded, local multi-file project.

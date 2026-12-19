@@ -967,6 +967,12 @@ pub fn check(p: &Program) -> Result<(), String> {
     let mut signatures: BTreeMap<&str, BTreeMap<&str, &StaticSignature>> = BTreeMap::new();
     for sig in &p.static_methods {
         name_ok(&sig.method, false)?;
+        // Validate the declaration itself even when no impl inherits its body.
+        // Overriding a default must not make a reserved parameter name legal.
+        for (_, name) in &sig.params {
+            name_ok(name, false)
+                .map_err(|why| format!("{}::{} parameter: {why}", sig.trait_name, sig.method))?;
+        }
         let methods = signatures.entry(&sig.trait_name).or_default();
         if methods.insert(&sig.method, sig).is_some() {
             return Err(format!(

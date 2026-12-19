@@ -16,7 +16,8 @@ ID = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z")
 DEVICE = re.compile(r"(?:con|nul|aux|prn|com[0-9]|lpt[0-9])\Z")
 MAX_FILES, MAX_BYTES = 64, 1024 * 1024
-ASCII_SPACE = " \t\r\n\v\f"
+# Match Rust u8::is_ascii_whitespace(), which excludes vertical tab.
+ASCII_SPACE = " \t\r\n\f"
 
 
 def require(cond, message):

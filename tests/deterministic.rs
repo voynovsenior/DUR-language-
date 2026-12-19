@@ -243,3 +243,70 @@ fn deterministic_native_overflow_and_fuel_are_controlled_failures() {
         }
     }
 }
+
+#[test]
+fn scoped_transitive_effects_and_pure_replay_agree_at_user_entrypoints() {
+    let dir = TempDir::create();
+    let entry = dir.0.join("main.dur");
+    let lib = dir.0.join("lib");
+    fs::create_dir(&lib).unwrap();
+    let base = lib.join("base.dur");
+    fs::write(
+        &entry,
+        "module app scoped; import lib.front; int main() { return lib.front.value(8); }",
+    )
+    .unwrap();
+    fs::write(
+        lib.join("front.dur"),
+        "module lib.front; import lib.base; pub int value(int n) { return lib.base.inner(n) + 6; }",
+    )
+    .unwrap();
+    fs::write(&base, "module lib.base; pub int inner(int n) { if (n <= 0) {return 0;} if (false && (1 / 0 == 0)) {return 0;} return n + inner(n-1); }").unwrap();
+    for op in ["check", "check-deterministic"] {
+        let out = cli(op, &entry);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"OK\n");
+    }
+    for profile in ["debug", "speed", "size"] {
+        for op in ["run", "run-deterministic"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+                .args([op, "--profile", profile])
+                .arg(&entry)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{op} {profile}: {out:?}");
+            assert_eq!(out.stdout, b"42\n");
+        }
+    }
+    for expr in [
+        "store_exists(\"never-read\")",
+        "false && store_exists(\"never-read\")",
+    ] {
+        fs::write(&base,format!("module lib.base; bool leaf() {{return {expr};}} pub int inner(int n) {{if (leaf()) {{return 0;}} return n;}}")).unwrap();
+        assert!(cli("check", &entry).status.success());
+        let target = dir.0.join("must-not-exist");
+        for op in [
+            "check-deterministic",
+            "emit-rust-deterministic",
+            "build-deterministic",
+            "run-deterministic",
+        ] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_dur-next"));
+            command
+                .env("PATH", dir.0.join("no-tools"))
+                .arg(op)
+                .arg(&entry);
+            if op == "build-deterministic" {
+                command.arg(&target);
+            }
+            let out = command.output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{op}: {out:?}");
+            assert!(out.stdout.is_empty(), "{op}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("host/runtime call 'store_exists'"),
+                "{op}: {out:?}"
+            );
+            assert!(!target.exists());
+        }
+    }
+}

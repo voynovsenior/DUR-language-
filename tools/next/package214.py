@@ -37,6 +37,8 @@ DETERMINISTIC_LEDGER = "examples/deterministic-ledger214"
 LEDGER_FILES = [f"{DETERMINISTIC_LEDGER}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/balances.dur")]
 FREESTANDING = "examples/freestanding214"
 FREESTANDING_FILES = [f"{FREESTANDING}/{name}" for name in ("README.md", "math.dur", "linux_probe.c", "linux_start.S")]
+QEMU_PROBE = "examples/qemu_boot214"
+QEMU_FILES = [f"{QEMU_PROBE}/{name}" for name in ("README.md", "boot.S", "kernel.dur", "link.ld", "run.sh", "wrong_value.dur")]
 WORKSPACE = "examples/workspace214"
 WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
 WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
@@ -52,7 +54,7 @@ def make_archive(path, sources, folder, executable):
                 raise ValueError(f"invalid artifact input for {name}: {source}")
             entry = ZipInfo(f"{folder}/{name}", date_time=(1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
-            mode = 0o755 if name == executable or name in ("dur", "dur.exe") else 0o644
+            mode = 0o755 if name == executable or name in ("dur", "dur.exe", f"{QEMU_PROBE}/run.sh") else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
             entry.compress_type = ZIP_DEFLATED
             z.writestr(entry, source.read_bytes())
@@ -68,7 +70,7 @@ def extract(path, destination, expected):
                 file.chmod(stat.S_IMODE(entry.external_attr >> 16))
 
 
-def test_extracted(folder, executable, work, vm_name=None):
+def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     cli = folder / executable
     env = {k: v for k, v in os.environ.items()
            if k.upper() not in ("DUR_STORAGE_ROOT", "DUR_NET_ADDR")}
@@ -79,7 +81,8 @@ def test_extracted(folder, executable, work, vm_name=None):
             if k.upper() not in ("PATH", "CARGO", "RUSTC", "RUSTUP_HOME", "CARGO_HOME")}
     sans.update(PATH=str(empty), CARGO=str(empty / "cargo"), RUSTC=str(empty / "rustc"),
                 CARGO_HOME=str(empty / "cargo-home"), RUSTUP_HOME=str(empty / "rustup-home"))
-    check([cli, "--version"], work, sans, f"DUR Next {VERSION}")
+    check([cli, "--version"], work, sans, f"DUR Next {version}")
+    check([cli, "--suite-version"], work, sans, version)
     check([cli, "check", folder / OWN], work, sans, "OK")
     check([cli, "check", folder / REBORROW], work, sans, "OK")
     check([cli, "check", folder / ENUMS], work, sans, "OK")
@@ -125,6 +128,7 @@ def test_extracted(folder, executable, work, vm_name=None):
     if vm_name:
         bytecode = work / "verified.durb"
         vm = folder / vm_name
+        check([vm, "--suite-version"], work, sans, version)
         check([vm, "build", folder / LEGACY_SCALAR, bytecode], work, sans, "")
         check([vm, "verify", bytecode], work, sans, "OK")
         check([vm, "run", bytecode], work, sans, "42")
@@ -136,6 +140,28 @@ def test_extracted(folder, executable, work, vm_name=None):
         check([vm, "build-loop", folder / PORTABLE_LOOP, loop], work, sans, "")
         check([vm, "verify", loop], work, sans, "OK")
         check([vm, "run", loop], work, sans, "42")
+        txn, snapshot, published = (work / name for name in ("transaction.durb", "before.d3s", "after.d3s"))
+        txn.write_bytes(bytes.fromhex(
+            "445552330300000007000000000102000000000000002a0000000001000000080100000002000000"
+            "07010000002b00000000040000000800000000050000000700000000060700000000"
+        ))
+        before = b"D3S1" + struct.pack("<Iqqq", 3, 10, -5, (1 << 63) - 1)
+        after = b"D3S1" + struct.pack("<Iqqq", 3, 30, 20, (1 << 63) - 1)
+        snapshot.write_bytes(before)
+        committed = run([vm, "run-dur3-v1", txn, snapshot, published, "--fuel", "9"], work, sans)
+        if (committed.returncode != 0 or committed.stderr
+                or json.loads(committed.stdout) != {"profile": "dur3-transaction-v1", "outcome": "committed",
+                                                    "value": 30, "fuel_used": 9}
+                or published.read_bytes() != after or snapshot.read_bytes() != before):
+            raise ValueError(f"unexpected DUR3 publication: {committed!r}")
+        absent = work / "not-committed.d3s"
+        rolled_back = run([vm, "run-dur3-v1", txn, snapshot, absent, "--fuel", "8"], work, sans)
+        if (rolled_back.returncode != 0 or rolled_back.stderr or os.path.lexists(absent)
+                or json.loads(rolled_back.stdout) != {"profile": "dur3-transaction-v1", "outcome": "rolled_back",
+                                                      "trap": 1, "pc": 8, "offset": 68, "fuel_used": 8}
+                or snapshot.read_bytes() != before):
+            raise ValueError(f"unexpected DUR3 rollback: {rolled_back!r}")
+
         checked = run([vm, "run-dur2-v1", loop, "--fuel", "239"], work, sans)
         evidence = {"profile": "dur2-integer-v1", "outcome": "returned", "value": 42, "fuel_used": 239}
         if checked.returncode != 0 or checked.stderr or json.loads(checked.stdout) != evidence:
@@ -162,7 +188,9 @@ def test_extracted(folder, executable, work, vm_name=None):
 
 
 
-def package(variant, binary, vm_binary=None):
+def package(variant, binary, vm_binary=None, *, version=VERSION):
+    if version not in (VERSION, "2.1.4") or (version != VERSION and vm_binary is None):
+        raise ValueError("unknown package version or missing stable VM")
     if host_variant() != variant:
         raise ValueError(f"cannot package {host_variant()} executable as {variant}")
     executable = "dur-next.exe" if os.name == "nt" else "dur-next"
@@ -170,7 +198,7 @@ def package(variant, binary, vm_binary=None):
                "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
                "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
-               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + LEDGER_FILES + FREESTANDING_FILES + [
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + LEDGER_FILES + FREESTANDING_FILES + QEMU_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
                    "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
                    "docs/adr/0013-scalar-trait-defaults.md",
@@ -193,6 +221,13 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0031-checked-deterministic-native-build.md",
                    "docs/adr/0032-dur2-integer-v1-profile.md",
                    "docs/adr/0033-canonical-transfer-ledger.md",
+                   "docs/adr/0034-dur3-transactional-slots-v1.md",
+                   "docs/adr/0035-qemu-multiboot-probe.md",
+                   "docs/adr/0037-native-scalar-flow-verifier.md",
+                   "docs/DUR-2.1.4-EVIDENCE-MAP-RU.md",
+                   "docs/specification/DUR-TRANSACTION-V1-vectors.json",
+                   "docs/specification/DUR-TRANSACTION-V1-vectors.md",
+                   "examples/dur3_transaction.py",
                    "docs/DUR-CONSENSUS-V1-RU.md",
                    "docs/specification/DUR-CONSENSUS-V1-vectors.json",
                    "docs/DUR-2.1.4-CRITICAL-RU.md",
@@ -200,10 +235,14 @@ def package(variant, binary, vm_binary=None):
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",
                    "docs/evidence/DUR-2.1.4-dev-b247358-hosts.md"]}}
+    if version == "2.1.4":
+        stable_rules = "docs/specification/DUR-2.1.4-stable-rules.json"
+        sources[stable_rules] = ROOT / stable_rules
+        sources["README-RU.md"] = ROOT / "tools/next/README-214-STABLE-RU.md"
     vm_name = ("dur.exe" if os.name == "nt" else "dur") if vm_binary else None
     if vm_name:
         sources[vm_name] = vm_binary
-    folder = f"DUR-Next-{VERSION}-{variant}"
+    folder = f"DUR-Next-{version}-{variant}"
     output = ROOT / "dist-next" / f"{folder}.zip"
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="stage214-", dir=output.parent) as tmp:
@@ -213,14 +252,15 @@ def package(variant, binary, vm_binary=None):
         extract(pending, stage / "extract", {f"{folder}/{name}" for name in sources})
         work = stage / "foreign cwd"
         work.mkdir()
-        test_extracted(stage / "extract" / folder, executable, work, vm_name)
+        test_extracted(stage / "extract" / folder, executable, work, vm_name, version=version)
         # Reproducible packaging for the same inputs; **not** a reproducible build claim.
         digest = hashlib.sha256(pending.read_bytes()).hexdigest()
         sums = stage / (output.name + ".sha256")
         sums.write_bytes(f"{digest}  {output.name}\n".encode("ascii"))
         os.replace(pending, output)
         os.replace(sums, output.with_suffix(".zip.sha256"))
-    print(f"Verified extracted development ZIP: {output.name} SHA-256={digest}")
+    label = "development ZIP" if version == VERSION else "stable-candidate ZIP (not published)"
+    print(f"Verified extracted {label}: {output.name} SHA-256={digest}")
 
 
 if __name__ == "__main__":

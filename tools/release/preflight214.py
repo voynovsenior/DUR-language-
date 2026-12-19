@@ -235,7 +235,7 @@ def check_reproducibility(doc, identity, assets):
             job = lane["job_id"]
             need(type(job) is int and job > 0 and job not in jobs, "reproduction proof needs distinct job IDs")
             jobs.add(job)
-            repro214.validate_record(lane, variant, label, identity["commit"])
+            repro214.validate_record(lane, variant, label, identity["commit"], archive_version=VERSION)
             need(lane["tree"] == identity["tree"], "reproduction used another source tree")
             need(lane["cli"] == assets[variant]["cli"]
                  and all(lane["archive"][k] == assets[variant][k]

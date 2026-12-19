@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "profile": "dur3-transaction-v1",
+  "wire_magic_hex": "44555233",
+  "state_magic_hex": "44335331",
+  "state_max_slots": 256,
+  "wire_byte_order": "little",
+  "cases": [
+    {
+      "id": "tx-commit-from-caller-slot",
+      "program_hex": "445552330100000007000000000102000000000000002b0000000001000000080000000002000000060200000000",
+      "before_hex": "44335331010000002800000000000000",
+      "output_initial_hex": null,
+      "fuel": 5,
+      "expected": {
+        "exit": 0,
+        "result": {
+          "profile": "dur3-transaction-v1",
+          "outcome": "committed",
+          "value": 42,
+          "fuel_used": 5
+        },
+        "rejection": null,
+        "input_hex_after": "44335331010000002800000000000000",
+        "output_hex_after": "44335331010000002a00000000000000"
+      }
+    },
+    {
+      "id": "tx-fuel-before-return-rolls-back",
+      "program_hex": "445552330100000007000000000102000000000000002b0000000001000000080000000002000000060200000000",
+      "before_hex": "44335331010000002800000000000000",
+      "output_initial_hex": null,
+      "fuel": 4,
+      "expected": {
+        "exit": 0,
+        "result": {
+          "profile": "dur3-transaction-v1",
+          "outcome": "rolled_back",
+          "trap": 1,
+          "pc": 4,
+          "offset": 40,
+          "fuel_used": 4
+        },
+        "rejection": null,
+        "input_hex_after": "44335331010000002800000000000000",
+        "output_hex_after": null
+      }
+    },
+    {
+      "id": "tx-zero-fuel-does-not-write",
+      "program_hex": "445552330100000007000000000102000000000000002b0000000001000000080000000002000000060200000000",
+      "before_hex": "44335331010000002800000000000000",
+      "output_initial_hex": null,
+      "fuel": 0,
+      "expected": {
+        "exit": 0,
+        "result": {
+          "profile": "dur3-transaction-v1",
+          "outcome": "rolled_back",
+          "trap": 1,
+          "pc": 0,
+          "offset": 8,
+          "fuel_used": 0
+        },
+        "rejection": null,
+        "input_hex_after": "44335331010000002800000000000000",
+        "output_hex_after": null
+      }
+    },
+    {
+      "id": "tx-division-trap-after-scratch-write",
+      "program_hex": "4455523301000000012a000000000000000800000000000000000100000000000000002f0000000002000000060300000000",
+      "before_hex": "44335331010000000500000000000000",
+      "output_initial_hex": null,
+      "fuel": 5,
+      "expected": {
+        "exit": 0,
+        "result": {
+          "profile": "dur3-transaction-v1",
+          "outcome": "rolled_back",
+          "trap": 3,
+          "pc": 3,
+          "offset": 35,
+          "fuel_used": 4
+        },
+        "rejection": null,
+        "input_hex_after": "44335331010000000500000000000000",
+        "output_hex_after": null
+      }
+    },
+    {
+      "id": "tx-overflow-after-scratch-write",
+      "program_hex": "445552330100000001ffffffffffffff7f0800000000000000000101000000000000002b0000000002000000060300000000",
+      "before_hex": "44335331010000000500000000000000",
+      "output_initial_hex": null,
+      "fuel": 5,
+      "expected": {
+        "exit": 0,
+        "result": {
+          "profile": "dur3-transaction-v1",
+          "outcome": "rolled_back",
+          "trap": 2,
+          "pc": 3,
+          "offset": 35,
+          "fuel_used": 4
+        },
+        "rejection": null,
+        "input_hex_after": "44335331010000000500000000000000",
+        "output_hex_after": null
+      }
+    },
+    {
+      "id": "tx-wrong-slot-count-rejected",
+      "program_hex": "445552330100000007000000000102000000000000002b0000000001000000080000000002000000060200000000",
+      "before_hex": "443353310200000028000000000000000900000000000000",
+      "output_initial_hex": null,
+      "fuel": 5,
+      "expected": {
+        "exit": 1,
+        "result": null,
+        "rejection": "invalid-state",
+        "input_hex_after": "443353310200000028000000000000000900000000000000",
+        "output_hex_after": null
+      }
+    },
+    {
+      "id": "tx-trailing-state-rejected",
+      "program_hex": "445552330100000007000000000102000000000000002b0000000001000000080000000002000000060200000000",
+      "before_hex": "4433533101000000280000000000000000",
+      "output_initial_hex": null,
+      "fuel": 5,
+      "expected": {
+        "exit": 1,
+        "result": null,
+        "rejection": "invalid-state",
+        "input_hex_after": "4433533101000000280000000000000000",
+        "output_hex_after": null
+      }
+    },
+    {
+      "id": "tx-trailing-program-rejected",
+      "program_hex": "445552330100000007000000000102000000000000002b000000000100000008000000000200000006020000000000",
+      "before_hex": "44335331010000002800000000000000",
+      "output_initial_hex": null,
+      "fuel": 5,
+      "expected": {
+        "exit": 1,
+        "result": null,
+        "rejection": "invalid-program",
+        "input_hex_after": "44335331010000002800000000000000",
+        "output_hex_after": null
+      }
+    },
+    {
+      "id": "tx-never-overwrites-existing-output",
+      "program_hex": "445552330100000007000000000102000000000000002b0000000001000000080000000002000000060200000000",
+      "before_hex": "44335331010000002800000000000000",
+      "output_initial_hex": "44335331010000006300000000000000",
+      "fuel": 5,
+      "expected": {
+        "exit": 1,
+        "result": null,
+        "rejection": "publish-conflict",
+        "input_hex_after": "44335331010000002800000000000000",
+        "output_hex_after": "44335331010000006300000000000000"
+      }
+    }
+  ]
+}

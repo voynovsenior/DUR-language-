@@ -12,7 +12,7 @@ use crate::{
 use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const MAGIC: &[u8; 4] = b"DUR2";
-const MAX_SLOTS: usize = 256;
+pub(super) const MAX_SLOTS: usize = 256;
 const MAX_VERIFY_WORK: usize = 20_000_000;
 const BITS: usize = u64::BITS as usize;
 const BRANCH: u8 = 4;
@@ -337,9 +337,26 @@ impl Program {
     pub(super) fn len(&self) -> usize {
         self.instructions.len()
     }
+    pub(super) fn slots(&self) -> usize {
+        self.slots
+    }
+}
+
+#[derive(Clone, Copy)]
+enum EntrySlots {
+    Undefined,
+    CallerSeeded,
 }
 
 pub(super) fn verify(code: &[u8]) -> Result<Program, Error> {
+    verify_with_entry(code, EntrySlots::Undefined)
+}
+
+pub(super) fn verify_seeded(code: &[u8]) -> Result<Program, Error> {
+    verify_with_entry(code, EntrySlots::CallerSeeded)
+}
+
+fn verify_with_entry(code: &[u8], entry_slots: EntrySlots) -> Result<Program, Error> {
     let mut pos = MAGIC.len();
     let slots = ordinal(code, &mut pos)?;
     if slots > MAX_SLOTS {
@@ -379,7 +396,7 @@ pub(super) fn verify(code: &[u8]) -> Result<Program, Error> {
         instructions,
         slots,
     };
-    verify_graph(&program)?;
+    verify_graph(&program, entry_slots)?;
     Ok(program)
 }
 
@@ -398,7 +415,7 @@ fn intersect(slot: &mut Option<Vec<u64>>, live: &[u64]) -> bool {
     }
 }
 
-fn verify_graph(program: &Program) -> Result<(), Error> {
+fn verify_graph(program: &Program, entry_slots: EntrySlots) -> Result<(), Error> {
     let count = program.len();
     if count == 0 {
         return Err(Error::new(MAGIC.len() + 4, "empty program"));
@@ -425,7 +442,13 @@ fn verify_graph(program: &Program) -> Result<(), Error> {
     let mut incoming = vec![None; count];
     // This state includes the first (implicit) entry edge. A backedge can
     // never make a location defined before the first instruction.
-    incoming[0] = Some(vec![0; words]);
+    let mut entry = vec![0; words];
+    if let EntrySlots::CallerSeeded = entry_slots {
+        for slot in count..count + program.slots {
+            entry[slot / BITS] |= 1_u64 << (slot % BITS);
+        }
+    }
+    incoming[0] = Some(entry);
     let mut work = VecDeque::from([0]);
     let mut queued = vec![false; count];
     queued[0] = true;
@@ -489,11 +512,20 @@ fn evaluate(operation: Operation, values: &[i64]) -> Result<i64, Dur2Trap> {
 }
 
 pub(super) fn execute_metered(program: &Program, fuel: u64) -> Result<Dur2Outcome, Dur2FuelLimit> {
+    let mut locals = vec![0; program.slots];
+    execute_with_slots(program, &mut locals, fuel)
+}
+
+pub(super) fn execute_with_slots(
+    program: &Program,
+    locals: &mut [i64],
+    fuel: u64,
+) -> Result<Dur2Outcome, Dur2FuelLimit> {
     if fuel > DUR2_MAX_FUEL {
         return Err(Dur2FuelLimit);
     }
+    debug_assert_eq!(program.slots, locals.len());
     let mut values = vec![0; program.len()];
-    let mut locals = vec![0; program.slots];
     let mut pc = 0;
     let mut fuel_used = 0;
     loop {

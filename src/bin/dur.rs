@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #[path = "support/ledger214.rs"]
 mod ledger214;
+#[path = "support/transaction214.rs"]
+mod transaction214;
 use durc::bytecode::{self, MAX_BYTECODE_BYTES};
 use std::{
     env, fs,
@@ -52,6 +54,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
         [cmd] if cmd == "--version" => println!("DUR {}", env!("CARGO_PKG_VERSION")),
+        [cmd] if cmd == "--suite-version" => println!("{}", durc::SUITE_VERSION),
         [cmd, state, batch, output] if cmd == "ledger-replay" => {
             ledger214::replay(state, batch, output)?;
         }
@@ -97,9 +100,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, input, flag, bound] if cmd == "run-dur2-v1" && flag == "--fuel" => {
             run_dur2(input, fuel_budget(bound)?)?;
         }
+        [cmd, program, state, output] if cmd == "run-dur3-v1" => {
+            transaction214::run(program, state, output, bytecode::DUR3_DEFAULT_FUEL)?;
+        }
+        [cmd, program, state, output, flag, bound] if cmd == "run-dur3-v1" && flag == "--fuel" => {
+            transaction214::run(program, state, output, fuel_budget(bound)?)?;
+        }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version"
                     .into(),
             )
         }

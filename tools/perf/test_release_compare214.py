@@ -35,6 +35,7 @@ class ReleaseCompareTests(unittest.TestCase):
         self.baseline = {
             'schema': bench.SCHEMA, 'runner_id': 'bench-01', 'samples': 20,
             'git_commit': '1' * 40, 'compiler_version': 'prior CLI',
+            'compiler_commit_origin': 'operator-attested',
             'machine': self.machine, 'compiler_sha256': '3' * 64,
             'suite_sha256': '6' * 64, 'fixture_sha256': '7' * 64,
             'timings': {name: bench.measurement([2.0] * 20) for name in r.SCENARIOS},
@@ -88,6 +89,21 @@ class ReleaseCompareTests(unittest.TestCase):
     def test_compiler_size_requires_the_actual_measured_bytes(self):
         self.binary.write_bytes(b'wrong artifact')
         self.assertIn('executable bytes', self.verify(2)['error'])
+
+    def test_checkout_fallback_or_missing_attestation_is_invalid_on_either_side(self):
+        for side in ('baseline', 'candidate'):
+            for origin in ('benchmark-checkout-head', None):
+                with self.subTest(side=side, origin=origin):
+                    baseline, candidate = copy.deepcopy(self.baseline), copy.deepcopy(self.candidate)
+                    side_doc = baseline if side == 'baseline' else candidate
+                    if origin is None:
+                        side_doc.pop('compiler_commit_origin')
+                    else:
+                        side_doc['compiler_commit_origin'] = origin
+                    policy = dict(self.policy, baseline_report_sha256=dump(self.baseline_path, baseline))
+                    dump(self.policy_path, policy)
+                    dump(self.candidate_path, candidate)
+                    self.assertIn('explicitly attested', self.verify(2)['error'])
 
     def test_approval_pins_exact_baseline_bytes(self):
         with self.baseline_path.open('ab') as stream:

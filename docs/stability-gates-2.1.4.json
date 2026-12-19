@@ -41,19 +41,19 @@
     {
       "id": "compiler.verified-ir",
       "status": "blocked",
-      "reason": "The native compiler checks a subset of programs; typed IR verification and differential coverage for the full stable profile are unverified.",
+      "reason": "A verifier checks a bounded native int/bool control-flow IR; equivalence to the Rust emitter and typed IR verification/differential coverage for the full stable profile are unverified.",
       "evidence": []
     },
     {
       "id": "compiler.native-abi",
       "status": "blocked",
-      "reason": "Versioned scalar C exports support designated Linux and macOS hosts; x86_64-unknown-none scalar objects link into a no-CRT Linux harness. Bare-metal boot, general data layout and complex ABI behavior remain unverified.",
+      "reason": "Versioned scalar C exports support designated Linux and macOS hosts; x86_64-unknown-none scalar objects link into a no-CRT Linux harness. A minimal x86-64 QEMU probe boots and exercises the scalar ABI and a software interrupt; general layout, complex ABI behavior and hardware/OS coverage remain unverified.",
       "evidence": []
     },
     {
       "id": "compiler.deterministic-vm",
       "status": "blocked",
-      "reason": "The bounded integer DUR2 v1 wire, fuel and trap contract has pinned acceptance vectors. Native cross-architecture candidate evidence and a checked state/capability ABI for general contracts are still needed.",
+      "reason": "The bounded integer DUR2 v1 wire, fuel and trap contract has pinned acceptance vectors. Native cross-architecture vectors agree for DUR2; DUR3 adds atomic rollback for bounded local slots. A general state/capability ABI and exact stable candidate evidence remain unverified.",
       "evidence": []
     },
     {
@@ -101,7 +101,7 @@
     {
       "id": "ecosystem.reference-projects",
       "status": "blocked",
-      "reason": "A canonical bounded transfer replay with atomic rollback and a no-CRT Linux harness are implemented. They do not prove a networked consensus ledger or a booted bare-metal kernel.",
+      "reason": "A canonical bounded transfer replay, atomic local-slot transactions and a minimal boot witness under QEMU are implemented. They do not prove a networked consensus ledger or multi-platform operating-system support.",
       "evidence": []
     }
   ]

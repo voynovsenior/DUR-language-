@@ -106,6 +106,16 @@ class WorkspaceTest(unittest.TestCase):
             manifest.write_text(text)
             self.invoke("lock", error=error)
 
+    def test_lock_agrees_with_compiler_on_manifest_edge_space(self):
+        manifest = self.root / "app/dur.project"
+        original = manifest.read_bytes()
+        manifest.write_bytes(b"\v" + original)
+        self.invoke("lock", error="invalid fields")
+        manifest.write_bytes(b"\f" + original)
+        self.invoke("lock")
+        if "DUR_TEST_COMPILER" in os.environ:
+            self.assertEqual(self.invoke("check", "--compiler", os.environ["DUR_TEST_COMPILER"]), "OK")
+
     def test_refuse_source_traversal_devices_reserved_duplicate_and_oversize(self):
         for path, error in [("../other.dur", "nonportable"), ("lib.dur", "duplicate source"),
                             ("con.dur", "nonportable"), ("bad\\other.dur", "nonportable"),

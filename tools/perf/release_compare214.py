@@ -128,6 +128,10 @@ def metrics(report, runner):
         need(sha(report.get(name), 64), f'invalid report {name}')
     need(sha(report.get('git_commit'), 40) and nonempty(report.get('compiler_version')),
          'report must name exact compiler version and source commit')
+    # The benchmark's fallback commit is the suite checkout, not evidence
+    # of the origin of a compiler supplied via --compiler.
+    need(report.get('compiler_commit_origin') == 'operator-attested',
+         'release comparison requires an explicitly attested compiler source commit')
     n = report['samples']
     need(type(n) is int and 20 <= n <= 101, 'require 20..101 samples per timing, size and RSS')
     machine = report['machine']

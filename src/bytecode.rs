@@ -1,4 +1,4 @@
-//! Portable integer bytecode: DUR0 arithmetic, DUR1 forward flow, DUR2 metered loops.
+//! Portable integer bytecode: DUR0 arithmetic, DUR1 forward flow, DUR2 loops, DUR3 transactions.
 //! Decoding and structural verification finish before any instruction executes.
 
 use crate::{ast::Expr, diagnostic::Error};
@@ -8,6 +8,12 @@ mod flow;
 pub use flow::build_flow;
 mod loop_flow;
 pub use loop_flow::build_loop;
+mod transaction;
+pub use transaction::{
+    decode_dur3_state, encode_dur3_state, verify_dur3, Dur3Outcome, Dur3RequestError, Dur3Result,
+    VerifiedDur3, DUR3_DEFAULT_FUEL, DUR3_MAX_FUEL, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS,
+    DUR3_PROFILE_ID,
+};
 
 const MAGIC: &[u8; 4] = b"DUR0";
 pub const MAX_BYTECODE_BYTES: usize = 100_000;

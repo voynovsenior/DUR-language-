@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+
+/// Version of the distributed DUR tool suite, independent of legacy crate ABI.
+pub const SUITE_VERSION: &str = "2.1.4-dev";
+
 pub mod diagnostic;
 pub mod lexer;
 pub mod ast;

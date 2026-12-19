@@ -1,0 +1,47 @@
+enum Pair { Both(int, int), Empty }
+int mark(mut ref int trace, int digit) {
+    *trace = *trace * 10 + digit;
+    return digit;
+}
+Option<int> pick(mut ref int trace, Option<int> gate) {
+    match (Pair::Both(mark(mut ref trace, 1), gate? + mark(mut ref trace, 2))) {
+        Pair::Both(first, second) => { return Option<int>::Some(first * 10 + second); },
+        Pair::Empty => { return Option<int>::None; },
+    }
+}
+Result<int, bool> walk(Result<bool, bool> gate) {
+    mut int i = 0;
+    while (gate?) {
+        i += 1;
+        match (Option<int>::Some(i)) {
+            Option::None => { return Result<int, bool>::Err(false); },
+            Option::Some(n) => {
+                if (n < 3) { continue; }
+                break;
+            },
+        }
+    }
+    return Result<int, bool>::Ok(i);
+}
+int main() {
+    mut int trace = 0;
+    match (pick(mut ref trace, Option<int>::None)) {
+        Option::Some(n) => { return -1; }, Option::None => {},
+    }
+    if (trace != 1) { return -2; }
+    trace = 0;
+    match (pick(mut ref trace, Option<int>::Some(7))) {
+        Option::Some(n) => { if (n != 19) { return -3; } }, Option::None => { return -4; },
+    }
+    if (trace != 12) { return -5; }
+    match (walk(Result<bool,bool>::Err(true))) {
+        Result::Err(e) => { if (!e) { return -6; } }, Result::Ok(n) => { return -7; },
+    }
+    match (walk(Result<bool,bool>::Ok(false))) {
+        Result::Err(e) => { return -8; }, Result::Ok(n) => { if (n != 0) { return -9; } },
+    }
+    match (walk(Result<bool,bool>::Ok(true))) {
+        Result::Err(e) => { return -10; }, Result::Ok(n) => { if (n != 3) { return -11; } },
+    }
+    return 42;
+}

@@ -55,6 +55,15 @@ class MatrixEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong or failed profile report"):
             self.compare(x, self.lane("a", "aarch64"))
 
+    def test_transaction_receipt_cannot_be_used_as_scalar_consensus_proof(self):
+        self.report["profile"] = c.TRANSACTION_PROFILE
+        x, arm = self.lane("x", "x86_64"), self.lane("a", "aarch64")
+        transaction = c.compare(x, arm, self.commit, self.rust, self.ids, c.TRANSACTION_PROFILE)
+        self.assertEqual(transaction["profile"], c.TRANSACTION_PROFILE)
+        self.assertFalse(transaction["stable_release_verified"])
+        with self.assertRaisesRegex(ValueError, "wrong or failed profile report"):
+            self.compare(x, arm)
+
     def test_duplicate_json_keys_are_rejected(self):
         path = self.root / "bad"
         path.write_text('{"schema": 1, "schema": 2}', encoding="ascii")

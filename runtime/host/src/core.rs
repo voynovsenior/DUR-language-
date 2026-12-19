@@ -589,6 +589,17 @@ mod tests {
     }
 
     #[test]
+    fn json_text_and_int_negative_boundary_vectors() {
+        // A valid JSON number is not necessarily a signed integer field.
+        for value in ["9223372036854775808", "-9223372036854775809", "1.25", "1e2"] {
+            assert_eq!(decoding::parse(value).unwrap().as_i64(), None, "{value}");
+        }
+        for invalid in [r#""\uDBFF""#, r#""\uDFFF""#, "01", "1.", "[1,]", "false 0"] {
+            assert!(decoding::parse(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
     fn sha256_known_abc() {
         let abc = bytes_from_utf8(text_literal("abc"));
         assert_eq!(

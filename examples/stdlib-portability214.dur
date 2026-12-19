@@ -1,0 +1,38 @@
+// Fixed vectors, not JSON canonicalization or a complete stdlib profile.
+int main() {
+    int lo = -9223372036854775807 - 1;
+    int hi = 9223372036854775807;
+    Bytes minimum = bytes_from_hex("8000000000000000");
+    Bytes maximum = bytes_from_hex("7FFFFFFFFFFFFFFF");
+    if (i64_from_be(minimum) != lo || int_result_or(try_i64_from_be(maximum), 0) != hi) { return -1; }
+    if (!text_eq(bytes_to_hex(i64_to_be(lo)), "8000000000000000")) { return -2; }
+    if (!text_eq(bytes_to_hex(i64_to_be(hi)), "7fffffffffffffff")) { return -3; }
+    if (!text_eq(bytes_to_hex(i64_to_be(-72623859790382856)), "fefdfcfbfaf9f8f8")) { return -4; }
+    if (int_result_code(try_i64_from_be(bytes_slice(maximum, 1, 8))) != 1) { return -5; }
+    if (int_result_code(try_i64_from_be(bytes_concat(maximum, bytes_from_hex("00")))) != 1) { return -6; }
+
+    // NUL, U+007F, U+0080, U+07FF, U+0800 and U+10FFFF exercise every UTF-8 width.
+    Bytes wire = bytes_from_hex("007fc280dfbfe0a080f48fbfbf");
+    string s = bytes_to_utf8(wire);
+    if (text_len(s) != 13 || text_scalar_count(s) != 6) { return -7; }
+    if (int_result_or(try_text_scalar_at(s, 0), -1) != 0) { return -8; }
+    if (int_result_or(try_text_scalar_at(s, 5), -1) != 1114111) { return -9; }
+    Bytes fallback = bytes_from_hex("ff");
+    BytesResult middle = try_text_scalar_slice_utf8(s, 2, 5);
+    if (!text_eq(bytes_to_hex(bytes_result_or(middle, fallback)), "c280dfbfe0a080")) { return -10; }
+    if (bytes_result_code(try_text_scalar_slice_utf8(s, 6, 6)) != 0) { return -11; }
+    if (bytes_result_code(try_text_scalar_slice_utf8(s, 6, 7)) != 1) { return -12; }
+
+    // Embedded NUL and non-BMP text survive writing and reparsing ordinary JSON.
+    Json original = json_set_text(json_set_int(json_object(), "limit", lo), "utf", s);
+    Json updated = json_set_int(original, "limit", hi);
+    Json before = json_decode(json_encode(original));
+    Json after = json_decode(json_encode(updated));
+    if (json_get_int(before, "limit") != lo || json_get_int(after, "limit") != hi) { return -13; }
+    if (!text_eq(json_get_text(before, "utf"), s) || !text_eq(json_get_text(after, "utf"), s)) { return -14; }
+    // Literal wire for {"n":9007199254740993,"u":"\uDBFF\uDFFF"} (above exact binary64 range).
+    Json manual = json_decode(bytes_to_utf8(bytes_from_hex("7b226e223a393030373139393235343734303939332c2275223a225c75444246465c7544464646227d")));
+    if (json_get_int(manual, "n") != 9007199254740993) { return -15; }
+    if (!text_eq(bytes_to_hex(bytes_from_utf8(json_get_text(manual, "u"))), "f48fbfbf")) { return -16; }
+    return 42;
+}

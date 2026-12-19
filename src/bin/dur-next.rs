@@ -18,7 +18,7 @@ use std::{
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
 const VERSION: &str = "DUR Next 2.1.4-dev";
-const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build [--profile debug|speed|size] FILE.dur OUTPUT | run [--profile debug|speed|size] FILE.dur | package [check|check-json] DIR | package run [--profile debug|speed|size] DIR | package build [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -150,7 +150,27 @@ fn compile_with_host(
     }))
 }
 
-fn build(source: &OsStr, output: &OsStr, profile: Profile) -> Result<(), Box<dyn Error>> {
+#[derive(Clone, Copy)]
+enum InputProfile {
+    General,
+    Deterministic,
+}
+
+impl InputProfile {
+    fn emit(self, source: &Path) -> Result<String, String> {
+        match self {
+            Self::General => durc::next::emit_rust_file(source),
+            Self::Deterministic => durc::next::emit_deterministic_rust_file(source),
+        }
+    }
+}
+
+fn build(
+    source: &OsStr,
+    output: &OsStr,
+    profile: Profile,
+    input_profile: InputProfile,
+) -> Result<(), Box<dyn Error>> {
     let path = Path::new(output);
     if path.file_name().is_none() {
         return Err("expected an output filename".into());
@@ -165,7 +185,7 @@ fn build(source: &OsStr, output: &OsStr, profile: Profile) -> Result<(), Box<dyn
     if fs::symlink_metadata(path).is_ok() {
         return Err("output already exists (not overwritten)".into());
     }
-    let generated = durc::next::emit_rust_file(Path::new(source))?;
+    let generated = input_profile.emit(Path::new(source))?;
     let parent = path
         .parent()
         .filter(|x| !x.as_os_str().is_empty())
@@ -184,8 +204,12 @@ fn build(source: &OsStr, output: &OsStr, profile: Profile) -> Result<(), Box<dyn
     Ok(())
 }
 
-fn execute(source: &OsStr, profile: Profile) -> Result<(), Box<dyn Error>> {
-    let generated = durc::next::emit_rust_file(Path::new(source))?;
+fn execute(
+    source: &OsStr,
+    profile: Profile,
+    input_profile: InputProfile,
+) -> Result<(), Box<dyn Error>> {
+    let generated = input_profile.emit(Path::new(source))?;
     let stage = Stage::new(&env::temp_dir())?;
     let executable = compile(&stage, &generated, profile)?;
     let status = Command::new(executable).status()?;
@@ -270,11 +294,25 @@ fn build_c(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn is_native_op(op: &OsStr) -> bool {
+    matches!(
+        op.to_str(),
+        Some("run" | "build" | "run-deterministic" | "build-deterministic")
+    )
+}
+
 fn native_command(op: &OsStr, args: &[OsString], package: bool) -> Result<(), Box<dyn Error>> {
     let (profile, rest) = Profile::select(args)?;
+    let (build_requested, input_profile) = match op.to_str() {
+        Some("run") => (false, InputProfile::General),
+        Some("build") => (true, InputProfile::General),
+        Some("run-deterministic") => (false, InputProfile::Deterministic),
+        Some("build-deterministic") => (true, InputProfile::Deterministic),
+        _ => return Err(USAGE.into()),
+    };
     let (source, output) = match rest {
-        [source] if op == "run" => (source, None),
-        [source, output] if op == "build" => (source, Some(output)),
+        [source] if !build_requested => (source, None),
+        [source, output] if build_requested => (source, Some(output)),
         _ => return Err(USAGE.into()),
     };
     let entry = if package {
@@ -283,8 +321,8 @@ fn native_command(op: &OsStr, args: &[OsString], package: bool) -> Result<(), Bo
         PathBuf::from(source)
     };
     match output {
-        Some(output) => build(entry.as_os_str(), output, profile),
-        None => execute(entry.as_os_str(), profile),
+        Some(output) => build(entry.as_os_str(), output, profile, input_profile),
+        None => execute(entry.as_os_str(), profile, input_profile),
     }
 }
 
@@ -294,6 +332,11 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{USAGE}"),
         [cmd, file] if cmd == "check-deterministic" => {
             durc::next::check_deterministic_file(Path::new(file))?;
+            println!("OK");
+        }
+        [cmd, op, dir] if cmd == "package" && op == "check-deterministic" => {
+            let entry = durc::next::package_entry(Path::new(dir))?;
+            durc::next::check_deterministic_file(&entry)?;
             println!("OK");
         }
         [cmd, op, dir] if cmd == "package" && op == "check" => {
@@ -308,7 +351,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
                 process::exit(1);
             }
         }
-        [cmd, op, rest @ ..] if cmd == "package" && (op == "run" || op == "build") => {
+        [cmd, op, rest @ ..] if cmd == "package" && is_native_op(op) => {
             native_command(op, rest, true)?;
         }
         [cmd, op, dir, output] if cmd == "package" && op == "export-rust" => {
@@ -329,9 +372,13 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [cmd, file] if cmd == "emit-rust" => {
             io::stdout().write_all(durc::next::emit_rust_file(Path::new(file))?.as_bytes())?;
         }
+        [cmd, file] if cmd == "emit-rust-deterministic" => {
+            let checked = durc::next::emit_deterministic_rust_file(Path::new(file))?;
+            io::stdout().write_all(checked.as_bytes())?;
+        }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
         [cmd, rest @ ..] if cmd == "build-c" => build_c(rest)?,
-        [cmd, rest @ ..] if cmd == "build" || cmd == "run" => native_command(cmd, rest, false)?,
+        [cmd, rest @ ..] if is_native_op(cmd) => native_command(cmd, rest, false)?,
         _ => return Err(USAGE.into()),
     }
     Ok(())

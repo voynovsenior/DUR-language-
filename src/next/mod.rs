@@ -46,6 +46,14 @@ pub fn check_deterministic_file(entry: &Path) -> Result<(), String> {
     check_deterministic_program(&project::load(entry)?)
 }
 
+/// Emit the exact typed program accepted by the deterministic scalar profile.
+/// Loading, type checking and admission happen before any backend invocation.
+pub fn emit_deterministic_rust_file(entry: &Path) -> Result<String, String> {
+    let program = project::load(entry)?;
+    check_deterministic_program(&program)?;
+    Ok(emit::emit(&program))
+}
+
 fn check_deterministic_program(program: &ast::Program) -> Result<(), String> {
     check_program(program).map_err(|failure| failure.message)?;
     deterministic::check(program).map_err(|message| format!("deterministic profile: {message}"))

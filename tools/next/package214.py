@@ -31,6 +31,8 @@ BORROWED_BUFFER = "examples/borrowed-buffer214"
 BORROWED_BUFFER_FILES = [f"{BORROWED_BUFFER}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/buffer.dur")]
 SCALAR_BORROWS = "examples/scalar-borrows214"
 SCALAR_BORROW_FILES = [f"{SCALAR_BORROWS}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/value.dur")]
+DETERMINISTIC_LEDGER = "examples/deterministic-ledger214"
+LEDGER_FILES = [f"{DETERMINISTIC_LEDGER}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/balances.dur")]
 WORKSPACE = "examples/workspace214"
 WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
 WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
@@ -84,6 +86,7 @@ def test_extracted(folder, executable, work, vm_name=None):
     check([cli, "package", "check", folder / PROPAGATION_PROJECT], work, sans, "OK")
     check([cli, "package", "check", folder / BORROWED_BUFFER], work, sans, "OK")
     check([cli, "package", "check", folder / SCALAR_BORROWS], work, sans, "OK")
+    check([cli, "package", "check-deterministic", folder / DETERMINISTIC_LEDGER], work, sans, "OK")
     check([cli, "check-json", folder / OWN], work, sans, '{"ok":true,"diagnostic":null}')
     bad = work / "rejected move.dur"
     bad.write_text(
@@ -114,6 +117,7 @@ def test_extracted(folder, executable, work, vm_name=None):
     check([cli, "package", "run", folder / PROJECT], work, env, "141", timeout=600)
     check([cli, "package", "run", folder / BORROWED_BUFFER], work, env, "42", timeout=600)
     check([cli, "package", "run", folder / SCALAR_BORROWS], work, env, "42", timeout=600)
+    check([cli, "package", "run-deterministic", folder / DETERMINISTIC_LEDGER], work, env, "4258", timeout=600)
     if vm_name:
         bytecode = work / "verified.durb"
         vm = folder / vm_name
@@ -134,7 +138,7 @@ def package(variant, binary, vm_binary=None):
                "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
                "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
-               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + [
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + LEDGER_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
                    "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
                    "docs/adr/0013-scalar-trait-defaults.md",
@@ -152,6 +156,7 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0026-scoped-traits.md",
                    "docs/adr/0027-named-scalar-borrows.md",
                    "docs/adr/0028-whole-place-borrow-return-lowering.md",
+                   "docs/adr/0031-checked-deterministic-native-build.md",
                    "docs/evidence/DUR-2.1.4-dev-input-limits.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",

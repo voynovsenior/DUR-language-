@@ -1,0 +1,16 @@
+module lib.balances;
+
+// A bounded teaching model: two accounts, each with a balance from 0 to 99.
+pub int apply(int encoded_state, bool first_sends, int amount) {
+    if (encoded_state < 0 || encoded_state > 9999) { return -1; }
+    if (amount <= 0 || amount > 99) { return encoded_state; }
+
+    int first = encoded_state / 100;
+    int second = encoded_state % 100;
+    if (first_sends) {
+        if (amount > first || amount > 99 - second) { return encoded_state; }
+        return (first - amount) * 100 + second + amount;
+    }
+    if (amount > second || amount > 99 - first) { return encoded_state; }
+    return (first + amount) * 100 + second - amount;
+}

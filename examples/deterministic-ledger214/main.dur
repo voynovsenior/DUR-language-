@@ -1,0 +1,16 @@
+module app scoped;
+import lib.balances;
+
+// The exact order of these state transitions is part of the test vector.
+int main() {
+    mut int balances = 6040;
+    balances = lib.balances.apply(balances, true, 17);
+    balances = lib.balances.apply(balances, false, 4);
+    balances = lib.balances.apply(balances, true, 5);
+    balances = lib.balances.apply(balances, false, 99);
+    balances = lib.balances.apply(balances, true, -1);
+
+    if (lib.balances.apply(9099, true, 1) != 9099) { return -2; }
+    if (lib.balances.apply(10000, true, 1) != -1) { return -3; }
+    return balances;
+}

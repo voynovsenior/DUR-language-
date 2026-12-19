@@ -140,3 +140,65 @@ fn real_cli_validates_the_whole_project_without_host_tools() {
     assert!(String::from_utf8_lossy(&rejected.stderr)
         .contains("deterministic profile: unused: host/runtime call 'print_text'"));
 }
+
+#[test]
+fn checked_emission_and_build_fail_before_backend_for_imported_effects() {
+    let dir = TempDir::create();
+    let main = dir.0.join("main.dur");
+    let helper = dir.0.join("helper.dur");
+    let binary = dir.0.join("forbidden.exe");
+    fs::write(&main, "import helper; int main() { return value(); }").unwrap();
+    fs::write(
+        &helper,
+        "module helper; int value() { return 42; } int unused() { return print_text(\"never execute\"); }",
+    )
+    .unwrap();
+    assert!(cli("check", &main).status.success());
+    for operation in ["emit-rust-deterministic", "run-deterministic"] {
+        let rejected = cli(operation, &main);
+        assert!(rejected.stdout.is_empty(), "{rejected:?}");
+        assert_eq!(rejected.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&rejected.stderr)
+            .contains("deterministic profile: unused: host/runtime call 'print_text'"));
+    }
+    let rejected = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .env("PATH", dir.0.join("no-tools"))
+        .arg("build-deterministic")
+        .arg(&main)
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("deterministic profile:"));
+    assert!(!binary.exists());
+}
+
+#[test]
+fn deterministic_native_build_and_package_replay_agree_across_profiles() {
+    let dir = TempDir::create();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/deterministic-ledger214");
+    let entry = fixture.join("main.dur");
+    let code = cli("emit-rust-deterministic", &entry);
+    assert!(code.status.success(), "{code:?}");
+    assert!(!String::from_utf8_lossy(&code.stdout).contains("mod dur_host"));
+    let binary = dir.0.join("ledger.exe");
+    let built = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .args(["build-deterministic", "--profile", "size"])
+        .arg(&entry)
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let size = Command::new(&binary).output().unwrap();
+    assert!(size.status.success(), "{size:?}");
+    assert_eq!(String::from_utf8_lossy(&size.stdout).trim_end(), "4258");
+    for profile in ["debug", "speed"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .args(["package", "run-deterministic", "--profile", profile])
+            .arg(&fixture)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, size.stdout);
+    }
+}

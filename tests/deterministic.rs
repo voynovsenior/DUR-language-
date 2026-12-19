@@ -284,7 +284,7 @@ fn scoped_transitive_effects_and_pure_replay_agree_at_user_entrypoints() {
     ] {
         fs::write(&base,format!("module lib.base; bool leaf() {{return {expr};}} pub int inner(int n) {{if (leaf()) {{return 0;}} return n;}}")).unwrap();
         assert!(cli("check", &entry).status.success());
-        let target = dir.0.join("must-not-exist");
+        let target = dir.0.join("must-not-exist.exe");
         for op in [
             "check-deterministic",
             "emit-rust-deterministic",

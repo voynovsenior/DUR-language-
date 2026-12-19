@@ -1,7 +1,7 @@
 //! Explicit file capabilities around the pure caller-seeded VM profile.
 use durc::bytecode::{
     decode_dur3_state, encode_dur3_state, verify_dur3, Dur3Result, DUR3_MAX_STATE_BYTES,
-    DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
+    DUR3_MAX_STATE_SLOTS, DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
 };
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -95,6 +95,49 @@ fn publish(output: &Path, bytes: &[u8]) -> io::Result<()> {
     drop(file);
     // Same directory filesystem, complete synced snapshot, no overwrite.
     fs::hard_link(staged_file, output)
+}
+
+fn decimal_slot(text: &str) -> Result<i64, Box<dyn std::error::Error>> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty()
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        || (digits.starts_with('0') && text != "0")
+    {
+        return Err("expected canonical decimal i64 state value".into());
+    }
+    text.parse()
+        .map_err(|_| "DUR3 state value outside i64".into())
+}
+
+pub(super) fn make_state(
+    output: &str,
+    values: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if values.len() > DUR3_MAX_STATE_SLOTS {
+        return Err("DUR3 state has too many slots".into());
+    }
+    let slots: Vec<_> = values
+        .iter()
+        .map(|value| decimal_slot(value))
+        .collect::<Result<_, _>>()?;
+    publish(Path::new(output), &encode_dur3_state(&slots)?)?;
+    println!("OK");
+    Ok(())
+}
+
+pub(super) fn inspect_state(input: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let slots = decode_dur3_state(&bounded_read(Path::new(input), DUR3_MAX_STATE_BYTES)?)?;
+    // Decimal strings preserve all i64 values in clients using IEEE-754 JSON numbers.
+    let values = slots
+        .iter()
+        .map(|slot| format!(r#""{slot}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    writeln!(
+        io::stdout().lock(),
+        r#"{{"profile":"{DUR3_PROFILE_ID}","slots":[{values}]}}"#
+    )?;
+    Ok(())
 }
 
 pub(super) fn run(

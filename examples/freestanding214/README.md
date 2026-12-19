@@ -29,3 +29,10 @@ cc -std=c11 -O2 -ffreestanding -fno-stack-protector -mno-red-zone \
 probe-out/linux-check
 echo "$?"  # 0: all cases passed
 ```
+
+For the AArch64 no-OS target, install `rustup target add aarch64-unknown-none`,
+pass `--target aarch64-unknown-none` and choose a new output directory.
+The object has the same header and ABI contract but a different ELF machine
+and cannot be linked into the x86-64 caller. See the [AArch64 QEMU boot
+test](../qemu_arm64_boot214) for an executing guest, and the [x86-64 QEMU
+boot test](../qemu_boot214) for the corresponding x86 virtual machine.

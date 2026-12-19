@@ -920,6 +920,27 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
+    fn borrow_operand(&mut self, exclusive: bool) -> Result<Expr, String> {
+        let root = self.name()?;
+        let field = if self.accept(Token::Sym(".")) {
+            Some(self.name()?)
+        } else {
+            None
+        };
+        if matches!(self.peek(), Token::Sym("." | "[" | "(" | "{")) {
+            return Err(self.fail("borrow requires a named binding or one named record field"));
+        }
+        Ok(match field {
+            Some(field) => Expr::BorrowField {
+                root,
+                field,
+                exclusive,
+            },
+            None if exclusive => Expr::BorrowMut(root),
+            None => Expr::Borrow(root),
+        })
+    }
+
     fn expr(&mut self, min: u8, recursion: usize) -> Result<Measured, String> {
         self.guard_depth(recursion, "expression")?;
         let start = self.take();
@@ -930,10 +951,10 @@ impl<'a> Parser<'a> {
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
             Token::Name("move") => Measured::leaf(Expr::Move(self.ownership_operand()?)),
-            Token::Name("ref") => Measured::leaf(Expr::Borrow(self.ownership_operand()?)),
+            Token::Name("ref") => Measured::leaf(self.borrow_operand(false)?),
             Token::Name("mut") => {
                 self.expect(Token::Name("ref"), "'ref' after 'mut' in expression")?;
-                Measured::leaf(Expr::BorrowMut(self.ownership_operand()?))
+                Measured::leaf(self.borrow_operand(true)?)
             }
             Token::Name(name) if !reserved(name) => self.named_expr(name, start.byte, recursion)?,
             Token::Sym("*") => Measured::leaf(Expr::Deref(self.ownership_operand()?)),
@@ -1387,6 +1408,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::Move(_)
         | Expr::Borrow(_)
         | Expr::BorrowMut(_)
+        | Expr::BorrowField { .. }
         | Expr::Deref(_) => {}
     }
 }
@@ -1594,7 +1616,8 @@ mod tests {
         );
         for expr in [
             "ref foo()",
-            "ref box.data",
+            "ref box.data.deep",
+            "ref box.data[0]",
             "move x[0]",
             "mut ref (x)",
             "move 3",

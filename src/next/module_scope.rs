@@ -453,6 +453,7 @@ impl Resolver<'_> {
             | Expr::Move(_)
             | Expr::Borrow(_)
             | Expr::BorrowMut(_)
+            | Expr::BorrowField { .. }
             | Expr::Deref(_) => {}
             Expr::Unary(_, operand) | Expr::Try(operand) | Expr::Field(operand, _) => {
                 self.expression(operand)?

@@ -190,6 +190,11 @@ pub enum Expr {
     Move(String),
     Borrow(String),
     BorrowMut(String),
+    BorrowField {
+        root: String,
+        field: String,
+        exclusive: bool,
+    },
     Deref(String),
     Unary(Unary, Box<Expr>),
     Try(Box<Expr>),

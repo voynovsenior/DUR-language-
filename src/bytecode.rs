@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 mod flow;
 pub use flow::build_flow;
 mod loop_flow;
-pub use loop_flow::build_loop;
+pub use loop_flow::{build_loop, build_transaction};
 mod transaction;
 pub use transaction::{
     decode_dur3_state, encode_dur3_state, verify_dur3, Dur3Outcome, Dur3RequestError, Dur3Result,

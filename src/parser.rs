@@ -132,4 +132,4 @@ pub(crate) fn parse_flow(tokens: &[Token]) -> Result<FlowProgram, Error> {
 }
 
 mod loops;
-pub(crate) use loops::{parse_loop, LoopKind, LoopStmt};
+pub(crate) use loops::{parse_loop, parse_transaction, LoopKind, LoopProgram, LoopStmt, StateParameter};

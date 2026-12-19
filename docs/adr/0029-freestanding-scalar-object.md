@@ -35,3 +35,6 @@ includes a Linux x86-64 **no-libc** link/execution harness. This proves a
 specific object was consumable on that calling ABI and returns its expected
 values/traps. It does not prove a bare-metal boot, kernel port, real-board
 operation, a bounded stack-size certificate or OS conformance.
+
+[ADR 0040](0040-aarch64-freestanding-scalar.md) extends this profile to
+AArch64 and documents the actual QEMU guest used to test that ABI.

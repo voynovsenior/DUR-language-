@@ -1,0 +1,17 @@
+struct Counters { int left; int right; bool active; }
+
+mut ref int relay(mut ref int source) from source {
+    return mut ref source;
+}
+
+int main() {
+    mut Counters counters = Counters { left: 18, right: 2, active: false };
+    mut ref int left = relay(mut ref counters.left);
+    mut ref int right = mut ref counters.right;
+    mut ref bool active = mut ref counters.active;
+    *left = *left + *right;
+    *right = 22;
+    *active = true;
+    if (counters.active) { return counters.left + counters.right; }
+    return 0;
+}

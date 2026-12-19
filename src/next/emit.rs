@@ -137,6 +137,20 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         Expr::BorrowMut(name) => {
             write!(out, "({}.dur_reborrow_mut())", local(name)).unwrap();
         }
+        Expr::BorrowField {
+            root,
+            field: member,
+            exclusive,
+        } => {
+            write!(
+                out,
+                "(&{}{}.{})",
+                if *exclusive { "mut " } else { "" },
+                local(root),
+                field(member)
+            )
+            .unwrap();
+        }
         Expr::Deref(name) => {
             write!(out, "(*{})", local(name)).unwrap();
         }

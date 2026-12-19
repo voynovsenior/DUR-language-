@@ -1,4 +1,4 @@
-//! DUR2 portable integer control flow, including metered backward edges.
+//! Shared integer control flow for explicit DUR2 loops and DUR3 transactions.
 use super::{
     read, Binary, Dur2FuelLimit, Dur2Outcome, Dur2Result, Dur2Trap, Error, Operation, Register,
     DUR2_MAX_FUEL, MAX_BYTECODE_BYTES, MAX_INSTRUCTIONS,
@@ -129,6 +129,7 @@ struct Lower<'a> {
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     loops: Vec<LoopHead>,
     slots: usize,
+    allow_local_slots: bool,
 }
 
 impl<'a> Lower<'a> {
@@ -198,6 +199,12 @@ impl<'a> Lower<'a> {
         let at = statement.offset;
         Ok(match &statement.kind {
             LoopKind::Local(local, mutable) => {
+                if !self.allow_local_slots {
+                    return Err(Error::new(
+                        at,
+                        "no local declarations in transaction profile",
+                    ));
+                }
                 let value = self.expr(local.value)?;
                 let scope = self.scopes.last_mut().expect("local scope");
                 if RESERVED.split_whitespace().any(|name| name == local.name)
@@ -297,6 +304,20 @@ impl<'a> Lower<'a> {
 /// output with the same verifier used for externally supplied artifacts.
 pub fn build_loop(source: &str) -> Result<Vec<u8>, Error> {
     let program = parser::parse_loop(&lexer::lex(source)?)?;
+    encode_profile(&program, None)
+}
+
+/// Compile source for the caller-seeded DUR3 transaction ABI. Parameters
+/// name slots in order; scratch expressions only use virtual registers.
+pub fn build_transaction(source: &str) -> Result<Vec<u8>, Error> {
+    let (params, program) = parser::parse_transaction(&lexer::lex_transaction(source)?)?;
+    encode_profile(&program, Some(&params))
+}
+
+fn encode_profile(
+    program: &parser::LoopProgram,
+    state_parameters: Option<&[parser::StateParameter]>,
+) -> Result<Vec<u8>, Error> {
     let mut lower = Lower {
         nodes: &program.nodes,
         regs: Vec::new(),
@@ -304,11 +325,39 @@ pub fn build_loop(source: &str) -> Result<Vec<u8>, Error> {
         scopes: Vec::new(),
         loops: Vec::new(),
         slots: 0,
+        allow_local_slots: state_parameters.is_none(),
     };
+    if let Some(params) = state_parameters {
+        let mut bindings = BTreeMap::new();
+        for (index, param) in params.iter().enumerate() {
+            if index >= MAX_SLOTS {
+                return Err(Error::new(param.offset, "transaction state slot limit"));
+            }
+            if RESERVED.split_whitespace().any(|name| name == param.name)
+                || bindings.contains_key(param.name.as_str())
+            {
+                return Err(Error::new(param.offset, "reserved or duplicate name"));
+            }
+            bindings.insert(
+                param.name.as_str(),
+                Binding {
+                    slot: Slot(index),
+                    mutable: param.mutable,
+                },
+            );
+        }
+        lower.scopes.push(bindings);
+        lower.slots = params.len();
+    }
     if lower.block(&program.body)? {
         return Err(Error::new(0, "not all paths provably return"));
     }
-    let mut out = MAGIC.to_vec();
+    let magic = if state_parameters.is_some() {
+        super::transaction::MAGIC
+    } else {
+        MAGIC
+    };
+    let mut out = magic.to_vec();
     out.extend_from_slice(&(lower.slots as u32).to_le_bytes());
     for step in lower.steps {
         step.encode(&mut out);
@@ -317,7 +366,11 @@ pub fn build_loop(source: &str) -> Result<Vec<u8>, Error> {
     if out.len() > MAX_BYTECODE_BYTES {
         return Err(Error::new(0, "invalid bytecode header or size"));
     }
-    verify(&out)?;
+    if state_parameters.is_some() {
+        super::verify_dur3(&out)?;
+    } else {
+        verify(&out)?;
+    }
     Ok(out)
 }
 

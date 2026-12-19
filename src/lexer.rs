@@ -4,6 +4,16 @@ pub enum Kind { Int(i64), Name(String), Symbol(u8), Eof }
 #[derive(Debug, Clone)]
 pub struct Token { pub kind: Kind, pub offset: usize }
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
+    lex_profile(source, false)
+}
+
+// Commas are parameter separators only in the opt-in transaction source
+// frontend. Do not change the token stream or diagnostics of DUR0/1/2.
+pub(crate) fn lex_transaction(source: &str) -> Result<Vec<Token>, Error> {
+    lex_profile(source, true)
+}
+
+fn lex_profile(source: &str, transaction: bool) -> Result<Vec<Token>, Error> {
     if source.len() > 65536 { return Err(Error::new(0, "source limit")); }
     let b = source.as_bytes();
     let mut i = 0;
@@ -32,7 +42,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
             i += 1;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') { i += 1; }
             Kind::Name(source[start..i].to_owned())
-        } else if b"{}();=+-*/%".contains(&c) {
+        } else if b"{}();=+-*/%".contains(&c) || (transaction && c == b',') {
             i += 1; Kind::Symbol(c)
         } else { return Err(Error::new(start, "unsupported character")); };
         if out.len() >= 10000 { return Err(Error::new(start, "token limit")); }

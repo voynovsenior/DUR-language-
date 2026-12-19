@@ -9,15 +9,17 @@ import sys
 import tempfile
 
 import consensus214 as codec
+import transaction_source214 as source
 
 VECTORS = codec.ROOT / "docs" / "specification" / "DUR-TRANSACTION-V1-vectors.json"
 PROFILE = "dur3-transaction-v1"
-REQUIRED_TX = (
+WIRE_CASES = (
     "tx-commit-from-caller-slot", "tx-fuel-before-return-rolls-back", "tx-zero-fuel-does-not-write",
     "tx-division-trap-after-scratch-write", "tx-overflow-after-scratch-write",
     "tx-wrong-slot-count-rejected", "tx-trailing-state-rejected",
     "tx-trailing-program-rejected", "tx-never-overwrites-existing-output",
 )
+REQUIRED_TX = WIRE_CASES + source.SOURCE_IDS
 REJECTIONS = ("invalid-state", "invalid-program", "publish-conflict")
 WIRE_MAX = 100_000
 STATE_MAX = 8 + 8 * 256
@@ -57,7 +59,7 @@ def load_vectors():
                and table["wire_byte_order"] == "little", "invalid transactional profile metadata")
     cases = table["cases"]
     codec.need(type(cases) is list and all(type(x) is dict for x in cases)
-               and tuple(x.get("id") for x in cases) == REQUIRED_TX,
+               and tuple(x.get("id") for x in cases) == WIRE_CASES,
                "transaction case IDs omitted or reordered")
     for test in cases:
         codec.keys(test, "id program_hex before_hex output_initial_hex fuel expected")
@@ -98,11 +100,18 @@ def tx_case(test, dur, work, env):
     initial.write_bytes(codec.wire(test["before_hex"], STATE_VECTOR_MAX))
     if test["output_initial_hex"] is not None:
         output.write_bytes(codec.wire(test["output_initial_hex"], STATE_MAX))
-    argv = [dur, "run-dur3-v1", code, initial, output, "--fuel", test["fuel"]]
+    return observe_tx(code, initial, output, test["fuel"], dur, work, env)
+
+
+def observe_tx(code, initial, output, fuel, dur, work, env):
+    argv = [dur, "run-dur3-v1", code, initial, output, "--fuel", fuel]
     result = subprocess.run([str(x) for x in argv], cwd=work, env=env, capture_output=True,
                             timeout=20, check=False)
     if len(result.stdout) > 65536 or len(result.stderr) > 65536:
         return {"error": "output_limit"}
+    if initial.is_symlink() or not initial.is_file() or (os.path.lexists(output) and
+            (output.is_symlink() or not output.is_file())):
+        return {"error": "invalid_state_file"}
     report = {
         "exit": result.returncode,
         "result": None,
@@ -115,7 +124,7 @@ def tx_case(test, dur, work, env):
             report["result"] = codec.parse(result.stdout)
         elif result.returncode == 1 and not result.stdout:
             report["rejection"] = normalize_rejection(result.stderr)
-        expected_struct(report, test["fuel"])
+        expected_struct(report, fuel)
     except (ValueError, RecursionError):
         report["result"] = None
         report["error"] = "invalid_transaction_contract"
@@ -124,7 +133,7 @@ def tx_case(test, dur, work, env):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--dur", type=Path, required=True, help="DUR binary with run-dur3-v1")
+    cli.add_argument("--dur", type=Path, required=True, help="DUR binary with the transaction-source compiler and run-dur3-v1")
     cli.add_argument("--commit", required=True, help="exact source SHA from the candidate build")
     cli.add_argument("--output", type=Path, help="write the same canonical bytes to a new file")
     opt = cli.parse_args(argv)
@@ -145,6 +154,11 @@ def main(argv=None):
                 work = root / test["id"]
                 work.mkdir()
                 report["cases"].append(codec.record(test, lambda: tx_case(test, dur, work, env)))
+            for test in source.vectors():
+                work = root / test["id"]
+                work.mkdir()
+                report["cases"].append(codec.record(test, lambda: source.observed(test, dur, work, env, observe_tx)))
+        codec.need(tuple(c["id"] for c in report["cases"]) == REQUIRED_TX, "incomplete evidence inventory")
         report["passed"] = all(case["passed"] for case in report["cases"])
         code = 0 if report["passed"] else 1
     except (ValueError, OSError, RecursionError):

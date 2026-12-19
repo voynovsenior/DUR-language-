@@ -11,7 +11,7 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Explicit source parameters bind returned shared and exclusive Bytes, int and bool loans to caller loans with escape and alias checking for named whole places. Arbitrary lifetimes, projected places, partial moves and general destructor order are not established.",
+      "reason": "Explicit source parameters bind returned shared and exclusive Bytes, int and bool loans to caller loans with escape and alias checking for named whole places. Local single-level int/bool record fields support disjoint-place borrow checks. Arbitrary lifetimes, nested projections, escaping field references, partial moves and general destructor order are not established.",
       "evidence": []
     },
     {
@@ -47,13 +47,13 @@
     {
       "id": "compiler.native-abi",
       "status": "blocked",
-      "reason": "Versioned scalar C exports support designated Linux and macOS hosts; x86_64-unknown-none scalar objects link into a no-CRT Linux harness. A minimal x86-64 QEMU probe boots and exercises the scalar ABI and a software interrupt; general layout, complex ABI behavior and hardware/OS coverage remain unverified.",
+      "reason": "Versioned scalar C exports support designated Linux and macOS hosts; x86_64-unknown-none scalar objects link into a no-CRT Linux harness. A minimal x86-64 QEMU probe boots and exercises the scalar ABI and a software interrupt; a second minimal AArch64 QEMU virt probe also executes the scalar ABI. General layout, complex ABI behavior and hardware/OS coverage remain unverified.",
       "evidence": []
     },
     {
       "id": "compiler.deterministic-vm",
       "status": "blocked",
-      "reason": "The bounded integer DUR2 v1 wire, fuel and trap contract has pinned acceptance vectors. Native cross-architecture vectors agree for DUR2; DUR3 adds atomic rollback for bounded local slots. A general state/capability ABI and exact stable candidate evidence remain unverified.",
+      "reason": "The bounded integer DUR2 v1 wire, fuel and trap contract has pinned acceptance vectors. Native cross-architecture vectors agree for DUR2; DUR3 adds atomic rollback for bounded local slots and compiles a bounded integer transaction-source profile. A general state/capability ABI and exact stable candidate evidence remain unverified.",
       "evidence": []
     },
     {

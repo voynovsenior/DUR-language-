@@ -2,7 +2,7 @@
 use super::{loop_flow, read, Dur2Result, Dur2Trap, Error, DUR2_MAX_FUEL, MAX_BYTECODE_BYTES};
 use std::fmt;
 
-const MAGIC: &[u8; 4] = b"DUR3";
+pub(super) const MAGIC: &[u8; 4] = b"DUR3";
 const SNAPSHOT_MAGIC: &[u8; 4] = b"D3S1";
 
 pub const DUR3_PROFILE_ID: &str = "dur3-transaction-v1";

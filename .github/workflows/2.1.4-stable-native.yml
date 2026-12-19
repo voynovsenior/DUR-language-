@@ -1,0 +1,107 @@
+name: DUR 2.1.4 stable candidate native observations (no publication)
+
+on:
+  push:
+    branches: [release/2.1.4]
+  workflow_dispatch:
+    inputs:
+      candidate_tree:
+        description: Exact 40-character tree ID for the commit at the selected ref
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  identify:
+    name: Validate exact candidate before consuming native runners
+    if: github.repository == 'voynovsenior/DUR-language-'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.candidate.outputs.tree }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require tracked normative inventory at this commit
+        id: candidate
+        shell: bash
+        env:
+          REQUESTED_TREE: ${{ inputs.candidate_tree }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$tree" = "$REQUESTED_TREE"
+          fi
+          python3 -B tools/release/native_matrix214.py --commit "$GITHUB_SHA" --tree "$tree"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+  observe:
+    name: Native smoke / ${{ matrix.variant }}
+    needs: identify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, variant: Linux-x64, python: python3}
+          - {os: macos-15, variant: macOS-arm64, python: python3}
+          - {os: macos-15-intel, variant: macOS-x64, python: python3}
+          - {os: windows-2022, variant: Windows-x64, python: python}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build, test and verify the actual stable candidate ZIP on the native host
+        shell: bash
+        env:
+          CANDIDATE_TREE: ${{ needs.identify.outputs.tree }}
+          PYTHON: ${{ matrix.python }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          pinned="$("$PYTHON" -B tools/release/repro214.py pin)"
+          rustup toolchain install "$pinned" --profile minimal
+          "$PYTHON" -B tools/release/stable_native214.py --commit "$GITHUB_SHA" --tree "$CANDIDATE_TREE" --variant "$VARIANT" --output observation
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stable-native-${{ matrix.variant }}-attempt-${{ github.run_attempt }}
+          path: observation/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  collect:
+    name: Compare native observations with exact tested ZIP bytes
+    needs: [identify, observe]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: stable-native-*-attempt-${{ github.run_attempt }}
+          path: observations
+          merge-multiple: false
+      - name: Require four matching observations and corresponding archives
+        shell: bash
+        env:
+          CANDIDATE_TREE: ${{ needs.identify.outputs.tree }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/release/native_matrix214.py --commit "$GITHUB_SHA" --tree "$CANDIDATE_TREE" --attempt "$GITHUB_RUN_ATTEMPT" --inputs observations > native-matrix-observations.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-matrix-observations-attempt-${{ github.run_attempt }}
+          path: native-matrix-observations.json
+          if-no-files-found: error
+          retention-days: 30

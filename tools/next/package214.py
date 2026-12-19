@@ -22,7 +22,7 @@ ENUMS = "examples/enums214.dur"
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
 PORTABLE_LOOP = "examples/portable_loop.dur"
-EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, PORTABLE_LOOP, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur", "examples/byte-loop-return214.dur",
+EXAMPLES = ["examples/record-field-loans214.dur", OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, PORTABLE_LOOP, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur", "examples/byte-loop-return214.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 GAPS_PROJECT = "examples/gaps214"
@@ -39,6 +39,10 @@ FREESTANDING = "examples/freestanding214"
 FREESTANDING_FILES = [f"{FREESTANDING}/{name}" for name in ("README.md", "math.dur", "linux_probe.c", "linux_start.S")]
 QEMU_PROBE = "examples/qemu_boot214"
 QEMU_FILES = [f"{QEMU_PROBE}/{name}" for name in ("README.md", "boot.S", "kernel.dur", "link.ld", "run.sh", "wrong_value.dur")]
+TRANSACTION_SOURCE = "examples/dur3_source214"
+TRANSACTION_SOURCE_FILES = [f"{TRANSACTION_SOURCE}/{name}" for name in ("README.md", "contract.dur")]
+QEMU_ARM_PROBE = "examples/qemu_arm64_boot214"
+QEMU_ARM_FILES = [f"{QEMU_ARM_PROBE}/{name}" for name in ("README.md", "boot.S", "link.ld", "run.sh", "wrong_trap.dur")]
 WORKSPACE = "examples/workspace214"
 WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
 WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
@@ -54,7 +58,7 @@ def make_archive(path, sources, folder, executable):
                 raise ValueError(f"invalid artifact input for {name}: {source}")
             entry = ZipInfo(f"{folder}/{name}", date_time=(1980, 1, 1, 0, 0, 0))
             entry.create_system = 3
-            mode = 0o755 if name == executable or name in ("dur", "dur.exe", f"{QEMU_PROBE}/run.sh") else 0o644
+            mode = 0o755 if name == executable or name in ("dur", "dur.exe", f"{QEMU_PROBE}/run.sh", f"{QEMU_ARM_PROBE}/run.sh") else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
             entry.compress_type = ZIP_DEFLATED
             z.writestr(entry, source.read_bytes())
@@ -187,6 +191,20 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
             raise ValueError("ledger rollback or rejection receipt mismatch")
 
 
+        contract = folder / TRANSACTION_SOURCE / "contract.dur"
+        code = work / "compiled-source.durb"
+        initial = work / "source-initial.d3s"
+        next_state = work / "source-next.d3s"
+        check([vm, "check-transaction", contract], work, sans, "OK")
+        check([vm, "build-transaction", contract, code], work, sans, "")
+        check([vm, "make-dur3-state", initial, "40", "2"], work, sans, "OK")
+        check([vm, "run-dur3-v1", code, initial, next_state, "--fuel", "6"], work, sans,
+              '{"profile":"dur3-transaction-v1","outcome":"committed","value":42,"fuel_used":6}')
+        check([vm, "inspect-dur3-state", next_state], work, sans,
+              '{"profile":"dur3-transaction-v1","slots":["42","2"]}')
+        check([vm, "inspect-dur3-state", initial], work, sans,
+              '{"profile":"dur3-transaction-v1","slots":["40","2"]}')
+
 
 def package(variant, binary, vm_binary=None, *, version=VERSION):
     if version not in (VERSION, "2.1.4") or (version != VERSION and vm_binary is None):
@@ -198,7 +216,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
                "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
-               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + LEDGER_FILES + FREESTANDING_FILES + QEMU_FILES + [
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + LEDGER_FILES + FREESTANDING_FILES + QEMU_FILES + QEMU_ARM_FILES + TRANSACTION_SOURCE_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
                    "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
                    "docs/adr/0013-scalar-trait-defaults.md",
@@ -224,6 +242,9 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                    "docs/adr/0034-dur3-transactional-slots-v1.md",
                    "docs/adr/0035-qemu-multiboot-probe.md",
                    "docs/adr/0037-native-scalar-flow-verifier.md",
+                   "docs/adr/0038-dur3-transaction-source.md",
+                   "docs/adr/0039-scalar-record-field-loans.md",
+                   "docs/adr/0040-aarch64-freestanding-scalar.md",
                    "docs/DUR-2.1.4-EVIDENCE-MAP-RU.md",
                    "docs/specification/DUR-TRANSACTION-V1-vectors.json",
                    "docs/specification/DUR-TRANSACTION-V1-vectors.md",

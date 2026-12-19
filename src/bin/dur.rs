@@ -70,11 +70,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             bytecode::build_loop(std::str::from_utf8(&read(input, 65_536)?)?)?;
             println!("OK");
         }
-        [cmd, input, output] if matches!(cmd.as_str(), "build" | "build-flow" | "build-loop") => {
+        [cmd, input] if cmd == "check-transaction" => {
+            bytecode::build_transaction(std::str::from_utf8(&read(input, 65_536)?)?)?;
+            println!("OK");
+        }
+        [cmd, input, output] if matches!(cmd.as_str(), "build" | "build-flow" | "build-loop" | "build-transaction") => {
             let input = read(input, 65_536)?;
             let source = std::str::from_utf8(&input)?;
             let bytes = match cmd.as_str() {
                 "build-loop" => bytecode::build_loop(source)?,
+                "build-transaction" => bytecode::build_transaction(source)?,
                 "build-flow" => bytecode::build_flow(source)?,
                 _ => bytecode::build(source)?,
             };
@@ -100,6 +105,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, input, flag, bound] if cmd == "run-dur2-v1" && flag == "--fuel" => {
             run_dur2(input, fuel_budget(bound)?)?;
         }
+        [cmd, output, values @ ..] if cmd == "make-dur3-state" => {
+            transaction214::make_state(output, values)?;
+        }
+        [cmd, input] if cmd == "inspect-dur3-state" => {
+            transaction214::inspect_state(input)?;
+        }
         [cmd, program, state, output] if cmd == "run-dur3-v1" => {
             transaction214::run(program, state, output, bytecode::DUR3_DEFAULT_FUEL)?;
         }
@@ -108,7 +119,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version"
                     .into(),
             )
         }

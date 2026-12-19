@@ -1,5 +1,11 @@
 use super::{Error, ExprId, Kind, Local, Node, Parser, Token};
 
+pub(crate) struct StateParameter {
+    pub name: String,
+    pub mutable: bool,
+    pub offset: usize,
+}
+
 pub(crate) struct LoopProgram {
     pub nodes: Vec<Node>,
     pub body: Vec<LoopStmt>,
@@ -122,7 +128,7 @@ impl Parser<'_> {
     }
 }
 
-pub(crate) fn parse_loop(tokens: &[Token]) -> Result<LoopProgram, Error> {
+fn main_header(tokens: &[Token]) -> Result<Parser<'_>, Error> {
     if tokens.len() > 10001 {
         return Err(Error::new(0, "token limit"));
     }
@@ -134,14 +140,52 @@ pub(crate) fn parse_loop(tokens: &[Token]) -> Result<LoopProgram, Error> {
     p.ty()?;
     p.word("main")?;
     p.sym(b'(')?;
+    Ok(p)
+}
+
+fn finish_loop(mut p: Parser<'_>) -> Result<LoopProgram, Error> {
     p.sym(b')')?;
     let body = p.loop_body(0)?;
     p.expect(Kind::Eof)?;
-    if p.pos != tokens.len() {
+    if p.pos != p.tokens.len() {
         return Err(Error::new(0, "trailing tokens"));
     }
     Ok(LoopProgram {
         nodes: p.nodes,
         body,
     })
+}
+
+pub(crate) fn parse_loop(tokens: &[Token]) -> Result<LoopProgram, Error> {
+    finish_loop(main_header(tokens)?)
+}
+
+pub(crate) fn parse_transaction(
+    tokens: &[Token],
+) -> Result<(Vec<StateParameter>, LoopProgram), Error> {
+    let mut p = main_header(tokens)?;
+    let mut params = Vec::new();
+    if p.peek()?.kind != Kind::Symbol(b')') {
+        loop {
+            let mutable = matches!(&p.peek()?.kind, Kind::Name(n) if n == "mut");
+            if mutable {
+                p.take()?;
+            }
+            p.ty()?;
+            let token = p.take()?;
+            let Kind::Name(name) = token.kind else {
+                return Err(Error::new(token.offset, "expected state parameter name"));
+            };
+            params.push(StateParameter {
+                name,
+                mutable,
+                offset: token.offset,
+            });
+            if p.peek()?.kind != Kind::Symbol(b',') {
+                break;
+            }
+            p.take()?;
+        }
+    }
+    Ok((params, finish_loop(p)?))
 }

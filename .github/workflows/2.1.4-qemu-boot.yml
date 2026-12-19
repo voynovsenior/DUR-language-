@@ -38,3 +38,35 @@ jobs:
             target/qemu-boot-ok
             target/qemu-boot-wrong
           if-no-files-found: ignore
+  qemu-aarch64-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install AArch64 boot probe prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm binutils-aarch64-linux-gnu coreutils
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-unknown-none
+          qemu-system-aarch64 --version
+      - name: Build the release compiler
+        run: cargo +1.100.1 build --release --locked --bin dur-next
+      - name: Boot the linked ARM guest and check two negative oracles
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.1
+        run: |
+          examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-good
+          examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-bad-sum --wrong-value
+          examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-bad-trap --wrong-trap
+      - name: Keep ARM guest execution evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dur214-qemu-aarch64-boot-evidence
+          path: |
+            target/arm64-good
+            target/arm64-bad-sum
+            target/arm64-bad-trap
+          if-no-files-found: ignore

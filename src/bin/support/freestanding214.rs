@@ -1,4 +1,4 @@
-//! Fail closed unless rustc produced the expected standalone x86-64 ELF object.
+//! Fail closed unless rustc produced the requested standalone target's ELF object.
 
 use std::{
     collections::BTreeSet,
@@ -11,9 +11,11 @@ use std::{
     process::Command,
 };
 
-const TARGET: &str = "x86_64-unknown-none";
+const X86: &str = "x86_64-unknown-none";
+const ARM: &str = "aarch64-unknown-none";
 const MAX_OBJECT: usize = 8 * 1024 * 1024;
-const BAD_ELF: &str = "freestanding rustc output is not the expected x86-64 ELF object";
+const BAD_ELF: &str =
+    "freestanding rustc output is not a standalone ELF object for the requested target";
 
 fn section(bytes: &[u8], offset: usize, size: usize) -> Result<&[u8], &'static str> {
     bytes
@@ -37,14 +39,16 @@ fn size_at(bytes: &[u8], offset: usize) -> Result<usize, &'static str> {
     usize::try_from(u64::from_le_bytes(array(bytes, offset)?)).map_err(|_| BAD_ELF)
 }
 
-fn validate(bytes: &[u8], exports: &[String]) -> Result<(), &'static str> {
+fn validate(bytes: &[u8], machine: u16, exports: &[String]) -> Result<(), &'static str> {
     const HEADER: usize = 64;
     const SECTION: usize = 64;
     const SYMBOL: usize = 24;
     if !(HEADER..=MAX_OBJECT).contains(&bytes.len())
         || !bytes.starts_with(b"\x7fELF\x02\x01\x01")
         || u16_at(bytes, 16)? != 1 // ET_REL
-        || u16_at(bytes, 18)? != 62 // EM_X86_64
+        || u16_at(bytes, 18)? != machine // Never accept a host or other target's object.
+        || bytes[7..9] != [0, 0] // System V ELF OSABI and ABI version zero.
+        || u32_at(bytes, 48)? != 0 // No processor-specific ABI flags on either supported target.
         || u32_at(bytes, 20)? != 1
         || u16_at(bytes, 52)? as usize != HEADER
         || u16_at(bytes, 56)? != 0 // no runtime program headers
@@ -122,9 +126,11 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let [flag, target, source, namespace, output] = args else {
         return Err(super::USAGE.into());
     };
-    if flag != "--target" || target != TARGET {
-        return Err(format!("build-freestanding requires --target {TARGET}").into());
-    }
+    let (target, machine) = match (flag.to_str(), target.to_str()) {
+        (Some("--target"), Some(X86)) => (X86, 62),  // EM_X86_64
+        (Some("--target"), Some(ARM)) => (ARM, 183), // EM_AARCH64, LP64
+        _ => return Err(format!("build-freestanding requires --target {X86} or {ARM}").into()),
+    };
     let namespace = namespace
         .to_str()
         .ok_or("freestanding namespace must be ASCII")?;
@@ -145,7 +151,7 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             "--crate-type=lib",
             "--emit=obj",
             "--target",
-            TARGET,
+            target,
             "--color=never",
             "--crate-name",
             &generated.stem,
@@ -167,7 +173,7 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     if !compiler.status.success() {
         let diagnostic = String::from_utf8_lossy(&compiler.stderr);
         return Err(format!(
-            "freestanding rustc failed ({}) for {TARGET}; install with `rustup target add {TARGET}`\n{}",
+            "freestanding rustc failed ({}) for {target}; install with `rustup target add {target}`\n{}",
             compiler.status,
             diagnostic.trim_end()
         ).into());
@@ -176,7 +182,7 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     fs::File::open(&object)?
         .take(MAX_OBJECT as u64 + 1)
         .read_to_end(&mut bytes)?;
-    validate(&bytes, &exports)?;
+    validate(&bytes, machine, &exports)?;
 
     // Only expose files once the target and its unresolved-symbol inventory
     // have been checked. The destination itself must never be replaced.

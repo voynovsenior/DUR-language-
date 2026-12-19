@@ -1,0 +1,36 @@
+# Boot DUR code on a virtual AArch64 board
+
+On a Linux host with Rust 1.100.1, install GNU cross binutils
+(`binutils-aarch64-linux-gnu`), coreutils and QEMU's ARM system emulator
+(`qemu-system-arm`). From the repository root:
+
+```sh
+rustup toolchain install 1.100.1 --profile minimal --target aarch64-unknown-none
+cargo +1.100.1 build --release --locked --bin dur-next
+export RUSTUP_TOOLCHAIN=1.100.1
+examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-good
+examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-bad-sum --wrong-value
+examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-bad-trap --wrong-trap
+```
+
+All three commands succeed only for the specified outcome. The positive
+guest's PL011 UART must emit exactly:
+
+```text
+DUR214_AARCH64_OK sum=42 divzero=1 overflow=1 recovered=-42
+```
+
+The two wrong DUR programs must print `DUR214_AARCH64_FAIL reason=sum` and
+`DUR214_AARCH64_FAIL reason=trap`, respectively. Both are failure paths in
+the **guest** and expected outcomes of these two host tests. Every guest must
+power off via PSCI before the timeout and return QEMU status zero. A timeout,
+missing devices/emulator, wrong status, missing UART message, extra text
+or a wrong marker fails the host script. Set `QEMU_SYSTEM_AARCH64` only if
+the emulator is not on PATH. The output directory must be new.
+
+Each output contains `dur/*.o` and its C header, the linked inspection image
+`kernel.elf`, the actually booted raw image `kernel.bin`, and the UART/QEMU
+logs. This Linux cross build uses an AArch64 system emulator with TCG on a
+single virtual Cortex-A53. It is not a Linux guest and is not a test of
+physical ARM hardware, a phone boot chain, interrupts, drivers, memory
+isolation, user mode or a complete operating system.

@@ -385,6 +385,20 @@ impl<'a> Checker<'a> {
         Ok(Type::reference_to(target, exclusive))
     }
 
+    fn field_type(&self, ty: &Type, field: &str) -> Result<Type, String> {
+        let Type::Named(name) = ty else {
+            return Err(format!("field {field} requires a structure"));
+        };
+        self.structs
+            .get(name.as_str())
+            .ok_or_else(|| format!("unknown structure: {name}"))?
+            .fields
+            .iter()
+            .find(|(_, n)| n == field)
+            .map(|(t, _)| t.clone())
+            .ok_or_else(|| format!("unknown field {name}.{field}"))
+    }
+
     fn expr(&self, exp: &Expr) -> Result<Type, String> {
         use Binary::*;
         Ok(match exp {
@@ -408,6 +422,23 @@ impl<'a> Checker<'a> {
             }
             Expr::Borrow(name) => self.borrow_type(name, false)?,
             Expr::BorrowMut(name) => self.borrow_type(name, true)?,
+            Expr::BorrowField {
+                root,
+                field,
+                exclusive,
+            } => {
+                let b = self.lookup(root)?;
+                let scalar =
+                    ScalarPlace::from_type(&self.field_type(&b.ty, field)?).ok_or_else(|| {
+                        format!("borrowed field {root}.{field} must have type int or bool")
+                    })?;
+                if *exclusive && !b.mutable {
+                    return Err(format!(
+                        "mutable field borrow requires a mutable record: {root}"
+                    ));
+                }
+                Type::ScalarRef(scalar, *exclusive)
+            }
             Expr::Deref(name) => {
                 let Type::ScalarRef(scalar, _) = self.lookup(name)?.ty else {
                     return Err(format!(
@@ -624,20 +655,7 @@ impl<'a> Checker<'a> {
                 }
                 Type::Named(name.clone())
             }
-            Expr::Field(object, field) => {
-                let Type::Named(name) = self.expr(object)? else {
-                    return Err(format!("field {field} requires a structure"));
-                };
-                let def = self
-                    .structs
-                    .get(name.as_str())
-                    .ok_or_else(|| format!("unknown structure: {name}"))?;
-                def.fields
-                    .iter()
-                    .find(|(_, n)| n == field)
-                    .map(|(t, _)| t.clone())
-                    .ok_or_else(|| format!("unknown field {name}.{field}"))?
-            }
+            Expr::Field(object, field) => self.field_type(&self.expr(object)?, field)?,
         })
     }
 

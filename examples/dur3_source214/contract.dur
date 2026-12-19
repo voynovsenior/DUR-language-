@@ -1,0 +1,4 @@
+int main(mut int balance, int delta) {
+    balance = balance + delta;
+    return balance;
+}

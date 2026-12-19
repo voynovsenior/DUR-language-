@@ -170,3 +170,136 @@ fn direct_access_and_reference_only_arguments_cannot_bypass_live_loans() {
     durc::next::check("int main(){int input=21; ref int shared=ref input;return input + *shared;}")
         .unwrap();
 }
+
+#[test]
+fn cli_field_borrows_and_source_bound_calls_operate_on_distinct_real_fields() {
+    let dir = Fixture::new();
+    let entry = dir.put(
+        "main.dur",
+        include_str!("../examples/record-field-loans214.dur"),
+    );
+    let checked = cli("check-json", &entry)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stdout)
+    );
+    let native = cli("run", &entry).output().unwrap();
+    assert!(
+        native.status.success(),
+        "{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(native.stdout, b"42\n");
+}
+
+#[test]
+fn projected_places_preserve_lexical_identity_and_whole_value_copy_rules() {
+    let dir = Fixture::new();
+    let entry = dir.put(
+        "main.dur",
+        r#"
+struct Pair { int left; int right; }
+int read(Pair input){ref int r=ref input.left; return *r+input.left;}
+int main(){
+    mut Pair x=Pair{left:10,right:3};
+    Pair copy=x;
+    mut ref int p=mut ref x.left;
+    { mut Pair x=Pair{left:1,right:2}; mut ref int p=mut ref x.left; *p=x.right; }
+    mut int i=0;
+    while(i<2){*p=*p+x.right; i+=1;}
+    int old=*p;
+    ref int shared=ref x.right;
+    int second=*shared+x.right;
+    x=Pair{left:0,right:0};
+    return read(copy)+old+second;
+}"#,
+    );
+    let native = cli("run", &entry).output().unwrap();
+    assert!(
+        native.status.success(),
+        "{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(native.stdout, b"42\n");
+}
+
+#[test]
+fn check_json_rejects_field_aliases_overlap_escapes_and_invalid_projections_without_rust() {
+    let dir = Fixture::new();
+    let head="struct Pair{int left;int right;float64 ratio;} int inspect(Pair p){return p.left;} int both(mut ref int x,mut ref int y){return *x+*y;} mut ref int relay(mut ref int p) from p{return p;}";
+    let initial = "mut Pair p=Pair{left:1,right:2,ratio:0.0};";
+    for (body, reason) in [
+        ("mut ref int w=mut ref p.left; int n=p.left; return n+*w;", "DUR-O002"),
+        ("mut ref int w=mut ref p.left; Pair copy=p; return copy.left+*w;", "DUR-O002"),
+        ("mut ref int w=mut ref p.left; int whole=inspect(p); return whole+*w;", "DUR-O002"),
+        ("ref int r=ref p.left; p=Pair{left:2,right:3,ratio:0.0}; return *r;", "DUR-O002"),
+        ("return both(mut ref p.left,mut ref p.left);", "DUR-O002"),
+        ("mut ref int w=relay(mut ref p.left); ref int r=ref p.left; return *r+*w;", "DUR-O002"),
+        ("ref int r=ref p.left; mut int i=0; while(i<2){int a=*r; p=Pair{left:2,right:a,ratio:0.0}; i+=1;} return i;", "DUR-O002"),
+        ("mut ref int w=mut ref p.left; if(p.right==2){Pair copy=p;}return *w;", "DUR-O002"),
+        ("Pair copy=p; mut ref int w=mut ref copy.left; return *w;", "mutable field borrow requires a mutable record"),
+        ("ref int b=ref p.ratio; return *b;", "must have type int or bool"),
+        ("ref bool b=ref p.left; return 0;", "type mismatch"),
+        ("ref int b=ref p.missing; return *b;", "unknown field"),
+        ("int n=3;ref int b=ref n.left;return *b;", "requires a structure"),
+        ("ref int b=ref p.left.deep; return *b;", "one named record field"),
+        ("ref int b=ref p.left[0]; return *b;", "one named record field"),
+    ] {
+        let entry=dir.put("main.dur",&format!("{head} int main(){{{initial}{body}}}"));
+        let result=cli("check-json",&entry).env("PATH",&dir.0).output().unwrap();
+        let actual=String::from_utf8_lossy(&result.stdout);
+        assert!(!result.status.success() && actual.contains(reason),"{body}: {actual}");
+    }
+    for source in [
+        "struct Pair{int left;} ref int bad(ref int root,Pair value) from root{return ref value.left;} int main(){return 0;}",
+        "struct Pair{int left;} mut ref int relay(mut ref int root) from root{return root;} mut ref int bad(mut ref int root) from root {mut Pair value=Pair{left:0};return relay(mut ref value.left);} int main(){return 0;}",
+    ] {
+        assert!(durc::next::check(source).unwrap_err().contains("DUR-O005"));
+    }
+}
+
+#[test]
+fn same_or_disjoint_field_arguments_follow_the_complete_access_kind_matrix() {
+    let dir = Fixture::new();
+    for a in ["ref", "mut ref"] {
+        for b in ["ref", "mut ref"] {
+            for target in ["left", "right"] {
+                let src=format!("struct Pair{{int left;int right;}} int add({a} int a,{b} int b){{return *a+*b;}} int main(){{mut Pair rec=Pair{{left:18,right:24}};return add({a} rec.left,{b} rec.{target});}}");
+                let path = dir.put("main.dur", &src);
+                let check = cli("check-json", &path)
+                    .env("PATH", &dir.0)
+                    .output()
+                    .unwrap();
+                if target == "left" && (a == "mut ref" || b == "mut ref") {
+                    let msg = String::from_utf8_lossy(&check.stdout);
+                    assert!(
+                        !check.status.success()
+                            && msg.contains("DUR-O002")
+                            && msg.contains("rec.left"),
+                        "{src}: {msg}"
+                    );
+                } else {
+                    assert!(
+                        check.status.success(),
+                        "{src}: {}",
+                        String::from_utf8_lossy(&check.stdout)
+                    );
+                    let run = cli("run", &path).output().unwrap();
+                    assert!(
+                        run.status.success(),
+                        "{src}: {}",
+                        String::from_utf8_lossy(&run.stderr)
+                    );
+                    assert_eq!(
+                        String::from_utf8_lossy(&run.stdout),
+                        if target == "left" { "36\n" } else { "42\n" }
+                    );
+                }
+            }
+        }
+    }
+}

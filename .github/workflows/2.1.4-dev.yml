@@ -59,9 +59,9 @@ jobs:
         run: ${{ matrix.python }} -m unittest discover -s tools/next -p test_package214.py
       - name: Fetch pinned runtime dependencies
         run: cargo fetch --manifest-path runtime/host/Cargo.toml --locked
-      - name: Install x86-64 freestanding target core
+      - name: Install both freestanding target cores
         if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-none
+        run: rustup target add x86_64-unknown-none aarch64-unknown-none
       - name: Compiler tests
         run: cargo test --locked --offline --all-targets
         env:

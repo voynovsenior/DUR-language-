@@ -4,8 +4,9 @@ After the existing frontend rules, ordinary native emission can verify
 one-dimensional arrays of 1–64 int, bool or float64 values. The supported
 IR operations are literal construction in source order, by-value parameters
 and results, local initialization and whole-array copying/assignment, and
-element reads. Indexed writes still use the existing checked AST; no new
-mutation or aggregate comparison semantics are introduced.
+element reads. Indexed writes originally used the checked AST; see
+ADR 0089 for the later verified mutation operations. No aggregate comparison
+semantics are introduced.
 
 Array types record their exact width and scalar item type. Verification
 checks every input to construction, requires an int index and an array,

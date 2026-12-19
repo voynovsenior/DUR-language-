@@ -6,8 +6,8 @@ use super::{
 use crate::{
     ast::{Expr, ExprId, Node},
     check::RESERVED,
-    lexer,
-    parser::{self, LoopKind, LoopStmt},
+    lexer::{self, Relation},
+    parser::{self, LoopCondition, LoopKind, LoopStmt},
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -122,6 +122,12 @@ struct LoopHead {
     breaks: Vec<usize>,
 }
 
+#[derive(Default)]
+struct BranchEdges {
+    yes: Vec<Register>,
+    no: Vec<Register>,
+}
+
 struct Lower<'a> {
     nodes: &'a [Node],
     regs: Vec<Register>,
@@ -179,6 +185,100 @@ impl<'a> Lower<'a> {
             self.regs.push(reg);
         }
         self.reg(root, 0)
+    }
+
+    fn resolve_edges(&mut self, edges: Vec<Register>) {
+        let target = self.steps.len();
+        for edge in edges {
+            match &mut self.steps[edge.0] {
+                Step::IfZero(_, destination) | Step::Jump(destination) => *destination = target,
+                _ => unreachable!("only branches can produce pending edges"),
+            }
+        }
+    }
+
+    fn arithmetic(
+        &mut self,
+        kind: Binary,
+        left: Register,
+        right: Register,
+        at: usize,
+    ) -> Result<Register, Error> {
+        self.add(Step::Value(Operation::Binary(kind, left, right)), at)
+    }
+
+    // Returns a register that is zero iff d is negative.
+    fn not_negative(
+        &mut self,
+        d: Register,
+        two: Register,
+        one: Register,
+        at: usize,
+    ) -> Result<Register, Error> {
+        let parity = self.arithmetic(Binary::Rem, d, two, at)?;
+        let parity_squared = self.arithmetic(Binary::Mul, parity, parity, at)?;
+        let adjustment = self.arithmetic(Binary::Sub, one, parity_squared, at)?;
+        let odd = self.arithmetic(Binary::Add, d, adjustment, at)?;
+        let sign = self.arithmetic(Binary::Rem, odd, two, at)?;
+        self.arithmetic(Binary::Add, sign, one, at)
+    }
+
+    fn condition(&mut self, test: &LoopCondition, at: usize) -> Result<BranchEdges, Error> {
+        let (lhs, rhs, op, at) = match *test {
+            LoopCondition::NonZero(root) => {
+                let reg = self.expr(root)?;
+                return Ok(BranchEdges {
+                    yes: Vec::new(),
+                    no: vec![self.add(Step::IfZero(reg, 0), at)?],
+                });
+            }
+            LoopCondition::Compare {
+                lhs,
+                op,
+                rhs,
+                offset,
+            } => (lhs, rhs, op, offset),
+        };
+        let left = self.expr(lhs)?;
+        let right = self.expr(rhs)?;
+        let (left, right) = if matches!(op, Relation::Gt | Relation::Le) {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let negated = matches!(op, Relation::Ne | Relation::Le | Relation::Ge);
+        let mut edges = BranchEdges::default();
+        let two = self.add(Step::Value(Operation::Int(2)), at)?;
+        let q_left = self.arithmetic(Binary::Div, left, two, at)?;
+        let q_right = self.arithmetic(Binary::Div, right, two, at)?;
+        let high = self.arithmetic(Binary::Sub, q_left, q_right, at)?;
+        let high_equal = self.add(Step::IfZero(high, 0), at)?;
+        let equality = matches!(op, Relation::Eq | Relation::Ne);
+        if equality {
+            edges.no.push(self.add(Step::Jump(0), at)?);
+        } else {
+            let one = self.add(Step::Value(Operation::Int(1)), at)?;
+            let sign = self.not_negative(high, two, one, at)?;
+            edges.yes.push(self.add(Step::IfZero(sign, 0), at)?);
+            edges.no.push(self.add(Step::Jump(0), at)?);
+        }
+        self.resolve_edges(vec![high_equal]);
+        let r_left = self.arithmetic(Binary::Rem, left, two, at)?;
+        let r_right = self.arithmetic(Binary::Rem, right, two, at)?;
+        let low = self.arithmetic(Binary::Sub, r_left, r_right, at)?;
+        let zero_if_yes = if equality {
+            low
+        } else {
+            // The high-equal branch skips the high block and its literal.
+            let one = self.add(Step::Value(Operation::Int(1)), at)?;
+            self.not_negative(low, two, one, at)?
+        };
+        edges.yes.push(self.add(Step::IfZero(zero_if_yes, 0), at)?);
+        edges.no.push(self.add(Step::Jump(0), at)?);
+        if negated {
+            std::mem::swap(&mut edges.yes, &mut edges.no);
+        }
+        Ok(edges)
     }
 
     // True means subsequent source could be reached by falling through.
@@ -242,15 +342,15 @@ impl<'a> Lower<'a> {
                 false
             }
             LoopKind::If { condition, yes, no } => {
-                let reg = self.expr(*condition)?;
-                let if_zero = self.add(Step::IfZero(reg, 0), at)?;
+                let edges = self.condition(condition, at)?;
+                self.resolve_edges(edges.yes);
                 let yes_falls = self.block(yes)?;
                 let over_else = if yes_falls && !no.is_empty() {
                     Some(self.add(Step::Jump(0), at)?)
                 } else {
                     None
                 };
-                self.steps[if_zero.0] = Step::IfZero(reg, self.steps.len());
+                self.resolve_edges(edges.no);
                 let no_falls = self.block(no)?;
                 if let Some(jump) = over_else {
                     self.steps[jump.0] = Step::Jump(self.steps.len());
@@ -259,8 +359,8 @@ impl<'a> Lower<'a> {
             }
             LoopKind::While { condition, body } => {
                 let head = self.steps.len();
-                let reg = self.expr(*condition)?;
-                let if_zero = self.add(Step::IfZero(reg, 0), at)?;
+                let edges = self.condition(condition, at)?;
+                self.resolve_edges(edges.yes);
                 self.loops.push(LoopHead {
                     condition: head,
                     breaks: Vec::new(),
@@ -269,7 +369,7 @@ impl<'a> Lower<'a> {
                     self.add(Step::Jump(head), at)?;
                 }
                 let exit = self.steps.len();
-                self.steps[if_zero.0] = Step::IfZero(reg, exit);
+                self.resolve_edges(edges.no);
                 for jump in self.loops.pop().expect("while frame").breaks {
                     self.steps[jump] = Step::Jump(exit);
                 }

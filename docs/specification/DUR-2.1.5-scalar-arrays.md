@@ -1,0 +1,74 @@
+# DUR 2.1.5: fixed scalar arrays and verified native execution
+
+Partial rule inventory for the ordinary native profile in
+[ADR 0084](../adr/0084-verified-native-scalar-arrays.md) and
+[ADR 0089](../adr/0089-verified-indexed-array-mutation.md). It specifies
+one-dimensional arrays, not general aggregates or an ABI.
+
+### `DUR-ARRAY-SHAPE`
+
+An array has exactly 1–64 elements of one scalar type: int (including its
+int64 spelling), bool or float64. Its type preserves both item type and
+width. Zero-length, oversized, mixed-type and non-scalar arrays do not
+qualify. Arrays do not have implicit element conversions or scalar equality.
+
+### `DUR-ARRAY-LITERAL`
+
+An array literal has one or more expressions and can have a trailing comma.
+Every item must have the same admitted scalar type. Items evaluate once
+from left to right, including items not selected by a later index.
+
+### `DUR-ARRAY-COPY`
+
+Inputs, outputs and locals use exact shapes for by-value array transport
+and whole-array copying. Whole-array assignment is allowed to a mutable
+binding of the same type and width. A reassignment leaves other copies
+unchanged.
+
+### `DUR-ARRAY-MUTATION`
+
+A mutable local fixed scalar array can admit an indexed store to the
+verified renderer under the same projection cap. Evaluate the signed
+integer index once and check its bounds before evaluating the RHS.
+A compound assignment captures the old scalar immediately after the
+bounds check, applies checked scalar arithmetic after evaluating the
+RHS, and stores only if all steps succeed. The store preserves other
+elements. The checked offset is bound to the target local and cannot
+escape the mutation. This does not add runtime ticks or enable array
+writes to immutable bindings, in deterministic IR, or through a new
+foreign interface.
+
+### `DUR-ARRAY-INDEX`
+
+A read takes an int index and yields one scalar item. Indexing another
+kind of value is an error. At runtime the inclusive lower bound is zero
+and the exclusive upper bound is the array width. Negative or oversized
+indexes trap instead of reading. The entire array operand is evaluated
+before evaluating the index; its bounds check is later than either
+operand's evaluation or trap.
+
+### `DUR-ARRAY-ADMISSION`
+
+The ordinary frontend checks exact item/width rules before selecting a
+native renderer. The restricted deterministic frontend/IR does not
+admit array declarations, values or indexing, even in unused helpers.
+C ABI, freestanding targets and VM wire formats are not extended by
+the ordinary array IR feature.
+
+### `DUR-ARRAY-PROJECTION`
+
+The verified block renderer admits at most 512 explicit array element
+cells per function: the sum of local and parameter array cells, array
+cells on each block-entry operand stack, and every literal, local read
+and call result producing an array in the graph. The maximum is
+inclusive. An over-limit function falls back to the checked AST rather
+than rejecting the program; other functions can still use verified IR.
+This is not a host stack/RSS bound or a change to runtime ticks.
+
+The stable-format fixtures exercise the source and package CLI, including
+exact type/load diagnostics with an empty PATH and real debug/speed
+binaries. Run `python3 tools/release/native_draft215.py --tranche scalar-arrays --compiler /path/to/dur-next`.
+The separate `cargo test --locked --test fixed_arrays215` lane checks
+actual renderer selection, negative deterministic admissions, and
+debug/speed/size execution against forced checked-AST witnesses.
+Neither is release authorization.

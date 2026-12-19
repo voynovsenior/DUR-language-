@@ -149,7 +149,9 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         }
         Expr::MoveField { root, path, .. } => {
             features.ownership = true;
+            out.push_str("{ let dur_moved = ");
             emit_field_path(out, root, path);
+            out.push_str("; dur_moved }");
         }
         Expr::Borrow(name, _) => {
             write!(out, "({}.dur_reborrow_shared())", local(name)).unwrap();
@@ -717,7 +719,11 @@ fn affine_records(program: &Program) -> BTreeSet<&str> {
     for def in &program.structs {
         let name = def.name.as_str();
         for (ty, _) in &def.fields {
-            if *ty == Type::OwnBytes && affine.insert(name) {
+            if ty
+                .closed_value_layout(0)
+                .is_some_and(|layout| layout.owns_bytes)
+                && affine.insert(name)
+            {
                 pending.push(name);
             }
             if let Type::Named(child) = ty {
@@ -915,6 +921,27 @@ enum {} {{",
                 for (param, bound) in &fun.type_bounds {
                     if param == name {
                         write!(out, " + {}", marker_trait(bound)).unwrap();
+                        let mut equalities = fun
+                            .bound_equalities
+                            .iter()
+                            .filter(|eq| &eq.parameter == name && &eq.trait_name == bound)
+                            .peekable();
+                        if equalities.peek().is_some() {
+                            out.push('<');
+                            for (i, eq) in equalities.enumerate() {
+                                if i != 0 {
+                                    out.push_str(", ");
+                                }
+                                write!(
+                                    out,
+                                    "{} = {}",
+                                    associated_name(&eq.member),
+                                    ty(&eq.ty, &[], &mut features)
+                                )
+                                .unwrap();
+                            }
+                            out.push('>');
+                        }
                     }
                 }
             }

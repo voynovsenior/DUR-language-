@@ -142,17 +142,14 @@
       "expected": null
     },
     {
-      "id": "sum-nested-owner-leaf-rejected",
-      "rule": "DUR-SUM-PAYLOAD",
-      "operation": "check-reject",
+      "id": "sum-nested-owner-is-affine",
+      "rule": "DUR-SUM-AFFINE",
+      "operation": "check-accept",
       "entry": "source",
       "files": {
         "main.dur": "int main(){Option<Option<own Bytes>> x=Option<Option<own Bytes>>::None;return 0;}"
       },
-      "expected": {
-        "stage": "type",
-        "message": "main: invalid Option/Result payload: OwnBytes is not a supported Copy type or in-scope type parameter"
-      }
+      "expected": null
     },
     {
       "id": "sum-nested-loan-leaf-rejected",
@@ -203,7 +200,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "structure field Loop.next must be scalar, a Copy runtime handle or wrapper, a scalar array or a named record"
+        "message": "structure field Loop.next must be scalar, a supported runtime handle or wrapper, a scalar array or a named record"
       }
     },
     {
@@ -230,30 +227,24 @@
       }
     },
     {
-      "id": "sum-result-alternative-must-be-copy-atom",
+      "id": "sum-result-copy-alternative-may-nest",
       "rule": "DUR-SUM-AFFINE",
-      "operation": "check-reject",
+      "operation": "check-accept",
       "entry": "source",
       "files": {
         "main.dur": "int main(){Result<own Bytes,Option<int>> x=Result<own Bytes,Option<int>>::Err(Option<int>::None);return 0;}"
       },
-      "expected": {
-        "stage": "type",
-        "message": "main: invalid Option/Result payload: OwnBytes is not a supported Copy type or in-scope type parameter"
-      }
+      "expected": null
     },
     {
-      "id": "sum-owner-wrapper-not-a-record-field",
+      "id": "sum-owner-wrapper-is-a-local-record-field",
       "rule": "DUR-SUM-AFFINE",
-      "operation": "check-reject",
+      "operation": "check-accept",
       "entry": "source",
       "files": {
-        "main.dur": "struct R{Option<own Bytes> field;} int main(){return 0;}"
+        "main.dur": "struct R{Option<own Bytes> field;} int main(){R x=R{field:Option<own Bytes>::None};Option<own Bytes> y=move x.field;return 0;}"
       },
-      "expected": {
-        "stage": "type",
-        "message": "structure field R.field must be scalar, a Copy runtime handle or wrapper, a scalar array or a named record"
-      }
+      "expected": null
     },
     {
       "id": "sum-nesting-sixteen-admitted",
@@ -628,6 +619,19 @@
       "expected": {
         "stage": "type",
         "message": "bad: postfix '?' requires a standard Option or Result operand, found Int"
+      }
+    },
+    {
+      "id": "sum-nominal-mixed-with-owner-rejected",
+      "rule": "DUR-SUM-AFFINE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum N{Tag(int)} int test(Result<N,own Bytes> x){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "test: invalid Option/Result payload: OwnBytes is not a supported Copy type or in-scope type parameter"
       }
     }
   ]

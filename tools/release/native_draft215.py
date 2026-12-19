@@ -17,6 +17,7 @@ TRANCHES = {
     "scoped-modules": r"DUR-SCOPE-[A-Z]+",
     "portable-text": r"DUR-TEXT-[A-Z]+",
     "standard-sums": r"DUR-SUM-[A-Z]+",
+    "scalar-arrays": r"DUR-ARRAY-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime"}

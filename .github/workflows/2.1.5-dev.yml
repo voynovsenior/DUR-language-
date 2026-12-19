@@ -89,7 +89,9 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
       - name: Verify local workspace manager with the actual compiler
         if: runner.os == 'Linux'
-        run: python3 tools/workspace/test_workspace.py
+        run: |
+          python3 tools/workspace/test_workspace.py
+          python3 tools/workspace/test_provider_objects.py
         env:
           DUR_TEST_COMPILER: ${{ github.workspace }}/target/release/dur-next
           CARGO_NET_OFFLINE: 'true'
@@ -121,6 +123,11 @@ jobs:
       - name: Exercise standard sum types and postfix propagation
         if: runner.os == 'Linux'
         run: python3 -B tools/release/native_draft215.py --tranche standard-sums --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Exercise fixed scalar arrays and checked native execution
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/native_draft215.py --tranche scalar-arrays --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Verify the named ownership specification cases

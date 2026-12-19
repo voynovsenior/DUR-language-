@@ -128,9 +128,43 @@ def verify(previous, candidate):
                      "fuel_used": expected_first["fuel_used"] + failure["fuel_used"]}
              and not rejected.exists() and imported.read_bytes() == state(40, 2),
              "atomic D3B1 trap exposed staged state or changed canonical metadata")
+        # The candidate's comparison source must still compile to the old
+        # transaction wire. Python signed comparison, not another candidate
+        # compiler invocation, supplies the expected result for each snapshot.
+        compare_source = root / "relations.dur"
+        compare_source.write_text(
+            "int main(mut int mark, int a, int b) { "
+            "mark = mark + 1; if (a < b) { return 1; } else { return 0; } }",
+            encoding="utf-8")
+        compare_program = root / "relations.durb"
+        need(call(tools[1], "build-transaction", compare_source, compare_program) == ""
+             and compare_program.read_bytes().startswith(b"DUR3"), "candidate comparison is not DUR3")
+        compare_inputs = ((-(1 << 63), (1 << 63) - 1), ((1 << 63) - 1, -(1 << 63)),
+                          (-1, 0), (0, 0), (1, 0))
+        for index, (left, right) in enumerate(compare_inputs):
+            initial = root / f"relations-{index}.d3s"
+            input_bytes = struct.pack("<4sIqqq", b"D3S1", 3, 10, left, right)
+            initial.write_bytes(input_bytes)
+            receipts = []
+            for vm_index, vm in enumerate(tools):
+                after = root / f"relations-{index}-{vm_index}.d3s"
+                on_trap = root / f"relations-trap-{index}-{vm_index}.d3s"
+                result = call(vm, "run-dur3-v1", compare_program, initial, after)
+                trap = call(vm, "run-dur3-v1", compare_program, initial, on_trap, "--fuel", "4")
+                parsed = parse(result)
+                need(parsed["outcome"] == "committed" and parsed["value"] == int(left < right)
+                     and after.read_bytes() == struct.pack("<4sIqqq", b"D3S1", 3, 11, left, right),
+                     "comparison outcome disagrees with signed oracle")
+                need(parse(trap) == {"profile": "dur3-transaction-v1", "outcome": "rolled_back",
+                                     "trap": 1, "pc": 4, "offset": 40, "fuel_used": 4}
+                     and not on_trap.exists() and initial.read_bytes() == input_bytes,
+                     "fuel exhaustion after staged write changed snapshot or trap")
+                receipts.append((result, trap))
+            need(receipts[0] == receipts[1], "baseline and candidate comparison replay disagree")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
-            "candidate_interchange": ["D3T1", "D3B1"], "stable_release_verified": False}
+            "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
+            "stable_release_verified": False}
 
 
 def main():

@@ -73,19 +73,18 @@ pub enum Referent {
 pub const MAX_STANDARD_TYPE_DEPTH: usize = 16;
 type StandardCases<'a> = (&'static str, [(&'static str, &'a [Type]); 2]);
 
+#[derive(Clone, Copy)]
+pub(super) struct ClosedValueLayout {
+    pub cells: usize,
+    pub owns_bytes: bool,
+}
+
 impl Type {
     pub(super) fn is_affine_byte_wrapper(&self) -> bool {
-        match self {
-            Self::Option(item) => **item == Self::OwnBytes,
-            Self::Result(ok, err) => {
-                matches!(
-                    (ok.as_ref(), err.as_ref()),
-                    (Self::OwnBytes, Self::OwnBytes)
-                ) || (**ok == Self::OwnBytes && err.is_copy_atom())
-                    || (**err == Self::OwnBytes && ok.is_copy_atom())
-            }
-            _ => false,
-        }
+        matches!(self, Self::Option(_) | Self::Result(..))
+            && self
+                .closed_value_layout(0)
+                .is_some_and(|layout| layout.owns_bytes)
     }
 
     pub(super) fn is_copy_atom(&self) -> bool {
@@ -103,21 +102,30 @@ impl Type {
         )
     }
 
-    /// The closed Copy layout shared by aggregate fields and payloads.
-    /// No nominal leaf, explicit owner, or reference can enter this shape.
-    pub(super) fn aggregate_copy_cells(&self, depth: usize) -> Option<usize> {
-        match self {
-            t if t.is_copy_atom() => Some(1),
+    /// Bounded metadata for the closed value family. Nominal, reference
+    /// and array leaves are deliberately excluded instead of recursing into
+    /// a type declaration or allowing ownership via a generic placeholder.
+    pub(super) fn closed_value_layout(&self, depth: usize) -> Option<ClosedValueLayout> {
+        let (cells, owns_bytes) = match self {
+            t if t.is_copy_atom() => (1, false),
+            Self::OwnBytes => (1, true),
             Self::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
-                Some(1 + item.aggregate_copy_cells(depth + 1)?)
+                let item = item.closed_value_layout(depth + 1)?;
+                (1 + item.cells, item.owns_bytes)
             }
-            Self::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => Some(
-                1 + ok
-                    .aggregate_copy_cells(depth + 1)?
-                    .max(err.aggregate_copy_cells(depth + 1)?),
-            ),
-            _ => None,
-        }
+            Self::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => {
+                let ok = ok.closed_value_layout(depth + 1)?;
+                let err = err.closed_value_layout(depth + 1)?;
+                (1 + ok.cells.max(err.cells), ok.owns_bytes || err.owns_bytes)
+            }
+            _ => return None,
+        };
+        Some(ClosedValueLayout { cells, owns_bytes })
+    }
+
+    pub(super) fn aggregate_copy_cells(&self, depth: usize) -> Option<usize> {
+        let layout = self.closed_value_layout(depth)?;
+        (!layout.owns_bytes).then_some(layout.cells)
     }
 
     pub fn reference(&self) -> Option<(Referent, bool)> {
@@ -208,12 +216,22 @@ pub struct Function {
     pub name: String,
     pub type_params: Vec<String>,
     pub type_bounds: Vec<(String, String)>,
+    pub bound_equalities: Vec<BoundEquality>,
     pub params: Vec<(Type, String)>,
     pub ret: Type,
     pub return_borrow: Option<String>,
     pub source_file: Option<Arc<str>>,
     pub body: Vec<Stmt>,
 }
+#[derive(Debug)]
+pub struct BoundEquality {
+    pub parameter: String,
+    pub trait_name: String,
+    pub member: String,
+    pub ty: Type,
+}
+pub const MAX_ASSOC_EQUALITIES: usize = 8;
+
 impl Function {
     pub fn return_borrow_parameter(&self) -> Option<usize> {
         let origin = self.return_borrow.as_ref()?;

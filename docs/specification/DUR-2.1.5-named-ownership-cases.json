@@ -50,6 +50,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-OWN-NESTED-SUMS": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -721,6 +726,56 @@
       "expected": {
         "stage": "type",
         "message": "main: affine Option/Result binding p requires an explicit move"
+      }
+    },
+    {
+      "id": "sum-field-move-and-restore-with-sibling-loan",
+      "rule": "DUR-OWN-NESTED-SUMS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { Option<Result<own Bytes,int>> part; int other; }\nint main(){mut Packet p=Packet{part:Option<Result<own Bytes,int>>::Some(Result<own Bytes,int>::Ok(own_bytes(bytes_from_hex(\"2a\")))),other:2}; ref int loan=ref p.other;Option<Result<own Bytes,int>> w=move p.part;p.part=move w;int old=*loan;Packet q=move p;match(move q.part){Option::None=>{return 0;},Option::Some(x)=>{match(move x){Result::Err(e)=>{return e;},Result::Ok(b)=>{return bytes_get(borrow_bytes(ref b),0)+old-2;}}}}}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-field-replaced-after-consumption",
+      "rule": "DUR-OWN-NESTED-SUMS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { Option<Result<own Bytes,int>> part; int other; }\nint main(){mut Packet p=Packet{part:Option<Result<own Bytes,int>>::Some(Result<own Bytes,int>::Ok(own_bytes(bytes_from_hex(\"2a\")))),other:2}; Option<Result<own Bytes,int>> w=move p.part;p.part=Option<Result<own Bytes,int>>::None;Packet q=move p;return q.other;}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "sum-field-prevents-whole-transfer-until-restored",
+      "rule": "DUR-OWN-NESTED-SUMS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { Option<Result<own Bytes,int>> part; int other; }\nint main(){mut Packet p=Packet{part:Option<Result<own Bytes,int>>::Some(Result<own Bytes,int>::Ok(own_bytes(bytes_from_hex(\"2a\")))),other:2}; Option<Result<own Bytes,int>> w=move p.part;Packet q=move p;return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'p.part'"
+      }
+    },
+    {
+      "id": "sum-field-bare-copy-rejected",
+      "rule": "DUR-OWN-NESTED-SUMS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet { Option<Result<own Bytes,int>> part; int other; }\nint main(){mut Packet p=Packet{part:Option<Result<own Bytes,int>>::Some(Result<own Bytes,int>::Ok(own_bytes(bytes_from_hex(\"2a\")))),other:2}; Option<Result<own Bytes,int>> w=p.part;return 0;}\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: affine Option/Result field part requires an explicit move"
       }
     }
   ],

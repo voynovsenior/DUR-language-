@@ -1,0 +1,8 @@
+module lib.math;
+
+int increment(int value) { return value + 1; }
+
+pub pure int answer(int value, bool enabled) {
+    if (enabled) { return increment(value); }
+    return 0;
+}

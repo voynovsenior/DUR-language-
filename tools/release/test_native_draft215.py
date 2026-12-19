@@ -46,6 +46,15 @@ class NativeTranches(unittest.TestCase):
         with self.assertRaises(ValueError):
             d.tranche(key, doc, definition)
 
+    def test_scalar_arrays_cover_both_entries_and_checked_runtime_failures(self):
+        key = "scalar-arrays"
+        doc, definition = read(key)
+        rows = d.tranche(key, doc, definition)["cases"]
+        self.assertEqual({x["entry"] for x in rows}, {"source", "package"})
+        self.assertTrue(any(x["operation"] == "check-reject" for x in rows))
+        exits = {x["expected"]["exit"] for x in rows if x["operation"] == "native-run"}
+        self.assertEqual(exits, {0, 1})
+
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")
         with self.assertRaises(ValueError):

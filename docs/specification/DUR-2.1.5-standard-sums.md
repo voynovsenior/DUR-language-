@@ -4,8 +4,9 @@ Partial specification of the supported native behavior in
 [ADR 0019](../adr/0019-standard-option-result.md),
 [ADR 0022](../adr/0022-parametric-standard-sum-types.md),
 [ADR 0024](../adr/0024-standard-postfix-propagation.md),
-[ADR 0075](../adr/0075-copy-wrapper-aggregate-payloads.md) and
-[ADR 0081](../adr/0081-affine-option-result-owners.md).
+[ADR 0075](../adr/0075-copy-wrapper-aggregate-payloads.md),
+[ADR 0081](../adr/0081-affine-option-result-owners.md) and
+[ADR 0087](../adr/0087-nested-affine-byte-sums.md).
 It does not freeze C ABI, wire layout, general generics or exception handling.
 
 ### `DUR-SUM-CONSTRUCTOR`
@@ -20,27 +21,28 @@ not convert implicitly. The payload is evaluated once.
 
 A standalone Copy wrapper supports a builtin Copy scalar or runtime handle,
 a completed Copy enum, a legal nested wrapper or an in-scope generic
-parameter. Loan, array and record leaves do not qualify. A direct byte owner makes a
+parameter. Loan, array and record leaves do not qualify. An owned byte leaf makes a
 wrapper affine under the separate rule below; it does not qualify as Copy.
-In a bounded record field or enum payload, wrappers can nest around Copy
-atoms or a template's declared type parameters, but cannot contain nominal
-leaves (including nominal recursion), arrays, owners or references.
+Copy wrappers in bounded record fields and enum payloads can nest around Copy
+atoms or a template's declared type parameters, but do not admit nominal
+leaves, arrays, owners or references.
 Copying a wrapper preserves its tag and its payload; copying a Bytes
 snapshot does not create an affine owner or extend a borrow.
 
 ### `DUR-SUM-AFFINE`
 
-`Option<own Bytes>` and `Result<X,Y>` with at least one direct
-`own Bytes` alternative are affine. Any other Result alternative must be
-a builtin Copy scalar or runtime handle, not a nested wrapper. Named
-affine wrappers are consumed with `move` in argument, return, assignment,
-match and propagation expressions, even for an empty or non-owning tag.
-An owning match binding is a fresh owner. Affine wrappers cannot be
-borrowed, inferred as generic arguments, or embedded in records, user
-enums or other Option/Result wrappers. The positive fixture checks
-admission; the companion [ownership tranche](DUR-2.1.5-named-ownership.md)
-executes hosted transfers and early propagation without replacing the
-native Copy fixtures below.
+`Option` and `Result` may nest over builtin Copy atoms and direct
+`own Bytes` leaves. At least one owned leaf makes the static type affine,
+even when the current tag does not contain that leaf. Named affine wrappers
+are consumed with `move` in argument, return, assignment, match and
+propagation expressions. An affine match binding is a fresh initialized
+place. Local record fields may contain affine wrappers; such fields are
+consumed and restored explicitly, making the entire record affine.
+Affine wrappers cannot be borrowed, inferred as generic arguments, or
+embedded into user enum payloads. The positive fixtures check admission;
+the [ownership tranche](DUR-2.1.5-named-ownership.md) executes hosted
+transfers and early propagation without replacing the native Copy fixtures.
+
 
 ### `DUR-SUM-LIMITS`
 

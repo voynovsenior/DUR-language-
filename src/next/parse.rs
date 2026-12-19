@@ -310,6 +310,7 @@ struct Parser<'a> {
 struct TypeParameters {
     names: Vec<String>,
     bounds: Vec<(String, String)>,
+    equalities: Vec<BoundEquality>,
 }
 
 struct Measured {
@@ -576,8 +577,42 @@ impl<'a> Parser<'a> {
                 return Err(error(at, format!("duplicate type parameter '{name}'")));
             }
             if self.accept(Token::Sym(":")) {
-                for bound in self.trait_list("bounds per type parameter")? {
+                for count in 0..=MAX_DIRECT_TRAIT_OBLIGATIONS {
+                    if count == MAX_DIRECT_TRAIT_OBLIGATIONS {
+                        return Err(self.fail(format!(
+                            "maximum {MAX_DIRECT_TRAIT_OBLIGATIONS} bounds per type parameter"
+                        )));
+                    }
+                    let bound = self.scoped_name()?;
+                    if self.accept(Token::Sym("<")) {
+                        for i in 0..=MAX_ASSOC_EQUALITIES {
+                            if i == MAX_ASSOC_EQUALITIES {
+                                return Err(self.fail(format!("maximum {MAX_ASSOC_EQUALITIES} associated equalities per bound")));
+                            }
+                            let member = self.name()?;
+                            self.sym("=")?;
+                            let ty = self.ty()?;
+                            if scalar_tag(&ty).is_none() {
+                                return Err(
+                                    self.fail("associated equality requires int, bool or float64")
+                                );
+                            }
+                            params.equalities.push(BoundEquality {
+                                parameter: name.clone(),
+                                trait_name: bound.clone(),
+                                member,
+                                ty,
+                            });
+                            if self.accept(Token::Sym(">")) {
+                                break;
+                            }
+                            self.expect(Token::Sym(","), "',' or '>' after associated equality")?;
+                        }
+                    }
                     params.bounds.push((name.clone(), bound));
+                    if !self.accept(Token::Sym("+")) {
+                        break;
+                    }
                 }
             }
             params.names.push(name);
@@ -709,6 +744,7 @@ impl<'a> Parser<'a> {
                         name,
                         type_params: Vec::new(),
                         type_bounds: Vec::new(),
+                        bound_equalities: Vec::new(),
                         params: params
                             .into_iter()
                             .map(|(ty, name)| (concrete(ty), name))
@@ -737,6 +773,7 @@ impl<'a> Parser<'a> {
                 let TypeParameters {
                     names: type_params,
                     bounds,
+                    ..
                 } = self.type_params()?;
                 if type_params.len() > generic_records::MAX_PARAMS || !bounds.is_empty() {
                     return Err(
@@ -769,6 +806,7 @@ impl<'a> Parser<'a> {
                 let TypeParameters {
                     names: type_params,
                     bounds: type_bounds,
+                    equalities: bound_equalities,
                 } = self.type_params()?;
                 self.sym("(")?;
                 let mut params = Vec::new();
@@ -792,6 +830,7 @@ impl<'a> Parser<'a> {
                     name,
                     type_params,
                     type_bounds,
+                    bound_equalities,
                     params,
                     ret,
                     return_borrow,
@@ -842,6 +881,7 @@ impl<'a> Parser<'a> {
         let TypeParameters {
             names: type_params,
             bounds,
+            ..
         } = self.type_params()?;
         if type_params.len() > generic_records::MAX_PARAMS || !bounds.is_empty() {
             return Err(self.fail("generic enums accept one or two unbounded type parameters"));
@@ -1586,6 +1626,7 @@ pub(super) fn materialize_defaults(program: &mut Program) {
                 name: format!("@{name}::{tag}::{method}"),
                 type_params: Vec::new(),
                 type_bounds: Vec::new(),
+                bound_equalities: Vec::new(),
                 params,
                 ret,
                 return_borrow: None,

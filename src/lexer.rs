@@ -1,14 +1,16 @@
 use crate::diagnostic::Error;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relation { Eq, Ne, Lt, Le, Gt, Ge }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kind { Int(i64), IntMinMagnitude, Name(String), Symbol(u8), Eof }
+pub enum Kind { Int(i64), IntMinMagnitude, Name(String), Symbol(u8), Rel(Relation), Eof }
 #[derive(Debug, Clone)]
 pub struct Token { pub kind: Kind, pub offset: usize }
 pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
     lex_profile(source, false)
 }
 
-// Commas are parameter separators only in the opt-in transaction source
-// frontend. Do not change the token stream or diagnostics of DUR0/1/2.
+// Commas and relational operators are admitted only by the transaction frontend. Do not change the token stream or diagnostics of DUR0/1/2.
 pub(crate) fn lex_transaction(source: &str) -> Result<Vec<Token>, Error> {
     lex_profile(source, true)
 }
@@ -46,6 +48,19 @@ fn lex_profile(source: &str, transaction: bool) -> Result<Vec<Token>, Error> {
             i += 1;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') { i += 1; }
             Kind::Name(source[start..i].to_owned())
+        } else if transaction && (matches!(c, b'<' | b'>')
+            || matches!(c, b'=' | b'!') && b.get(i + 1) == Some(&b'=')) {
+            let extended = b.get(i + 1) == Some(&b'=');
+            i += if extended { 2 } else { 1 };
+            Kind::Rel(match (c, extended) {
+                (b'=', true) => Relation::Eq,
+                (b'!', true) => Relation::Ne,
+                (b'<', false) => Relation::Lt,
+                (b'<', true) => Relation::Le,
+                (b'>', false) => Relation::Gt,
+                (b'>', true) => Relation::Ge,
+                _ => return Err(Error::new(start, "unsupported relation")),
+            })
         } else if b"{}();=+-*/%".contains(&c) || (transaction && c == b',') {
             i += 1; Kind::Symbol(c)
         } else { return Err(Error::new(start, "unsupported character")); };

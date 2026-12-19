@@ -39,7 +39,7 @@ fn size_at(bytes: &[u8], offset: usize) -> Result<usize, &'static str> {
     usize::try_from(u64::from_le_bytes(array(bytes, offset)?)).map_err(|_| BAD_ELF)
 }
 
-fn validate(bytes: &[u8], machine: u16, exports: &[String]) -> Result<(), &'static str> {
+pub(super) fn validate(bytes: &[u8], machine: u16, exports: &[String]) -> Result<(), &'static str> {
     const HEADER: usize = 64;
     const SECTION: usize = 64;
     const SYMBOL: usize = 24;

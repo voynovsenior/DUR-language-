@@ -16,6 +16,7 @@ enum Ty {
     Bool,
     Float,
     Array(Atom, usize),
+    CheckedIndex(Id), // Internal operand for exactly one array local.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +59,7 @@ impl Ty {
             Self::Int => Some(Atom::Int),
             Self::Bool => Some(Atom::Bool),
             Self::Float => Some(Atom::Float),
-            Self::Array(..) => None,
+            Self::Array(..) | Self::CheckedIndex(_) => None,
         }
     }
 
@@ -79,6 +80,9 @@ impl Ty {
 
     fn check_mode(self, mode: Mode, context: &str) -> R<()> {
         match self {
+            Self::CheckedIndex(_) => {
+                Err("checked IR offset cannot appear in a slot or signature".into())
+            }
             Self::Float if mode == Mode::Deterministic => Err(format!(
                 "Float {context} are not allowed in deterministic IR"
             )),
@@ -109,6 +113,9 @@ enum Op {
     Binary(Binary),
     MakeArray(usize),
     Index,
+    CheckIndex(Id),
+    ReadIndexed(Id),
+    WriteIndexed(Id),
     Call(Id),
 }
 #[derive(Clone, Copy, Debug)]
@@ -356,6 +363,17 @@ fn lower(f: &Function, ids: &BTreeMap<&str, Id>, mode: Mode) -> R<Graph> {
     b.body(&f.body, Some(entry), None)?;
     Ok(b.g)
 }
+fn compound_op(op: AssignOp) -> Option<Binary> {
+    match op {
+        AssignOp::Set => None,
+        AssignOp::Add => Some(Binary::Add),
+        AssignOp::Sub => Some(Binary::Sub),
+        AssignOp::Mul => Some(Binary::Mul),
+        AssignOp::Div => Some(Binary::Div),
+        AssignOp::Rem => Some(Binary::Rem),
+    }
+}
+
 impl Builder<'_> {
     fn block(&mut self) -> Id {
         let id = self.g.blocks.len();
@@ -403,14 +421,7 @@ impl Builder<'_> {
                     name, op, value, ..
                 } => {
                     let slot = self.lookup(name)?;
-                    let bin = match op {
-                        AssignOp::Set => None,
-                        AssignOp::Add => Some(Binary::Add),
-                        AssignOp::Sub => Some(Binary::Sub),
-                        AssignOp::Mul => Some(Binary::Mul),
-                        AssignOp::Div => Some(Binary::Div),
-                        AssignOp::Rem => Some(Binary::Rem),
-                    };
+                    let bin = compound_op(*op);
                     if bin.is_some() {
                         self.g.blocks[i].ops.push(Op::Read(slot))
                     }
@@ -419,6 +430,25 @@ impl Builder<'_> {
                         self.g.blocks[i].ops.push(Op::Binary(bin))
                     }
                     self.g.blocks[i].ops.push(Op::Write(slot));
+                }
+                Stmt::AssignIndex {
+                    name,
+                    index,
+                    op,
+                    value,
+                } => {
+                    let slot = self.lookup(name)?;
+                    i = self.expr(i, index)?;
+                    self.g.blocks[i].ops.push(Op::CheckIndex(slot));
+                    let bin = compound_op(*op);
+                    if bin.is_some() {
+                        self.g.blocks[i].ops.push(Op::ReadIndexed(slot));
+                    }
+                    i = self.expr(i, value)?;
+                    if let Some(bin) = bin {
+                        self.g.blocks[i].ops.push(Op::Binary(bin));
+                    }
+                    self.g.blocks[i].ops.push(Op::WriteIndexed(slot));
                 }
                 Stmt::Return(e) => {
                     i = self.expr(i, e)?;
@@ -588,6 +618,22 @@ impl From<&str> for VerifyError {
 
 type VerifyResult<T> = Result<T, VerifyError>;
 
+fn mutable_array_element(g: &Graph, init: &[u64], sig: &Signature, mode: Mode, id: Id) -> R<Ty> {
+    if mode == Mode::Deterministic {
+        return Err("indexed mutation is not allowed in deterministic IR".into());
+    }
+    let Some(Ty::Array(atom, _)) = g.locals.get(id).copied() else {
+        return Err("IR indexed mutation requires an array local".into());
+    };
+    if id < sig.params.len() {
+        return Err("cannot index-mutate an IR parameter slot".into());
+    }
+    if (init[id / 64] & (1u64 << (id % 64))) == 0 {
+        return Err(format!("IR indexed mutation of uninitialized slot {id}"));
+    }
+    Ok(Ty::from_atom(atom))
+}
+
 fn verify(
     g: &Graph,
     sig: &Signature,
@@ -631,7 +677,13 @@ fn verify(
         let (mut stack, mut init) = saved.clone();
         for op in &block.ops {
             match *op {
-                Op::Tick => (),
+                Op::Tick => {
+                    // A checked offset is the bottom operand of its indexed
+                    // assignment; it never survives to another statement.
+                    if matches!(stack.first(), Some(Ty::CheckedIndex(_))) {
+                        return Err("checked IR offset crosses a statement boundary".into());
+                    }
+                }
                 Op::Int(_) => stack.push(Ty::Int),
                 Op::Bool(_) => stack.push(Ty::Bool),
                 Op::Float(bits) => {
@@ -651,6 +703,9 @@ fn verify(
                     stack.push(ty);
                 }
                 Op::Write(id) => {
+                    if matches!(stack.first(), Some(Ty::CheckedIndex(_))) {
+                        return Err("IR local write escapes live indexed assignment".into());
+                    }
                     if id < sig.params.len() {
                         return Err("cannot write parameter slot".into());
                     }
@@ -676,7 +731,7 @@ fn verify(
                         Eq | Ne => {
                             let ty = *stack.last().ok_or("missing equality operands")?;
                             if ty.atom().is_none() {
-                                return Err("array equality is not supported in IR".into());
+                                return Err("non-scalar equality is not supported in IR".into());
                             }
                             (ty, Ty::Bool)
                         }
@@ -710,6 +765,31 @@ fn verify(
                         return Err("IR indexing requires an array".into());
                     };
                     stack.push(Ty::from_atom(atom));
+                }
+                Op::CheckIndex(id) => {
+                    mutable_array_element(g, &init, sig, mode, id)?;
+                    pop(&mut stack, Ty::Int)?;
+                    if !stack.is_empty() {
+                        return Err("indexed mutation must begin without live IR operands".into());
+                    }
+                    stack.push(Ty::CheckedIndex(id));
+                }
+                Op::ReadIndexed(id) => {
+                    let element = mutable_array_element(g, &init, sig, mode, id)?;
+                    if stack.as_slice() != [Ty::CheckedIndex(id)] {
+                        return Err(
+                            "IR capture requires the checked offset for its array local".into()
+                        );
+                    }
+                    stack.push(element);
+                }
+                Op::WriteIndexed(id) => {
+                    let element = mutable_array_element(g, &init, sig, mode, id)?;
+                    pop(&mut stack, element)?;
+                    pop(&mut stack, Ty::CheckedIndex(id))?;
+                    if !stack.is_empty() {
+                        return Err("indexed mutation left extra IR operands".into());
+                    }
                 }
                 Op::Call(id) => {
                     let f = sigs.get(id).ok_or("unknown callee")?;
@@ -1039,6 +1119,141 @@ mod tests {
                 .unwrap_err()
                 .contains("array calls")
         );
+    }
+
+    #[test]
+    fn checked_index_token_is_live_only_for_one_initialized_array_local() {
+        use Op::{CheckIndex, Int, MakeArray, ReadIndexed, Tick, Write, WriteIndexed};
+        let array = Ty::Array(Atom::Int, 1);
+        let sig = Signature {
+            params: vec![],
+            ret: Ty::Int,
+        };
+        let init = [
+            Int(11),
+            MakeArray(1),
+            Write(0),
+            Int(22),
+            MakeArray(1),
+            Write(1),
+        ];
+        let valid = [
+            Int(0),
+            CheckIndex(0),
+            ReadIndexed(0),
+            WriteIndexed(0),
+            Int(42),
+        ];
+        let check = |body: &[Op]| {
+            verify(
+                &Graph {
+                    locals: vec![array, array],
+                    blocks: vec![block([init.as_slice(), body].concat(), Exit::Return)],
+                },
+                &sig,
+                &[],
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map_err(VerifyError::diagnostic)
+        };
+        assert!(check(&valid).is_ok());
+        for (body, reason) in [
+            (
+                vec![Int(0), Int(9), WriteIndexed(0), Int(42)],
+                "expected CheckedIndex(0)",
+            ),
+            (
+                vec![Int(0), CheckIndex(0), Int(9), WriteIndexed(1), Int(42)],
+                "expected CheckedIndex(1)",
+            ),
+            (
+                vec![Int(0), CheckIndex(0), ReadIndexed(1)],
+                "capture requires the checked offset",
+            ),
+            (
+                vec![Int(0), CheckIndex(0), Tick],
+                "offset crosses a statement boundary",
+            ),
+            (
+                vec![Int(0), CheckIndex(0), Int(3), MakeArray(1), Write(0)],
+                "write escapes live indexed assignment",
+            ),
+            (
+                vec![Int(0), CheckIndex(0), Int(3), Int(0), CheckIndex(1)],
+                "without live IR operands",
+            ),
+            (
+                vec![Int(0), CheckIndex(0), Int(42)],
+                "extra values at return",
+            ),
+        ] {
+            let error = check(&body).unwrap_err();
+            assert!(error.contains(reason), "{error:?} lacked {reason:?}");
+        }
+        let forged = Graph {
+            locals: vec![array],
+            blocks: vec![block(
+                vec![Int(0), CheckIndex(0), Int(1), WriteIndexed(0), Int(42)],
+                Exit::Return,
+            )],
+        };
+        for (signature, reason) in [
+            (
+                Signature {
+                    params: vec![],
+                    ret: Ty::Int,
+                },
+                "uninitialized slot 0",
+            ),
+            (
+                Signature {
+                    params: vec![array],
+                    ret: Ty::Int,
+                },
+                "cannot index-mutate",
+            ),
+            (
+                Signature {
+                    params: vec![],
+                    ret: Ty::CheckedIndex(0),
+                },
+                "offset cannot appear",
+            ),
+        ] {
+            let error = verify(
+                &forged,
+                &signature,
+                &[],
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .unwrap_err()
+            .diagnostic();
+            assert!(error.contains(reason), "{error:?} lacked {reason:?}");
+        }
+        let wrong_join = Graph {
+            locals: vec![array, array],
+            blocks: vec![
+                block(
+                    [init.as_slice(), &[Op::Bool(true)]].concat(),
+                    Exit::If(1, 2),
+                ),
+                block(vec![Int(0), CheckIndex(0)], Exit::Jump(3)),
+                block(vec![Int(0), CheckIndex(1)], Exit::Jump(3)),
+                block(vec![Int(1), WriteIndexed(0), Int(42)], Exit::Return),
+            ],
+        };
+        let error = verify(
+            &wrong_join,
+            &sig,
+            &[],
+            Mode::Native,
+            &mut VerifyBudget(MAX_VERIFY_WORK),
+        )
+        .unwrap_err()
+        .diagnostic();
+        assert_eq!(error, "unequal stack at control-flow join");
     }
 
     #[test]

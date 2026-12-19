@@ -13,7 +13,10 @@ mod emit;
 mod generic_records;
 mod import_graph;
 mod interfaces;
-pub use interfaces::{check as check_with_interfaces, emit as emit_interface, verify as verify_interface};
+pub use interfaces::{
+    check as check_with_interfaces, emit as emit_interface, emit_provider_object,
+    expected_provider_symbols, verify as verify_interface,
+};
 mod manifest;
 mod module_scope;
 mod ownership;
@@ -120,6 +123,7 @@ fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, Stri
             name: "main".into(),
             type_params: Vec::new(),
             type_bounds: Vec::new(),
+            bound_equalities: Vec::new(),
             params: Vec::new(),
             ret: ast::Type::Int,
             return_borrow: None,

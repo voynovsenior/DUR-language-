@@ -240,14 +240,14 @@ fn safe_c_name(name: &str) -> bool {
 }
 
 pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
-    emit_for(program, namespace, AbiMode::Scalar)
+    emit_for(program, namespace, AbiMode::Scalar, None)
 }
 
 pub(super) fn emit_freestanding(
     program: &Program,
     namespace: &str,
 ) -> Result<(CAbi, Vec<String>), String> {
-    let abi = emit_for(program, namespace, AbiMode::Freestanding)?;
+    let abi = emit_for(program, namespace, AbiMode::Freestanding, None)?;
     let names = abi
         .exports
         .iter()
@@ -261,24 +261,46 @@ enum AbiMode {
     Scalar,
     Records,
     Freestanding,
+    Provider,
+}
+
+pub(super) fn emit_provider(
+    program: &Program,
+    namespace: &str,
+    aliases: &BTreeMap<String, String>,
+) -> Result<CAbi, String> {
+    emit_for(program, namespace, AbiMode::Provider, Some(aliases))
 }
 
 pub(super) fn emit_records(program: &Program, namespace: &str) -> Result<CAbi, String> {
-    emit_for(program, namespace, AbiMode::Records)
+    emit_for(program, namespace, AbiMode::Records, None)
 }
 
-fn emit_for(program: &Program, namespace: &str, mode: AbiMode) -> Result<CAbi, String> {
-    let freestanding = mode == AbiMode::Freestanding;
-    let record_inputs = mode == AbiMode::Records;
+fn validate_namespace(namespace: &str) -> Result<(), String> {
     let n = namespace.as_bytes();
     if !(1..=24).contains(&n.len())
         || !n[0].is_ascii_lowercase()
-        || !n
-            .iter()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        || !n.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     {
         return Err("C ABI v1 namespace must match [a-z][a-z0-9]{0,23}".into());
     }
+    Ok(())
+}
+
+pub(super) fn provider_stem(namespace: &str) -> Result<String, String> {
+    validate_namespace(namespace)?;
+    Ok(format!("dur_provider_v1_{namespace}"))
+}
+
+fn emit_for(
+    program: &Program,
+    namespace: &str,
+    mode: AbiMode,
+    aliases: Option<&BTreeMap<String, String>>,
+) -> Result<CAbi, String> {
+    let freestanding = matches!(mode, AbiMode::Freestanding | AbiMode::Provider);
+    let record_inputs = mode == AbiMode::Records;
+    validate_namespace(namespace)?;
     if (!record_inputs && !program.structs.is_empty())
         || !program.enums.is_empty()
         || !program.traits.is_empty()
@@ -291,6 +313,7 @@ fn emit_for(program: &Program, namespace: &str, mode: AbiMode) -> Result<CAbi, S
         AbiMode::Scalar => "dur_abi_v1",
         AbiMode::Records => "dur_record_abi_v1",
         AbiMode::Freestanding => "dur_freestanding_v1",
+        AbiMode::Provider => "dur_provider_v1",
     };
     let stem = format!("{prefix}_{namespace}");
     let records = if record_inputs {
@@ -420,7 +443,13 @@ fn emit_for(program: &Program, namespace: &str, mode: AbiMode) -> Result<CAbi, S
         emit_block(&mut rust, &f.body, 1)?;
         rust.push_str("    Err(DUR_INTERNAL)\n}\n");
 
-        let symbol = format!("{stem}_{}", f.name);
+        let suffix = if let Some(aliases) = aliases {
+            let Some(alias) = aliases.get(&f.name) else { continue };
+            alias
+        } else {
+            &f.name
+        };
+        let symbol = format!("{stem}_{suffix}");
         // The only lint exception is ABI symbol naming for a checked literal;
         // the generated wrapper contains only a safe call and conversions.
         writeln!(
@@ -482,6 +511,9 @@ fn emit_for(program: &Program, namespace: &str, mode: AbiMode) -> Result<CAbi, S
             parameters,
             bool_result: f.ret == Type::Bool,
         });
+    }
+    if aliases.is_some_and(|aliases| exports.len() != aliases.len()) {
+        return Err("C ABI provider export inventory disagrees with checked interface".into());
     }
     header.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");
     Ok(CAbi {

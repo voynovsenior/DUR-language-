@@ -35,6 +35,7 @@ struct Checker<'a> {
     trait_ancestors: BTreeMap<&'a str, BTreeSet<&'a str>>,
     methods: BTreeMap<&'a str, BTreeMap<&'a str, &'a StaticSignature>>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
+    associated_impl_types: BTreeMap<(&'a str, Argument, &'a str), &'a Type>,
     funcs: BTreeMap<&'a str, &'a Function>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     current: Option<&'a Function>,
@@ -70,10 +71,10 @@ fn variant<'a>(def: &'a EnumDef, name: &str) -> Result<&'a [Type], String> {
         .ok_or_else(|| format!("unknown variant {}::{name}", def.name))
 }
 
-fn leaf_cells(ty: &Type) -> Option<usize> {
+fn scalar_array_cells(ty: &Type) -> Option<usize> {
     match ty {
         Type::Array(inner, n) if scalar(inner) && (1..=64).contains(n) => Some(*n),
-        _ => ty.aggregate_copy_cells(0),
+        _ => None,
     }
 }
 
@@ -124,12 +125,12 @@ fn record_layout<'a>(
                 return Err(depth_error());
             }
             child.cells
-        } else if *ty == Type::OwnBytes {
-            result.owns_bytes = true;
-            1
+        } else if let Some(layout) = ty.closed_value_layout(0) {
+            result.owns_bytes |= layout.owns_bytes;
+            layout.cells
         } else {
-            leaf_cells(ty).ok_or_else(|| format!(
-                "structure field {name}.{field} must be scalar, a Copy runtime handle or wrapper, a scalar array or a named record"
+            scalar_array_cells(ty).ok_or_else(|| format!(
+                "structure field {name}.{field} must be scalar, a supported runtime handle or wrapper, a scalar array or a named record"
             ))?
         };
         result.cells += cells;
@@ -322,17 +323,17 @@ impl<'a> Checker<'a> {
     }
 
     fn cells(&self, t: &Type) -> Result<usize, String> {
-        // Only a complete, direct affine shape is admitted. Never admit
-        // OwnBytes in the recursive standard_payload_cells leaf rule.
-        if t.is_affine_byte_wrapper() {
-            return Ok(2);
+        if let Some(layout) = t.closed_value_layout(0) {
+            return Ok(layout.cells);
         }
-        if let Some(size) = leaf_cells(t) {
+        if let Some(size) = scalar_array_cells(t) {
             return Ok(size);
         }
+        // Never admit an owner in this fallback for legacy standalone
+        // Copy sums with nominal enums or in-scope type parameters.
         match t {
             Type::Option(_) | Type::Result(..) => self.standard_payload_cells(t, 0),
-            Type::OwnBytes | Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => Ok(1),
+            Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => Ok(1),
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Named(name) => {
@@ -418,6 +419,39 @@ impl<'a> Checker<'a> {
             ));
         }
         Ok(())
+    }
+
+    fn abstract_equality(&self, parameter: &str, owner: &str, member: &str) -> Option<&Type> {
+        self.current?
+            .bound_equalities
+            .iter()
+            .find(|eq| eq.parameter == parameter && eq.trait_name == owner && eq.member == member)
+            .map(|eq| &eq.ty)
+    }
+
+    fn prove_equality(
+        &self,
+        actual: &Type,
+        required: &BoundEquality,
+        at: &str,
+    ) -> Result<(), String> {
+        let owner = required.trait_name.as_str();
+        let member = required.member.as_str();
+        let known = match actual {
+            Type::Param(parameter) => self.abstract_equality(parameter, owner, member),
+            concrete => Argument::from_type(concrete, None).and_then(|arg| {
+                self.associated_impl_types
+                    .get(&(owner, arg, member))
+                    .copied()
+            }),
+        };
+        if known == Some(&required.ty) {
+            return Ok(());
+        }
+        Err(format!(
+            "{at}: {actual:?} does not prove associated equality {owner}::{member} = {:?}",
+            required.ty
+        ))
     }
 
     fn borrow_type(&self, name: &str, exclusive: bool) -> Result<Type, String> {
@@ -538,19 +572,21 @@ impl<'a> Checker<'a> {
             ));
         }
         let receiver = self.expr(&args[0])?;
-        if matches!(receiver, Type::Param(_)) {
+        if let Type::Param(parameter) = &receiver {
             self.prove_bound(&receiver, owner, &format!("{name} receiver"))?;
             if !sig.pure {
                 return Err(format!(
                     "{name}: an abstract receiver requires a pure static method"
                 ));
             }
-            let resolve = |kind: &StaticType| match kind {
+            let resolve = |kind: &StaticType| {
+                match kind {
                 StaticType::Concrete(t) => Ok(t.clone()),
                 StaticType::SelfType => Ok(receiver.clone()),
-                StaticType::Associated(_) => Err(format!(
-                    "{name}: an associated type requires a concrete receiver"
-                )),
+                StaticType::Associated(member) => self.abstract_equality(parameter, owner, member)
+                    .cloned()
+                    .ok_or_else(|| format!("{name}: an associated type requires a concrete receiver or proven equality for {owner}::{member}")),
+            }
             };
             let out = resolve(&sig.ret)?;
             for (arg, (formal, label)) in args[1..].iter().zip(&sig.params[1..]) {
@@ -624,12 +660,11 @@ impl<'a> Checker<'a> {
                 ty.clone()
             }
             Expr::MoveField { root, path, .. } => {
-                require(
-                    self.field_path_type(&self.lookup(root)?.ty, path)?,
-                    &Type::OwnBytes,
-                    "move field",
-                )?;
-                Type::OwnBytes
+                let ty = self.field_path_type(&self.lookup(root)?.ty, path)?;
+                if !ty.is_affine_byte_wrapper() {
+                    require(ty, &Type::OwnBytes, "move field")?;
+                }
+                ty.clone()
             }
             Expr::Borrow(name, _) => self.borrow_type(name, false)?,
             Expr::BorrowMut(name, _) => self.borrow_type(name, true)?,
@@ -802,6 +837,16 @@ impl<'a> Checker<'a> {
                         .ok_or_else(|| format!("{name}: cannot infer bounded parameter {param}"))?;
                     self.prove_bound(actual, marker, &format!("{name} type argument {param}"))?;
                 }
+                for eq in &f.bound_equalities {
+                    let actual = inferred.get(eq.parameter.as_str()).ok_or_else(|| {
+                        format!("{name}: cannot infer bounded parameter {}", eq.parameter)
+                    })?;
+                    self.prove_equality(
+                        actual,
+                        eq,
+                        &format!("{name} type argument {}", eq.parameter),
+                    )?;
+                }
                 if let Some(owner) = self.current.filter(|_| !f.type_params.is_empty()) {
                     let mut shape = Vec::with_capacity(f.type_params.len());
                     for t in &f.type_params {
@@ -880,6 +925,11 @@ impl<'a> Checker<'a> {
                 if self.affine_record(result) {
                     return Err(format!(
                         "affine field {field} cannot be used as a whole value"
+                    ));
+                }
+                if result.is_affine_byte_wrapper() {
+                    return Err(format!(
+                        "affine Option/Result field {field} requires an explicit move"
                     ));
                 }
                 result.clone()
@@ -1031,16 +1081,11 @@ impl<'a> Checker<'a> {
                             "field assignment requires a mutable record: {root}"
                         ));
                     }
-                    require(
-                        self.field_path_type(&var.ty, path)?,
-                        &Type::OwnBytes,
-                        "field assignment target",
-                    )?;
-                    require(
-                        &self.expr(value)?,
-                        &Type::OwnBytes,
-                        "field assignment value",
-                    )?;
+                    let ty = self.field_path_type(&var.ty, path)?;
+                    if !ty.is_affine_byte_wrapper() {
+                        require(ty, &Type::OwnBytes, "field assignment target")?;
+                    }
+                    require(&self.expr(value)?, ty, "field assignment value")?;
                     false
                 }
                 Stmt::AssignDeref { name, value, .. } => {
@@ -1314,6 +1359,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         trait_ancestors: BTreeMap::new(),
         methods: BTreeMap::new(),
         trait_impls: BTreeSet::new(),
+        associated_impl_types: BTreeMap::new(),
         funcs: BTreeMap::new(),
         scopes: Vec::new(),
         current: None,
@@ -1379,6 +1425,10 @@ pub fn check(p: &Program) -> Result<(), String> {
             return Err(format!("duplicate marker impl {name} for {:?}", imp.ty));
         }
         super::associated::check_impl(imp, associated.get(name))?;
+        for (member, resolved) in &imp.associated_types {
+            c.associated_impl_types
+                .insert((name, ty, member.as_str()), resolved);
+        }
         let expected = signatures.get(name);
         let mut supplied = BTreeSet::new();
         if expected.is_some() && scalar_tag(&imp.ty).is_none() {
@@ -1569,6 +1619,23 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err(format!("unknown marker trait: {marker}"));
                 }
             }
+            let mut equalities = BTreeMap::<_, BTreeSet<_>>::new();
+            for eq in &f.bound_equalities {
+                let owner = eq.trait_name.as_str();
+                if !bounded.get(&eq.parameter).is_some_and(|markers| markers.contains(&eq.trait_name)) {
+                    return Err(format!("associated equality on {} requires direct bound {owner}", eq.parameter));
+                }
+                if !associated.get(owner).is_some_and(|members| members.contains(eq.member.as_str())) {
+                    return Err(format!("undeclared associated type {owner}::{} in bound on {}", eq.member, eq.parameter));
+                }
+                let members = equalities.entry((&eq.parameter, owner)).or_default();
+                if !members.insert(eq.member.as_str()) {
+                    return Err(format!("duplicate associated equality {owner}::{} on {}", eq.member, eq.parameter));
+                }
+                if members.len() > MAX_ASSOC_EQUALITIES || scalar_tag(&eq.ty).is_none() {
+                    return Err(format!("associated bound allows at most {MAX_ASSOC_EQUALITIES} scalar equalities"));
+                }
+            }
             match (f.ret.reference(), &f.return_borrow) {
                 (Some((referent, exclusive)), Some(origin)) => {
                     let origin_type = f
@@ -1651,6 +1718,7 @@ mod tests {
             trait_ancestors: BTreeMap::new(),
             methods: BTreeMap::new(),
             trait_impls: BTreeSet::new(),
+            associated_impl_types: BTreeMap::new(),
             funcs: BTreeMap::new(),
             scopes: vec![BTreeMap::new()],
             current: None,
@@ -1802,6 +1870,7 @@ mod tests {
                         trait_ancestors: BTreeMap::new(),
                         methods: BTreeMap::new(),
                         trait_impls: BTreeSet::new(),
+                        associated_impl_types: BTreeMap::new(),
                         funcs: BTreeMap::new(),
                         scopes: vec![BTreeMap::new()],
                         current: None,

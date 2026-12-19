@@ -28,6 +28,9 @@ EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215
 WAREHOUSE_215 = "examples/warehouse215"
 WAREHOUSE_215_FILES = tuple(f"{WAREHOUSE_215}/{name}" for name in
                             ("README.md", "dur.project", "main.dur", "lib/stock.dur"))
+SEPARATE_INTERFACE_215 = "examples/separate-interface215"
+SEPARATE_INTERFACE_215_FILES = tuple(f"{SEPARATE_INTERFACE_215}/{name}" for name in
+                                     ("README.md", "provider/math.dur", "consumer/main.dur", "expected.duri"))
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
 PORTABLE_LOOP = "examples/portable_loop.dur"
@@ -104,6 +107,31 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
         for example in EXAMPLES_215:
             check([cli, "check", folder / example], work, sans, "OK")
             check([cli, "run", folder / example], work, env, "42", timeout=600)
+        example = folder / SEPARATE_INTERFACE_215
+        provider, consumer, expected_interface = (
+            example / name for name in ("provider/math.dur", "consumer/main.dur", "expected.duri")
+        )
+        expected_text = "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n"
+        emitted = run([cli, "emit-interface", provider], work, sans)
+        if emitted.returncode or emitted.stderr or emitted.stdout != expected_text:
+            raise ValueError(f"unexpected archive provider contract: {emitted!r}")
+        supplied = work / "supplied.duri"
+        supplied.write_bytes(emitted.stdout.encode("ascii"))
+        check([cli, "verify-interface", provider, expected_interface], work, sans, "OK (provider interface verified)")
+        check([cli, "check-with-interfaces", consumer, expected_interface, supplied], work, sans,
+              "OK (interface check only)")
+        incompatible_source = work / "incompatible-provider.dur"
+        incompatible_source.write_bytes(
+            b"module lib.math; pub pure int answer(bool enabled,int value){return value;}"
+        )
+        incompatible = run([cli, "emit-interface", incompatible_source], work, sans)
+        if incompatible.returncode or incompatible.stderr or incompatible.stdout == expected_text:
+            raise ValueError(f"could not independently compile an incompatible provider: {incompatible!r}")
+        supplied.write_bytes(incompatible.stdout.encode("ascii"))
+        rejected = run([cli, "check-with-interfaces", consumer, expected_interface, supplied], work, sans)
+        if (rejected.returncode != 1 or rejected.stdout
+                or "does not match expected interface" not in rejected.stderr):
+            raise ValueError(f"archive accepted an incompatible provider: {rejected!r}")
         warehouse = folder / WAREHOUSE_215
         check([cli, "package", "check", warehouse], work, sans, "OK")
         for profile in ("debug", "speed"):
@@ -345,7 +373,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
         sources["README-RU.md"] = ROOT / "tools/next/README-215-ZIP-RU.md"
         sources["docs/stability-gates-2.1.5.json"] = ROOT / "docs/stability-gates-2.1.5.json"
         sources["docs/DUR-2.1.5-READINESS-RU.md"] = ROOT / "docs/DUR-2.1.5-READINESS-RU.md"
-        for name in (*EXAMPLES_215, *WAREHOUSE_215_FILES, "docs/adr/0044-scalar-trait-associated-types.md",
+        for name in (*EXAMPLES_215, *WAREHOUSE_215_FILES, *SEPARATE_INTERFACE_215_FILES, "docs/adr/0044-scalar-trait-associated-types.md",
                      "docs/adr/0045-ownership-diagnostic-ranges.md",
                      "docs/adr/0046-signed-minimum-literal.md",
                      "docs/adr/0047-concrete-generic-records.md",
@@ -371,6 +399,11 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0078-locked-package-import-edges.md",
                      "docs/adr/0082-d3b1-atomic-transaction-batches.md",
                      "docs/adr/0086-separate-scalar-module-interfaces.md",
+                     "docs/adr/0090-separate-linux-provider-objects.md",
+                     "tools/workspace/dur_provider.py",
+                     "examples/separate_provider215/math.dur",
+                     "examples/separate_provider215/math.duri",
+                     "examples/separate_provider215/harness.c",
                      "docs/specification/DUR-2.1.5-generic-enums.md",
                      "docs/specification/DUR-2.1.5-scalar-core.md",
                      "docs/specification/DUR-2.1.5-scalar-core.ebnf",

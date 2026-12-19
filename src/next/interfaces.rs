@@ -1,6 +1,6 @@
 //! Bounded standalone interface compilation and check-only admission.
-use super::ast::{Expr, Function, Stmt, Type};
-use super::{module_scope, parse, project};
+use super::ast::{Expr, Function, Program, Stmt, Type};
+use super::{c_abi, module_scope, parse, project};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -144,6 +144,36 @@ impl Interface {
             .map_err(|why| format!("{}: {why}", path.display()))
     }
 
+    fn provider_aliases(&self) -> Result<BTreeMap<String, String>, String> {
+        if self.module.len() > 128 {
+            return Err("provider object module identity exceeds 128 bytes".into());
+        }
+        fn type_code(ty: Scalar) -> char {
+            match ty {
+                Scalar::Int => 'i',
+                Scalar::Bool => 'b',
+            }
+        }
+        use std::fmt::Write as _;
+        let mut module = "m".to_owned();
+        for byte in self.module.bytes() {
+            write!(module, "{byte:02x}").unwrap();
+        }
+        Ok(self
+            .signatures
+            .iter()
+            .map(|(name, sig)| {
+                let mut symbol = format!("{module}_f");
+                for byte in name.bytes() {
+                    write!(symbol, "{byte:02x}").unwrap();
+                }
+                write!(symbol, "_r{}_p", type_code(sig.result)).unwrap();
+                symbol.extend(sig.params.iter().copied().map(type_code));
+                (name.clone(), symbol)
+            })
+            .collect())
+    }
+
     fn format(&self) -> String {
         let mut text = format!("{HEADER}\n{}\n", self.module);
         for (name, signature) in &self.signatures {
@@ -180,7 +210,7 @@ impl Interface {
     }
 }
 
-fn compile_provider(entry: &Path) -> Result<Interface, String> {
+fn compile_provider(entry: &Path) -> Result<(Interface, Program), String> {
     let (module, body) = project::interface_provider_source(input_file(entry, MAX_SOURCE)?)?;
     if !module_path(&module) {
         return Err("invalid standalone interface module path".into());
@@ -221,6 +251,7 @@ fn compile_provider(entry: &Path) -> Result<Interface, String> {
         name: "main".into(),
         type_params: Vec::new(),
         type_bounds: Vec::new(),
+        bound_equalities: Vec::new(),
         params: Vec::new(),
         ret: Type::Int,
         return_borrow: None,
@@ -228,22 +259,56 @@ fn compile_provider(entry: &Path) -> Result<Interface, String> {
         body: vec![Stmt::Return(Expr::Int(0))],
     });
     let _verified = super::check_deterministic_program(&program)?;
-    Ok(Interface { module, signatures })
+    Ok((Interface { module, signatures }, program))
 }
 
 pub fn emit(entry: &Path) -> Result<String, String> {
-    Ok(compile_provider(entry)?.format())
+    Ok(compile_provider(entry)?.0.format())
 }
 
 pub fn verify(entry: &Path, expected: &Path) -> Result<(), String> {
     let expected = Interface::load(expected)?;
-    if compile_provider(entry)? != expected {
+    if compile_provider(entry)?.0 != expected {
         return Err(format!(
             "provider does not match expected interface for {}",
             expected.module
         ));
     }
     Ok(())
+}
+
+/// Emit the native ABI from the exact program that produced the checked contract.
+pub fn emit_provider_object(
+    provider: &Path,
+    expected: &Path,
+    namespace: &str,
+) -> Result<(c_abi::CAbi, String, Vec<String>), String> {
+    let expected = Interface::load(expected)?;
+    let (found, program) = compile_provider(provider)?;
+    if found != expected {
+        return Err(format!(
+            "provider does not match expected interface for {}",
+            expected.module
+        ));
+    }
+    let aliases = found.provider_aliases()?;
+    let code = c_abi::emit_provider(&program, namespace, &aliases)?;
+    let symbols = provider_symbols(&found, namespace)?;
+    Ok((code, found.format(), symbols))
+}
+
+fn provider_symbols(interface: &Interface, namespace: &str) -> Result<Vec<String>, String> {
+    let stem = c_abi::provider_stem(namespace)?;
+    Ok(interface
+        .provider_aliases()?
+        .into_values()
+        .map(|suffix| format!("{stem}_{suffix}"))
+        .collect())
+}
+
+/// Compute the required native symbol inventory from a canonical trusted contract.
+pub fn expected_provider_symbols(expected: &Path, namespace: &str) -> Result<Vec<String>, String> {
+    provider_symbols(&Interface::load(expected)?, namespace)
 }
 
 pub fn check(entry: &Path, pairs: &[PathBuf]) -> Result<(), String> {

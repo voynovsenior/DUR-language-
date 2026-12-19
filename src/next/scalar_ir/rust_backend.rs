@@ -24,6 +24,7 @@ fn ty(t: Ty) -> Cow<'static, str> {
     match t {
         Ty::Int => "i64".into(),
         Ty::Bool => "bool".into(),
+        Ty::CheckedIndex(_) => "usize".into(),
         Ty::Float => "f64".into(),
         Ty::Array(atom, len) => format!("[{}; {len}]", ty(Ty::from_atom(atom))).into(),
     }
@@ -33,6 +34,7 @@ fn default_value(t: Ty) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
         Ty::Bool => "false".into(),
+        Ty::CheckedIndex(_) => unreachable!("checked offsets are never local slots"),
         Ty::Float => "0.0f64".into(),
         Ty::Array(atom, len) => format!("[{}; {len}]", default_value(Ty::from_atom(atom))).into(),
     }
@@ -150,6 +152,34 @@ pub(super) fn emit_function(
                         i,
                         format_args!("dur_index({array}, {index})"),
                     );
+                }
+                Op::CheckIndex(slot) => {
+                    let index = pop(&mut stack);
+                    push(
+                        out,
+                        &mut stack,
+                        i,
+                        format_args!("dur_offset({index}, dur_slot_{slot}.len())"),
+                    );
+                }
+                Op::ReadIndexed(slot) => {
+                    let offset = stack.last().expect("verified offset");
+                    let value = format!("dur_value_{i}");
+                    writeln!(
+                        out,
+                        "                let {value} = dur_slot_value(&dur_slot_{slot}, {offset});"
+                    )
+                    .unwrap();
+                    stack.push(value);
+                }
+                Op::WriteIndexed(slot) => {
+                    let value = pop(&mut stack);
+                    let offset = pop(&mut stack);
+                    writeln!(
+                        out,
+                        "                dur_slot_set(&mut dur_slot_{slot}, {offset}, {value});"
+                    )
+                    .unwrap();
                 }
                 Op::Call(function) => {
                     let count = signatures[function].params.len();

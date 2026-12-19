@@ -1,4 +1,15 @@
 use super::{Error, ExprId, Kind, Local, Node, Parser, Token};
+use crate::lexer::Relation;
+
+pub(crate) enum LoopCondition {
+    NonZero(ExprId),
+    Compare {
+        lhs: ExprId,
+        op: Relation,
+        rhs: ExprId,
+        offset: usize,
+    },
+}
 
 pub(crate) struct StateParameter {
     pub name: String,
@@ -21,12 +32,12 @@ pub(crate) enum LoopKind {
     Assign(String, ExprId),
     Return(ExprId),
     If {
-        condition: ExprId,
+        condition: LoopCondition,
         yes: Vec<LoopStmt>,
         no: Vec<LoopStmt>,
     },
     While {
-        condition: ExprId,
+        condition: LoopCondition,
         body: Vec<LoopStmt>,
     },
     Block(Vec<LoopStmt>),
@@ -71,7 +82,20 @@ impl Parser<'_> {
                     let is_while = name == "while";
                     self.take()?;
                     self.sym(b'(')?;
-                    let condition = self.expr(0, 0)?;
+                    let lhs = self.expr(0, 0)?;
+                    let condition = match self.peek()?.kind {
+                        Kind::Rel(op) => {
+                            let offset = self.take()?.offset;
+                            let rhs = self.expr(0, 0)?;
+                            LoopCondition::Compare {
+                                lhs,
+                                op,
+                                rhs,
+                                offset,
+                            }
+                        }
+                        _ => LoopCondition::NonZero(lhs),
+                    };
                     self.sym(b')')?;
                     let branch = self.loop_body(depth + 1)?;
                     if is_while {

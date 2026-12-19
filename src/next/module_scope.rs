@@ -382,6 +382,11 @@ impl Resolver<'_> {
                 .trait_name(bound, exposed)
                 .map_err(|why| format!("bound on {parameter}: {why}"))?;
         }
+        for equality in &mut function.bound_equalities {
+            equality.trait_name = self
+                .trait_name(&equality.trait_name, exposed)
+                .map_err(|why| format!("bound on {}: {why}", equality.parameter))?;
+        }
         self.ty(&mut function.ret, exposed)
             .map_err(|why| format!("return type: {why}"))?;
         for (ty, name) in &mut function.params {

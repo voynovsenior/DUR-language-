@@ -388,6 +388,27 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
     Ok((token, end))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct FormatToken {
+    pub start: usize,
+    pub end: usize,
+    pub brace: i8,
+}
+
+pub(super) fn format_tokens(source: &str) -> Result<Vec<FormatToken>, String> {
+    Ok(lex(source)?.into_iter().filter_map(|item| {
+        if item.token == Token::Eof {
+            return None;
+        }
+        let brace = match item.token {
+            Token::Sym("{") => 1,
+            Token::Sym("}") => -1,
+            _ => 0,
+        };
+        Some(FormatToken { start: item.byte, end: item.end, brace })
+    }).collect())
+}
+
 fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
     if source.len() > MAX_SOURCE {
         return Err(error(0, "source limit (65536 bytes)"));

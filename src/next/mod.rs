@@ -11,6 +11,8 @@ mod deterministic;
 mod diagnostics;
 mod effects;
 mod emit;
+mod format;
+pub use format::format_source;
 mod generic_records;
 mod import_graph;
 mod inference;

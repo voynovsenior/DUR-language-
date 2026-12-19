@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+// Option<Option<int>> guards deliberately use a shape outside shallow
+// verified sums, and do not add statement/runtime charges.
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -174,7 +177,7 @@ fn array_values_and_first_traps_match_checked_ast_across_profiles() {
         d.put(
             "reference.dur",
             &format!(
-                "struct Guard{{bool ok; Option<int> ast_only;}} int main(){{if((Guard{{ok:true, ast_only:Option<int>::None}}).ok){{return {expression};}}return 0;}}"
+                "struct Guard{{bool ok; Option<Option<int>> ast_only;}} int main(){{if((Guard{{ok:true, ast_only:Option<Option<int>>::None}}).ok){{return {expression};}}return 0;}}"
             ),
         );
         assert!(projects(&d.rust("main.dur"), "main"));
@@ -208,10 +211,10 @@ fn array_values_do_not_change_the_statement_fuel_boundary() {
         d.put(
             "reference.dur",
             &format!(
-                "struct Guard{{bool ok; Option<int> ast_only;}} {}",
+                "struct Guard{{bool ok; Option<Option<int>> ast_only;}} {}",
                 source.replace(
                     "n<499997",
-                    "(Guard{ok:true, ast_only:Option<int>::None}).ok && n<499997"
+                    "(Guard{ok:true, ast_only:Option<Option<int>>::None}).ok && n<499997"
                 ),
             ),
         );
@@ -307,7 +310,7 @@ fn projected_array_mutation_agrees_with_ast_for_values_and_bounds_priority() {
         let tail = format!("{initial}{mutation} if (saved.child.values[0]==20) {{return r.child.values[0];}} return 0;");
         d.put("main.dur", &format!("{declaration} int main(){{{tail}}}"));
         d.put("reference.dur", &format!(
-            "{declaration} struct Guard{{bool ok;Option<int> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<int>::None}}).ok){{{tail}}}return 0;}}"
+            "{declaration} struct Guard{{bool ok;Option<Option<int>> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<Option<int>>::None}}).ok){{{tail}}}return 0;}}"
         ));
         assert!(projects(&d.rust("main.dur"), "main"));
         assert!(!projects(&d.rust("reference.dur"), "main"));

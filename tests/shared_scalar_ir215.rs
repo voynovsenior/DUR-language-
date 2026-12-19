@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+// Option<Option<int>> guards deliberately use a shape outside shallow
+// verified sums, and do not add statement/runtime charges.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -58,9 +61,9 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
     ] {
         let source = format!(
             r#"
-            struct BridgeGuard {{ bool ok; Option<int> ast_only; }}
+            struct BridgeGuard {{ bool ok; Option<Option<int>> ast_only; }}
             int legacy(bool fail) {{
-                if ((BridgeGuard {{ ok:true, ast_only:Option<int>::None }}).ok) {{ {outcome} }}
+                if ((BridgeGuard {{ ok:true, ast_only:Option<Option<int>>::None }}).ok) {{ {outcome} }}
                 return 0;
             }}
             int scalar(bool flag) {{
@@ -74,7 +77,7 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
                 return 0;
             }}
             int main() {{
-                if ((BridgeGuard {{ ok:true, ast_only:Option<int>::None }}).ok) {{ return scalar({condition}); }}
+                if ((BridgeGuard {{ ok:true, ast_only:Option<Option<int>>::None }}).ok) {{ return scalar({condition}); }}
                 return 0;
             }}
         "#
@@ -83,10 +86,10 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+                "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
                 source.replace(
                     "flag || !false",
-                    "(Guard { ok:true, ast_only:Option<int>::None }).ok && (flag || !false)"
+                    "(Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && (flag || !false)"
                 )
             ),
         )
@@ -140,10 +143,10 @@ fn common_scalar_build_and_legacy_ast_agree_on_exact_runtime_fuel() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+                "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
                 source.replace(
                     "n < 499997",
-                    "(Guard { ok:true, ast_only:Option<int>::None }).ok && n < 499997"
+                    "(Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && n < 499997"
                 )
             ),
         )
@@ -204,15 +207,15 @@ fn float_ir_and_checked_ast_agree_on_subnormals_short_circuit_and_traps() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+                "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
                 source
                     .replace(
                         "if (!pick)",
-                        "if ((Guard { ok:true, ast_only:Option<int>::None }).ok && !pick)"
+                        "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && !pick)"
                     )
                     .replace(
                         "if (v ==",
-                        "if ((Guard { ok:true, ast_only:Option<int>::None }).ok && v =="
+                        "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && v =="
                     )
             ),
         )
@@ -290,14 +293,14 @@ fn array_ir_matches_ast_value_and_evaluation_order_across_profiles() {
     fs::write(
         &reference,
         format!(
-            "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+            "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
             program
                 .replace(
                     "return a;",
-                    "if ((Guard { ok:true, ast_only:Option<int>::None }).ok) { return a; } return [0,0];"
+                    "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok) { return a; } return [0,0];"
                 )
-                .replace("if (pick)", "if ((Guard { ok:true, ast_only:Option<int>::None }).ok && pick)")
-                .replace("if (ok[1])", "if ((Guard { ok:true, ast_only:Option<int>::None }).ok && ok[1])")
+                .replace("if (pick)", "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && pick)")
+                .replace("if (ok[1])", "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && ok[1])")
         ),
     )
     .unwrap();
@@ -337,7 +340,7 @@ fn array_ir_matches_ast_value_and_evaluation_order_across_profiles() {
     ] {
         fs::write(&main, format!("int main() {{ return {expression}; }}")).unwrap();
         fs::write(&reference, format!(
-            "struct Guard {{ bool ok; Option<int> ast_only; }} int main() {{ if ((Guard {{ ok:true, ast_only:Option<int>::None }}).ok) {{ return {expression}; }} return 0; }}"
+            "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} int main() {{ if ((Guard {{ ok:true, ast_only:Option<Option<int>>::None }}).ok) {{ return {expression}; }} return 0; }}"
         )).unwrap();
         let actual = cli("run", Some("speed"), &main);
         let legacy = cli("run", Some("speed"), &reference);
@@ -399,10 +402,10 @@ fn indexed_mutation_keeps_offset_live_across_short_circuit_and_matches_ast() {
     fs::write(
         &reference,
         format!(
-            "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+            "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
             program.replace(
                 "if (b[1])",
-                "if ((Guard { ok:true, ast_only:Option<int>::None }).ok && b[1])"
+                "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && b[1])"
             )
         ),
     )
@@ -460,7 +463,7 @@ fn indexed_mutation_traps_before_rhs_and_keeps_exact_runtime_fuel() {
         let tail = format!("mut int[1] a=[9223372036854775807]; {mutation} return a[0];");
         fs::write(&main, format!("int main(){{{tail}}}")).unwrap();
         fs::write(&reference, format!(
-            "struct Guard {{ bool ok; Option<int> ast_only; }} int main(){{if ((Guard {{ ok:true, ast_only:Option<int>::None }}).ok) {{{tail}}} return 0;}}"
+            "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} int main(){{if ((Guard {{ ok:true, ast_only:Option<Option<int>>::None }}).ok) {{{tail}}} return 0;}}"
         )).unwrap();
         let actual = cli("run", Some("speed"), &main);
         let legacy = cli("run", Some("speed"), &reference);
@@ -481,10 +484,10 @@ fn indexed_mutation_traps_before_rhs_and_keeps_exact_runtime_fuel() {
         fs::write(
             &reference,
             format!(
-                "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+                "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
                 source.replace(
                     "a[0] < 499997",
-                    "(Guard { ok:true, ast_only:Option<int>::None }).ok && a[0] < 499997"
+                    "(Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && a[0] < 499997"
                 )
             ),
         )
@@ -529,18 +532,18 @@ fn flat_record_ir_preserves_nominal_values_calls_and_field_order() {
     "#;
     fs::write(&main, program).unwrap();
     let mixed = format!(
-        "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+        "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
         program.replace(
             "return Pair { n: n, tag: 0.25, ready: true };",
-            "if ((Guard { ok:true, ast_only:Option<int>::None }).ok) { return Pair { n:n, tag:0.25, ready:true }; } return Pair { n:0,tag:0.0,ready:false };"
+            "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok) { return Pair { n:n, tag:0.25, ready:true }; } return Pair { n:0,tag:0.0,ready:false };"
         )
     );
     fs::write(&hybrid, &mixed).unwrap();
     fs::write(&reference, mixed
-        .replace("if (condition &&", "if ((Guard { ok:true, ast_only:Option<int>::None }).ok && condition &&")
+        .replace("if (condition &&", "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok && condition &&")
         .replace(
             "return eval(q, true || 1 / 0 == 0, p);",
-            "if ((Guard { ok:true, ast_only:Option<int>::None }).ok) { return eval(q, true || 1 / 0 == 0, p); } return 0;"
+            "if ((Guard { ok:true, ast_only:Option<Option<int>>::None }).ok) { return eval(q, true || 1 / 0 == 0, p); } return 0;"
         )
     ).unwrap();
     for (file, expected) in [
@@ -594,7 +597,7 @@ fn flat_record_ir_preserves_nominal_values_calls_and_field_order() {
         let literal = format!("R r = R {{{fields}}}; return r.first;");
         fs::write(&main, format!("{declarations} int main(){{{literal}}}")).unwrap();
         fs::write(&reference, format!(
-            "{declarations} struct Guard{{bool ok; Option<int> ast_only;}} int main(){{if ((Guard{{ok:true, ast_only:Option<int>::None}}).ok) {{{literal}}} return 0;}}"
+            "{declarations} struct Guard{{bool ok; Option<Option<int>> ast_only;}} int main(){{if ((Guard{{ok:true, ast_only:Option<Option<int>>::None}}).ok) {{{literal}}} return 0;}}"
         )).unwrap();
         let actual = cli("run", Some("speed"), &main);
         let legacy = cli("run", Some("speed"), &reference);
@@ -617,7 +620,7 @@ fn flat_record_projection_cap_and_non_scalar_record_fallback_are_local() {
     for reads in [15, 16] {
         let expression = "v.f0+".repeat(reads - 1) + "v.f0";
         fs::write(&main, format!(
-            "struct Wide{{ {fields} }} struct Nested{{ Wide inner; Option<int> unsupported; }} int sum(Wide v){{return {expression};}} int nested(Nested v){{return v.inner.f0;}} int main(){{return 42;}}"
+            "struct Wide{{ {fields} }} struct Nested{{ Wide inner; Option<Option<int>> unsupported; }} int sum(Wide v){{return {expression};}} int nested(Nested v){{return v.inner.f0;}} int main(){{return 42;}}"
         )).unwrap();
         let generated = cli("emit-rust", None, &main);
         assert!(generated.status.success(), "{generated:?}");
@@ -657,18 +660,18 @@ fn nested_record_ir_and_ast_keep_nominal_calls_projection_and_inner_field_order(
     "#;
     fs::write(&main, source).unwrap();
     let mixed = format!(
-        "struct Guard {{ bool ok; Option<int> ast_only; }} {}",
+        "struct Guard {{ bool ok; Option<Option<int>> ast_only; }} {}",
         source.replace(
             "return Outer { extra: 2, part: Middle { enabled: true, leaf: Leaf { fraction:0.25, n:n } } };",
-            "if ((Guard {ok:true, ast_only:Option<int>::None}).ok) { return Outer { extra:2, part:Middle {enabled:true,leaf:Leaf{fraction:0.25,n:n}} }; } return Outer {extra:0,part:Middle{enabled:false,leaf:Leaf{fraction:0.0,n:0}}};"
+            "if ((Guard {ok:true, ast_only:Option<Option<int>>::None}).ok) { return Outer { extra:2, part:Middle {enabled:true,leaf:Leaf{fraction:0.25,n:n}} }; } return Outer {extra:0,part:Middle{enabled:false,leaf:Leaf{fraction:0.0,n:0}}};"
         )
     );
     fs::write(&hybrid, &mixed).unwrap();
     fs::write(&reference, mixed
-        .replace("if (check &&", "if ((Guard {ok:true, ast_only:Option<int>::None}).ok && check &&")
+        .replace("if (check &&", "if ((Guard {ok:true, ast_only:Option<Option<int>>::None}).ok && check &&")
         .replace(
             "return read(copy.part, true || 1 / 0 == 0, copy.extra);",
-            "if ((Guard {ok:true, ast_only:Option<int>::None}).ok) { return read(copy.part, true || 1 / 0 == 0, copy.extra); } return 0;"
+            "if ((Guard {ok:true, ast_only:Option<Option<int>>::None}).ok) { return read(copy.part, true || 1 / 0 == 0, copy.extra); } return 0;"
         )
     ).unwrap();
     for (file, in_ir) in [
@@ -723,7 +726,7 @@ fn nested_record_ir_and_ast_keep_nominal_calls_projection_and_inner_field_order(
         let tail = format!("Top t = Top {{inner: Part {{{fields}}}}}; return t.inner.first;");
         fs::write(&main, format!("{declarations} int main(){{{tail}}}")).unwrap();
         fs::write(&reference, format!(
-            "{declarations} struct Guard{{bool ok; Option<int> ast_only;}} int main(){{if ((Guard{{ok:true, ast_only:Option<int>::None}}).ok) {{{tail}}} return 0;}}"
+            "{declarations} struct Guard{{bool ok; Option<Option<int>> ast_only;}} int main(){{if ((Guard{{ok:true, ast_only:Option<Option<int>>::None}}).ok) {{{tail}}} return 0;}}"
         )).unwrap();
         let actual = cli("run", Some("speed"), &main);
         let legacy = cli("run", Some("speed"), &reference);
@@ -788,10 +791,10 @@ fn nested_record_writes_match_ast_across_profiles_and_preserve_copy_isolation() 
     fs::write(
         &reference,
         format!(
-            "struct Guard {{bool ok; Option<int> ast_only;}} {}",
+            "struct Guard {{bool ok; Option<Option<int>> ast_only;}} {}",
             program.replace(
                 "if (r.part.ready",
-                "if ((Guard {ok:true, ast_only:Option<int>::None}).ok && r.part.ready"
+                "if ((Guard {ok:true, ast_only:Option<Option<int>>::None}).ok && r.part.ready"
             )
         ),
     )
@@ -847,7 +850,7 @@ fn projected_copy_writes_keep_trap_order_fuel_and_source_rejections() {
         );
         fs::write(&main, format!("{declarations} int main(){{{tail}}}")).unwrap();
         fs::write(&reference, format!(
-            "{declarations} struct Guard{{bool ok; Option<int> ast_only;}} int main(){{if ((Guard{{ok:true, ast_only:Option<int>::None}}).ok) {{{tail}}} return 0;}}"
+            "{declarations} struct Guard{{bool ok; Option<Option<int>> ast_only;}} int main(){{if ((Guard{{ok:true, ast_only:Option<Option<int>>::None}}).ok) {{{tail}}} return 0;}}"
         )).unwrap();
         let ir = cli("run", Some("speed"), &main);
         let ast = cli("run", Some("speed"), &reference);
@@ -866,10 +869,10 @@ fn projected_copy_writes_keep_trap_order_fuel_and_source_rejections() {
         fs::write(
             &reference,
             format!(
-                "struct Guard{{bool ok; Option<int> ast_only;}} {}",
+                "struct Guard{{bool ok; Option<Option<int>> ast_only;}} {}",
                 program.replace(
                     "r.leaf.n < 499997",
-                    "(Guard{ok:true, ast_only:Option<int>::None}).ok && r.leaf.n < 499997"
+                    "(Guard{ok:true, ast_only:Option<Option<int>>::None}).ok && r.leaf.n < 499997"
                 )
             ),
         )
@@ -973,10 +976,10 @@ fn nested_record_array_values_and_whole_field_writes_agree_with_checked_ast() {
     "#;
     fs::write(&main, program).unwrap();
     let mixed = format!(
-        "struct Guard {{bool ok; Option<int> ast_only;}} {}",
+        "struct Guard {{bool ok; Option<Option<int>> ast_only;}} {}",
         program.replace(
             "return Outer { bias:0, inner:Inner { numbers:[n,2], flags:[false,false], weights:[0.5] } };",
-            "if ((Guard{ok:true,ast_only:Option<int>::None}).ok) { return Outer {bias:0,inner:Inner{numbers:[n,2],flags:[false,false],weights:[0.5]}}; } return Outer{bias:0,inner:Inner{numbers:[0,0],flags:[false,false],weights:[0.0]}};"
+            "if ((Guard{ok:true,ast_only:Option<Option<int>>::None}).ok) { return Outer {bias:0,inner:Inner{numbers:[n,2],flags:[false,false],weights:[0.5]}}; } return Outer{bias:0,inner:Inner{numbers:[0,0],flags:[false,false],weights:[0.0]}};"
         )
     );
     fs::write(&hybrid, &mixed).unwrap();
@@ -985,11 +988,11 @@ fn nested_record_array_values_and_whole_field_writes_agree_with_checked_ast() {
         mixed
             .replace(
                 "if (check)",
-                "if ((Guard{ok:true,ast_only:Option<int>::None}).ok && check)",
+                "if ((Guard{ok:true,ast_only:Option<Option<int>>::None}).ok && check)",
             )
             .replace(
                 "if (previous.",
-                "if ((Guard{ok:true,ast_only:Option<int>::None}).ok && previous.",
+                "if ((Guard{ok:true,ast_only:Option<Option<int>>::None}).ok && previous.",
             ),
     )
     .unwrap();
@@ -1046,7 +1049,7 @@ fn nested_record_array_values_and_whole_field_writes_agree_with_checked_ast() {
     ] {
         fs::write(&main, format!("{declarations} int main(){{{tail}}}")).unwrap();
         fs::write(&reference, format!(
-            "{declarations} struct Guard{{bool ok;Option<int> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<int>::None}}).ok) {{{tail}}} return 0;}}"
+            "{declarations} struct Guard{{bool ok;Option<Option<int>> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<Option<int>>::None}}).ok) {{{tail}}} return 0;}}"
         )).unwrap();
         let ir = cli("run", Some("speed"), &main);
         let ast = cli("run", Some("speed"), &reference);
@@ -1125,10 +1128,10 @@ fn composed_indexed_writes_preserve_nominal_slots_and_copy_isolation() {
     fs::write(
         &reference,
         format!(
-            "struct Guard{{bool ok;Option<int> ast_only;}} {}",
+            "struct Guard{{bool ok;Option<Option<int>> ast_only;}} {}",
             program.replace(
                 "if (r.part.flags[0]",
-                "if ((Guard{ok:true,ast_only:Option<int>::None}).ok && r.part.flags[0]"
+                "if ((Guard{ok:true,ast_only:Option<Option<int>>::None}).ok && r.part.flags[0]"
             )
         ),
     )
@@ -1197,7 +1200,7 @@ fn composed_indexed_write_checks_bounds_before_rhs_and_retains_native_metering()
         let tail = format!("mut Outer r=Outer{{child:Inner{{values:[9223372036854775807]}}}}; {write} return r.child.values[0];");
         fs::write(&main, format!("{declarations} int main(){{{tail}}}")).unwrap();
         fs::write(&reference, format!(
-            "{declarations} struct Guard{{bool ok;Option<int> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<int>::None}}).ok){{{tail}}}return 0;}}"
+            "{declarations} struct Guard{{bool ok;Option<Option<int>> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<Option<int>>::None}}).ok){{{tail}}}return 0;}}"
         )).unwrap();
         let ir = cli("run", Some("speed"), &main);
         let ast = cli("run", Some("speed"), &reference);
@@ -1219,10 +1222,10 @@ fn composed_indexed_write_checks_bounds_before_rhs_and_retains_native_metering()
         fs::write(
             &reference,
             format!(
-                "struct Guard{{bool ok;Option<int> ast_only;}} {}",
+                "struct Guard{{bool ok;Option<Option<int>> ast_only;}} {}",
                 source.replace(
                     "r.child.values[0]<499997",
-                    "(Guard{ok:true,ast_only:Option<int>::None}).ok && r.child.values[0]<499997"
+                    "(Guard{ok:true,ast_only:Option<Option<int>>::None}).ok && r.child.values[0]<499997"
                 )
             ),
         )

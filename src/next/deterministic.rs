@@ -69,6 +69,7 @@ impl Profile<'_> {
             Type::Array(item, len) if self.native => {
                 (1..=64).contains(len) && matches!(**item, Type::Int | Type::Bool | Type::Float)
             }
+            kind if self.native => super::scalar_ir::admits_scalar_sum(kind),
             _ => false,
         };
         if admitted {
@@ -118,6 +119,17 @@ impl Profile<'_> {
                     self.body(yes)?;
                     self.body(no)?;
                 }
+                Stmt::Match { value, arms }
+                    if self.native
+                        && arms
+                            .iter()
+                            .all(|arm| matches!(arm.enum_name.as_str(), "Option" | "Result")) =>
+                {
+                    self.expression(value)?;
+                    for arm in arms {
+                        self.body(&arm.body)?;
+                    }
+                }
                 Stmt::While { cond, body } => {
                     self.expression(cond)?;
                     self.body(body)?;
@@ -139,6 +151,13 @@ impl Profile<'_> {
             Expr::Array(items) if self.native => {
                 for item in items {
                     self.expression(item)?;
+                }
+                Ok(())
+            }
+            Expr::StdVariant(kind, _, args) if self.native => {
+                self.scalar(kind, "constructor type")?;
+                for arg in args {
+                    self.expression(arg)?;
                 }
                 Ok(())
             }

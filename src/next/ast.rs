@@ -192,12 +192,14 @@ pub struct TraitImpl {
 pub struct StructDef {
     pub name: String,
     pub type_params: Vec<String>,
+    pub(super) has_concrete_projections: bool,
     pub fields: Vec<(Type, String)>,
 }
 #[derive(Debug)]
 pub struct EnumDef {
     pub name: String,
     pub type_params: Vec<String>,
+    pub(super) has_concrete_projections: bool,
     pub variants: Vec<(String, Vec<Type>)>,
 }
 pub const MAX_DIRECT_TRAIT_OBLIGATIONS: usize = 8;

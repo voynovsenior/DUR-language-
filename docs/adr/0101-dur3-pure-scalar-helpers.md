@@ -1,5 +1,8 @@
 # ADR 0101: inlined pure scalar helpers in transaction source
 
+This records the original helper subset. [ADR 0121](0121-dur3-acyclic-helper-chains.md)
+extends it with acyclic helper-to-helper calls.
+
 An explicit DUR3 source file may declare up to 16 helpers before its
 ordinary `main` entry. Each declaration is
 `pure int NAME([int PARAM, ...]) { return EXPRESSION; }` (either spelling

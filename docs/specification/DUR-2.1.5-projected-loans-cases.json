@@ -41,6 +41,10 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-PROVENANCE-ALIASES": [
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -98,16 +102,43 @@
       }
     },
     {
-      "id": "loan-domain-not-a-local-binding",
-      "rule": "DUR-PROVENANCE-DOMAIN",
+      "id": "loan-alias-local-only-shared-and-exclusive",
+      "rule": "DUR-PROVENANCE-ALIASES",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} int main(){mut Pair q=make();mut ref Pair parent=mut ref q;{mut ref Pair child=parent;mut ref int x=mut ref child.left;*x=21;}{ref Pair child=ref parent;if(child.right!=20){return 1;}}ref Pair read=ref q;int n=read.left;q.right=21;return n+q.right;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-alias-not-a-rebindable-slot",
+      "rule": "DUR-PROVENANCE-ALIASES",
       "operation": "check-reject",
       "entry": "source",
       "files": {
-        "main.dur": "struct Leaf{int value;bool flag;} struct Pair{Leaf left;Leaf right;} Pair make(){return Pair{left:Leaf{value:21,flag:true},right:Leaf{value:20,flag:false}};} ref int pick(ref Pair p) from p.left.value {return ref p.left.value;} ref int same(ref int x) from x {return x;} int main(){Pair q=make();ref Pair x=ref q;return 0;}"
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} int main(){mut Pair q=make();mut mut ref Pair x=mut ref q;return 0;}"
       },
       "expected": {
         "stage": "type",
-        "message": "main: record references are scoped parameters, not local binding types"
+        "message": "main: record reference bindings cannot be mutable"
+      }
+    },
+    {
+      "id": "loan-alias-cannot-upgrade-shared-loan",
+      "rule": "DUR-PROVENANCE-ALIASES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;} Pair make(){return Pair{left:20,right:20};} int main(){mut Pair q=make();ref Pair x=ref q;mut ref Pair w=mut ref x;return w.left;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: cannot reborrow a shared record reference exclusively"
       }
     },
     {
@@ -133,7 +164,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "no: cannot borrow a field mutably through a shared record parameter"
+        "message": "no: cannot borrow a field mutably through a shared record reference"
       }
     },
     {

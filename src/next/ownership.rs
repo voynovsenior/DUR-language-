@@ -423,7 +423,10 @@ impl<'a> Graph<'a> {
                         self.step(Event::Init(id))?;
                         Binding::Owner(id)
                     }
-                    Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => {
+                    Type::RefBytes
+                    | Type::MutRefBytes
+                    | Type::ScalarRef(..)
+                    | Type::RecordRef(..) => {
                         Binding::Ref(rhs.ok_or("DUR-O004: missing loan initializer")?)
                     }
                     Type::Named(_) | Type::Option(_) | Type::Result(..) => {

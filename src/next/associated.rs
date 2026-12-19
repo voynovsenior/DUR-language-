@@ -473,7 +473,10 @@ impl<'a> Projections<'a> {
 /// required methods and coherence; neither this pass nor scope resolution
 /// admits execution or code generation.
 pub(super) fn normalize_projections(program: &mut Program) -> Result<(), String> {
-    if !program.functions.iter().any(|f| f.has_concrete_projections) {
+    if !program.functions.iter().any(|f| f.has_concrete_projections)
+        && !program.structs.iter().any(|s| s.has_concrete_projections)
+        && !program.enums.iter().any(|e| e.has_concrete_projections)
+    {
         return Ok(());
     }
     let mut index = Projections {
@@ -496,6 +499,30 @@ pub(super) fn normalize_projections(program: &mut Program) -> Result<(), String>
                 .entry(tag)
                 .and_modify(|previous| *previous = None)
                 .or_insert(Some(implementation));
+        }
+    }
+    for record in program
+        .structs
+        .iter_mut()
+        .filter(|s| s.has_concrete_projections)
+    {
+        for (ty, field) in &mut record.fields {
+            index
+                .resolve_type(ty)
+                .map_err(|why| format!("{}.{field} field: {why}", record.name))?;
+        }
+    }
+    for enumeration in program
+        .enums
+        .iter_mut()
+        .filter(|e| e.has_concrete_projections)
+    {
+        for (tag, types) in &mut enumeration.variants {
+            for ty in types {
+                index
+                    .resolve_type(ty)
+                    .map_err(|why| format!("{}::{tag} payload: {why}", enumeration.name))?;
+            }
         }
     }
     for function in program

@@ -16,6 +16,7 @@ enum Target {
     X64,
     Arm64,
     MacArm64,
+    MacX64,
 }
 impl Target {
     fn parse(name: &OsStr) -> Result<Self, Box<dyn Error>> {
@@ -23,8 +24,9 @@ impl Target {
             Some("linux-x86_64-gnu") => Ok(Self::X64),
             Some("linux-aarch64-gnu") => Ok(Self::Arm64),
             Some("macos-arm64") => Ok(Self::MacArm64),
+            Some("macos-x64") => Ok(Self::MacX64),
             _ => Err(
-                "expected linux-x86_64-gnu, linux-aarch64-gnu or macos-arm64 provider target"
+                "expected linux-x86_64-gnu, linux-aarch64-gnu, macos-arm64 or macos-x64 provider target"
                     .into(),
             ),
         }
@@ -34,7 +36,12 @@ impl Target {
         match self {
             Self::X64 => super::freestanding214::validate(bytes, 62, symbols),
             Self::Arm64 => super::freestanding214::validate(bytes, 183, symbols),
-            Self::MacArm64 => super::provider_macho::validate(bytes, symbols),
+            Self::MacArm64 => {
+                super::provider_macho::validate(bytes, super::provider_macho::Arch::Arm64, symbols)
+            }
+            Self::MacX64 => {
+                super::provider_macho::validate(bytes, super::provider_macho::Arch::X64, symbols)
+            }
         }
     }
 
@@ -43,6 +50,7 @@ impl Target {
             Self::X64 => "x86_64-unknown-none",
             Self::Arm64 => "aarch64-unknown-none",
             Self::MacArm64 => "aarch64-apple-darwin",
+            Self::MacX64 => "x86_64-apple-darwin",
         }
     }
 }
@@ -62,8 +70,10 @@ fn host() -> Result<Target, Box<dyn Error>> {
         Ok(Target::Arm64)
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Ok(Target::MacArm64)
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Ok(Target::MacX64)
     } else {
-        Err("provider builds require Linux GNU x86-64/AArch64 or macOS arm64".into())
+        Err("provider builds require Linux GNU x86-64/AArch64 or macOS arm64/x86-64".into())
     }
 }
 
@@ -117,7 +127,7 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
     let stage = super::Stage::new(&env::temp_dir())?;
     fs::write(stage.0.join("library.rs"), code.rust)?;
     let mut compiler = Command::new("rustc");
-    if matches!(target, Target::X64) {
+    if matches!(target, Target::X64 | Target::MacX64) {
         compiler.args(["-C", "no-redzone=yes"]);
     }
     let result = compiler

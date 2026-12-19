@@ -143,8 +143,8 @@ fn missing_ambiguous_malformed_or_wrong_exact_projections_fail_closed() {
         ("trait A{type O;} impl A for int{type O=int;} <int as A>::Missing f(){return 0;}int main(){return 0;}", "undeclared associated type A::Missing"),
         ("trait A{type O; static int compute(Self x);} impl A for int{type O=int;} <int as A>::O f(){return 0;}int main(){return 0;}", "missing static method"),
         ("trait A{type O;} impl A for int{type O=bool;} <int as A>::O f(){return 0;}int main(){return 0;}", "type mismatch"),
-        ("trait A{type O;} impl A for int{type O=int;} struct Box{<int as A>::O item;}int main(){return 0;}", "concrete associated projections require an ordinary function"),
-        ("trait A{type O;} impl A for int{type O=int;} struct Box<T>{T item;} struct Outer{Box<<int as A>::O> item;}int main(){return 0;}", "concrete associated projections require an ordinary function"),
+        ("trait A{type O;static int compute(Self x){<int as A>::O item=0;return item;}} int main(){return 0;}", "concrete associated projections require an ordinary function or data declaration"),
+        ("trait A{type O;} impl A for int{type O=<int as A>::O;} int main(){return 0;}", "concrete associated projections require an ordinary function or data declaration"),
     ] {
         dir.put("main.dur", program);
         dir.check(expected);

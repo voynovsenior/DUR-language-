@@ -88,6 +88,7 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
             record_instances.push(StructDef {
                 name: application(&def.name, signature),
                 type_params: Vec::new(),
+                has_concrete_projections: false,
                 fields: def
                     .fields
                     .iter()
@@ -111,6 +112,7 @@ pub(super) fn materialize(program: &mut Program) -> Result<(), String> {
             enum_instances.push(EnumDef {
                 name: application(&def.name, signature),
                 type_params: Vec::new(),
+                has_concrete_projections: false,
                 variants: def
                     .variants
                     .iter()

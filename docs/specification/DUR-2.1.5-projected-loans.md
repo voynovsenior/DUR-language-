@@ -3,6 +3,7 @@
 Partial executable inventory for
 [ADR 0102](../adr/0102-shared-record-projection-lifetimes.md) and
 the concrete generic record extension in [ADR 0112](../adr/0112-concrete-generic-record-projection-loans.md).
+The local alias cases also exercise [ADR 0117](../adr/0117-local-named-record-reference-aliases.md).
 It specifies shared int/bool loans returned from named shared record
 parameters in the ordinary native profile. It does not specify exclusive
 projected return rules, arbitrary region inference, abstract generic
@@ -14,8 +15,8 @@ An ordinary function can take a shared `ref Record` parameter when
 the named record or concrete generic record contains only int/int64 or bool leaves,
 possibly nested. The parameter permits read-only field access. A caller
 may lend a named whole record binding or forward a matching shared record
-parameter. This profile does not store a reference to a whole record in a
-local or aggregate, return it as a whole value, or infer it as a generic type.
+parameter. It does not store a record reference in an aggregate, return a
+whole record reference, or infer it as a generic type.
 
 ### `DUR-PROVENANCE-INSTANCES`
 
@@ -28,6 +29,18 @@ fields unrelated to the chosen result. A bare template is not a record
 type, and argument inference of a borrowed template is not supported.
 A non-generic record can also project into a concrete generic record
 field when its own layout is eligible.
+
+### `DUR-PROVENANCE-ALIASES`
+
+A named local can immutably bind an initialized shared or exclusive loan
+of an eligible record. Initializers can borrow a named owner or reborrow
+an existing reference of matching nominal type. Binding an existing
+exclusive reference by name reborrows it; the parent can be reused after
+the child's last use. The alias does not create a new provenance root,
+and an exclusive ancestor's whole-record guard is not bypassed by making
+a shared alias. A scalar result that outlives the alias still inherits the
+original loan. Bindings cannot be reassigned, shared loans cannot be
+upgraded, and local owners cannot escape through a borrowed scalar result.
 
 ### `DUR-PROVENANCE-PATH`
 

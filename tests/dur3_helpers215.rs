@@ -39,7 +39,6 @@ fn helper_boundaries_fail_closed_even_for_unused_or_skipped_code() {
     for source in [
         "pure int bad(int n) { return state; } int main(int state){return state;}",
         "pure int recurse(int n) { return recurse(n); } int main(){return 0;}",
-        "pure int other(int a) { return a; } pure int bad(int a) { return other(a); } int main(){return 0;}",
         "pure int helper(mut int n) { return n; } int main(){return 0;}",
         "pure int helper(int n) { n = 1; return n; } int main(){return 0;}",
         "pure int helper(int n) { return n; } pure int helper(){return 0;} int main(){return 0;}",

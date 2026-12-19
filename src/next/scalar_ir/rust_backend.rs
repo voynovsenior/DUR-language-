@@ -1,8 +1,8 @@
 //! Translate verified blocks to native Rust control flow. Compiler-generated
 //! identifiers refer to numbered functions, locals, blocks and temporaries.
 use super::{
-    ArrayPlace, Binary, Exit, Graph, Id, LinkedFunction, Op, RecordTable, Signature, Ty, Unary,
-    VerifiedFunction, VerifiedProgram,
+    ArrayPlace, Binary, Case, Exit, Graph, Id, LinkedFunction, Op, RecordTable, Signature,
+    SumShape, Ty, Unary, VerifiedFunction, VerifiedProgram,
 };
 use std::borrow::Cow;
 use std::fmt::{Arguments, Write as _};
@@ -58,6 +58,17 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
         Ty::CapturedField(_) => "()".into(),
         Ty::Float => "f64".into(),
         Ty::Record(id) => records.layouts[id].symbol.as_str().into(),
+        Ty::Sum(SumShape::Option(atom)) => format!(
+            "::std::option::Option<{}>",
+            ty(Ty::from_atom(atom), records)
+        )
+        .into(),
+        Ty::Sum(SumShape::Result(ok, err)) => format!(
+            "::std::result::Result<{}, {}>",
+            ty(Ty::from_atom(ok), records),
+            ty(Ty::from_atom(err), records)
+        )
+        .into(),
         Ty::Array(atom, len) => format!("[{}; {len}]", ty(Ty::from_atom(atom), records)).into(),
     }
 }
@@ -70,6 +81,12 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
             unreachable!("checked lvalues are never local slots")
         }
         Ty::Float => "0.0f64".into(),
+        Ty::Sum(SumShape::Option(_)) => "::std::option::Option::None".into(),
+        Ty::Sum(SumShape::Result(ok, _)) => format!(
+            "::std::result::Result::Ok({})",
+            default_value(Ty::from_atom(ok), records)
+        )
+        .into(),
         Ty::Array(atom, len) => {
             format!("[{}; {len}]", default_value(Ty::from_atom(atom), records)).into()
         }
@@ -197,6 +214,16 @@ pub(super) fn emit_function(
                     let items = stack.split_off(stack.len() - len).join(", ");
                     push(out, &mut stack, i, format_args!("[{items}]"));
                 }
+                Op::MakeSum(sum, case) => {
+                    let kind = ty(Ty::Sum(sum), records);
+                    let tag = sum.tag(case);
+                    if sum.payload(case).is_some() {
+                        let value = pop(&mut stack);
+                        push(out, &mut stack, i, format_args!("<{kind}>::{tag}({value})"));
+                    } else {
+                        push(out, &mut stack, i, format_args!("<{kind}>::{tag}"));
+                    }
+                }
                 Op::MakeRecord(id, ref order) => {
                     let layout = &records.layouts[id];
                     let items = stack.split_off(stack.len() - order.len());
@@ -293,6 +320,27 @@ pub(super) fn emit_function(
                 out.push_str(" } else { ");
                 target(out, no, &stack);
                 out.push_str(" };\n");
+            }
+            Exit::Match(sum, targets) => {
+                let value = pop(&mut stack);
+                writeln!(out, "                dur_next = match {value} {{").unwrap();
+                for (case, to) in Case::ALL.into_iter().zip(targets) {
+                    let path = match sum {
+                        SumShape::Option(_) => "::std::option::Option",
+                        SumShape::Result(..) => "::std::result::Result",
+                    };
+                    let tag = sum.tag(case);
+                    write!(out, "                    {path}::{tag}").unwrap();
+                    if sum.payload(case).is_some() {
+                        out.push_str("(dur_payload) => ");
+                        target(out, to, &["dur_payload".to_owned()]);
+                    } else {
+                        out.push_str(" => ");
+                        target(out, to, &[]);
+                    }
+                    out.push_str(",\n");
+                }
+                out.push_str("                };\n");
             }
         }
         out.push_str("            }\n");

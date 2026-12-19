@@ -341,6 +341,18 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
             if os.path.lexists(never) or initial.read_bytes() != b"D3S1" + struct.pack("<Iqq", 2, 40, 2):
                 raise ValueError("archive batch rollback published state or changed the input")
 
+            split_final = work / "batch-split-final.d3s"
+            split_absent = work / "batch-split-must-not-exist.d3s"
+            check([vm, "run-dur3-batch-args-v1", batch, args_state, args_ro, split_final], work, sans,
+                  '{"profile":"dur3-batch-args-v1","outcome":"committed","steps":2,"value":"44","fuel_used":12}')
+            if split_final.read_bytes() != b"D3S1" + struct.pack("<Iq", 1, 44):
+                raise ValueError("archive readonly batch output included arguments or changed the state")
+            check([vm, "run-dur3-batch-args-v1", doomed, args_state, args_ro, split_absent], work, sans,
+                  '{"profile":"dur3-batch-args-v1","outcome":"rolled_back","step":1,"trap":1,"pc":0,"offset":8,"fuel_used":6}')
+            if (os.path.lexists(split_absent) or args_state.read_bytes() != state_bytes
+                    or args_ro.read_bytes() != argument_bytes):
+                raise ValueError("archive readonly batch rollback published output or changed inputs")
+
 
 def package(variant, binary, vm_binary=None, *, version=VERSION):
     if version not in (*DEV_VERSIONS, *STABLE_VERSIONS) or (version in STABLE_VERSIONS and vm_binary is None):
@@ -426,6 +438,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0093-borrowed-scalar-trait-receivers.md",
                      "docs/adr/0102-shared-record-projection-lifetimes.md",
                      "docs/adr/0111-dur3-readonly-argument-abi.md",
+                     "docs/adr/0116-dur3-batch-readonly-arguments.md",
                      "docs/adr/0086-separate-scalar-module-interfaces.md",
                      "docs/adr/0090-separate-linux-provider-objects.md",
                      "docs/adr/0095-dur-provider-native-consumers.md",
@@ -433,6 +446,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0105-aarch64-gnu-provider-linking.md",
                      "docs/adr/0110-native-aarch64-provider-ci.md",
                      "docs/adr/0115-apple-silicon-provider-objects.md",
+                     "docs/adr/0120-intel-macos-provider-objects.md",
                      "tools/workspace/dur_provider.py",
                      "examples/separate_provider215/math.dur",
                      "examples/separate_provider215/main.dur",

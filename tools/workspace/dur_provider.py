@@ -21,13 +21,15 @@ TARGETS = {
     "linux-x86_64-gnu": ("x86_64", 62, "x86_64-unknown-linux-gnu"),
     "linux-aarch64-gnu": ("aarch64", 183, "aarch64-unknown-linux-gnu"),
     "macos-arm64": ("arm64", 0x0100000C, "aarch64-apple-darwin"),
+    "macos-x64": ("x86_64", 0x01000007, "x86_64-apple-darwin"),
 }
 NATIVE_TARGETS = {
     ("linux", "x86_64"): "linux-x86_64-gnu",
     ("linux", "aarch64"): "linux-aarch64-gnu",
     ("darwin", "arm64"): "macos-arm64",
+    ("darwin", "x86_64"): "macos-x64",
 }
-MACH = "macos-arm64"
+MACH_SUBTYPES = {"macos-arm64": 0, "macos-x64": 3}
 LIMITS = {"module.duri": 24 * 1024, "module.h": 64 * 1024,
           "module.o": 8 * 1024 * 1024, "receipt.json": 4096}
 MAX_ARCHIVE = sum(LIMITS.values()) + 4096
@@ -146,10 +148,10 @@ def compile_dur(driver, work, target, linker, objects, symbols=()):
              "lowered/bridge.rs", "-o", "libdur_provider_bridge.rlib"], work)
     link_args = [arg for path in objects for arg in ("-C", "link-arg=" + path)]
     link_args.extend(("-C", "linker=" + os.fspath(linker)))
-    retain = "link-arg=-Wl,-u,_" if target == MACH else "link-arg=-Wl,--undefined="
+    retain = "link-arg=-Wl,-u,_" if target in MACH_SUBTYPES else "link-arg=-Wl,--undefined="
     if symbols:
         link_args.extend(arg for symbol in symbols for arg in ("-C", retain + symbol))
-    if target != MACH:
+    if target not in MACH_SUBTYPES:
         link_args.extend(("-C", "link-arg=-Wl,-z,noexecstack"))
     command([*common, "--crate-name", "dur_consumer", "lowered/consumer.rs",
              "--extern", "dur_provider_bridge=libdur_provider_bridge.rlib",
@@ -161,9 +163,9 @@ def publish_program(work, output, target):
     require(program.is_file() and 64 <= program.stat().st_size <= MAX_NATIVE, "missing or oversized linker result")
     with program.open("rb") as file:
         header = file.read(64)
-    if target == MACH:
-        require(len(header) == 64 and struct.unpack_from("<4I", header) == (0xFEEDFACF, TARGETS[target][1], 0, 2),
-                "linked Mach-O executable does not match the requested arm64 target")
+    if target in MACH_SUBTYPES:
+        require(len(header) == 64 and struct.unpack_from("<4I", header) == (0xFEEDFACF, TARGETS[target][1], MACH_SUBTYPES[target], 2),
+                "linked Mach-O executable does not match the requested macOS target")
     else:
         require(len(header) == 64 and header.startswith(b"\x7fELF\x02\x01\x01")
                 and struct.unpack_from("<HH", header, 16) in ((2, TARGETS[target][1]), (3, TARGETS[target][1])),
@@ -177,16 +179,17 @@ def publish_program(work, output, target):
 def linker_for(args, work):
     arch = TARGETS[args.target][0]
     native = native_target()
-    require(args.target == native or (sys.platform == "linux" and args.target != MACH),
-            "macOS arm64 linking requires a native Apple Silicon host and SDK; cross-object inspection is available")
+    require(args.target == native or (sys.platform == "linux" and args.target not in MACH_SUBTYPES),
+            "macOS linking requires a matching native Mac host and SDK; cross-object inspection is available")
     name = args.linker or ("cc" if args.target == native else arch + "-linux-gnu-gcc")
     selected = shutil.which(os.fspath(name))
     require(selected is not None, "trusted link driver not found: " + os.fspath(name))
     # Keep target-selecting symlink basenames (including a native Apple cc).
     driver = Path(selected).absolute()
     machine = command([driver, "-dumpmachine"], work).decode("ascii").strip()
-    if args.target == MACH:
-        pattern = r"(?:arm64|aarch64)-apple-darwin(?:[0-9]+(?:\.[0-9]+)*)?"
+    if args.target in MACH_SUBTYPES:
+        cpu = r"(?:arm64|aarch64)" if args.target == "macos-arm64" else "x86_64"
+        pattern = cpu + r"-apple-darwin(?:[0-9]+(?:\.[0-9]+)*)?"
         label = "Apple"
     else:
         pattern = re.escape(arch) + r"(?:-[A-Za-z0-9_]+)?-linux-gnu"
@@ -221,7 +224,7 @@ def link(args):
             (work / "consumer.c").write_bytes(consumer)
             command([driver, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIE", "-c",
                      "consumer.c", "-o", "consumer.o"], work)
-            flags = [] if args.target == MACH else ["-pie", "-Wl,-z,noexecstack"]
+            flags = [] if args.target in MACH_SUBTYPES else ["-pie", "-Wl,-z,noexecstack"]
             command([driver, *flags, "consumer.o", "module.o", "-o", "program"], work)
         publish_program(work, args.output, args.target)
     return "linked"
@@ -253,15 +256,15 @@ def inventory(path, providers):
 
 
 def confirm_symbols(nm, work, expected, target):
-    options = ["-g", "-U", "-P"] if target == MACH else ["-g", "--defined-only", "--format=posix"]
+    options = ["-g", "-U", "-P"] if target in MACH_SUBTYPES else ["-g", "--defined-only", "--format=posix"]
     listing = command([nm, *options, "program"], work)
-    prefix = b"_dur_provider_v1_" if target == MACH else b"dur_provider_v1_"
+    prefix = b"_dur_provider_v1_" if target in MACH_SUBTYPES else b"dur_provider_v1_"
     actual = set()
     for line in listing.splitlines():
         fields = line.split()
         if not fields or not fields[0].startswith(prefix):
             continue
-        name = fields[0][1 if target == MACH else 0:].decode("ascii")
+        name = fields[0][1 if target in MACH_SUBTYPES else 0:].decode("ascii")
         require(len(fields) >= 3 and fields[1] == b"T" and name not in actual,
                 "linked provider symbol is duplicate or not a global function: " + name)
         actual.add(name)
@@ -273,7 +276,7 @@ def link_many(args):
     require(2 <= len(args.provider) <= MAX_PROVIDERS, "provide 2..=16 separately pinned providers")
     compiler, driver = executable(args.compiler), rust_driver()
     arch = TARGETS[args.target][0]
-    nm = executable(args.nm or ("nm" if args.target in (native_target(), MACH) else arch + "-linux-gnu-nm"))
+    nm = executable(args.nm or ("nm" if args.target == native_target() or args.target in MACH_SUBTYPES else arch + "-linux-gnu-nm"))
     with tempfile.TemporaryDirectory(prefix=".dur-link-providers-", dir=args.output.parent) as directory:
         work = Path(directory).resolve(strict=True)
         providers, paths = {}, {}
@@ -353,7 +356,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.action != "inspect":
         native = native_target()
-        require(native is not None, "provider builds require Linux GNU x86-64/AArch64 or macOS arm64")
+        require(native is not None, "provider builds require Linux GNU x86-64/AArch64 or macOS arm64/x86-64")
         args.target = args.target or native
     action = {"build": build, "link": link, "link-dur": link,
               "link-dur-many": link_many, "inspect": inspect_artifact}[args.action]

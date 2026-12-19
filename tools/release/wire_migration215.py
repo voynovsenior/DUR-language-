@@ -224,6 +224,14 @@ def verify(previous, candidate):
         need(call(tools[1], "build-transaction", helper_source, helper_wire) == ""
              and helper_wire.read_bytes()[:8] == b"DUR3\x02\0\0\0",
              "helper source added slots or changed the portable magic")
+        prior_protocol = parse(call(tools[0], "--protocol-json"))
+        prior_features = prior_protocol.get("interfaces", {})
+        need(isinstance(prior_features, dict), "invalid previous portable discovery")
+        if prior_features.get("dur3_source_helpers") == 1:
+            prior_helper = root / "prior-helper.durb"
+            need(call(tools[0], "build-transaction", helper_source, prior_helper) == ""
+                 and prior_helper.read_bytes() == helper_wire.read_bytes(),
+                 "prior standalone helper source changed emitted bytes")
         for index, (balance, delta) in enumerate(((20, 1), (-11, 3), (0, -9))):
             initial = root / f"helpers-{index}.d3s"
             input_bytes = state(balance, delta)
@@ -386,10 +394,41 @@ def verify(previous, candidate):
         need(p.returncode == 1 and not p.stdout and not blocked.exists()
              and p.stderr.strip() == b"DUR: D3B1 step 1: read-only DUR3 argument slot 1 written at instruction 1, byte 13",
              "later readonly batch write bypassed static preflight when a prior step would trap")
+        # Regardless of which old frontend is present, old and new portable
+        # VMs must run the same chain wire and match independent i64/fuel vectors.
+        chain_source = root / "acyclic-chain.dur"
+        chain_source.write_text(
+            "pure int margin(int x){return triple(x)+1;} pure int triple(int x){return x*3;} "
+            "int main(mut int balance,int delta){balance=balance+margin(delta);return balance;}",
+            encoding="utf-8")
+        chain_wire = root / "acyclic-chain.durb"
+        need(call(tools[1], "build-transaction", chain_source, chain_wire) == ""
+             and chain_wire.read_bytes()[:8] == b"DUR3\x02\0\0\0",
+             "helper chain changed bytecode framing or transaction arity")
+        for index, (balance, delta) in enumerate(((35, 2), (-11, 3), (0, -9))):
+            initial = root / f"acyclic-{index}.d3s"
+            seed = state(balance, delta)
+            initial.write_bytes(seed)
+            seen = []
+            for vm_index, vm in enumerate(tools):
+                after = root / f"acyclic-out-{index}-{vm_index}.d3s"
+                no_output = root / f"acyclic-trap-{index}-{vm_index}.d3s"
+                success = call(vm, "run-dur3-v1", chain_wire, initial, after)
+                failure = call(vm, "run-dur3-v1", chain_wire, initial, no_output, "--fuel", "8")
+                end = balance + 3 * delta + 1
+                need(parse(success) == {"profile": "dur3-transaction-v1", "outcome": "committed",
+                                        "value": end, "fuel_used": 10}
+                     and after.read_bytes() == state(end, delta), "acyclic helper commit disagrees with integer oracle")
+                need(parse(failure) == {"profile": "dur3-transaction-v1", "outcome": "rolled_back",
+                                        "trap": 1, "pc": 8, "offset": 72, "fuel_used": 8}
+                     and not no_output.exists() and initial.read_bytes() == seed,
+                     "acyclic helper exhausted after a staged write without atomic rollback")
+                seen.append((success, failure))
+            need(seen[0] == seen[1], "baseline and candidate acyclic-helper replay disagree")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
             "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
-            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "dur3_argument_cases": args_case_count, "dur3_batch_argument_cases": 3, "stable_release_verified": False}
+            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "dur3_argument_cases": args_case_count, "dur3_batch_argument_cases": 3, "dur3_helper_chain_cases": 3, "stable_release_verified": False}
 
 
 def main():

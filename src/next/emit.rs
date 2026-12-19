@@ -65,6 +65,7 @@ fn standard_tag(name: &str, tag: &str) -> &'static str {
 struct Features {
     ownership: bool,
     scalar_ref: bool,
+    record_loans: BTreeMap<String, bool>,
     // Per-function setting, replaced before emitting each body.
     exclusive_return_origin: Option<bool>,
     return_projection: Vec<String>,
@@ -99,6 +100,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
             format!("&{}{pointee}", if *exclusive { "mut " } else { "" })
         }
         Type::RecordRef(name, exclusive) => {
+            *features.record_loans.entry(name.clone()).or_default() |= exclusive;
             format!("&{}{}", if *exclusive { "mut " } else { "" }, record(name))
         }
         Type::Float => "f64".into(),
@@ -365,7 +367,14 @@ fn stmt(
                 ty(kind, type_params, features)
             )
             .unwrap();
-            expr(out, value, type_params, features);
+            if let (Type::RecordRef(_, true), Expr::Name(parent, _)) = (kind, value) {
+                // A named exclusive alias is a reborrow, not a transfer
+                // of the Rust &mut binding. The parent can be used again
+                // after this child loan's last use.
+                write!(out, "&mut *{}", local(parent)).unwrap();
+            } else {
+                expr(out, value, type_params, features);
+            }
             out.push_str(";\n");
         }
         Stmt::UninitOwner { name } => {
@@ -882,25 +891,6 @@ pub fn emit(program: &Program) -> Result<String, String> {
         }
         writeln!(out, "}}").unwrap();
     }
-    // Only records with scoped loan parameters need reborrow helpers.
-    let mut record_loans = BTreeMap::<_, bool>::new();
-    for (ty, _) in program.functions.iter().flat_map(|fun| &fun.params) {
-        if let Type::RecordRef(name, exclusive) = ty {
-            *record_loans.entry(name.as_str()).or_default() |= exclusive;
-        }
-    }
-    for (name, exclusive) in record_loans {
-        write!(
-            out,
-            "impl {} {{ fn dur_reborrow_shared(&self) -> &Self {{ self }}",
-            record(name)
-        )
-        .unwrap();
-        if exclusive {
-            out.push_str(" fn dur_reborrow_mut(&mut self) -> &mut Self { self }");
-        }
-        out.push_str(" }\n");
-    }
     let affine = affine_records(program);
     for def in &program.structs {
         if !affine.contains(def.name.as_str()) {
@@ -1044,6 +1034,20 @@ enum {} {{",
         function("main")
     )
     .unwrap();
+    // Collect only checked record types whose parameters or locals needed
+    // spelling during this emission. Rust allows these impls after use.
+    for (name, exclusive) in &features.record_loans {
+        write!(
+            out,
+            "impl {} {{ fn dur_reborrow_shared(&self) -> &Self {{ self }}",
+            record(name)
+        )
+        .unwrap();
+        if *exclusive {
+            out.push_str(" fn dur_reborrow_mut(&mut self) -> &mut Self { self }");
+        }
+        out.push_str(" }\n");
+    }
     if features.scalar_ref {
         out.push_str(SCALAR_BORROW);
     }

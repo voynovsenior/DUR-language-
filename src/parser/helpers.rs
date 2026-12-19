@@ -6,11 +6,73 @@ use std::collections::BTreeSet;
 const MAX_HELPERS: usize = 16;
 pub(super) const MAX_HELPER_PARAMS: usize = 8;
 const MAX_HELPER_NODES: usize = 128;
+const MAX_CALL_DEPTH: usize = 8;
+const MAX_EXPANDED_WORK: usize = 1024;
 
 pub(crate) struct PureHelper {
     pub name: String,
     pub params: Vec<String>,
     pub nodes: Vec<Node>,
+    pub transitive_work: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Summary {
+    depth: usize,
+    work: usize,
+}
+
+fn summarize(
+    index: usize,
+    helpers: &[PureHelper],
+    active: &mut [bool],
+    summaries: &mut [Option<Summary>],
+) -> Result<Summary, Error> {
+    if let Some(summary) = summaries[index] {
+        return Ok(summary);
+    }
+    active[index] = true;
+    let helper = &helpers[index];
+    let mut result = Summary {
+        depth: 1,
+        work: helper.nodes.len(),
+    };
+    for node in &helper.nodes {
+        let Expr::Call(name, operands) = &node.expr else {
+            continue;
+        };
+        let target = helpers
+            .iter()
+            .position(|helper| helper.name == *name)
+            .ok_or(Error::new(node.offset, "unknown transaction helper"))?;
+        if operands.len() != helpers[target].params.len() {
+            return Err(Error::new(
+                node.offset,
+                "wrong transaction helper argument count",
+            ));
+        }
+        if active[target] {
+            return Err(Error::new(node.offset, "recursive transaction helper call"));
+        }
+        let callee = summarize(target, helpers, active, summaries)?;
+        result.depth = result.depth.max(1 + callee.depth);
+        if result.depth > MAX_CALL_DEPTH {
+            return Err(Error::new(
+                node.offset,
+                "transaction helper call depth limit",
+            ));
+        }
+        result.work += callee.work; // each term is already bounded, check after each call site.
+        if result.work > MAX_EXPANDED_WORK {
+            return Err(Error::new(
+                node.offset,
+                "transaction helper expansion limit",
+            ));
+        }
+    }
+    active[index] = false;
+    summaries[index] = Some(result);
+    Ok(result)
 }
 
 impl Parser<'_> {
@@ -73,7 +135,9 @@ impl Parser<'_> {
             self.sym(b')')?;
             self.sym(b'{')?;
             self.word("return")?;
+            self.allow_calls = true;
             self.expr(0, 0)?;
+            self.allow_calls = false;
             self.sym(b';')?;
             self.sym(b'}')?;
             let nodes = std::mem::take(&mut self.nodes);
@@ -94,7 +158,17 @@ impl Parser<'_> {
                 name,
                 params,
                 nodes,
+                transitive_work: 0,
             });
+        }
+        let mut active = vec![false; helpers.len()];
+        let mut summaries = vec![None; helpers.len()];
+        for index in 0..helpers.len() {
+            summarize(index, &helpers, &mut active, &mut summaries)?;
+        }
+        for (helper, summary) in helpers.iter_mut().zip(summaries) {
+            helper.transitive_work =
+                summary.expect("every helper was summarized").work - helper.nodes.len();
         }
         Ok(helpers)
     }

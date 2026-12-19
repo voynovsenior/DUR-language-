@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 const PREAMBLE: &str = r#"#![deny(unsafe_code)]
 #![cfg(all(target_endian = "little", any(
     all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"), target_env = "gnu"),
-    all(target_os = "macos", target_arch = "aarch64")
+    all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64"))
 )))]
 #[allow(unsafe_code)]
 mod boundary {

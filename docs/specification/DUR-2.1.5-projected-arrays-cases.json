@@ -1,0 +1,450 @@
+{
+  "schema": "projected-arrays-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-PARRAY-DOMAIN": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-PARRAY-LOANS": [
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-PARRAY-COPY": [
+      "native-run"
+    ],
+    "DUR-PARRAY-READ": [
+      "native-run"
+    ],
+    "DUR-PARRAY-WRITE": [
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "proj-array-boolean-and-float",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct S{bool[1] flag;float64[1] price;} int main(){mut S s=S{flag:[false],price:[19.0]};s.flag[0]=true;s.price[0]+=23.0;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "proj-array-valid-read-through-result",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} P make(){return P{child:Leaf{cells:[20,22],sibling:8},other:7};} int main(){return make().child.cells[1];}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "proj-array-immutable",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};p.child.cells[0]=42;return 0;}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: p"
+      }
+    },
+    {
+      "id": "proj-array-affine",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{int[2] cells;own Bytes hold;} int main(){mut P p=P{cells:[20,22],hold:own_bytes(bytes_from_utf8(\"hold\"))};p.cells[0]=42;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: indexed field assignment requires a mutable owned Copy record"
+      }
+    },
+    {
+      "id": "proj-array-parameter",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int write(P p){p.child.cells[0]=42;return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "write: assignment to immutable binding: p"
+      }
+    },
+    {
+      "id": "proj-array-bool-index",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};p.child.cells[false]=42;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in array index: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "proj-array-right-kind",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};p.child.cells[0]=true;return 0;}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in array assignment: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "proj-array-missing-field",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};p.child.missing[0]=42;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown field Leaf.missing"
+      }
+    },
+    {
+      "id": "proj-array-index-scalar",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};p.child.sibling[0]=42;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: indexed assignment requires an array"
+      }
+    },
+    {
+      "id": "proj-array-bool-compound",
+      "rule": "DUR-PARRAY-DOMAIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{bool[1] flag;} int main(){mut P p=P{flag:[false]};p.flag[0]+=true;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in compound assignment: expected int or float64, found Bool"
+      }
+    },
+    {
+      "id": "proj-array-borrow-record-containing-array",
+      "rule": "DUR-PARRAY-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int borrow(ref P p){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "borrow: record loan P requires a declared record or concrete generic record of int/bool leaves"
+      }
+    },
+    {
+      "id": "proj-array-borrow-field-array",
+      "rule": "DUR-PARRAY-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};ref int hold=ref p.child.cells;return *hold;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: borrowed field p.child.cells must have type int or bool, or own Bytes"
+      }
+    },
+    {
+      "id": "proj-array-borrow-array-element",
+      "rule": "DUR-PARRAY-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};ref int hold=ref p.child.cells[0];return *hold;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 169: borrow requires a named binding or named record field path"
+      }
+    },
+    {
+      "id": "proj-array-exclusive-sibling-blocks-whole-copy",
+      "rule": "DUR-PARRAY-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};mut ref int hold=mut ref p.child.sibling;p.child.cells[0]=22;P copy=p;return *hold+copy.child.cells[0];}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p'"
+      }
+    },
+    {
+      "id": "proj-array-sibling-exclusive-disjoint",
+      "rule": "DUR-PARRAY-LOANS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};mut ref int hold=mut ref p.child.sibling;p.child.cells[0]+=*hold;*hold=14;return p.child.cells[0]+*hold;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-sibling-shared-disjoint",
+      "rule": "DUR-PARRAY-LOANS",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};ref int hold=ref p.child.sibling;p.child.cells[1]+=*hold;return p.child.cells[1]+*hold+4;}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-value-copies-isolated",
+      "rule": "DUR-PARRAY-COPY",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};P before=p;mut P second=p;{p.child.cells[0]+=p.child.cells[1];{second.child.cells[1]=0;}}if(before.child.cells[0]==20&&before.child.cells[1]==22&&second.child.cells[0]==20&&second.child.cells[1]==0&&p.child.cells[1]==22&&p.child.sibling==8&&p.other==7){return p.child.cells[0];} return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-scoped-array-path",
+      "rule": "DUR-PARRAY-COPY",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "module app scoped; import vecs; int main(){mut vecs.P p=vecs.new();p.child.cells[0]+=p.child.cells[1];return p.child.cells[0];}",
+        "vecs.dur": "module vecs; pub struct Leaf{int[2] cells;} pub struct P{Leaf child;} pub P new(){return P{child:Leaf{cells:[20,22]}};}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-non-integer-scalars",
+      "rule": "DUR-PARRAY-COPY",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct V{bool[2] flag;float64[2] nums;} int main(){mut V v=V{flag:[false,false],nums:[1.5,2.0]};{v.flag[1]=true;{v.nums[0]+=2.5;}}if(v.flag[1]&&!v.flag[0]&&v.nums[0]==4.0&&v.nums[1]==2.0){return 42;}return 0;}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-assign-rhs-reads-target",
+      "rule": "DUR-PARRAY-COPY",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};p.child.cells[0]=p.child.cells[0]+p.child.cells[1];return p.child.cells[0];}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-compound-rhs-reads-target",
+      "rule": "DUR-PARRAY-COPY",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};p.child.cells[0]+=p.child.cells[0]+2;return p.child.cells[0];}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-body-traps-before-read-index",
+      "rule": "DUR-PARRAY-READ",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} P make(){return P{child:Leaf{cells:[1,1/0],sibling:8},other:7};} int main(){return make().child.cells[9223372036854775807+1];}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "proj-array-read-index-traps-before-bounds",
+      "rule": "DUR-PARRAY-READ",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};return p.child.cells[9223372036854775807+1];}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "proj-array-read-negative",
+      "rule": "DUR-PARRAY-READ",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};return p.child.cells[-1];}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: execution trap: index out of bounds\n"
+      }
+    },
+    {
+      "id": "proj-array-read-result-at-last-index",
+      "rule": "DUR-PARRAY-READ",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} P make(){return P{child:Leaf{cells:[20,22],sibling:8},other:7};} int main(){return make().child.cells[1]+20;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-simple-bounds-before-rhs",
+      "rule": "DUR-PARRAY-WRITE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};{p.child.cells[-1]=1/0;}return 42;}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: execution trap: index out of bounds\n"
+      }
+    },
+    {
+      "id": "proj-array-compound-bounds-before-rhs",
+      "rule": "DUR-PARRAY-WRITE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};{p.child.cells[2]+=1/0;}return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: execution trap: index out of bounds\n"
+      }
+    },
+    {
+      "id": "proj-array-index-before-rhs",
+      "rule": "DUR-PARRAY-WRITE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};{p.child.cells[9223372036854775807+1]=1/0;}return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "proj-array-rhs-before-arithmetic",
+      "rule": "DUR-PARRAY-WRITE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};{p.child.cells[1]=9223372036854775807;p.child.cells[1]+=1/0;}return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "proj-array-arithmetic-after-valid-rhs",
+      "rule": "DUR-PARRAY-WRITE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};{p.child.cells[0]=9223372036854775807;p.child.cells[0]+=1;}return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "proj-array-success-five-nested-branches",
+      "rule": "DUR-PARRAY-WRITE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "struct P{Leaf child; int other;} struct Leaf{int[2] cells; int sibling;} int main(){mut P p=P{child:Leaf{cells:[20,22],sibling:8},other:7};{{if(p.child.sibling==8){{{p.child.cells[1]-=p.child.cells[0];p.child.cells[0]*=p.child.cells[1];}}}}}return p.child.cells[0]+p.child.cells[1];}",
+        "dur.project": "name=projected_array_proof\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

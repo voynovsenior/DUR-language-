@@ -1,8 +1,23 @@
-//! Strict narrow Mach-O admission for trusted, pinned Apple Silicon providers.
+//! Strict narrow Mach-O admission for trusted, pinned macOS providers.
 use std::collections::BTreeSet;
 
-const BAD: &str = "provider output is not a bounded standalone macOS arm64 Mach-O object";
-const CPU_ARM64: u32 = 0x0100_000c;
+const BAD: &str =
+    "provider output is not a bounded standalone Mach-O object for the requested macOS target";
+
+#[derive(Clone, Copy)]
+pub(super) enum Arch {
+    Arm64,
+    X64,
+}
+
+impl Arch {
+    fn cpu(self) -> (u32, u32) {
+        match self {
+            Self::Arm64 => (0x0100_000c, 0), // CPU_TYPE_ARM64, ARM64_ALL.
+            Self::X64 => (0x0100_0007, 3),   // CPU_TYPE_X86_64, X86_64_ALL.
+        }
+    }
+}
 const HEADER: usize = 32;
 const MAX_COMMANDS: usize = 32;
 const MAX_SECTIONS: usize = 128;
@@ -50,10 +65,11 @@ struct Section {
     text: bool,
 }
 
-pub(super) fn validate(bytes: &[u8], exports: &[String]) -> Result<(), &'static str> {
+pub(super) fn validate(bytes: &[u8], arch: Arch, exports: &[String]) -> Result<(), &'static str> {
+    let (cpu, subtype) = arch.cpu();
     if u32_at(bytes, 0)? != 0xfeed_facf
-        || u32_at(bytes, 4)? != CPU_ARM64
-        || u32_at(bytes, 8)? != 0 // ARM64_ALL, not arm64e or a different ABI.
+        || u32_at(bytes, 4)? != cpu
+        || u32_at(bytes, 8)? != subtype // No specialized arm64e/x86_64h ABI.
         || u32_at(bytes, 12)? != 1 // MH_OBJECT
         || u32_at(bytes, 24)? & !0x2000 != 0 // MH_SUBSECTIONS_VIA_SYMBOLS is permitted.
         || u32_at(bytes, 28)? != 0
@@ -121,6 +137,14 @@ pub(super) fn validate(bytes: &[u8], exports: &[String]) -> Result<(), &'static 
                 // LC_BUILD_VERSION PLATFORM_MACOS; reject iOS / simulator objects.
                 let tools = size32(command, 20)?;
                 if u32_at(command, 8)? != 1 || tools > 8 || len != 24 + tools * 8 {
+                    return Err(BAD);
+                }
+                macos = true;
+            }
+            0x24 if !macos && matches!(arch, Arch::X64) => {
+                // Older Intel deployment targets use LC_VERSION_MIN_MACOSX
+                // instead of LC_BUILD_VERSION. The command itself is macOS.
+                if len != 16 || u32_at(command, 8)? < 0x000a_0000 {
                     return Err(BAD);
                 }
                 macos = true;

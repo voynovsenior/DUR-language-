@@ -16,12 +16,12 @@ TOOL = Path(__file__).with_name("dur_provider.py").resolve()
 EXAMPLE = TOOL.parents[2] / "examples/separate_provider215"
 COMPILER = os.environ.get("DUR_TEST_COMPILER")
 HOST_ARCH = platform.machine()
-MAC = sys.platform == "darwin" and HOST_ARCH == "arm64"
+MAC = sys.platform == "darwin" and HOST_ARCH in ("arm64", "x86_64")
 SUPPORTED = (MAC or (sys.platform == "linux" and HOST_ARCH in ("x86_64", "aarch64"))) and shutil.which("cc")
-HOST_TARGET = "macos-arm64" if MAC else "linux-" + HOST_ARCH + "-gnu"
+HOST_TARGET = ("macos-arm64" if HOST_ARCH == "arm64" else "macos-x64") if MAC else "linux-" + HOST_ARCH + "-gnu"
 
 
-@unittest.skipUnless(SUPPORTED and COMPILER, "requires native GNU Linux or Apple Silicon, cc, rustc target, and DUR_TEST_COMPILER")
+@unittest.skipUnless(SUPPORTED and COMPILER, "requires supported GNU Linux or macOS, cc, rustc target, and DUR_TEST_COMPILER")
 class ProviderObjects(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -323,15 +323,47 @@ class ProviderObjects(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertIn("Mach-O object", mismatch.stderr)
         self.run_tool("link-dur", self.interface, "math", archive, EXAMPLE / "main.dur", self.root / "not-linked",
-                      *target, "--artifact-pin", pin, error="requires a native Apple Silicon host")
+                      *target, "--artifact-pin", pin, error="requires a matching native Mac host")
         self.assertFalse((self.root / "not-linked").exists())
 
-    @unittest.skipUnless(MAC, "requires native Apple Silicon macOS and Xcode tools")
-    def test_native_macos_arm64_provider_links_and_runs_real_dur(self):
-        self.assertEqual(os.uname().machine, "arm64")
+    @unittest.skipUnless(sys.platform == "linux" and os.environ.get("DUR_TEST_MACOS_CROSS") == "1",
+                         "enable the installed Intel/Arm Apple Rust targets")
+    def test_cross_built_intel_macos_provider_rejects_arm_and_wrong_archive_target(self):
+        target = ("--target", "macos-x64")
+        arm_target = ("--target", "macos-arm64")
+        archives = [self.root / name for name in ("intel.zip", "intel-2.zip")]
+        pins = [self.run_tool("build", EXAMPLE / "math.dur", self.interface, "math", archive, *target)
+                for archive in archives]
+        self.assertEqual(pins[0], pins[1])
+        self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
+        with ZipFile(archives[0]) as bundle:
+            native = bundle.read("module.o")
+            self.assertEqual(struct.unpack_from("<4I", native), (0xFEEDFACF, 0x01000007, 3, 1))
+            self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], "macos-x64")
+            intel = self.root / "provider-x64.o"
+            intel.write_bytes(native)
+        inspected = subprocess.check_output([sys.executable, TOOL, "inspect", self.interface, "math",
+                                             archives[0], *target, "--artifact-pin", pins[0],
+                                             "--compiler", self.compiler], env=dict(os.environ, PATH=""), timeout=30)
+        self.assertEqual(json.loads(inspected)["object_pin"], "sha256:" + hashlib.sha256(native).hexdigest())
+        arm_archive = self.root / "different-arm.zip"
+        self.run_tool("build", EXAMPLE / "math.dur", self.interface, "math", arm_archive, *arm_target)
+        with ZipFile(arm_archive) as bundle:
+            arm = self.root / "provider-arm64.o"
+            arm.write_bytes(bundle.read("module.o"))
+        for raw, expected_target in ((intel, arm_target), (arm, target)):
+            rejected = subprocess.run([self.compiler, "verify-interface-object", *expected_target, self.interface,
+                                       "math", raw], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("requested macOS target", rejected.stderr)
+        self.run_tool("inspect", self.interface, "math", archives[0], *arm_target, "--artifact-pin", pins[0],
+                      error="provider receipt does not match target")
+
+    def native_macos_provider(self, target, architecture, cpu, subtype):
+        self.assertEqual(os.uname().machine, architecture)
         with Path(self.compiler).open("rb") as file:
             host_header = file.read(32)
-        self.assertEqual(struct.unpack_from("<4I", host_header), (0xFEEDFACF, 0x0100000C, 0, 2))
+        self.assertEqual(struct.unpack_from("<4I", host_header), (0xFEEDFACF, cpu, subtype, 2))
         descriptors = []
         for module in ("math", "scale"):
             provider = self.root / (module + ".dur")
@@ -341,19 +373,19 @@ class ProviderObjects(unittest.TestCase):
             pin = self.run_tool("build", provider, expected, "calc", archive)
             provider.unlink()
             with ZipFile(archive) as bundle:
-                self.assertEqual(struct.unpack_from("<4I", bundle.read("module.o")), (0xFEEDFACF, 0x0100000C, 0, 1))
-                self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], "macos-arm64")
+                self.assertEqual(struct.unpack_from("<4I", bundle.read("module.o")), (0xFEEDFACF, cpu, subtype, 1))
+                self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], target)
             descriptors.extend(("--provider", expected, "calc", archive, pin))
-            proof = json.loads(self.run_tool("inspect", expected, "calc", archive, "--target", "macos-arm64",
+            proof = json.loads(self.run_tool("inspect", expected, "calc", archive, "--target", target,
                                             "--artifact-pin", pin))
             self.assertEqual(proof["artifact_pin"], pin)
         source = self.root / "main.dur"
         source.write_bytes((EXAMPLE / "main-many.dur").read_bytes())
         binary = self.root / "dur-mac-app"
         proof = json.loads(self.run_tool("link-dur-many", source, binary, *descriptors))
-        self.assertEqual(proof["target"], "macos-arm64")
+        self.assertEqual(proof["target"], target)
         data = binary.read_bytes()
-        self.assertEqual(struct.unpack_from("<4I", data), (0xFEEDFACF, 0x0100000C, 0, 2))
+        self.assertEqual(struct.unpack_from("<4I", data), (0xFEEDFACF, cpu, subtype, 2))
         self.assertEqual(proof["binary_pin"], "sha256:" + hashlib.sha256(data).hexdigest())
         self.assertEqual(subprocess.check_output([binary], timeout=30), b"42\n")
         exports = {name for row in proof["providers"] for name in row["exports"]}
@@ -361,7 +393,16 @@ class ProviderObjects(unittest.TestCase):
         listing = subprocess.check_output(["nm", "-g", "-U", "-P", binary], text=True, timeout=30)
         self.assertEqual(exports, {row.split()[0][1:] for row in listing.splitlines()
                                    if row.startswith("_dur_provider_v1_")})
+
+    @unittest.skipUnless(MAC and HOST_ARCH == "arm64", "requires native Apple Silicon macOS and Xcode tools")
+    def test_native_macos_arm64_provider_links_and_runs_real_dur(self):
+        self.native_macos_provider("macos-arm64", "arm64", 0x0100000C, 0)
         print("Native Apple Silicon: arm64 Mach-O executable, two providers, direct DUR result 42")
+
+    @unittest.skipUnless(MAC and HOST_ARCH == "x86_64", "requires native Intel macOS and Xcode tools")
+    def test_native_macos_x64_provider_links_and_runs_real_dur(self):
+        self.native_macos_provider("macos-x64", "x86_64", 0x01000007, 3)
+        print("Native Intel macOS: x86-64 Mach-O executable, two providers, direct DUR result 42")
 
     def test_wrong_interface_object_and_artifact_cannot_be_substituted(self):
         provider = self.root / "other.dur"
@@ -407,6 +448,11 @@ if __name__ == "__main__":
                 and Path(COMPILER).is_file() and shutil.which("nm")):
             sys.exit("required native Linux AArch64 GNU provider lane is unavailable")
     if os.environ.get("DUR_TEST_REQUIRE_NATIVE_MACOS_ARM64") == "1":
-        if not (SUPPORTED and MAC and COMPILER and Path(COMPILER).is_file() and shutil.which("nm")):
+        if not (SUPPORTED and MAC and HOST_ARCH == "arm64" and COMPILER
+                and Path(COMPILER).is_file() and shutil.which("nm")):
             sys.exit("required native Apple Silicon macOS provider lane is unavailable")
+    if os.environ.get("DUR_TEST_REQUIRE_NATIVE_MACOS_X64") == "1":
+        if not (SUPPORTED and MAC and HOST_ARCH == "x86_64" and COMPILER
+                and Path(COMPILER).is_file() and shutil.which("nm")):
+            sys.exit("required native Intel macOS provider lane is unavailable")
     unittest.main(verbosity=2)

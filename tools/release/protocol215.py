@@ -17,7 +17,7 @@ PROTOCOLS = {
                  "c_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
     "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text",
-            "dur3_batch", "ledger_transfer", "dur3_source_conditions", "dur3_source_helpers", "dur3_args", "dur3_readonly_batch_args"},
+            "dur3_batch", "ledger_transfer", "dur3_source_conditions", "dur3_source_helpers", "dur3_args", "dur3_readonly_batch_args", "dur3_helper_chains"},
 }
 
 

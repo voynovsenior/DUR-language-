@@ -513,7 +513,7 @@ impl<'a> Checker<'a> {
             }
             Type::RecordRef(record, parent_exclusive) => {
                 if exclusive && !parent_exclusive {
-                    return Err("cannot reborrow a shared record parameter exclusively".into());
+                    return Err("cannot reborrow a shared record reference exclusively".into());
                 }
                 Some(record)
             }
@@ -763,7 +763,7 @@ impl<'a> Checker<'a> {
                     match b.ty {
                         Type::RecordRef(_, false) => {
                             return Err(
-                                "cannot borrow a field mutably through a shared record parameter"
+                                "cannot borrow a field mutably through a shared record reference"
                                     .into(),
                             )
                         }
@@ -1104,11 +1104,8 @@ impl<'a> Checker<'a> {
                     name,
                     value,
                 } => {
-                    if matches!(ty, Type::RecordRef(..)) {
-                        return Err(
-                            "record references are scoped parameters, not local binding types"
-                                .into(),
-                        );
+                    if *mutable && matches!(ty, Type::RecordRef(..)) {
+                        return Err("record reference bindings cannot be mutable".into());
                     }
                     let ty = self.local_type(ty)?;
                     require(&self.expr(value)?, &ty, &format!("initializer {name}"))?;

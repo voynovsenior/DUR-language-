@@ -2,8 +2,8 @@
 //! Deterministic admission checks the entire program; general emission also
 //! verifies compatible individual bodies after normal frontend validation.
 use super::ast::{
-    AssignOp, Binary, Expr, Function, Program, Stmt, StructDef, Type, Unary, MAX_RECORD_CELLS,
-    MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
+    AssignOp, Binary, Expr, Function, MatchArm, Program, Stmt, StructDef, Type, Unary,
+    MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -21,6 +21,7 @@ enum Ty {
     Float,
     Array(Atom, usize),
     Record(Id),
+    Sum(SumShape),
     CheckedIndex(ArrayPlace, bool), // Exact place; true after a compound capture.
     CapturedField(Id),              // Internal operand for exactly one compound projected write.
 }
@@ -30,6 +31,71 @@ enum Atom {
     Int,
     Bool,
     Float,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SumShape {
+    Option(Atom),
+    Result(Atom, Atom),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Case {
+    First,
+    Second,
+}
+
+impl Case {
+    const ALL: [Self; 2] = [Self::First, Self::Second];
+}
+
+impl SumShape {
+    fn from_type(kind: &Type) -> Option<Self> {
+        match kind {
+            Type::Option(item) => Some(Self::Option(Atom::from_type(item)?)),
+            Type::Result(ok, err) => {
+                Some(Self::Result(Atom::from_type(ok)?, Atom::from_type(err)?))
+            }
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Option(_) => "Option",
+            Self::Result(..) => "Result",
+        }
+    }
+
+    fn tag(self, case: Case) -> &'static str {
+        match (self, case) {
+            (Self::Option(_), Case::First) => "None",
+            (Self::Option(_), Case::Second) => "Some",
+            (Self::Result(..), Case::First) => "Ok",
+            (Self::Result(..), Case::Second) => "Err",
+        }
+    }
+
+    fn case(self, tag: &str) -> R<Case> {
+        Case::ALL
+            .into_iter()
+            .find(|&case| self.tag(case) == tag)
+            .ok_or_else(|| format!("unknown IR tag {}::{tag}", self.name()))
+    }
+
+    fn payload(self, case: Case) -> Option<Ty> {
+        match (self, case) {
+            (Self::Option(_), Case::First) => None,
+            (Self::Option(atom), Case::Second) | (Self::Result(atom, _), Case::First) => {
+                Some(Ty::from_atom(atom))
+            }
+            (Self::Result(_, err), Case::Second) => Some(Ty::from_atom(err)),
+        }
+    }
+}
+
+pub(super) fn admits_scalar_sum(kind: &Type) -> bool {
+    SumShape::from_type(kind).is_some()
 }
 
 const MAX_ARRAY_LEN: usize = 64;
@@ -109,6 +175,10 @@ impl<'a> RecordTable<'a> {
                     }
                     types.push(Ty::Array(Atom::from_type(item)?, *len));
                     cells += *len;
+                } else if let Some(sum) = SumShape::from_type(kind) {
+                    let ty = Ty::Sum(sum);
+                    types.push(ty);
+                    cells += ty.aggregate_cells(self);
                 } else if let Type::Named(child) = kind {
                     let child = self.resolve(defs.get(child.as_str())?, defs, active)?;
                     let layout = &self.layouts[child];
@@ -181,6 +251,7 @@ impl Ty {
             Type::Array(item, len) if mode == Mode::Native && (1..=MAX_ARRAY_LEN).contains(len) => {
                 Some(Self::Array(Atom::from_type(item)?, *len))
             }
+            kind if mode == Mode::Native => SumShape::from_type(kind).map(Self::Sum),
             _ => None,
         }
     }
@@ -190,9 +261,7 @@ impl Ty {
             Self::Int => Some(Atom::Int),
             Self::Bool => Some(Atom::Bool),
             Self::Float => Some(Atom::Float),
-            Self::Array(..) | Self::Record(_) | Self::CheckedIndex(..) | Self::CapturedField(_) => {
-                None
-            }
+            _ => None,
         }
     }
 
@@ -208,6 +277,7 @@ impl Ty {
         match self {
             Self::Array(_, len) => len,
             Self::Record(id) => records.layouts[id].cells,
+            Self::Sum(_) => 2,
             _ => 0,
         }
     }
@@ -220,6 +290,9 @@ impl Ty {
             Self::CapturedField(_) => {
                 Err("captured IR field cannot appear in a slot or signature".into())
             }
+            Self::Sum(_) if mode == Mode::Deterministic => Err(format!(
+                "tagged sum {context} are not allowed in deterministic IR"
+            )),
             Self::Float if mode == Mode::Deterministic => Err(format!(
                 "Float {context} are not allowed in deterministic IR"
             )),
@@ -253,6 +326,7 @@ enum Op {
     Unary(Unary),
     Binary(Binary),
     MakeArray(usize),
+    MakeSum(SumShape, Case),
     MakeRecord(Id, Box<[usize]>), // Layout and literal field indices in source order.
     Field(Id),                    // Global field ID, checked against operand layout.
     Index,
@@ -268,6 +342,7 @@ enum Exit {
     End,
     Jump(Id),
     If(Id, Id),
+    Match(SumShape, [Id; 2]),
     Return,
 }
 #[derive(Debug)]
@@ -539,6 +614,7 @@ impl VerifiedFunction {
             for op in &block.ops {
                 cells += match *op {
                     Op::MakeArray(len) => len,
+                    Op::MakeSum(sum, _) => Ty::Sum(sum).aggregate_cells(records),
                     Op::MakeRecord(id, _) => records.layouts[id].cells,
                     Op::Read(id) => self.graph.locals[id].aggregate_cells(records),
                     Op::Call(id) => signatures[id].ret.aggregate_cells(records),
@@ -562,7 +638,7 @@ fn lower_and_verify(
     mode: Mode,
     budget: &mut VerifyBudget,
 ) -> VerifyResult<VerifiedFunction> {
-    let graph = lower(function, ids, records, mode)?;
+    let graph = lower(function, ids, signatures, records, mode)?;
     let flow = verify(&graph, signature, signatures, records, mode, budget)?;
     Ok(VerifiedFunction {
         graph,
@@ -573,6 +649,7 @@ fn lower_and_verify(
 
 struct Builder<'a> {
     ids: &'a BTreeMap<&'a str, Id>,
+    signatures: &'a [Signature],
     g: Graph,
     scopes: Vec<BTreeMap<String, Id>>,
     records: &'a RecordTable<'a>,
@@ -581,11 +658,13 @@ struct Builder<'a> {
 fn lower(
     f: &Function,
     ids: &BTreeMap<&str, Id>,
+    signatures: &[Signature],
     records: &RecordTable<'_>,
     mode: Mode,
 ) -> R<Graph> {
     let mut b = Builder {
         ids,
+        signatures,
         g: Graph {
             record_writes: RecordWrites::default(),
             blocks: Vec::new(),
@@ -774,6 +853,10 @@ impl Builder<'_> {
                     };
                     continue;
                 }
+                Stmt::Match { value, arms } => {
+                    at = self.match_stmt(i, value, arms, loops)?;
+                    continue;
+                }
                 Stmt::While { cond, body } => {
                     let head = self.block();
                     self.g.blocks[i].exit = Exit::Jump(head);
@@ -801,6 +884,97 @@ impl Builder<'_> {
         self.scopes.pop();
         Ok(at)
     }
+    // Only these checked expression forms can produce a sum (or the
+    // Record used as a projected base) in the admitted native subset.
+    // Operation and edge types are still verified independently.
+    fn tagged_expr_type(&self, value: &Expr) -> R<Ty> {
+        match value {
+            Expr::Name(name, _) => Ok(self.g.locals[self.lookup(name)?]),
+            Expr::StdVariant(kind, ..) => scalar(kind, self.mode, self.records),
+            Expr::Call(name, _) => self
+                .ids
+                .get(name.as_str())
+                .map(|&id| self.signatures[id].ret)
+                .ok_or_else(|| format!("unknown function {name}")),
+            Expr::Record(name, _) => self
+                .records
+                .ids
+                .get(name.as_str())
+                .copied()
+                .map(Ty::Record)
+                .ok_or_else(|| format!("unsupported IR record {name}")),
+            Expr::Field(base, name, _) => {
+                let Ty::Record(id) = self.tagged_expr_type(base)? else {
+                    return Err("IR field projection requires a record".into());
+                };
+                let field = self
+                    .records
+                    .field_ids
+                    .get(name.as_str())
+                    .ok_or("unknown IR record field")?;
+                self.records
+                    .get(id)?
+                    .fields
+                    .iter()
+                    .find_map(|&(id, kind)| (id == *field).then_some(kind))
+                    .ok_or_else(|| "IR field not in named layout".into())
+            }
+            _ => Err("unsupported IR match operand".into()),
+        }
+    }
+
+    fn match_stmt(
+        &mut self,
+        i: Id,
+        value: &Expr,
+        arms: &[MatchArm],
+        loops: Loops,
+    ) -> R<Option<Id>> {
+        let Ty::Sum(sum) = self.tagged_expr_type(value)? else {
+            return Err("IR match requires a standard scalar sum".into());
+        };
+        let i = self.expr(i, value)?;
+        let mut matched = [None; 2];
+        let mut tails = [None; 2];
+        for arm in arms {
+            if arm.enum_name != sum.name() {
+                return Err("wrong sum family in IR match".into());
+            }
+            let case = sum.case(&arm.variant)?;
+            let index = case as usize;
+            if matched[index].is_some() {
+                return Err("duplicate IR match arm".into());
+            }
+            let target = self.block();
+            matched[index] = Some(target);
+            self.scopes.push(BTreeMap::new());
+            match (sum.payload(case), arm.bindings.as_slice()) {
+                (Some(ty), [binding]) => {
+                    let slot = self.define(binding, ty)?;
+                    self.g.blocks[target].ops.push(Op::Write(slot));
+                }
+                (None, []) => {}
+                _ => return Err("wrong payload binding count in IR match".into()),
+            }
+            tails[index] = self.body(&arm.body, Some(target), loops)?;
+            self.scopes.pop();
+        }
+        let [Some(first), Some(second)] = matched else {
+            return Err("non-exhaustive IR match".into());
+        };
+        self.g.blocks[i].exit = Exit::Match(sum, [first, second]);
+        let [a, b] = tails;
+        Ok(match (a, b) {
+            (Some(a), Some(b)) => {
+                let join = self.block();
+                self.g.blocks[a].exit = Exit::Jump(join);
+                self.g.blocks[b].exit = Exit::Jump(join);
+                Some(join)
+            }
+            (a, b) => a.or(b),
+        })
+    }
+
     fn expr(&mut self, mut i: Id, e: &Expr) -> R<Id> {
         let op = match e {
             Expr::Int(value) => Op::Int(*value),
@@ -812,6 +986,18 @@ impl Builder<'_> {
                     i = self.expr(i, item)?;
                 }
                 Op::MakeArray(items.len())
+            }
+            Expr::StdVariant(kind, tag, args) => {
+                let Ty::Sum(sum) = scalar(kind, self.mode, self.records)? else {
+                    return Err("non-sum IR constructor".into());
+                };
+                let case = sum.case(tag)?;
+                match (sum.payload(case), args.as_slice()) {
+                    (Some(_), [arg]) => i = self.expr(i, arg)?,
+                    (None, []) => {}
+                    _ => return Err("wrong IR constructor payload arity".into()),
+                }
+                Op::MakeSum(sum, case)
             }
             Expr::Record(name, fields) => {
                 let records = self.records;
@@ -1173,6 +1359,13 @@ fn verify(
                     }
                     stack.push(Ty::Array(atom, len));
                 }
+                Op::MakeSum(sum, case) => {
+                    Ty::Sum(sum).check_mode(mode, "constructors", records)?;
+                    if let Some(payload) = sum.payload(case) {
+                        pop(&mut stack, payload)?;
+                    }
+                    stack.push(Ty::Sum(sum));
+                }
                 Op::MakeRecord(id, ref order) => {
                     Ty::Record(id).check_mode(mode, "constructors", records)?;
                     let layout = records.get(id)?;
@@ -1300,21 +1493,38 @@ fn verify(
                 }
                 continue;
             }
-            Exit::Jump(j) => [Some(j), None],
+            Exit::Jump(j) => [Some((j, None)), None],
             Exit::If(t, f) => {
                 pop(&mut stack, Ty::Bool)?;
-                [Some(t), Some(f)]
+                [Some((t, None)), Some((f, None))]
+            }
+            Exit::Match(sum, [first, second]) => {
+                Ty::Sum(sum).check_mode(mode, "match operands", records)?;
+                pop(&mut stack, Ty::Sum(sum))?;
+                if !stack.is_empty() || first == second {
+                    return Err("IR match requires one scrutinee and two distinct arms".into());
+                }
+                [
+                    Some((first, sum.payload(Case::First))),
+                    Some((second, sum.payload(Case::Second))),
+                ]
             }
         };
-        for j in targets.into_iter().flatten() {
+        for (j, payload) in targets.into_iter().flatten() {
+            let edge_stack = payload.as_slice();
+            let edge_stack = if edge_stack.is_empty() {
+                &stack
+            } else {
+                edge_stack
+            };
             let slot = incoming
                 .get_mut(j)
                 .ok_or("branch target outside function")?;
             budget.charge(1)?;
-            budget.charge(stack.len())?;
+            budget.charge(edge_stack.len())?;
             budget.charge(words)?;
             let changed = match slot {
-                Some((prev, _)) if prev != &stack => {
+                Some((prev, _)) if prev.as_slice() != edge_stack => {
                     return Err("unequal stack at control-flow join".into())
                 }
                 Some((_, prev_init)) => {
@@ -1327,7 +1537,7 @@ fn verify(
                     changed
                 }
                 None => {
-                    *slot = Some((stack.clone(), init.clone()));
+                    *slot = Some((edge_stack.to_vec(), init.clone()));
                     true
                 }
             };
@@ -1362,7 +1572,7 @@ fn verify_metering(g: &Graph) -> R<()> {
         .collect();
     let targets = |id: Id| match g.blocks[id].exit {
         Exit::Jump(j) => [Some(j), None],
-        Exit::If(t, f) => [Some(t), Some(f)],
+        Exit::If(t, f) | Exit::Match(_, [t, f]) => [Some(t), Some(f)],
         Exit::End | Exit::Return => [None, None],
     };
     let mut degree = vec![0usize; g.blocks.len()];
@@ -1421,6 +1631,87 @@ mod tests {
         )
         .map(|_| ())
         .map_err(VerifyError::diagnostic)
+    }
+
+    #[test]
+    fn shallow_sum_verifier_checks_constructor_edges_and_profile() {
+        let some = SumShape::Option(Atom::Bool);
+        let wrong_sum = SumShape::Result(Atom::Bool, Atom::Int);
+        let check = |mode, locals, blocks| {
+            let sig = Signature {
+                params: vec![],
+                ret: Ty::Int,
+            };
+            verify(
+                &Graph {
+                    record_writes: RecordWrites::default(),
+                    blocks,
+                    locals,
+                },
+                &sig,
+                &[],
+                &RecordTable::default(),
+                mode,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map_err(VerifyError::diagnostic)
+        };
+        let build = |payload, dispatch, targets, slot| {
+            vec![
+                block(
+                    vec![Op::Tick, payload, Op::MakeSum(some, Case::Second)],
+                    Exit::Match(dispatch, targets),
+                ),
+                block(vec![Op::Int(0)], Exit::Return),
+                block(vec![Op::Write(slot), Op::Int(42)], Exit::Return),
+            ]
+        };
+        let good = || build(Op::Bool(true), some, [1, 2], 0);
+        let checked = check(Mode::Native, vec![Ty::Bool], good()).unwrap();
+        assert_eq!(checked.block_stacks, vec![vec![], vec![], vec![Ty::Bool]]);
+        assert!(check(Mode::Deterministic, vec![Ty::Bool], good())
+            .unwrap_err()
+            .contains("not allowed in deterministic IR"));
+        for (body, reason) in [
+            (build(Op::Int(42), some, [1, 2], 0), "expected Bool"),
+            (build(Op::Bool(true), wrong_sum, [1, 2], 0), "expected Sum"),
+            (build(Op::Bool(true), some, [2, 1], 0), "expected Bool"),
+            (build(Op::Bool(true), some, [2, 2], 0), "two distinct arms"),
+            (
+                build(Op::Bool(true), some, [1, 3], 0),
+                "branch target outside function",
+            ),
+        ] {
+            assert!(
+                check(Mode::Native, vec![Ty::Bool], body)
+                    .unwrap_err()
+                    .contains(reason),
+                "{reason}"
+            );
+        }
+        let escaped = vec![
+            block(
+                vec![Op::Tick, Op::MakeSum(some, Case::First)],
+                Exit::Match(some, [1, 2]),
+            ),
+            block(vec![], Exit::Jump(3)),
+            block(vec![Op::Write(0)], Exit::Jump(3)),
+            block(vec![Op::Read(0), Op::Int(42)], Exit::Return),
+        ];
+        assert!(check(Mode::Native, vec![Ty::Bool], escaped)
+            .unwrap_err()
+            .contains("uninitialized slot"));
+        let cycle = vec![
+            block(vec![Op::Tick], Exit::Jump(1)),
+            block(
+                vec![Op::MakeSum(some, Case::First)],
+                Exit::Match(some, [1, 2]),
+            ),
+            block(vec![Op::Write(0), Op::Int(42)], Exit::Return),
+        ];
+        assert!(check(Mode::Native, vec![Ty::Bool], cycle)
+            .unwrap_err()
+            .contains("unmetered control-flow cycle"));
     }
 
     #[test]
@@ -2498,7 +2789,7 @@ mod tests {
             .map(|(i, f)| (f.name.as_str(), i))
             .collect();
         let f = p.functions.iter().find(|f| f.name == "main").unwrap();
-        let g = lower(f, &ids, &RecordTable::default(), Mode::Deterministic).unwrap();
+        let g = lower(f, &ids, &[], &RecordTable::default(), Mode::Deterministic).unwrap();
         let Exit::If(rhs, skip) = g.blocks[0].exit else {
             panic!("missing short-circuit edges")
         };

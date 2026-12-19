@@ -91,6 +91,17 @@ class NativeTranches(unittest.TestCase):
             self.assertIn("check-reject", ops)
             self.assertTrue({"check-accept", "native-run"}.intersection(ops))
 
+    def test_projected_arrays_cover_scopes_and_exact_negative_admissions(self):
+        key = "projected-arrays"
+        doc, definition = read(key)
+        rows = d.tranche(key, doc, definition)["cases"]
+        self.assertEqual({row["entry"] for row in rows}, {"source", "package"})
+        self.assertEqual({row["expected"]["stage"] for row in rows if row["operation"] == "check-reject"},
+                         {"load", "ownership", "type"})
+        for rule in ("DUR-PARRAY-READ", "DUR-PARRAY-WRITE"):
+            self.assertEqual({row["expected"]["exit"] for row in rows
+                              if row["rule"] == rule and row["operation"] == "native-run"}, {0, 1})
+
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")
         with self.assertRaises(ValueError):

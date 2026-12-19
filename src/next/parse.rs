@@ -309,7 +309,7 @@ struct Parser<'a> {
     scan_result_type: bool,
     saw_result_projection: bool,
     projection_equalities: Vec<BoundEquality>,
-    in_ordinary_function: bool,
+    allows_concrete_projection: bool,
     saw_concrete_projection: bool,
 }
 
@@ -488,10 +488,10 @@ impl<'a> Parser<'a> {
         self.sym(":")?;
         let member = self.name()?;
         if let Some(tag) = concrete {
-            if !self.in_ordinary_function {
+            if !self.allows_concrete_projection {
                 return Err(error(
                     at,
-                    "concrete associated projections require an ordinary function",
+                    "concrete associated projections require an ordinary function or data declaration",
                 ));
             }
             self.saw_concrete_projection = true;
@@ -892,21 +892,25 @@ impl<'a> Parser<'a> {
                 }
                 self.sym("{")?;
                 let mut fields = Vec::new();
+                self.allows_concrete_projection = true;
+                self.saw_concrete_projection = false;
                 while !self.accept(Token::Sym("}")) {
                     let ty = self.ty()?;
                     let field = self.name()?;
                     self.sym(";")?;
                     fields.push((ty, field));
                 }
+                self.allows_concrete_projection = false;
                 structs.push(StructDef {
                     name,
                     type_params,
+                    has_concrete_projections: self.saw_concrete_projection,
                     fields,
                 });
             } else {
                 let pure = self.accept(Token::Name("pure"));
                 let result_start = self.pos;
-                self.in_ordinary_function = true;
+                self.allows_concrete_projection = true;
                 self.saw_concrete_projection = false;
                 self.scan_result_type = true;
                 self.saw_result_projection = false;
@@ -956,7 +960,7 @@ impl<'a> Parser<'a> {
                 };
                 let body = self.block(0)?;
                 let bound_equalities = std::mem::take(&mut self.projection_equalities);
-                self.in_ordinary_function = false;
+                self.allows_concrete_projection = false;
                 functions.push(Function {
                     pure,
                     name,
@@ -1020,6 +1024,8 @@ impl<'a> Parser<'a> {
             return Err(self.fail("generic enums accept one or two unbounded type parameters"));
         }
         self.sym("{")?;
+        self.allows_concrete_projection = true;
+        self.saw_concrete_projection = false;
         let variants = self.separated(MAX_VARIANTS, "}", "enum variants", true, |p| {
             let name = p.name()?;
             let payloads = if p.accept(Token::Sym("(")) {
@@ -1029,9 +1035,11 @@ impl<'a> Parser<'a> {
             };
             Ok((name, payloads))
         })?;
+        self.allows_concrete_projection = false;
         Ok(EnumDef {
             name,
             type_params,
+            has_concrete_projections: self.saw_concrete_projection,
             variants,
         })
     }
@@ -1711,7 +1719,7 @@ pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
-        in_ordinary_function: false,
+        allows_concrete_projection: false,
         saw_concrete_projection: false,
     }
     .program()
@@ -1730,7 +1738,7 @@ pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<S
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
-        in_ordinary_function: false,
+        allows_concrete_projection: false,
         saw_concrete_projection: false,
     };
     let program = parser.program()?;

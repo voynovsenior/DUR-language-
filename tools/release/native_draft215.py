@@ -21,6 +21,7 @@ TRANCHES = {
     "trait-receivers": r"DUR-RECEIVER-[A-Z]+",
     "copy-records": r"DUR-RECORD-[A-Z]+",
     "projected-loans": r"DUR-PROVENANCE-[A-Z]+",
+    "projected-arrays": r"DUR-PARRAY-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime"}

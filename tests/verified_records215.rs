@@ -182,3 +182,314 @@ fn checked_source_and_packages_do_not_extend_explicit_deterministic_support() {
         assert!(!d.0.join(name).exists(), "{commands:?}");
     }
 }
+
+fn force_ast(source: &str) -> String {
+    // The sentinel is a scalar reference statement, not an ordinary
+    // scalar/Copy-value shape that this suite is gradually admitting.
+    source.replace("/* backend */", "int guard=1; ref int ast_only=ref guard;")
+}
+
+fn compare_profiles(
+    actual: &Fixture,
+    reference: &Fixture,
+    status: i32,
+    stdout: &[u8],
+    stderr: &[u8],
+) {
+    for profile in ["debug", "speed", "size"] {
+        let primary = actual.cli(&["run", "--profile", profile, "main.dur"], false);
+        let oracle = reference.cli(&["run", "--profile", profile, "main.dur"], false);
+        assert_eq!(
+            primary.status.code(),
+            Some(status),
+            "{profile}: {primary:?}"
+        );
+        assert_eq!(primary.status, oracle.status, "{profile}: {oracle:?}");
+        assert_eq!(primary.stdout, stdout, "{profile}: {primary:?}");
+        assert_eq!(primary.stdout, oracle.stdout, "{profile}");
+        let mut messages = stderr.to_vec();
+        if status != 0 {
+            messages.extend_from_slice(b"DUR Next: program failed (exit status: 1)\n");
+        }
+        assert_eq!(primary.stderr, messages, "{profile}: {primary:?}");
+        assert_eq!(primary.stderr, oracle.stderr, "{profile}");
+    }
+}
+
+#[test]
+fn shallow_sums_keep_copy_isolation_and_scope_across_both_native_emitters() {
+    let a = Fixture::new();
+    let b = Fixture::new();
+    let program = r#"
+struct Packet { Option<bool> flags; Result<int,float64> result; }
+Packet make(bool flag) {
+    /* backend */
+    return Packet{flags:Option<bool>::Some(flag),result:Result<int,float64>::Ok(20)};
+}
+Result<int,float64> relay(Packet data, bool choose) {
+    /* backend */
+    match (data.flags) {
+        Option::Some(flag) => {
+            if (choose && !flag) { return data.result; }
+        },
+        Option::None => {},
+    }
+    return Result<int,float64>::Err(5e-324);
+}
+int code(Result<int,float64> input, int bias) {
+    /* backend */
+    match (input) {
+        Result::Err(fraction) => {
+            if (fraction == 5e-324) { return bias + 2; }
+            return 0;
+        },
+        Result::Ok(value) => { return value; },
+    }
+}
+int main() {
+    /* backend */
+    mut Packet current = make(false);
+    Packet copy = current;
+    current = Packet{flags:Option<bool>::None,result:current.result};
+    int total = code(relay(copy,true),0) + code(relay(current,true),0);
+    match (Option<int>::Some(total)) {
+        Option::None => { return 0; },
+        Option::Some(total) => {
+            mut int i=0;
+            while (i<2) {
+                i+=1;
+                match (Option<float64>::Some(0.0)) {
+                    Option::Some(fraction) => { if (i==1 && fraction==0.0) { continue; } },
+                    Option::None => {return 1;},
+                }
+                break;
+            }
+            return total + i * 10;
+        },
+    }
+}
+"#;
+    a.put("main.dur", program);
+    b.put("main.dur", &force_ast(program));
+    let actual = a.render();
+    let reference = b.render();
+    for function in ["make", "relay", "code", "main"] {
+        assert!(projects(&actual, function), "{function}");
+        assert!(!projects(&reference, function), "{function}");
+    }
+    assert!(actual.contains("::std::result::Result::Err(dur_payload) => DurBlock::"));
+    assert!(actual.contains("::std::option::Option::None => DurBlock::"));
+    compare_profiles(&a, &b, 0, b"42\n", b"");
+}
+
+#[test]
+fn shallow_sums_preserve_constructor_and_selected_arm_traps() {
+    let a = Fixture::new();
+    let b = Fixture::new();
+    for (argument, trap) in [
+        ("1 / 0", "DUR: arithmetic trap: division by zero\n"),
+        ("41", "DUR: arithmetic trap: multiplication overflow\n"),
+    ] {
+        let program = format!(
+            r#"
+int main() {{
+    /* backend */
+    match (Option<int>::Some({argument})) {{
+        Option::None => {{ return 1 % 0; }},
+        Option::Some(value) => {{ return 9223372036854775807 * value; }},
+    }}
+}}
+"#
+        );
+        a.put("main.dur", &program);
+        b.put("main.dur", &force_ast(&program));
+        assert!(projects(&a.render(), "main"));
+        assert!(!projects(&b.render(), "main"));
+        compare_profiles(&a, &b, 1, b"", trap.as_bytes());
+    }
+}
+
+#[test]
+fn shallow_sum_match_and_payload_binding_keep_exact_fuel() {
+    let a = Fixture::new();
+    let b = Fixture::new();
+    for (tail, status, expected, stderr) in [
+        ("return value;", 0, &b"499997\n"[..], &b""[..]),
+        (
+            "{return value;}",
+            1,
+            &b""[..],
+            &b"DUR: execution limit: statement and loop budget exhausted\n"[..],
+        ),
+    ] {
+        let program = format!(
+            r#"
+int main() {{
+    /* backend */
+    mut int n=0;
+    while(n<499997){{n+=1;}}
+    match(Option<int>::Some(n)){{Option::None=>{{return 0;}},Option::Some(value)=>{{{tail}}},}}
+}}
+"#
+        );
+        // Keep the AST witness unmetered: a nested Option record does not
+        // change the condition count or arithmetic path.
+        let reference = format!(
+            "struct Guard{{bool ok;Option<Option<int>> ast_only;}} {}",
+            program.replace(
+                "n<499997",
+                "(Guard{ok:true,ast_only:Option<Option<int>>::None}).ok && n<499997"
+            )
+        );
+        a.put("main.dur", &program);
+        b.put("main.dur", &reference);
+        assert!(projects(&a.render(), "main"));
+        assert!(!projects(&b.render(), "main"));
+        compare_profiles(&a, &b, status, expected, stderr);
+    }
+}
+
+#[test]
+fn shallow_sums_stay_out_of_deterministic_and_linked_provider_profiles() {
+    let dir = Fixture::new();
+    dir.put(
+        "math.duri",
+        "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int bool\n",
+    );
+    dir.put(
+        "dur.project",
+        "name=verified_sums\nversion=1.0.0\nentry=main.dur\n",
+    );
+
+    for (body, diagnostic) in [
+        ("Option<int> value=Option<int>::Some(42);match(value){Option::Some(n)=>{return n;},Option::None=>{return 0;}}", "binding type"),
+        ("match(Option<int>::Some(42)){Option::Some(n)=>{return n;},Option::None=>{return 0;}}", "unsupported statement"),
+    ] {
+        dir.put("main.dur", &format!("int main(){{{body}}}"));
+        assert!(projects(&dir.render(), "main"));
+        for args in [
+            &["check-deterministic", "main.dur"][..],
+            &["emit-rust-deterministic", "main.dur"][..],
+            &["package", "check-deterministic", "."][..],
+        ] {
+            let out = dir.cli(args, true);
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+            assert!(out.stdout.is_empty(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains(diagnostic), "{out:?}");
+        }
+    }
+
+    dir.put(
+        "main.dur",
+        "module app scoped; import lib.math; pure int main(){Option<int> v=Option<int>::Some(lib.math.answer(41,true));match(v){Option::Some(x)=>{return x;},Option::None=>{return 0;}}}",
+    );
+    let checked = dir.cli(
+        &[
+            "check-with-interfaces",
+            "main.dur",
+            "math.duri",
+            "math.duri",
+        ],
+        true,
+    );
+    assert!(checked.status.success(), "{checked:?}");
+    let linked = dir.cli(
+        &[
+            "emit-provider-consumer",
+            "main.dur",
+            "math.duri",
+            "proof",
+            "consumer",
+        ],
+        true,
+    );
+    assert_eq!(linked.status.code(), Some(1), "{linked:?}");
+    assert!(linked.stdout.is_empty(), "{linked:?}");
+    assert!(
+        String::from_utf8_lossy(&linked.stderr).contains("binding type"),
+        "{linked:?}"
+    );
+    assert!(!dir.0.join("consumer").exists());
+    dir.put(
+        "provider.dur",
+        "module lib.math; pub pure int answer(int n,bool yes){Option<int> v=Option<int>::Some(n);match(v){Option::Some(x)=>{return x;},Option::None=>{return 0;}}}",
+    );
+    let source = dir.cli(&["emit-interface", "provider.dur"], true);
+    assert_eq!(source.status.code(), Some(1), "{source:?}");
+    assert!(source.stdout.is_empty(), "{source:?}");
+    assert!(
+        String::from_utf8_lossy(&source.stderr).contains("binding type"),
+        "{source:?}"
+    );
+}
+
+#[test]
+fn nested_sums_and_payload_propagation_keep_checked_ast() {
+    let d = Fixture::new();
+    d.put(
+        "main.dur",
+        r#"
+Option<int> empty(){return Option<int>::None;}
+Option<int> tries(Option<int> maybe){int n=maybe?;return Option<int>::Some(n);}
+int nested(Option<Option<int>> x){
+    match(x){Option::Some(y)=>{match(y){Option::Some(n)=>{return n;},Option::None=>{return 0;}}},
+    Option::None=>{return 0;}}
+}
+int main(){
+    match(tries(empty())){Option::Some(n)=>{return n;},Option::None=>{return nested(Option<Option<int>>::Some(Option<int>::Some(42)));}}
+}
+"#,
+    );
+    let rendered = d.render();
+    assert!(projects(&rendered, "empty"));
+    assert!(!projects(&rendered, "tries"));
+    assert!(!projects(&rendered, "nested"));
+    assert!(!projects(&rendered, "main"));
+    d.native_42_in_all_profiles();
+}
+
+#[test]
+fn frontend_still_rejects_nonexhaustive_duplicate_wrong_or_escaping_payloads() {
+    let d = Fixture::new();
+    for (statement, diagnostic) in [
+        ("match (v){Option::Some(x)=>{return x;}}return 0;", "non-exhaustive match"),
+        ("match (v){Option::Some(x)=>{return x;},Option::Some(y)=>{return y;},Option::None=>{return 0;}}", "duplicate match arm"),
+        ("match (v){Option::Some=>{return 2;},Option::None=>{return 0;}}", "wrong match payload arity"),
+        ("match (v){Result::Ok(x)=>{return x;},Option::None=>{return 0;}}", "wrong enum in match pattern"),
+        ("match (v){Option::Some(x)=>{},Option::None=>{}}return x;", "unknown"),
+    ] {
+        d.put("main.dur", &format!("int main(){{Option<int> v=Option<int>::Some(42);{statement}}}"));
+        let checked = d.cli(&["check-json", "main.dur"], true);
+        let emitted = d.cli(&["emit-rust", "main.dur"], true);
+        for (out, message) in [
+            (&checked, String::from_utf8_lossy(&checked.stdout)),
+            (&emitted, String::from_utf8_lossy(&emitted.stderr)),
+        ] {
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert!(message.contains(diagnostic), "expected {diagnostic}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn shallow_sum_record_materialization_counts_at_the_exact_projection_limit() {
+    let dir = Fixture::new();
+    let constructors = (0..85)
+        .map(|i| format!("Wrapper p{i}=Wrapper{{tag:Option<int>::None}};"))
+        .collect::<String>();
+    let program = format!(
+        "struct Wrapper{{Option<int> tag;}}
+        int exact(Option<int> unused){{{constructors} return 21;}}
+        int over(Option<int> unused,Option<int> extra){{{constructors} return 21;}}
+        int main(){{return exact(Option<int>::None)+over(Option<int>::None,Option<int>::None);}}"
+    );
+    dir.put("main.dur", &program);
+    let rendered = dir.render();
+    // An Option uses two cells; each of the 85 declarations accounts for
+    // the sum constructor, record constructor, and its initialized local.
+    // The unused parameters take the sums from 510 to 512 and 514.
+    assert!(projects(&rendered, "exact"));
+    assert!(!projects(&rendered, "over"));
+    assert!(projects(&rendered, "main"));
+    dir.native_42_in_all_profiles();
+}

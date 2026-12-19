@@ -34,8 +34,9 @@ and associated declaration before emitting code. This is a compile-time
 type substitution, never a dynamic lookup or a cast.
 
 The lexical generic projection from ADR 0098 is unchanged. This first
-concrete slice does not admit concrete projections in record/enum
-declarations, bounds, borrowed scalar projection types, trait signatures
-or defaults, separate scalar provider interfaces, or outside an ordinary
-function. [ADR 0113](0113-concrete-projections-in-nominal-arguments.md)
-extends the ordinary function slice to concrete scalar nominal arguments.
+concrete slice does not admit concrete projections in bounds, borrowed
+scalar projection types, trait signatures or defaults, or separate scalar
+provider interfaces. [ADR 0113](0113-concrete-projections-in-nominal-arguments.md)
+adds concrete scalar nominal arguments, and
+[ADR 0118](0118-associated-projections-in-data-declarations.md) extends
+projection to data declarations.

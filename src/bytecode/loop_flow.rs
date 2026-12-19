@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, VecDeque};
 pub(super) const MAGIC: &[u8; 4] = b"DUR2";
 pub(super) const MAX_SLOTS: usize = 256;
 const MAX_TRANSACTION_LOCALS: usize = 64;
+const MAX_TRANSACTION_TRANSITIVE_WORK: usize = 10_000;
 const MAX_VERIFY_WORK: usize = 20_000_000;
 const BITS: usize = u64::BITS as usize;
 const BRANCH: u8 = 4;
@@ -140,6 +141,7 @@ struct Lower<'a> {
     slots: usize,
     allow_local_slots: bool,
     temporaries: usize,
+    helper_transitive_work: usize,
 }
 
 impl<'a> Lower<'a> {
@@ -203,20 +205,42 @@ impl<'a> Lower<'a> {
         operands: &[ExprId],
         at: usize,
     ) -> Result<Register, Error> {
-        let helpers = self.helpers;
-        let helper = helpers
-            .iter()
-            .find(|h| h.name == name)
-            .ok_or(Error::new(at, "unknown transaction helper"))?;
-        if operands.len() != helper.params.len() {
-            return Err(Error::new(at, "wrong transaction helper argument count"));
+        let helper = Self::find_helper(self.helpers, name, operands.len(), at)?;
+        self.helper_transitive_work += helper.transitive_work;
+        if self.helper_transitive_work > MAX_TRANSACTION_TRANSITIVE_WORK {
+            return Err(Error::new(at, "transaction helper total expansion limit"));
         }
-        // Argument AST nodes have already provided one register each, in
-        // source order. The helper has no scope or reference to state.
         let args = operands
             .iter()
             .map(|operand| self.reg(*operand, at))
             .collect::<Result<Vec<_>, _>>()?;
+        self.inline_helper(helper, &args, at)
+    }
+
+    fn find_helper(
+        helpers: &'a [parser::PureHelper],
+        name: &str,
+        arity: usize,
+        at: usize,
+    ) -> Result<&'a parser::PureHelper, Error> {
+        let helper = helpers
+            .iter()
+            .find(|h| h.name == name)
+            .ok_or(Error::new(at, "unknown transaction helper"))?;
+        if arity != helper.params.len() {
+            return Err(Error::new(at, "wrong transaction helper argument count"));
+        }
+        Ok(helper)
+    }
+
+    // The checked DAG limits recursive lowering depth and expanded work.
+    // The caller already evaluated all argument nodes in source order.
+    fn inline_helper(
+        &mut self,
+        helper: &parser::PureHelper,
+        args: &[Register],
+        at: usize,
+    ) -> Result<Register, Error> {
         let mut regs = Vec::with_capacity(helper.nodes.len());
         for node in &helper.nodes {
             let at = node.offset;
@@ -229,8 +253,10 @@ impl<'a> Lower<'a> {
                         .ok_or(Error::new(at, "unknown helper parameter"))?;
                     args[index]
                 }
-                Expr::Call(..) => {
-                    return Err(Error::new(at, "pure helper bodies cannot call functions"))
+                Expr::Call(name, operands) => {
+                    let callee = Self::find_helper(self.helpers, name, operands.len(), at)?;
+                    let args: Vec<Register> = operands.iter().map(|&node| regs[node]).collect();
+                    self.inline_helper(callee, &args, at)?
                 }
                 Expr::Int(value) => self.add(Step::Value(Operation::Int(*value)), at)?,
                 Expr::Neg(value) => self.add(Step::Value(Operation::Negate(regs[*value])), at)?,
@@ -575,6 +601,7 @@ fn encode_profile(
         slots: 0,
         allow_local_slots: state_parameters.is_none(),
         temporaries: 0,
+        helper_transitive_work: 0,
     };
     if let Some(params) = state_parameters {
         let mut bindings = BTreeMap::new();

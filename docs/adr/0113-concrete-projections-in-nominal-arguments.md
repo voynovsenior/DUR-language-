@@ -30,6 +30,7 @@ Malformed, missing, duplicate, hidden or unrelated proofs cannot select a
 nominal instance.
 
 This is not generic template inference or support for arbitrary symbolic
-type arguments. The argument limit, supported scalar tags, checks for
-ordinary function source contexts, and other restrictions on concrete
-projections remain unchanged.
+type arguments. The argument limit and supported scalar tags remain
+unchanged. [ADR 0118](0118-associated-projections-in-data-declarations.md)
+also admits these arguments where an existing data declaration layout
+accepts a nominal type.

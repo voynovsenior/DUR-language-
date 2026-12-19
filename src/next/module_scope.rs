@@ -177,12 +177,15 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
         }
         for mut declaration in unit.program.enums.drain(..) {
             let item = &resolver.locals()[&declaration.name];
-            if declaration.type_params.is_empty() {
+            let template = !declaration.type_params.is_empty();
+            if !template || declaration.has_concrete_projections {
                 for (tag, types) in &mut declaration.variants {
                     for ty in types {
-                        resolver.ty(ty, item.public).map_err(|why| {
-                            format!("{file}: {}::{tag} payload: {why}", declaration.name)
-                        })?;
+                        resolver
+                            .ty_with_mode(ty, item.public, template)
+                            .map_err(|why| {
+                                format!("{file}: {}::{tag} payload: {why}", declaration.name)
+                            })?;
                     }
                 }
             }
@@ -191,15 +194,18 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
         }
         for mut declaration in unit.program.structs.drain(..) {
             let item = &resolver.locals()[&declaration.name];
-            if declaration.type_params.is_empty() {
+            let template = !declaration.type_params.is_empty();
+            if !template || declaration.has_concrete_projections {
                 for (ty, field) in &mut declaration.fields {
-                    resolver.ty(ty, item.public).map_err(|why| {
-                        format!("{file}: {}.{field} field: {why}", declaration.name)
-                    })?;
+                    resolver
+                        .ty_with_mode(ty, item.public, template)
+                        .map_err(|why| {
+                            format!("{file}: {}.{field} field: {why}", declaration.name)
+                        })?;
                 }
             }
-            // Generic template fields are scalar or lexical parameters only.
-            // Their precise validation occurs before concrete expansion.
+            // Generic template field shapes are checked after concrete
+            // projections normalize. Ordinary lexical parameters stay as-is.
             declaration.name = item.lowered.clone();
             program.structs.push(declaration);
         }
@@ -328,6 +334,17 @@ impl Resolver<'_> {
     }
 
     fn ty(&self, ty: &mut Type, exposed: bool) -> Result<(), String> {
+        self.ty_with_mode(ty, exposed, false)
+    }
+
+    // Only the projection sites need linking inside a generic declaration.
+    // Remaining names are interpreted by the bounded template validator.
+    fn ty_with_mode(
+        &self,
+        ty: &mut Type,
+        exposed: bool,
+        projections_only: bool,
+    ) -> Result<(), String> {
         match ty {
             Type::Named(name) if super::associated::projection_parts(name).is_some() => {
                 let (tag, owner, member) = super::associated::projection_parts(name)
@@ -336,7 +353,10 @@ impl Resolver<'_> {
                 *name = super::associated::projection_name(tag, &resolved, member);
             }
             Type::Named(name)
-                if self.type_params.contains(name) || (self.in_default && name == "Self") => {}
+                if (projections_only
+                    && super::associated::pending_nominal_parts(name).is_none())
+                    || self.type_params.contains(name)
+                    || (self.in_default && name == "Self") => {}
             Type::Named(name) => {
                 let label = if generic_records::split_application(name).is_some()
                     || super::associated::pending_nominal_parts(name).is_some()
@@ -348,15 +368,20 @@ impl Resolver<'_> {
                 *name = self.nominal_name(name, label, Kind::is_type, exposed)?;
             }
             Type::RecordRef(name, _) => {
-                *name = self.nominal_name(name, "record", |kind| kind == Kind::Struct, exposed)?;
+                if !projections_only || super::associated::pending_nominal_parts(name).is_some() {
+                    *name =
+                        self.nominal_name(name, "record", |kind| kind == Kind::Struct, exposed)?;
+                }
             }
-            Type::Param(name) if !self.type_params.contains(name) => {
+            Type::Param(name) if !projections_only && !self.type_params.contains(name) => {
                 return Err(format!("unknown type parameter '{name}'"));
             }
-            Type::Array(item, _) | Type::Option(item) => self.ty(item, exposed)?,
+            Type::Array(item, _) | Type::Option(item) => {
+                self.ty_with_mode(item, exposed, projections_only)?
+            }
             Type::Result(ok, err) => {
-                self.ty(ok, exposed)?;
-                self.ty(err, exposed)?;
+                self.ty_with_mode(ok, exposed, projections_only)?;
+                self.ty_with_mode(err, exposed, projections_only)?;
             }
             Type::Param(_)
             | Type::Int

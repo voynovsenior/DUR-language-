@@ -5,12 +5,14 @@ on:
     paths:
       - "src/**"
       - "tools/workspace/**"
+      - "tools/release/scalar_oracle215.py"
       - "examples/separate_provider215/**"
       - ".github/workflows/2.1.5-provider-macos-arm64.yml"
   pull_request:
     paths:
       - "src/**"
       - "tools/workspace/**"
+      - "tools/release/scalar_oracle215.py"
       - "examples/separate_provider215/**"
       - ".github/workflows/2.1.5-provider-macos-arm64.yml"
 
@@ -23,13 +25,15 @@ jobs:
     timeout-minutes: 18
     env:
       CARGO_BUILD_JOBS: "2"
+      RUSTUP_TOOLCHAIN: "1.100.1"
       RUST_TEST_THREADS: "1"
       DUR_TEST_REQUIRE_NATIVE_MACOS_ARM64: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          toolchain: 1.100.1
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
       - name: Require actual Apple Silicon and native SDK tools
         run: |
           test "$RUNNER_ARCH" = ARM64
@@ -44,3 +48,8 @@ jobs:
         env:
           DUR_TEST_COMPILER: ${{ github.workspace }}/target/release/dur-next
         run: python3 tools/workspace/test_provider_objects.py ProviderObjects.test_native_macos_arm64_provider_links_and_runs_real_dur
+
+      - name: Compare standalone C11 executables with the native scalar model
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: python3 -B tools/release/scalar_oracle215.py --compiler target/release/dur-next --wrapping --cases 256 --direct-c11

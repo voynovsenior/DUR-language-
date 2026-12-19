@@ -15,7 +15,18 @@ enum Ty {
     Int,
     Bool,
     Float,
+    Array(Atom, usize),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Atom {
+    Int,
+    Bool,
+    Float,
+}
+
+const MAX_ARRAY_LEN: usize = 64;
+const MAX_AGGREGATE_CELLS: usize = 512;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -29,7 +40,55 @@ impl Ty {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
             Type::Float if mode == Mode::Native => Some(Self::Float),
+            Type::Array(item, len) if mode == Mode::Native && (1..=MAX_ARRAY_LEN).contains(len) => {
+                let atom = match **item {
+                    Type::Int => Atom::Int,
+                    Type::Bool => Atom::Bool,
+                    Type::Float => Atom::Float,
+                    _ => return None,
+                };
+                Some(Self::Array(atom, *len))
+            }
             _ => None,
+        }
+    }
+
+    fn atom(self) -> Option<Atom> {
+        match self {
+            Self::Int => Some(Atom::Int),
+            Self::Bool => Some(Atom::Bool),
+            Self::Float => Some(Atom::Float),
+            Self::Array(..) => None,
+        }
+    }
+
+    fn from_atom(atom: Atom) -> Self {
+        match atom {
+            Atom::Int => Self::Int,
+            Atom::Bool => Self::Bool,
+            Atom::Float => Self::Float,
+        }
+    }
+
+    fn array_cells(self) -> usize {
+        match self {
+            Self::Array(_, len) => len,
+            _ => 0,
+        }
+    }
+
+    fn check_mode(self, mode: Mode, context: &str) -> R<()> {
+        match self {
+            Self::Float if mode == Mode::Deterministic => Err(format!(
+                "Float {context} are not allowed in deterministic IR"
+            )),
+            Self::Array(..) if mode == Mode::Deterministic => Err(format!(
+                "array {context} are not allowed in deterministic IR"
+            )),
+            Self::Array(_, n) if !(1..=MAX_ARRAY_LEN).contains(&n) => {
+                Err("invalid IR array width".into())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -48,6 +107,8 @@ enum Op {
     Write(Id),
     Unary(Unary),
     Binary(Binary),
+    MakeArray(usize),
+    Index,
     Call(Id),
 }
 #[derive(Clone, Copy, Debug)]
@@ -210,9 +271,10 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
             mode,
             &mut budget,
         ) {
-            Ok(body) => {
+            Ok(body) if body.fits_array_projection(&result.signatures) => {
                 result.verified.insert(id, body);
             }
+            Ok(_) => {} // A wider array-copy frame keeps the checked AST.
             Err(VerifyError::WorkLimit) => break,
             Err(error) => {
                 return Err(format!(
@@ -224,6 +286,35 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
         }
     }
     Ok(result)
+}
+
+impl VerifiedFunction {
+    // Conservative sum of explicit array slots rendered for this function,
+    // not a byte estimate of the host compiler's machine stack frame.
+    fn fits_array_projection(&self, signatures: &[Signature]) -> bool {
+        let mut cells = self
+            .graph
+            .locals
+            .iter()
+            .copied()
+            .map(Ty::array_cells)
+            .sum::<usize>();
+        for (block, stack) in self.graph.blocks.iter().zip(&self.block_stacks) {
+            cells += stack.iter().copied().map(Ty::array_cells).sum::<usize>();
+            for &op in &block.ops {
+                cells += match op {
+                    Op::MakeArray(len) => len,
+                    Op::Read(id) => self.graph.locals[id].array_cells(),
+                    Op::Call(id) => signatures[id].ret.array_cells(),
+                    _ => 0,
+                };
+            }
+            if cells > MAX_AGGREGATE_CELLS {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 fn lower_and_verify(
@@ -390,6 +481,17 @@ impl Builder<'_> {
             Expr::Bool(value) => Op::Bool(*value),
             Expr::Float(value) => Op::Float(value.to_bits()),
             Expr::Name(n, _) => Op::Read(self.lookup(n)?),
+            Expr::Array(items) => {
+                for item in items {
+                    i = self.expr(i, item)?;
+                }
+                Op::MakeArray(items.len())
+            }
+            Expr::Index(array, index) => {
+                i = self.expr(i, array)?;
+                i = self.expr(i, index)?;
+                Op::Index
+            }
             Expr::Unary(op, x) => {
                 i = self.expr(i, x)?;
                 Op::Unary(*op)
@@ -499,8 +601,9 @@ fn verify(
     budget.charge(sig.params.len())?;
     // The setup charge already counts the initialization words; scanning
     // scalar slot types costs at most 64 checks per word.
-    if mode == Mode::Deterministic && (sig.ret == Ty::Float || g.locals.contains(&Ty::Float)) {
-        return Err("Float types are not allowed in deterministic IR".into());
+    sig.ret.check_mode(mode, "types")?;
+    for &ty in &g.locals {
+        ty.check_mode(mode, "types")?;
     }
     if !g.locals.starts_with(&sig.params) {
         return Err("parameter slot type mismatch".into());
@@ -570,23 +673,51 @@ fn verify(
                             (ty, ty)
                         }
                         Lt | Le | Gt | Ge => (numeric_operand(&stack)?, Ty::Bool),
-                        Eq | Ne => (*stack.last().ok_or("missing equality operands")?, Ty::Bool),
+                        Eq | Ne => {
+                            let ty = *stack.last().ok_or("missing equality operands")?;
+                            if ty.atom().is_none() {
+                                return Err("array equality is not supported in IR".into());
+                            }
+                            (ty, Ty::Bool)
+                        }
                         And | Or => return Err("logical short circuit must use branches".into()),
                     };
                     pop(&mut stack, input)?;
                     pop(&mut stack, input)?;
                     stack.push(output);
                 }
+                Op::MakeArray(len) => {
+                    if mode == Mode::Deterministic {
+                        return Err("array construction is not allowed in deterministic IR".into());
+                    }
+                    if !(1..=MAX_ARRAY_LEN).contains(&len) {
+                        return Err("invalid IR array width".into());
+                    }
+                    budget.charge(len)?;
+                    let item = *stack.last().ok_or("missing IR array elements")?;
+                    let atom = item.atom().ok_or("IR arrays require scalar elements")?;
+                    for _ in 0..len {
+                        pop(&mut stack, item)?;
+                    }
+                    stack.push(Ty::Array(atom, len));
+                }
+                Op::Index => {
+                    if mode == Mode::Deterministic {
+                        return Err("array indexing is not allowed in deterministic IR".into());
+                    }
+                    pop(&mut stack, Ty::Int)?;
+                    let Some(Ty::Array(atom, _)) = stack.pop() else {
+                        return Err("IR indexing requires an array".into());
+                    };
+                    stack.push(Ty::from_atom(atom));
+                }
                 Op::Call(id) => {
                     let f = sigs.get(id).ok_or("unknown callee")?;
                     budget.charge(f.params.len())?;
-                    if mode == Mode::Deterministic
-                        && (f.ret == Ty::Float || f.params.contains(&Ty::Float))
-                    {
-                        return Err("Float calls are not allowed in deterministic IR".into());
-                    }
-                    for t in f.params.iter().rev() {
-                        pop(&mut stack, *t)?
+                    f.ret.check_mode(mode, "calls")?;
+                    for &t in f.params.iter().rev() {
+                        t.check_mode(mode, "calls")?;
+                        pop(&mut stack, t)?
                     }
                     stack.push(f.ret);
                 }
@@ -826,6 +957,88 @@ mod tests {
         )
         .unwrap_err();
         assert!(message.contains("Float calls"), "{message:?}");
+    }
+
+    #[test]
+    fn verifies_array_shape_items_index_type_and_profile_at_ir_boundary() {
+        let run = |mode, locals, ret, ops, sigs: &[Signature]| {
+            verify(
+                &Graph {
+                    locals,
+                    blocks: vec![block(ops, Exit::Return)],
+                },
+                &Signature {
+                    params: vec![],
+                    ret,
+                },
+                sigs,
+                mode,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map_err(VerifyError::diagnostic)
+        };
+        use Op::{Bool, Call, Index, Int, MakeArray};
+        let int2 = Ty::Array(Atom::Int, 2);
+        let int1 = Ty::Array(Atom::Int, 1);
+        let make = vec![Int(41), Int(42), MakeArray(2)];
+        assert!(run(Mode::Native, vec![], int2, make.clone(), &[]).is_ok());
+        assert!(run(
+            Mode::Native,
+            vec![],
+            Ty::Int,
+            [make.clone(), vec![Int(1), Index]].concat(),
+            &[]
+        )
+        .is_ok());
+        for (ret, ops, reason) in [
+            (int2, vec![MakeArray(0)], "invalid IR array width"),
+            (int2, vec![MakeArray(65)], "invalid IR array width"),
+            (
+                int2,
+                vec![Int(1), Bool(false), MakeArray(2)],
+                "expected Bool",
+            ),
+            (int1, make.clone(), "expected Array(Int, 1)"),
+            (
+                Ty::Int,
+                [make.clone(), vec![Bool(false), Index]].concat(),
+                "expected Int",
+            ),
+            (
+                Ty::Int,
+                vec![Int(0), Int(0), Index],
+                "IR indexing requires an array",
+            ),
+            (
+                Ty::Int,
+                vec![Int(0), MakeArray(1), MakeArray(1)],
+                "scalar elements",
+            ),
+        ] {
+            let error = run(Mode::Native, vec![], ret, ops, &[]).unwrap_err();
+            assert!(error.contains(reason), "{error:?} lacked {reason:?}");
+        }
+        let call = [Signature {
+            params: vec![int1],
+            ret: Ty::Int,
+        }];
+        let wrong_call = [make.clone(), vec![Call(0)]].concat();
+        assert!(run(Mode::Native, vec![], Ty::Int, wrong_call, &call)
+            .unwrap_err()
+            .contains("expected Array(Int, 1)"));
+        assert!(run(Mode::Deterministic, vec![], Ty::Int, make, &[])
+            .unwrap_err()
+            .contains("array construction"));
+        assert!(
+            run(Mode::Deterministic, vec![int1], Ty::Int, vec![Int(0)], &[])
+                .unwrap_err()
+                .contains("array types")
+        );
+        assert!(
+            run(Mode::Deterministic, vec![], Ty::Int, vec![Call(0)], &call)
+                .unwrap_err()
+                .contains("array calls")
+        );
     }
 
     #[test]

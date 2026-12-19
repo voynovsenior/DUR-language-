@@ -45,7 +45,7 @@ fn rust_body<'a>(rust: &'a str, symbol: &str) -> &'a str {
 }
 
 /// General AST -> verified IR -> general AST in one native program. Force
-/// the middle function to AST with a non-trapping array access;
+/// the middle function to AST with a non-trapping record field access;
 /// this leaves source statement charges and the observed results unchanged.
 #[test]
 fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
@@ -59,7 +59,8 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
         let source = format!(
             r#"
             int legacy(bool fail) {{
-                int[1] marker = [1];
+                mut int[1] marker = [1];
+                marker[0] = 1;
                 if (marker[0] == 1) {{ {outcome} }}
                 return 0;
             }}
@@ -74,7 +75,8 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
                 return 0;
             }}
             int main() {{
-                int[2] n = [0, 1];
+                mut int[2] n = [0, 1];
+                n[1] = 1;
                 if (n[0] == 0) {{ return scalar({condition}); }}
                 return 0;
             }}
@@ -83,7 +85,13 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
         fs::write(&main, &source).unwrap();
         fs::write(
             &reference,
-            source.replace("flag || !false", "[true][0] && (flag || !false)"),
+            format!(
+                "struct Guard {{ bool ok; }} {}",
+                source.replace(
+                    "flag || !false",
+                    "(Guard { ok: true }).ok && (flag || !false)"
+                )
+            ),
         )
         .unwrap();
 
@@ -134,7 +142,10 @@ fn common_scalar_build_and_legacy_ast_agree_on_exact_runtime_fuel() {
         fs::write(&main, &source).unwrap();
         fs::write(
             &reference,
-            source.replace("n < 499997", "[true][0] && n < 499997"),
+            format!(
+                "struct Guard {{ bool ok; }} {}",
+                source.replace("n < 499997", "(Guard { ok: true }).ok && n < 499997")
+            ),
         )
         .unwrap();
         let mixed = cli("run", Some("speed"), &main);
@@ -192,9 +203,12 @@ fn float_ir_and_checked_ast_agree_on_subnormals_short_circuit_and_traps() {
         fs::write(&main, &source).unwrap();
         fs::write(
             &reference,
-            source
-                .replace("if (!pick)", "if ([true][0] && !pick)")
-                .replace("if (v ==", "if ([true][0] && v =="),
+            format!(
+                "struct Guard {{ bool ok; }} {}",
+                source
+                    .replace("if (!pick)", "if ((Guard { ok: true }).ok && !pick)")
+                    .replace("if (v ==", "if ((Guard { ok: true }).ok && v ==")
+            ),
         )
         .unwrap();
 
@@ -239,5 +253,119 @@ fn float_ir_and_checked_ast_agree_on_subnormals_short_circuit_and_traps() {
                 assert!(actual.stderr.is_empty());
             }
         }
+    }
+}
+
+#[test]
+fn array_ir_matches_ast_value_and_evaluation_order_across_profiles() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let reference = dir.0.join("ref.dur");
+    let program = r#"
+        int[2] make(int n) {
+            mut int[2] a = [n, 0];
+            a = [a[0], n];
+            return a;
+        }
+        int sample(int[2] a, bool pick, int n) {
+            if (pick) { return a[n]; }
+            return 0;
+        }
+        int main() {
+            int[2] a = make(21);
+            int b = sample(a, true || 1 / 0 == 0, 1);
+            float64[2] f = [0.0, 5e-324];
+            bool[2] ok = [false, f[1] == 5e-324];
+            if (ok[1]) { return b + a[0]; }
+            return 0;
+        }
+    "#;
+    fs::write(&main, program).unwrap();
+    fs::write(
+        &reference,
+        format!(
+            "struct Guard {{ bool ok; }} {}",
+            program
+                .replace(
+                    "return a;",
+                    "if ((Guard { ok: true }).ok) { return a; } return [0,0];"
+                )
+                .replace("if (pick)", "if ((Guard { ok: true }).ok && pick)")
+                .replace("if (ok[1])", "if ((Guard { ok: true }).ok && ok[1])")
+        ),
+    )
+    .unwrap();
+    let output = cli("emit-rust", None, &main);
+    assert!(output.status.success(), "{output:?}");
+    let ir = String::from_utf8(output.stdout).unwrap();
+    assert!(rust_body(&ir, "dur_fn_6d616b65").contains("enum DurBlock"));
+    assert!(rust_body(&ir, "dur_fn_73616d706c65").contains("enum DurBlock"));
+    assert!(rust_body(&ir, "dur_fn_6d61696e").contains("([i64; 2], bool)"));
+    let ast = cli("emit-rust", None, &reference);
+    assert!(ast.status.success(), "{ast:?}");
+    assert!(!String::from_utf8(ast.stdout)
+        .unwrap()
+        .contains("enum DurBlock"));
+    let rejected = cli("check-deterministic", None, &main);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+
+    for profile in ["debug", "speed", "size"] {
+        let actual = cli("run", Some(profile), &main);
+        let legacy = cli("run", Some(profile), &reference);
+        assert!(actual.status.success(), "{actual:?}");
+        assert_eq!(actual.status, legacy.status, "{legacy:?}");
+        assert_eq!(actual.stdout, legacy.stdout);
+        assert_eq!(actual.stdout, b"42\n");
+        assert_eq!(actual.stderr, legacy.stderr);
+    }
+    for (expression, header) in [
+        ("[1 / 0, 0][2]", "DUR: arithmetic trap: division by zero"),
+        (
+            "[1 / 0, 0][9223372036854775807 + 1]",
+            "DUR: arithmetic trap: division by zero",
+        ),
+        ("[0, 1][1 / 0]", "DUR: arithmetic trap: division by zero"),
+        ("[0, 1][-1]", "DUR: execution trap: index out of bounds"),
+        ("[0, 1][2]", "DUR: execution trap: index out of bounds"),
+    ] {
+        fs::write(&main, format!("int main() {{ return {expression}; }}")).unwrap();
+        fs::write(&reference, format!(
+            "struct Guard {{ bool ok; }} int main() {{ if ((Guard {{ ok:true }}).ok) {{ return {expression}; }} return 0; }}"
+        )).unwrap();
+        let actual = cli("run", Some("speed"), &main);
+        let legacy = cli("run", Some("speed"), &reference);
+        assert_eq!(actual.status.code(), Some(1), "{actual:?}");
+        assert_eq!(actual.status, legacy.status, "{legacy:?}");
+        assert!(actual.stdout.is_empty() && legacy.stdout.is_empty());
+        assert_eq!(actual.stderr, legacy.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&actual.stderr).lines().next(),
+            Some(header)
+        );
+    }
+}
+
+#[test]
+fn conservative_array_projection_bound_uses_ast_without_rejecting_program() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    for reads in [7, 8] {
+        let expression = "a[0]+".repeat(reads - 1) + "a[0]";
+        fs::write(
+            &main,
+            format!("int sum(int[64] a){{return {expression};}} int main(){{return 42;}}"),
+        )
+        .unwrap();
+        let output = cli("emit-rust", None, &main);
+        assert!(output.status.success(), "{output:?}");
+        let rendered = String::from_utf8(output.stdout).unwrap();
+        // One 64-element argument plus each 64-element read:
+        // 512 exact fits; an additional array copy selects the AST.
+        assert_eq!(
+            rust_body(&rendered, "dur_fn_73756d").contains("enum DurBlock"),
+            reads == 7
+        );
+        assert!(rust_body(&rendered, "dur_fn_6d61696e").contains("enum DurBlock"));
     }
 }

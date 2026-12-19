@@ -16,6 +16,7 @@ TRANCHES = {
     "generic-enums": r"DUR-GENUM-[A-Z]+",
     "scoped-modules": r"DUR-SCOPE-[A-Z]+",
     "portable-text": r"DUR-TEXT-[A-Z]+",
+    "standard-sums": r"DUR-SUM-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime"}

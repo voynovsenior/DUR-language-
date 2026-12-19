@@ -1,8 +1,9 @@
 //! Explicit file capabilities around the pure caller-seeded VM profile.
 use durc::bytecode::{
-    decode_dur3_state, decode_dur3_state_text, encode_dur3_state, encode_dur3_state_text,
-    verify_dur3, Dur3Result, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS, DUR3_MAX_STATE_TEXT_BYTES,
-    DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
+    decode_dur3_state, decode_dur3_state_text, encode_dur3_batch, encode_dur3_state,
+    encode_dur3_state_text, verify_dur3, verify_dur3_batch, Dur3BatchResult, Dur3Result,
+    DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES, DUR3_MAX_BATCH_STEPS, DUR3_MAX_STATE_BYTES,
+    DUR3_MAX_STATE_SLOTS, DUR3_MAX_STATE_TEXT_BYTES, DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
 };
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -185,6 +186,65 @@ pub(super) fn run(
             writeln!(
                 stdout.lock(),
                 r#"{{"profile":"{DUR3_PROFILE_ID}","outcome":"rolled_back","trap":{code},"pc":{pc},"offset":{offset},"fuel_used":{used}}}"#
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn make_batch(output: &str, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let (pairs, remainder) = args.as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() || pairs.len() > DUR3_MAX_BATCH_STEPS {
+        return Err("expected 1..=16 FUEL PROGRAM pairs for D3B1".into());
+    }
+    let mut entries = Vec::with_capacity(pairs.len());
+    let mut remaining = DUR3_MAX_BATCH_BYTES - 8;
+    for [budget, program] in pairs {
+        let fuel = super::fuel_budget(budget)? as u32;
+        let max_code = remaining.checked_sub(8).ok_or("D3B1 batch size limit")?;
+        let code = bounded_read(Path::new(program), max_code.min(MAX_BYTECODE_BYTES))?;
+        remaining = max_code - code.len();
+        entries.push((fuel, code));
+    }
+    let slices: Vec<_> = entries
+        .iter()
+        .map(|(fuel, code)| (*fuel, code.as_slice()))
+        .collect();
+    let bytes = encode_dur3_batch(&slices)?;
+    publish(Path::new(output), &bytes)?;
+    println!("OK");
+    Ok(())
+}
+
+pub(super) fn run_batch(
+    batch: &str,
+    input: &str,
+    output: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let batch = verify_dur3_batch(&bounded_read(Path::new(batch), DUR3_MAX_BATCH_BYTES)?)?;
+    let input = decode_dur3_state(&bounded_read(Path::new(input), DUR3_MAX_STATE_BYTES)?)?;
+    let outcome = batch.execute_transaction(&input)?;
+    let used = outcome.fuel_used;
+    let stdout = io::stdout();
+    match outcome.result {
+        Dur3BatchResult::Committed { value, state } => {
+            publish(Path::new(output), &encode_dur3_state(&state)?)?;
+            let steps = batch.step_count();
+            let _ = writeln!(
+                stdout.lock(),
+                r#"{{"profile":"{DUR3_BATCH_PROFILE_ID}","outcome":"committed","steps":{steps},"value":"{value}","fuel_used":{used}}}"#
+            );
+        }
+        Dur3BatchResult::RolledBack {
+            step,
+            code,
+            pc,
+            offset,
+        } => {
+            let code = code.code();
+            writeln!(
+                stdout.lock(),
+                r#"{{"profile":"{DUR3_BATCH_PROFILE_ID}","outcome":"rolled_back","step":{step},"trap":{code},"pc":{pc},"offset":{offset},"fuel_used":{used}}}"#
             )?;
         }
     }

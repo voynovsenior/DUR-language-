@@ -33,6 +33,7 @@ struct Checker<'a> {
     enum_cells: BTreeMap<&'a str, usize>,
     traits: BTreeSet<&'a str>,
     trait_ancestors: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    methods: BTreeMap<&'a str, BTreeMap<&'a str, &'a StaticSignature>>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
     funcs: BTreeMap<&'a str, &'a Function>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
@@ -321,6 +322,11 @@ impl<'a> Checker<'a> {
     }
 
     fn cells(&self, t: &Type) -> Result<usize, String> {
+        // Only a complete, direct affine shape is admitted. Never admit
+        // OwnBytes in the recursive standard_payload_cells leaf rule.
+        if t.is_affine_byte_wrapper() {
+            return Ok(2);
+        }
         if let Some(size) = leaf_cells(t) {
             return Ok(size);
         }
@@ -517,6 +523,72 @@ impl<'a> Checker<'a> {
         Ok(Type::Named(name.into()))
     }
 
+    fn inferred_call(&self, owner: &str, method: &str, args: &[Expr]) -> Result<Type, String> {
+        let name = format!("{owner}::auto::{method}");
+        let sig = self
+            .methods
+            .get(owner)
+            .and_then(|methods| methods.get(method))
+            .ok_or_else(|| format!("undeclared static method {owner}::{method}"))?;
+        if args.len() != sig.params.len() || args.is_empty() {
+            return Err(format!(
+                "wrong number of arguments for {name}: expected {}, found {}",
+                sig.params.len(),
+                args.len()
+            ));
+        }
+        let receiver = self.expr(&args[0])?;
+        if matches!(receiver, Type::Param(_)) {
+            self.prove_bound(&receiver, owner, &format!("{name} receiver"))?;
+            if !sig.pure {
+                return Err(format!(
+                    "{name}: an abstract receiver requires a pure static method"
+                ));
+            }
+            let resolve = |kind: &StaticType| match kind {
+                StaticType::Concrete(t) => Ok(t.clone()),
+                StaticType::SelfType => Ok(receiver.clone()),
+                StaticType::Associated(_) => Err(format!(
+                    "{name}: an associated type requires a concrete receiver"
+                )),
+            };
+            let out = resolve(&sig.ret)?;
+            for (arg, (formal, label)) in args[1..].iter().zip(&sig.params[1..]) {
+                let want = resolve(formal)?;
+                require(&self.expr(arg)?, &want, &format!("{name} argument {label}"))?;
+            }
+            if let Some(caller) = self.current {
+                for tag in ["int", "bool", "float64"] {
+                    if let Some(target) = self
+                        .funcs
+                        .get(format!("@{owner}::{tag}::{method}").as_str())
+                    {
+                        self.calls.borrow_mut().insert((&caller.name, &target.name));
+                    }
+                }
+            }
+            return Ok(out);
+        }
+
+        let target = method_symbol(owner, &receiver, method)
+            .ok_or_else(|| format!("{name}: receiver requires int, bool, or float64"))?;
+        let f = self
+            .funcs
+            .get(target.as_str())
+            .ok_or_else(|| format!("{name}: no implementation for receiver {receiver:?}"))?;
+        if let Some(caller) = self.current {
+            self.calls.borrow_mut().insert((&caller.name, &f.name));
+        }
+        for (arg, (formal, label)) in args[1..].iter().zip(&f.params[1..]) {
+            require(
+                &self.expr(arg)?,
+                formal,
+                &format!("{name} argument {label}"),
+            )?;
+        }
+        Ok(f.ret.clone())
+    }
+
     fn expr(&self, exp: &Expr) -> Result<Type, String> {
         use Binary::*;
         Ok(match exp {
@@ -537,11 +609,19 @@ impl<'a> Checker<'a> {
                         "record {n} with owned Bytes cannot be used as a whole value"
                     ));
                 }
+                if b.ty.is_affine_byte_wrapper() {
+                    return Err(format!(
+                        "affine Option/Result binding {n} requires an explicit move"
+                    ));
+                }
                 b.ty.clone()
             }
             Expr::Move(n, _) => {
-                require(&self.lookup(n)?.ty, &Type::OwnBytes, "move operand")?;
-                Type::OwnBytes
+                let ty = &self.lookup(n)?.ty;
+                if !ty.is_affine_byte_wrapper() {
+                    require(ty, &Type::OwnBytes, "move operand")?;
+                }
+                ty.clone()
             }
             Expr::MoveField { root, path, .. } => {
                 require(
@@ -663,6 +743,9 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Call(name, args) => {
+                if let Some((owner, method)) = inferred_method(name) {
+                    return self.inferred_call(owner, method, args);
+                }
                 if name == "main" {
                     return Err("main is the entry point, not a callable function".into());
                 }
@@ -1229,6 +1312,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         enum_cells: BTreeMap::new(),
         traits: BTreeSet::new(),
         trait_ancestors: BTreeMap::new(),
+        methods: BTreeMap::new(),
         trait_impls: BTreeSet::new(),
         funcs: BTreeMap::new(),
         scopes: Vec::new(),
@@ -1436,6 +1520,7 @@ pub fn check(p: &Program) -> Result<(), String> {
             return Err(format!("duplicate top-level name: {}", f.name));
         }
     }
+    c.methods = signatures;
     let entry = c.funcs.get("main").ok_or("missing int main()")?;
     if !entry.type_params.is_empty() {
         return Err("entry point main cannot be generic".into());
@@ -1564,6 +1649,7 @@ mod tests {
             enum_cells: BTreeMap::new(),
             traits: BTreeSet::new(),
             trait_ancestors: BTreeMap::new(),
+            methods: BTreeMap::new(),
             trait_impls: BTreeSet::new(),
             funcs: BTreeMap::new(),
             scopes: vec![BTreeMap::new()],
@@ -1714,6 +1800,7 @@ mod tests {
                         enum_cells: BTreeMap::new(),
                         traits: BTreeSet::new(),
                         trait_ancestors: BTreeMap::new(),
+                        methods: BTreeMap::new(),
                         trait_impls: BTreeSet::new(),
                         funcs: BTreeMap::new(),
                         scopes: vec![BTreeMap::new()],

@@ -395,6 +395,11 @@ impl<'a> Graph<'a> {
                     Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => {
                         Binding::Ref(rhs.ok_or("DUR-O004: missing loan initializer")?)
                     }
+                    _ if ty.is_affine_byte_wrapper() => {
+                        let place = self.owner(name);
+                        self.step(Event::Init(place))?;
+                        Binding::Place(place)
+                    }
                     Type::Named(_) => {
                         let place = self.owner(name);
                         if matches!(value, Expr::Record(..) | Expr::Move(..)) {
@@ -492,10 +497,11 @@ impl<'a> Graph<'a> {
                     self.at = start.clone();
                     self.scopes.push(BTreeMap::new());
                     for binding in &arm.bindings {
-                        // Payloads never carry loans. Give each binding its own
-                        // lexical root; the type checker restricts borrows to
-                        // the scalar places admitted by the source profile.
+                        // Every payload starts as a fresh initialized place,
+                        // including on loop re-entry. Type checking decides
+                        // whether it can be borrowed or moved.
                         let place = self.owner(binding);
+                        self.step(Event::Init(place))?;
                         self.bind(binding, Binding::Place(place));
                     }
                     for statement in &arm.body {
@@ -548,7 +554,10 @@ impl<'a> Graph<'a> {
                     }
                     Binding::Ref(g.issue(owner, exclusive, None, TextRange::default())?)
                 }
-                _ if ScalarPlace::from_type(t).is_some() || matches!(t, Type::Named(_)) => {
+                _ if ScalarPlace::from_type(t).is_some()
+                    || matches!(t, Type::Named(_))
+                    || t.is_affine_byte_wrapper() =>
+                {
                     Binding::Place(g.owner(n))
                 }
                 _ => Binding::Other,
@@ -719,7 +728,7 @@ impl<'a> Graph<'a> {
     }
 }
 fn ownership_type(t: &Type) -> bool {
-    *t == Type::OwnBytes || t.reference().is_some()
+    *t == Type::OwnBytes || t.reference().is_some() || t.is_affine_byte_wrapper()
 }
 
 fn ownership_expr(expr: &Expr) -> bool {
@@ -736,10 +745,10 @@ fn ownership_expr(expr: &Expr) -> bool {
         Expr::Binary(_, first, second) | Expr::Index(first, second) => {
             ownership_expr(first) || ownership_expr(second)
         }
-        Expr::Call(_, args)
-        | Expr::Array(args)
-        | Expr::Variant(_, _, args)
-        | Expr::StdVariant(_, _, args) => args.iter().any(ownership_expr),
+        Expr::Call(_, args) | Expr::Array(args) | Expr::Variant(_, _, args) => {
+            args.iter().any(ownership_expr)
+        }
+        Expr::StdVariant(ty, _, args) => ownership_type(ty) || args.iter().any(ownership_expr),
         Expr::Record(_, fields) => fields.iter().any(|(_, value)| ownership_expr(value)),
         _ => false,
     }
@@ -798,7 +807,10 @@ pub(super) fn check(p: &Program) -> Result<(), OwnershipFailure> {
         })
         .collect();
     for f in &p.functions {
-        if !f.params.iter().any(|(t, _)| ownership_type(t)) && !needed(&f.body) {
+        if !ownership_type(&f.ret)
+            && !f.params.iter().any(|(t, _)| ownership_type(t))
+            && !needed(&f.body)
+        {
             continue;
         }
         if let Err(error) = Graph::lower(f, &call_origins)

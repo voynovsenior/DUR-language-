@@ -45,6 +45,11 @@
       "host-runtime",
       "check-accept",
       "check-reject"
+    ],
+    "DUR-OWN-AFFINE-SUMS": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -666,6 +671,56 @@
       "expected": {
         "stage": "ownership",
         "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'b.pair.left.b'"
+      }
+    },
+    {
+      "id": "affine-option-explicit-call-roundtrip",
+      "rule": "DUR-OWN-AFFINE-SUMS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<own Bytes> pass(Option<own Bytes> in_value){own Bytes item=(move in_value)?;return Option<own Bytes>::Some(move item);}\nint main(){Option<own Bytes> p=Option<own Bytes>::Some(own_bytes(bytes_from_hex(\"2a\")));match(pass(move p)){Option::Some(x)=>{return bytes_get(borrow_bytes(ref x),0);},Option::None=>{return 0;}}}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "affine-result-explicit-transfer-and-restore",
+      "rule": "DUR-OWN-AFFINE-SUMS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut Result<own Bytes,int> r=Result<own Bytes,int>::Err(7); Result<own Bytes,int> q=move r; r=move q; match(move r){Result::Ok(x)=>{return bytes_get(borrow_bytes(ref x),0);},Result::Err(e)=>{return e;}}}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "affine-option-empty-match-still-consumes",
+      "rule": "DUR-OWN-AFFINE-SUMS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<own Bytes> p=Option<own Bytes>::None;match(move p){Option::Some(x)=>{},Option::None=>{}}Option<own Bytes> q=move p;return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'p'"
+      }
+    },
+    {
+      "id": "affine-option-bare-match-is-not-a-copy",
+      "rule": "DUR-OWN-AFFINE-SUMS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<own Bytes> p=Option<own Bytes>::None;match(p){Option::Some(x)=>{return 1;},Option::None=>{return 0;}}}\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: affine Option/Result binding p requires an explicit move"
       }
     }
   ],

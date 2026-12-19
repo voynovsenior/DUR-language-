@@ -18,6 +18,12 @@ pub use transaction::{
 mod state_text;
 pub use state_text::{decode_dur3_state_text, encode_dur3_state_text, DUR3_MAX_STATE_TEXT_BYTES};
 
+mod batch;
+pub use batch::{
+    encode_dur3_batch, verify_dur3_batch, Dur3BatchOutcome, Dur3BatchResult, VerifiedDur3Batch,
+    DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES, DUR3_MAX_BATCH_STEPS,
+};
+
 const MAGIC: &[u8; 4] = b"DUR0";
 pub const MAX_BYTECODE_BYTES: usize = 100_000;
 pub const MAX_INSTRUCTIONS: usize = 10_000;

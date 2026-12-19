@@ -1,6 +1,7 @@
 //! Translate verified blocks to native Rust control flow. Compiler-generated
 //! identifiers refer to numbered functions, locals, blocks and temporaries.
 use super::{Binary, Exit, Graph, Id, Op, Signature, Ty, Unary, VerifiedFunction, VerifiedProgram};
+use std::borrow::Cow;
 use std::fmt::{Arguments, Write as _};
 
 pub(super) fn emit(program: &VerifiedProgram) -> String {
@@ -19,19 +20,21 @@ pub(super) fn emit(program: &VerifiedProgram) -> String {
     out
 }
 
-fn ty(t: Ty) -> &'static str {
+fn ty(t: Ty) -> Cow<'static, str> {
     match t {
-        Ty::Int => "i64",
-        Ty::Bool => "bool",
-        Ty::Float => "f64",
+        Ty::Int => "i64".into(),
+        Ty::Bool => "bool".into(),
+        Ty::Float => "f64".into(),
+        Ty::Array(atom, len) => format!("[{}; {len}]", ty(Ty::from_atom(atom))).into(),
     }
 }
 
-fn default_value(t: Ty) -> &'static str {
+fn default_value(t: Ty) -> Cow<'static, str> {
     match t {
-        Ty::Int => "0i64",
-        Ty::Bool => "false",
-        Ty::Float => "0.0f64",
+        Ty::Int => "0i64".into(),
+        Ty::Bool => "false".into(),
+        Ty::Float => "0.0f64".into(),
+        Ty::Array(atom, len) => format!("[{}; {len}]", default_value(Ty::from_atom(atom))).into(),
     }
 }
 
@@ -133,6 +136,20 @@ pub(super) fn emit_function(
                         Binary::And | Binary::Or => unreachable!("verified short-circuit branches"),
                     };
                     push(out, &mut stack, i, format_args!("{expr}"));
+                }
+                Op::MakeArray(len) => {
+                    let items = stack.split_off(stack.len() - len).join(", ");
+                    push(out, &mut stack, i, format_args!("[{items}]"));
+                }
+                Op::Index => {
+                    let index = pop(&mut stack);
+                    let array = pop(&mut stack);
+                    push(
+                        out,
+                        &mut stack,
+                        i,
+                        format_args!("dur_index({array}, {index})"),
+                    );
                 }
                 Op::Call(function) => {
                     let count = signatures[function].params.len();

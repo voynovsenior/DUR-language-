@@ -34,3 +34,32 @@ jobs:
             dur-edit-perf.json
           if-no-files-found: error
           retention-days: 30
+
+  scoped_edit_pair:
+    name: Compare exact first-parent and candidate scoped edits (telemetry)
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-2.1.5-readiness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install pinned native toolchain and measure independently built compilers
+        shell: bash
+        env:
+          CANDIDATE_COMMIT: ${{ github.sha }}
+        run: |
+          pinned="$(python3 tools/release/repro214.py pin)"
+          rustup toolchain install "$pinned" --profile minimal
+          baseline="$(git rev-parse --verify "${CANDIDATE_COMMIT}^1")"
+          rustup run "$pinned" python3 tools/perf/observe_pair215.py \
+            --baseline "$baseline" --candidate "$CANDIDATE_COMMIT" \
+            --samples 21 --output dur-edit-pair
+      - name: Retain paired reports and exact measured development compilers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DUR-dev-perf-pair-linux-${{ github.run_attempt }}
+          path: dur-edit-pair/
+          if-no-files-found: error
+          retention-days: 30

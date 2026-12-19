@@ -96,9 +96,41 @@ def verify(previous, candidate):
         exported = root / "from-baseline.d3t"
         need(call(tools[1], "export-dur3-state-text", outputs[0], exported) == "OK"
              and exported.read_bytes() == b"D3T1\n2\n42\n2\n", "export of baseline D3S1 changed")
+        # Compare atomic composition to two successful sequential invocations
+        # through the previous VM. D3B1 itself is a candidate-only interface.
+        oracle_out = root / "baseline-sequential.d3s"
+        expected_second = parse(call(tools[0], "run-dur3-v1", programs[0][2], outputs[0], oracle_out))
+        expected_first = parse(receipts[0])
+        batch = root / "independent.d3b"
+        code = programs[0][2].read_bytes()
+        step = struct.pack("<II", 20, len(code)) + code
+        wire = b"D3B1" + struct.pack("<I", 2) + step + step
+        batch.write_bytes(wire)
+        generated_batch = root / "generated.d3b"
+        need(call(tools[1], "make-dur3-batch", generated_batch, "20", programs[0][2],
+                  "20", programs[0][2]) == "OK" and generated_batch.read_bytes() == wire,
+             "candidate D3B1 encoder differs from the independent framing")
+        applied = root / "batch-committed.d3s"
+        got = parse(call(tools[1], "run-dur3-batch", batch, imported, applied))
+        need(got == {"profile": "dur3-batch-v1", "outcome": "committed", "steps": 2,
+                     "value": str(expected_second["value"]),
+                     "fuel_used": expected_first["fuel_used"] + expected_second["fuel_used"]}
+             and applied.read_bytes() == oracle_out.read_bytes() == state(44, 2),
+             "atomic D3B1 batch differs from previous VM sequential successful execution")
+        rollback = root / "batch-rollback.d3b"
+        rollback.write_bytes(b"D3B1" + struct.pack("<I", 2) + step
+                             + struct.pack("<II", 1, len(code)) + code)
+        rejected = root / "batch-must-not-exist.d3s"
+        got = parse(call(tools[1], "run-dur3-batch", rollback, imported, rejected))
+        failure = parse(failures[0])
+        need(got == {"profile": "dur3-batch-v1", "outcome": "rolled_back", "step": 1,
+                     "trap": failure["trap"], "pc": failure["pc"], "offset": failure["offset"],
+                     "fuel_used": expected_first["fuel_used"] + failure["fuel_used"]}
+             and not rejected.exists() and imported.read_bytes() == state(40, 2),
+             "atomic D3B1 trap exposed staged state or changed canonical metadata")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
-            "candidate_interchange": ["D3T1"], "stable_release_verified": False}
+            "candidate_interchange": ["D3T1", "D3B1"], "stable_release_verified": False}
 
 
 def main():

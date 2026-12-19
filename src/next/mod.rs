@@ -12,6 +12,8 @@ mod effects;
 mod emit;
 mod generic_records;
 mod import_graph;
+mod interfaces;
+pub use interfaces::{check as check_with_interfaces, emit as emit_interface, verify as verify_interface};
 mod manifest;
 mod module_scope;
 mod ownership;

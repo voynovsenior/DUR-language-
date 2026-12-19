@@ -27,7 +27,7 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
     let allowed = |name: &str| allowed.contains(name);
     let profile = Profile {
         allowed: &allowed,
-        floats: false,
+        native: false,
     };
     for function in &program.functions {
         profile
@@ -42,7 +42,7 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
 pub(super) fn admits_scalar_body(function: &Function, allowed: impl Fn(&str) -> bool) -> bool {
     Profile {
         allowed: &allowed,
-        floats: true,
+        native: true,
     }
     .function(function)
     .is_ok()
@@ -50,12 +50,20 @@ pub(super) fn admits_scalar_body(function: &Function, allowed: impl Fn(&str) -> 
 
 struct Profile<'a> {
     allowed: &'a dyn Fn(&str) -> bool,
-    floats: bool,
+    native: bool,
 }
 
 impl Profile<'_> {
     fn scalar(&self, value: &Type, context: &str) -> Result<(), String> {
-        if matches!(value, Type::Int | Type::Bool) || (self.floats && *value == Type::Float) {
+        let admitted = match value {
+            Type::Int | Type::Bool => true,
+            Type::Float => self.native,
+            Type::Array(item, len) if self.native => {
+                (1..=64).contains(len) && matches!(**item, Type::Int | Type::Bool | Type::Float)
+            }
+            _ => false,
+        };
+        if admitted {
             Ok(())
         } else {
             Err(format!("{context} must use int or bool, found {value:?}"))
@@ -114,7 +122,17 @@ impl Profile<'_> {
     fn expression(&self, expression: &Expr) -> Result<(), String> {
         match expression {
             Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
-            Expr::Float(_) if self.floats => Ok(()),
+            Expr::Float(_) if self.native => Ok(()),
+            Expr::Array(items) if self.native => {
+                for item in items {
+                    self.expression(item)?;
+                }
+                Ok(())
+            }
+            Expr::Index(array, index) if self.native => {
+                self.expression(array)?;
+                self.expression(index)
+            }
             Expr::Float(_) => Err("Float literals are not allowed".into()),
             Expr::Unary(Unary::Neg | Unary::Not, operand) => self.expression(operand),
             Expr::Binary(

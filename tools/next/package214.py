@@ -269,6 +269,25 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
         check([vm, "inspect-dur3-state", initial], work, sans,
               '{"profile":"dur3-transaction-v1","slots":["40","2"]}')
 
+        if version in ("2.1.5", "2.1.5-dev"):
+            batch, final, doomed, never = (
+                work / name for name in ("source-batch.d3b", "batch-final.d3s",
+                                         "source-doomed.d3b", "batch-must-not-exist.d3s")
+            )
+            check([vm, "make-dur3-batch", batch, "6", code, "6", code], work, sans, "OK")
+            step = struct.pack("<II", 6, code.stat().st_size) + code.read_bytes()
+            if batch.read_bytes() != b"D3B1" + struct.pack("<I", 2) + step + step:
+                raise ValueError("unexpected archive D3B1 framing")
+            check([vm, "run-dur3-batch", batch, initial, final], work, sans,
+                  '{"profile":"dur3-batch-v1","outcome":"committed","steps":2,"value":"44","fuel_used":12}')
+            if final.read_bytes() != b"D3S1" + struct.pack("<Iqq", 2, 44, 2):
+                raise ValueError("unexpected archive batch commit bytes")
+            check([vm, "make-dur3-batch", doomed, "6", code, "0", code], work, sans, "OK")
+            check([vm, "run-dur3-batch", doomed, initial, never], work, sans,
+                  '{"profile":"dur3-batch-v1","outcome":"rolled_back","step":1,"trap":1,"pc":0,"offset":8,"fuel_used":6}')
+            if os.path.lexists(never) or initial.read_bytes() != b"D3S1" + struct.pack("<Iqq", 2, 40, 2):
+                raise ValueError("archive batch rollback published state or changed the input")
+
 
 def package(variant, binary, vm_binary=None, *, version=VERSION):
     if version not in (*DEV_VERSIONS, *STABLE_VERSIONS) or (version in STABLE_VERSIONS and vm_binary is None):
@@ -350,6 +369,8 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/specification/DUR-2.1.5-scoped-modules.md",
                      "docs/adr/0072-pinned-native-workspace-artifacts.md",
                      "docs/adr/0078-locked-package-import-edges.md",
+                     "docs/adr/0082-d3b1-atomic-transaction-batches.md",
+                     "docs/adr/0086-separate-scalar-module-interfaces.md",
                      "docs/specification/DUR-2.1.5-generic-enums.md",
                      "docs/specification/DUR-2.1.5-scalar-core.md",
                      "docs/specification/DUR-2.1.5-scalar-core.ebnf",

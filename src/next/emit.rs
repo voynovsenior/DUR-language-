@@ -29,6 +29,12 @@ fn type_parameter(name: &str) -> String {
 fn marker_trait(name: &str) -> String {
     identifier("dur_trait_", name)
 }
+fn dispatch_method(name: &str) -> String {
+    identifier("dur_dispatch_", name)
+}
+fn associated_name(name: &str) -> String {
+    identifier("DurAssoc_", name)
+}
 fn field(name: &str) -> String {
     identifier("dur_field_", name)
 }
@@ -137,7 +143,9 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         Expr::Name(name, _) => out.push_str(&local(name)),
         Expr::Move(name, _) => {
             features.ownership = true;
-            out.push_str(&local(name));
+            // Keep explicit transfer by value even under a match pattern
+            // that does not read a payload (including a currently empty tag).
+            write!(out, "{{ let dur_moved = {}; dur_moved }}", local(name)).unwrap();
         }
         Expr::MoveField { root, path, .. } => {
             features.ownership = true;
@@ -211,7 +219,15 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             }
         }
         Expr::Call(name, args) => {
-            let target = builtins::resolve(name).map_or_else(|| function(name), |b| b.rust.into());
+            let target = if let Some((owner, method)) = inferred_method(name) {
+                format!(
+                    "<_ as {}>::{}",
+                    marker_trait(owner),
+                    dispatch_method(method)
+                )
+            } else {
+                builtins::resolve(name).map_or_else(|| function(name), |b| b.rust.into())
+            };
             features.ownership |= target.starts_with(OWNERSHIP_PATH);
             write!(out, "{target}(").unwrap();
             for (i, arg) in args.iter().enumerate() {
@@ -719,6 +735,16 @@ fn affine_records(program: &Program) -> BTreeSet<&str> {
     affine
 }
 
+fn dispatch_type(owner: &str, value: &StaticType, features: &mut Features) -> String {
+    match value {
+        StaticType::Concrete(t) => ty(t, &[], features),
+        StaticType::SelfType => "Self".into(),
+        StaticType::Associated(t) => {
+            format!("<Self as {}>::{}", marker_trait(owner), associated_name(t))
+        }
+    }
+}
+
 pub fn emit(program: &Program) -> Result<String, String> {
     let scalars = super::scalar_ir::compile_general(program)?;
     let mut out = PRELUDE.to_owned();
@@ -730,21 +756,97 @@ pub fn emit(program: &Program) -> Result<String, String> {
             .or_default()
             .push(marker_trait(parent));
     }
+    let mut signatures = BTreeMap::<_, Vec<_>>::new();
+    for sig in &program.static_methods {
+        signatures
+            .entry(sig.trait_name.as_str())
+            .or_default()
+            .push(sig);
+    }
+    let mut associations = BTreeMap::<_, Vec<_>>::new();
+    for assoc in &program.associated_types {
+        associations
+            .entry(assoc.trait_name.as_str())
+            .or_default()
+            .push(&assoc.name);
+    }
     for name in &program.traits {
+        let owner = name.as_str();
         write!(out, "trait {}", marker_trait(name)).unwrap();
-        if let Some(parents) = hierarchy.get(name.as_str()) {
+        if let Some(parents) = hierarchy.get(owner) {
             write!(out, ": {}", parents.join(" + ")).unwrap();
         }
-        writeln!(out, " {{}}").unwrap();
+        if !associations.contains_key(owner) && !signatures.contains_key(owner) {
+            writeln!(out, " {{}}").unwrap();
+            continue;
+        }
+        writeln!(out, " {{").unwrap();
+        for member in associations.get(owner).into_iter().flatten() {
+            writeln!(out, "type {};", associated_name(member)).unwrap();
+        }
+        for sig in signatures.get(owner).into_iter().flatten() {
+            let params: Vec<_> = sig
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, (t, _))| format!("p{i}: {}", dispatch_type(owner, t, &mut features)))
+                .collect();
+            writeln!(
+                out,
+                "fn {}({}) -> {};",
+                dispatch_method(&sig.method),
+                params.join(", "),
+                dispatch_type(owner, &sig.ret, &mut features)
+            )
+            .unwrap();
+        }
+        writeln!(out, "}}").unwrap();
     }
     for implementation in &program.impls {
-        writeln!(
+        let owner = implementation.trait_name.as_str();
+        write!(
             out,
-            "impl {} for {} {{}}",
-            marker_trait(&implementation.trait_name),
+            "impl {} for {}",
+            marker_trait(owner),
             ty(&implementation.ty, &[], &mut features)
         )
         .unwrap();
+        if implementation.associated_types.is_empty() && !signatures.contains_key(owner) {
+            writeln!(out, " {{}}").unwrap();
+            continue;
+        }
+        writeln!(out, " {{").unwrap();
+        for (member, member_type) in &implementation.associated_types {
+            writeln!(
+                out,
+                "type {} = {};",
+                associated_name(member),
+                ty(member_type, &[], &mut features)
+            )
+            .unwrap();
+        }
+        for sig in signatures.get(owner).into_iter().flatten() {
+            let (ret, concrete) = sig.resolve(implementation)?;
+            let target = method_symbol(owner, &implementation.ty, &sig.method)
+                .ok_or("dispatch lowering requires a checked scalar impl")?;
+            let args: Vec<_> = (0..concrete.len()).map(|i| format!("p{i}")).collect();
+            let params: Vec<_> = concrete
+                .iter()
+                .zip(&args)
+                .map(|(t, label)| format!("{label}: {}", ty(t, &[], &mut features)))
+                .collect();
+            writeln!(
+                out,
+                "fn {}({}) -> {} {{ {}({}) }}",
+                dispatch_method(&sig.method),
+                params.join(", "),
+                ty(&ret, &[], &mut features),
+                function(&target),
+                args.join(", ")
+            )
+            .unwrap();
+        }
+        writeln!(out, "}}").unwrap();
     }
     let affine = affine_records(program);
     for def in &program.structs {

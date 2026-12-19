@@ -1,0 +1,634 @@
+{
+  "schema": "standard-sums-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-SUM-CONSTRUCTOR": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SUM-PAYLOAD": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-SUM-LIMITS": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-SUM-MATCH": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SUM-INFERENCE": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SUM-PROPAGATE": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SUM-ORDER": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SUM-AFFINE": [
+      "check-accept",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "sum-explicit-context-all-tags",
+      "rule": "DUR-SUM-CONSTRUCTOR",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nint tick(mut ref int seen){*seen=*seen+1;return 30+*seen;}\nint inspect(Option<Result<int,bool>> x) {\n    match(x) {\n        Option::None=>{return 8;},\n        Option::Some(r)=>{match(r){\n            Result::Ok(n)=>{return n;},\n            Result::Err(b)=>{if(b){return 2;}return 0;}\n        }}\n    }\n}\nint main(){\n    mut int seen=0;\n    Option<Result<int,bool>> m=Option<Result<int,bool>>::Some(Result<int,bool>::Ok(tick(mut ref seen)));\n    return inspect(m) + inspect(Option<Result<int,bool>>::Some(Result<int,bool>::Err(true)))\n        + inspect(Option<Result<int,bool>>::None) + seen;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-constructor-missing-type-argument",
+      "rule": "DUR-SUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> x=Option::None;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 31: expected '<'"
+      }
+    },
+    {
+      "id": "sum-constructor-none-takes-no-payload",
+      "rule": "DUR-SUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> x=Option<int>::None(1);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong payload arity for Option::None: expected 0, got 1"
+      }
+    },
+    {
+      "id": "sum-constructor-err-type",
+      "rule": "DUR-SUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> x=Result<int,bool>::Err(1);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in payload of Result::Err: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "sum-constructor-result-has-no-some",
+      "rule": "DUR-SUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<int,bool> x=Result<int,bool>::Some(1);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variant Result::Some"
+      }
+    },
+    {
+      "id": "sum-constructor-distinct-instantiation",
+      "rule": "DUR-SUM-CONSTRUCTOR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> x=Option<bool>::None;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer x: expected Option(Int), found Option(Bool)"
+      }
+    },
+    {
+      "id": "sum-copy-preserves-enum-and-aggregate-wrapper",
+      "rule": "DUR-SUM-PAYLOAD",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nenum Flag { Empty, Value(int) }\nstruct Receipt<T>{ Result<Option<T>,bool> cargo; }\nint grade(Receipt<int> r){\n    match(r.cargo){\n        Result::Err(e)=>{return 0;},\n        Result::Ok(o)=>{match(o){Option::None=>{return 0;},Option::Some(x)=>{return x;}}}\n    }\n}\nint tally(Option<Flag> item){\n    match(item){\n        Option::None=>{return 0;},\n        Option::Some(f)=>{match(f){Flag::Empty=>{return 0;},Flag::Value(v)=>{return v;}}}\n    }\n}\nint main(){\n    Option<Flag> item=Option<Flag>::Some(Flag::Value(11));\n    Option<Flag> copy=item;\n    Receipt<int> r=Receipt<int>{cargo:Result<Option<int>,bool>::Ok(Option<int>::Some(20))};\n    Receipt<int> r2=r;\n    return tally(item) + tally(copy) + grade(r2);\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-copy-runtime-atom-is-valid",
+      "rule": "DUR-SUM-PAYLOAD",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<Bytes> v=Option<Bytes>::None; Result<Bytes,bool> r=Result<Bytes,bool>::Err(false);return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "sum-nested-owner-leaf-rejected",
+      "rule": "DUR-SUM-PAYLOAD",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<Option<own Bytes>> x=Option<Option<own Bytes>>::None;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: invalid Option/Result payload: OwnBytes is not a supported Copy type or in-scope type parameter"
+      }
+    },
+    {
+      "id": "sum-nested-loan-leaf-rejected",
+      "rule": "DUR-SUM-PAYLOAD",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<Result<int,ref Bytes>> x=Option<Result<int,ref Bytes>>::None;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: invalid Option/Result payload: RefBytes is not a supported Copy type or in-scope type parameter"
+      }
+    },
+    {
+      "id": "sum-record-leaf-in-standalone-option",
+      "rule": "DUR-SUM-PAYLOAD",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int x;} int main(){Option<R> x=Option<R>::None;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: invalid Option/Result payload: Named(\"R\") is not a supported Copy type or in-scope type parameter"
+      }
+    },
+    {
+      "id": "sum-enum-leaf-inside-aggregate-wrapper",
+      "rule": "DUR-SUM-PAYLOAD",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Flag{Yes} enum V{Payload(Option<Flag>)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "unsupported payload in V::Payload: expected up to 8 bounded Copy payloads"
+      }
+    },
+    {
+      "id": "sum-recursive-record-through-wrapper",
+      "rule": "DUR-SUM-PAYLOAD",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Loop{Option<Loop> next;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "structure field Loop.next must be scalar, a Copy runtime handle or wrapper, a scalar array or a named record"
+      }
+    },
+    {
+      "id": "sum-direct-owner-transfer-allowed",
+      "rule": "DUR-SUM-AFFINE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "Result<own Bytes,int> lift(Option<own Bytes> packet) {\n    match (move packet) {\n        Option::Some(buffer) => { return Result<own Bytes,int>::Ok(move buffer); },\n        Option::None => { return Result<own Bytes,int>::Err(7); }\n    }\n}\nint main() {\n    Option<own Bytes> packet = Option<own Bytes>::None;\n    match (lift(move packet)) {\n        Result::Ok(buffer) => { return 0; },\n        Result::Err(code) => { return code; }\n    }\n}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "sum-direct-owner-no-implicit-copy",
+      "rule": "DUR-SUM-AFFINE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<own Bytes> x=Option<own Bytes>::None;Option<own Bytes> y=x;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: affine Option/Result binding x requires an explicit move"
+      }
+    },
+    {
+      "id": "sum-result-alternative-must-be-copy-atom",
+      "rule": "DUR-SUM-AFFINE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Result<own Bytes,Option<int>> x=Result<own Bytes,Option<int>>::Err(Option<int>::None);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: invalid Option/Result payload: OwnBytes is not a supported Copy type or in-scope type parameter"
+      }
+    },
+    {
+      "id": "sum-owner-wrapper-not-a-record-field",
+      "rule": "DUR-SUM-AFFINE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{Option<own Bytes> field;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "structure field R.field must be scalar, a Copy runtime handle or wrapper, a scalar array or a named record"
+      }
+    },
+    {
+      "id": "sum-nesting-sixteen-admitted",
+      "rule": "DUR-SUM-LIMITS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>> x=Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>::None;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "sum-nesting-seventeen-rejected",
+      "rule": "DUR-SUM-LIMITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>> x=Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>>::None;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 129: standard type nesting limit (16)"
+      }
+    },
+    {
+      "id": "sum-full-wrapper-and-enum-frame-at-limit",
+      "rule": "DUR-SUM-LIMITS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide{Max(Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>),Empty} int main(){Option<Wide> w0=Option<Wide>::None;Option<Wide> w1=Option<Wide>::None;Option<Wide> w2=Option<Wide>::None;int x0=0;int x1=0;int x2=0;int x3=0;int x4=0;int x5=0;int x6=0;int x7=0;int x8=0;int x9=0;int x10=0;int x11=0;int x12=0;int x13=0;int x14=0;int x15=0;int x16=0;int x17=0;int x18=0;int x19=0;int x20=0;int x21=0;int x22=0;int x23=0;int x24=0;int x25=0;int x26=0;int x27=0;int x28=0;int x29=0;int x30=0;int x31=0;int x32=0;int x33=0;int x34=0;int x35=0;int x36=0;int x37=0;int x38=0;int x39=0;int x40=0;int x41=0;int x42=0;int x43=0;int x44=0;int x45=0;int x46=0;int x47=0;int x48=0;int x49=0;int x50=0;int x51=0;int x52=0;int x53=0;int x54=0;int x55=0;int x56=0;int x57=0;int x58=0;int x59=0;int x60=0;int x61=0;int x62=0;int x63=0;int x64=0;int x65=0;int x66=0;int x67=0;int x68=0;int x69=0;int x70=0;int x71=0;int x72=0;int x73=0;int x74=0;int x75=0;int x76=0;int x77=0;int x78=0;int x79=0;int x80=0;int x81=0;int x82=0;int x83=0;int x84=0;int x85=0;int x86=0;int x87=0;int x88=0;int x89=0;int x90=0;int x91=0;int x92=0;int x93=0;int x94=0;int x95=0;int x96=0;int x97=0;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "sum-full-wrapper-and-enum-frame-over-limit",
+      "rule": "DUR-SUM-LIMITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide{Max(Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>),Empty} int main(){Option<Wide> w0=Option<Wide>::None;Option<Wide> w1=Option<Wide>::None;Option<Wide> w2=Option<Wide>::None;int x0=0;int x1=0;int x2=0;int x3=0;int x4=0;int x5=0;int x6=0;int x7=0;int x8=0;int x9=0;int x10=0;int x11=0;int x12=0;int x13=0;int x14=0;int x15=0;int x16=0;int x17=0;int x18=0;int x19=0;int x20=0;int x21=0;int x22=0;int x23=0;int x24=0;int x25=0;int x26=0;int x27=0;int x28=0;int x29=0;int x30=0;int x31=0;int x32=0;int x33=0;int x34=0;int x35=0;int x36=0;int x37=0;int x38=0;int x39=0;int x40=0;int x41=0;int x42=0;int x43=0;int x44=0;int x45=0;int x46=0;int x47=0;int x48=0;int x49=0;int x50=0;int x51=0;int x52=0;int x53=0;int x54=0;int x55=0;int x56=0;int x57=0;int x58=0;int x59=0;int x60=0;int x61=0;int x62=0;int x63=0;int x64=0;int x65=0;int x66=0;int x67=0;int x68=0;int x69=0;int x70=0;int x71=0;int x72=0;int x73=0;int x74=0;int x75=0;int x76=0;int x77=0;int x78=0;int x79=0;int x80=0;int x81=0;int x82=0;int x83=0;int x84=0;int x85=0;int x86=0;int x87=0;int x88=0;int x89=0;int x90=0;int x91=0;int x92=0;int x93=0;int x94=0;int x95=0;int x96=0;int x97=0;int x98=0;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: function binding capacity exceeded (512 scalar cells)"
+      }
+    },
+    {
+      "id": "sum-result-uses-max-not-sum-of-both-alternatives",
+      "rule": "DUR-SUM-LIMITS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide{Max(Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>),Empty} int main(){Result<Wide,Wide> w0=Result<Wide,Wide>::Err(Wide::Empty);Result<Wide,Wide> w1=Result<Wide,Wide>::Err(Wide::Empty);Result<Wide,Wide> w2=Result<Wide,Wide>::Err(Wide::Empty);int x0=0;int x1=0;int x2=0;int x3=0;int x4=0;int x5=0;int x6=0;int x7=0;int x8=0;int x9=0;int x10=0;int x11=0;int x12=0;int x13=0;int x14=0;int x15=0;int x16=0;int x17=0;int x18=0;int x19=0;int x20=0;int x21=0;int x22=0;int x23=0;int x24=0;int x25=0;int x26=0;int x27=0;int x28=0;int x29=0;int x30=0;int x31=0;int x32=0;int x33=0;int x34=0;int x35=0;int x36=0;int x37=0;int x38=0;int x39=0;int x40=0;int x41=0;int x42=0;int x43=0;int x44=0;int x45=0;int x46=0;int x47=0;int x48=0;int x49=0;int x50=0;int x51=0;int x52=0;int x53=0;int x54=0;int x55=0;int x56=0;int x57=0;int x58=0;int x59=0;int x60=0;int x61=0;int x62=0;int x63=0;int x64=0;int x65=0;int x66=0;int x67=0;int x68=0;int x69=0;int x70=0;int x71=0;int x72=0;int x73=0;int x74=0;int x75=0;int x76=0;int x77=0;int x78=0;int x79=0;int x80=0;int x81=0;int x82=0;int x83=0;int x84=0;int x85=0;int x86=0;int x87=0;int x88=0;int x89=0;int x90=0;int x91=0;int x92=0;int x93=0;int x94=0;int x95=0;int x96=0;int x97=0;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "sum-result-full-frame-over-limit",
+      "rule": "DUR-SUM-LIMITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Wide{Max(Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>,Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<bool>>>>>>>>>>>>>>>>),Empty} int main(){Result<Wide,Wide> w0=Result<Wide,Wide>::Err(Wide::Empty);Result<Wide,Wide> w1=Result<Wide,Wide>::Err(Wide::Empty);Result<Wide,Wide> w2=Result<Wide,Wide>::Err(Wide::Empty);int x0=0;int x1=0;int x2=0;int x3=0;int x4=0;int x5=0;int x6=0;int x7=0;int x8=0;int x9=0;int x10=0;int x11=0;int x12=0;int x13=0;int x14=0;int x15=0;int x16=0;int x17=0;int x18=0;int x19=0;int x20=0;int x21=0;int x22=0;int x23=0;int x24=0;int x25=0;int x26=0;int x27=0;int x28=0;int x29=0;int x30=0;int x31=0;int x32=0;int x33=0;int x34=0;int x35=0;int x36=0;int x37=0;int x38=0;int x39=0;int x40=0;int x41=0;int x42=0;int x43=0;int x44=0;int x45=0;int x46=0;int x47=0;int x48=0;int x49=0;int x50=0;int x51=0;int x52=0;int x53=0;int x54=0;int x55=0;int x56=0;int x57=0;int x58=0;int x59=0;int x60=0;int x61=0;int x62=0;int x63=0;int x64=0;int x65=0;int x66=0;int x67=0;int x68=0;int x69=0;int x70=0;int x71=0;int x72=0;int x73=0;int x74=0;int x75=0;int x76=0;int x77=0;int x78=0;int x79=0;int x80=0;int x81=0;int x82=0;int x83=0;int x84=0;int x85=0;int x86=0;int x87=0;int x88=0;int x89=0;int x90=0;int x91=0;int x92=0;int x93=0;int x94=0;int x95=0;int x96=0;int x97=0;int x98=0;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: function binding capacity exceeded (512 scalar cells)"
+      }
+    },
+    {
+      "id": "sum-match-discriminates-and-evaluates-once",
+      "rule": "DUR-SUM-MATCH",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nResult<int,int> once(mut ref int count){*count=*count+1;return Result<int,int>::Err(*count);}\nint main(){\n    mut int c=40;\n    match(once(mut ref c)){\n        Result::Ok(unused)=>{return -1;},\n        Result::Err(v)=>{if(v!=41){return -2;}}\n    }\n    return c+1;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-match-missing-variant",
+      "rule": "DUR-SUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Option<int>::None){Option::None=>{return 1;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: non-exhaustive match for Option: missing Some"
+      }
+    },
+    {
+      "id": "sum-match-duplicate-tag",
+      "rule": "DUR-SUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Result<int,bool>::Ok(1)){Result::Ok(a)=>{return a;},Result::Ok(b)=>{return b;},Result::Err(e)=>{return 0;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate match arm Result::Ok"
+      }
+    },
+    {
+      "id": "sum-match-wrong-family",
+      "rule": "DUR-SUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Option<int>::None){Result::Err(e)=>{return 0;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong enum in match pattern: expected Option, got Result"
+      }
+    },
+    {
+      "id": "sum-match-wrong-binding-count",
+      "rule": "DUR-SUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Option<int>::None){Option::None=>{return 0;},Option::Some=>{return 1;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong match payload arity for Option::Some: expected 1, got 0"
+      }
+    },
+    {
+      "id": "sum-match-payload-immutable",
+      "rule": "DUR-SUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Option<int>::Some(1)){Option::Some(x)=>{x=2;return x;},Option::None=>{return 0;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: x"
+      }
+    },
+    {
+      "id": "sum-match-binding-does-not-escape",
+      "rule": "DUR-SUM-MATCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(Option<int>::Some(1)){Option::Some(x)=>{},Option::None=>{}}return x;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: x"
+      }
+    },
+    {
+      "id": "sum-inference-recursive-shapes-and-opaque-caller-parameters",
+      "rule": "DUR-SUM-INFERENCE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=standard_sums\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped;\nimport api;\nint main(){\n    match(api.relay(Result<Option<int>,bool>::Ok(Option<int>::Some(42)))){\n        Result::Ok(value)=>{match(value){Option::Some(n)=>{return n;},Option::None=>{return 0;}}},\n        Result::Err(e)=>{return -1;}\n    }\n}",
+        "api.dur": "module api;\nResult<Option<T>,E> keep<T,E>(Result<Option<T>,E> x){return x;}\npub Result<Option<E>,T> relay<T,E>(Result<Option<E>,T> x){return keep(x);}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-inference-recursive-shape-must-match",
+      "rule": "DUR-SUM-INFERENCE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int take<T>(Option<T> x){return 0;} int main(){return take(Result<int,bool>::Ok(1));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in take argument x: expected Option(Named(\"T\")), found Result(Int, Bool)"
+      }
+    },
+    {
+      "id": "sum-inference-repeated-leaves-must-agree",
+      "rule": "DUR-SUM-INFERENCE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int same<T>(Result<T,T> x){return 0;} int main(){return same(Result<int,bool>::Ok(1));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in same argument x: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "sum-inference-non-scalar-generic-leaf",
+      "rule": "DUR-SUM-INFERENCE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int take<T>(Option<T> x){return 0;} int main(){return take(Option<Option<int>>::None);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: take argument x: generic argument T must be a scalar or runtime value, not Option(Int)"
+      }
+    },
+    {
+      "id": "sum-inference-return-only-not-enough",
+      "rule": "DUR-SUM-INFERENCE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<T> bad<T>(int x){return Option<T>::None;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: cannot infer type parameter T: it must appear directly or within Option/Result in a formal parameter"
+      }
+    },
+    {
+      "id": "sum-propagation-different-success-and-exact-error",
+      "rule": "DUR-SUM-PROPAGATE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nOption<bool> opt(Option<int> x){return Option<bool>::Some(x? == 42);}\nResult<bool,int> res(Result<int,int> x){return Result<bool,int>::Ok(x? == 42);}\nint main(){\n    match(opt(Option<int>::None)){\n        Option::None=>{},Option::Some(v)=>{return -1;}\n    }\n    match(opt(Option<int>::Some(42))){\n        Option::Some(v)=>{if(!v){return -2;}},Option::None=>{return -3;}\n    }\n    match(res(Result<int,int>::Ok(42))){\n        Result::Ok(v)=>{if(!v){return -4;}},Result::Err(e)=>{return -5;}\n    }\n    match(res(Result<int,int>::Err(42))){\n        Result::Ok(v)=>{return -6;},Result::Err(e)=>{return e;}\n    }\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-propagation-option-needs-option-return",
+      "rule": "DUR-SUM-PROPAGATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int bad(Option<int> x){return x?;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: postfix '?' on Option requires an enclosing Option result"
+      }
+    },
+    {
+      "id": "sum-propagation-result-needs-result-return",
+      "rule": "DUR-SUM-PROPAGATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<int> bad(Result<int,bool> x){return Option<int>::Some(x?);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: postfix '?' on Result requires an enclosing Result result"
+      }
+    },
+    {
+      "id": "sum-propagation-error-type-no-conversions",
+      "rule": "DUR-SUM-PROPAGATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "Result<int,int> bad(Result<int,bool> x){return Result<int,int>::Ok(x?);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: type mismatch in postfix '?' Result error type: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "sum-propagation-distinct-lexical-type-parameters",
+      "rule": "DUR-SUM-PROPAGATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "Result<T,B> bad<T,A,B>(Result<T,A> x,B fallback){return Result<T,B>::Ok(x?);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: type mismatch in postfix '?' Result error type: expected Param(\"B\"), found Param(\"A\")"
+      }
+    },
+    {
+      "id": "sum-propagation-dedicated-runtime-result-not-a-wrapper",
+      "rule": "DUR-SUM-PROPAGATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<int> bad(IntResult x){return Option<int>::Some(x?);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: postfix '?' requires a standard Option or Result operand, found IntResult"
+      }
+    },
+    {
+      "id": "sum-propagation-user-enum-not-a-wrapper",
+      "rule": "DUR-SUM-PROPAGATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Boxed{Some(int),None} Option<int> bad(Boxed x){return Option<int>::Some(x?);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: postfix '?' requires a standard Option or Result operand, found Named(\"Boxed\")"
+      }
+    },
+    {
+      "id": "sum-propagation-preserves-preceding-argument-effects-once",
+      "rule": "DUR-SUM-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nint add(int a,int b,int c){return a+b+c;}\nint bump(mut ref int count){*count=*count+1;return *count;}\nResult<int,int> fail(mut ref int count){int prior=bump(mut ref count);return Result<int,int>::Err(prior);}\nResult<int,int> route(mut ref int count){\n    return Result<int,int>::Ok(add(bump(mut ref count),fail(mut ref count)?,bump(mut ref count)/0));\n}\nint main(){\n    mut int count=40;\n    match(route(mut ref count)){\n        Result::Ok(v)=>{return -1;},\n        Result::Err(e)=>{if(count!=42){return -2;}return e;}\n    }\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-propagation-repeated-precedence-boolean-short-circuit",
+      "rule": "DUR-SUM-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nOption<bool> gate(Option<bool> item){return Option<bool>::Some(true || item?);}\nOption<int> negate(Option<Option<int>> item){return Option<int>::Some(-item??);}\nint main(){\n    match(gate(Option<bool>::None)){\n        Option::Some(v)=>{if(!v){return -1;}},Option::None=>{return -2;}\n    }\n    match(negate(Option<Option<int>>::Some(Option<int>::Some(-42)))){\n        Option::Some(v)=>{return v;},Option::None=>{return -3;}\n    }\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sum-propagation-does-not-return-on-success",
+      "rule": "DUR-SUM-ORDER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<int> bad(Option<int> x){int missing=x?;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: not all paths provably return (a while loop alone does not count)"
+      }
+    },
+    {
+      "id": "sum-second-postfix-requires-second-wrapper",
+      "rule": "DUR-SUM-ORDER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<int> bad(Option<int> x){return Option<int>::Some(x??);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "bad: postfix '?' requires a standard Option or Result operand, found Int"
+      }
+    }
+  ]
+}

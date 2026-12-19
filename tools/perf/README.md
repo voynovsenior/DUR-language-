@@ -194,3 +194,13 @@ python3 tools/perf/release_compare215.py baseline.json candidate.json \
 не запускает переданные бинарники и не подтверждает сам историю их сборки
 или физический стенд: происхождение, выделенность и утверждение политики
 должны подтверждаться вне самого JSON.
+
+### Paired scoped-edit telemetry in development CI
+
+On `dev/dur-2.1.5-readiness`, the performance workflow measures the selected
+commit and its exact first parent with the pinned native compiler toolchain
+on the same Linux runner. The dedicated job retains each report, the exact
+measured development binaries, and the digest manifest in a separate
+attempt-scoped artifact. This comparison catches changes relative to the
+previous commit and does not replace the independently reviewed fixed-runner
+baseline: GitHub-hosted observations cannot approve a threshold or a release.

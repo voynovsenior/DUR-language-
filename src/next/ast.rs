@@ -74,6 +74,20 @@ pub const MAX_STANDARD_TYPE_DEPTH: usize = 16;
 type StandardCases<'a> = (&'static str, [(&'static str, &'a [Type]); 2]);
 
 impl Type {
+    pub(super) fn is_affine_byte_wrapper(&self) -> bool {
+        match self {
+            Self::Option(item) => **item == Self::OwnBytes,
+            Self::Result(ok, err) => {
+                matches!(
+                    (ok.as_ref(), err.as_ref()),
+                    (Self::OwnBytes, Self::OwnBytes)
+                ) || (**ok == Self::OwnBytes && err.is_copy_atom())
+                    || (**err == Self::OwnBytes && ok.is_copy_atom())
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn is_copy_atom(&self) -> bool {
         matches!(
             self,
@@ -362,4 +376,10 @@ pub fn scalar_tag(ty: &Type) -> Option<&'static str> {
 /// Separators are not valid DUR identifier characters; components are identifiers.
 pub fn method_symbol(tr: &str, ty: &Type, method: &str) -> Option<String> {
     Some(format!("@{tr}::{}::{method}", scalar_tag(ty)?))
+}
+
+/// Internal spelling used for receiver-inferred calls. The ordinary scoped
+/// resolver still resolves the owner, just as on explicit static calls.
+pub(super) fn inferred_method(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix('@')?.split_once("::auto::")
 }

@@ -1393,9 +1393,10 @@ impl<'a> Parser<'a> {
         let qualified;
         let name = if self.accept(Token::Sym(":")) {
             self.sym(":")?;
-            let ty = self.ty()?;
+            let inferred = self.accept(Token::Name("auto"));
+            let ty = if inferred { None } else { Some(self.ty()?) };
             if !self.accept(Token::Sym(":")) {
-                let Type::Named(variant) = ty else {
+                let Some(Type::Named(variant)) = ty else {
                     return Err(self.fail("expected named enum variant or qualified trait call"));
                 };
                 if self.in_default && name == "Self" {
@@ -1408,11 +1409,13 @@ impl<'a> Parser<'a> {
             }
             self.sym(":")?;
             let method = self.name()?;
-            qualified = if self.in_default && matches!(&ty, Type::Named(t) if t == "Self") {
-                format!("@{name}::Self::{method}")
-            } else {
-                method_symbol(name, &ty, &method)
-                    .ok_or_else(|| self.fail("static call requires scalar target"))?
+            qualified = match ty {
+                None => format!("@{name}::auto::{method}"),
+                Some(Type::Named(t)) if self.in_default && t == "Self" => {
+                    format!("@{name}::Self::{method}")
+                }
+                Some(ty) => method_symbol(name, &ty, &method)
+                    .ok_or_else(|| self.fail("static call requires scalar target"))?,
             };
             if self.peek() != Token::Sym("(") {
                 return Err(self.fail("expected static method call arguments"));

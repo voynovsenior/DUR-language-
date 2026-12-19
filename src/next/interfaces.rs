@@ -1,0 +1,276 @@
+//! Bounded standalone interface compilation and check-only admission.
+use super::ast::{Expr, Function, Stmt, Type};
+use super::{module_scope, parse, project};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const HEADER: &str = "DUR-PURE-SCALAR-INTERFACE-1";
+const MAX_ARTIFACT: usize = 24 * 1024;
+const MAX_SOURCE: usize = 64 * 1024;
+const MAX_EXPORTS: usize = 64;
+const MAX_PARAMS: usize = 8;
+const MAX_MODULES: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scalar {
+    Int,
+    Bool,
+}
+impl Scalar {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "int" => Some(Self::Int),
+            "bool" => Some(Self::Bool),
+            _ => None,
+        }
+    }
+
+    fn from_type(ty: &Type) -> Option<Self> {
+        match ty {
+            Type::Int => Some(Self::Int),
+            Type::Bool => Some(Self::Bool),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Int => "int",
+            Self::Bool => "bool",
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Signature {
+    result: Scalar,
+    params: Vec<Scalar>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Interface {
+    module: String,
+    signatures: BTreeMap<String, Signature>,
+}
+
+fn word(name: &str) -> bool {
+    name.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && parse::scoped_identifier(name)
+}
+
+fn module_path(name: &str) -> bool {
+    name.split('.').count() <= module_scope::MAX_PATH_PARTS && name.split('.').all(word)
+}
+
+fn input_file(path: &Path, max: usize) -> Result<String, String> {
+    let read = || -> Result<String, String> {
+        let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        if !metadata.is_file() || project::redirect(&metadata) {
+            return Err("expected regular file (no symlinks or reparse points)".into());
+        }
+        let file = fs::File::open(path).map_err(|e| e.to_string())?;
+        if metadata.len() > max as u64 {
+            return Err(format!("file size limit ({max} bytes)"));
+        }
+        let mut bytes = Vec::new();
+        file.take(max as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > max {
+            return Err(format!("file size limit ({max} bytes)"));
+        }
+        String::from_utf8(bytes).map_err(|_| "invalid UTF-8".into())
+    };
+    read().map_err(|why| format!("{}: {why}", path.display()))
+}
+
+impl Interface {
+    fn parse(text: &str) -> Result<Self, String> {
+        let mut lines = text
+            .strip_suffix('\n')
+            .ok_or("interface requires terminal LF")?
+            .split('\n');
+        if lines.next() != Some(HEADER) {
+            return Err("unknown scalar interface version".into());
+        }
+        let module = lines
+            .next()
+            .filter(|s| module_path(s))
+            .ok_or("invalid interface module path")?;
+        let mut signatures = BTreeMap::new();
+        let mut previous = "";
+        for line in lines {
+            if signatures.len() >= MAX_EXPORTS {
+                return Err("interface export limit".into());
+            }
+            let mut fields = line.split(' ');
+            let result = fields
+                .next()
+                .and_then(Scalar::parse)
+                .ok_or("invalid interface result")?;
+            let name = fields
+                .next()
+                .filter(|s| word(s) && *s != "main")
+                .ok_or("invalid interface export name")?;
+            if name <= previous {
+                return Err("interface exports must be ordered and unique".into());
+            }
+            previous = name;
+            let mut params = Vec::new();
+            for param in fields {
+                if params.len() >= MAX_PARAMS {
+                    return Err("interface parameter limit".into());
+                }
+                params.push(Scalar::parse(param).ok_or("invalid interface parameter type")?);
+            }
+            signatures.insert(name.to_owned(), Signature { result, params });
+        }
+        if signatures.is_empty() {
+            return Err("interface must have a public export".into());
+        }
+        Ok(Self {
+            module: module.to_owned(),
+            signatures,
+        })
+    }
+
+    fn load(path: &Path) -> Result<Self, String> {
+        Self::parse(&input_file(path, MAX_ARTIFACT)?)
+            .map_err(|why| format!("{}: {why}", path.display()))
+    }
+
+    fn format(&self) -> String {
+        let mut text = format!("{HEADER}\n{}\n", self.module);
+        for (name, signature) in &self.signatures {
+            text.push_str(signature.result.name());
+            text.push(' ');
+            text.push_str(name);
+            for param in &signature.params {
+                text.push(' ');
+                text.push_str(param.name());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    // Only the explicit check-with-interfaces mode constructs these bodies.
+    // The native paths never receive this map or link these stand-ins.
+    fn declaration_source(&self) -> String {
+        let mut text = format!("module {};\n", self.module);
+        for (name, signature) in &self.signatures {
+            text.push_str(&format!("pub pure {} {name}(", signature.result.name()));
+            for (index, param) in signature.params.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                text.push_str(&format!("{} argument_{index}", param.name()));
+            }
+            text.push_str(match signature.result {
+                Scalar::Int => ") {return 0;}\n",
+                Scalar::Bool => ") {return false;}\n",
+            });
+        }
+        text
+    }
+}
+
+fn compile_provider(entry: &Path) -> Result<Interface, String> {
+    let (module, body) = project::interface_provider_source(input_file(entry, MAX_SOURCE)?)?;
+    if !module_path(&module) {
+        return Err("invalid standalone interface module path".into());
+    }
+    let (mut program, exports) = parse::parse_unlinked_scoped(&body)?;
+    if program.functions.iter().any(|f| f.name == "main") {
+        return Err("standalone interface provider cannot declare main".into());
+    }
+    if exports.is_empty() || exports.len() > MAX_EXPORTS {
+        return Err("interface provider requires 1..=64 public functions".into());
+    }
+    let mut signatures = BTreeMap::new();
+    for f in program
+        .functions
+        .iter()
+        .filter(|f| exports.contains(&f.name))
+    {
+        if !f.pure || !word(&f.name) || !f.type_params.is_empty() || f.params.len() > MAX_PARAMS {
+            return Err(format!("{}: interface exports must be pure nongeneric scalar functions with at most eight parameters", f.name));
+        }
+        let result = Scalar::from_type(&f.ret)
+            .ok_or_else(|| format!("{}: non-scalar interface result", f.name))?;
+        let params = f
+            .params
+            .iter()
+            .map(|(ty, _)| {
+                Scalar::from_type(ty)
+                    .ok_or_else(|| format!("{}: non-scalar interface parameter", f.name))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        signatures.insert(f.name.clone(), Signature { result, params });
+    }
+    if signatures.len() != exports.len() {
+        return Err("scalar interfaces can export only functions".into());
+    }
+    program.functions.push(Function {
+        pure: true,
+        name: "main".into(),
+        type_params: Vec::new(),
+        type_bounds: Vec::new(),
+        params: Vec::new(),
+        ret: Type::Int,
+        return_borrow: None,
+        source_file: None,
+        body: vec![Stmt::Return(Expr::Int(0))],
+    });
+    let _verified = super::check_deterministic_program(&program)?;
+    Ok(Interface { module, signatures })
+}
+
+pub fn emit(entry: &Path) -> Result<String, String> {
+    Ok(compile_provider(entry)?.format())
+}
+
+pub fn verify(entry: &Path, expected: &Path) -> Result<(), String> {
+    let expected = Interface::load(expected)?;
+    if compile_provider(entry)? != expected {
+        return Err(format!(
+            "provider does not match expected interface for {}",
+            expected.module
+        ));
+    }
+    Ok(())
+}
+
+pub fn check(entry: &Path, pairs: &[PathBuf]) -> Result<(), String> {
+    if pairs.is_empty() || pairs.len() > 2 * MAX_MODULES || !pairs.len().is_multiple_of(2) {
+        return Err("provide 1..=16 expected/supplied interface file pairs".into());
+    }
+    let mut sources = BTreeMap::new();
+    for [contract_path, supplied_path] in pairs.as_chunks::<2>().0 {
+        let contract = Interface::load(contract_path)?;
+        let supplied = Interface::load(supplied_path)?;
+        if supplied != contract {
+            return Err(format!(
+                "supplied interface does not match expected interface for {}",
+                contract.module
+            ));
+        }
+        let declaration = supplied.declaration_source();
+        if sources
+            .insert(supplied.module.clone(), declaration)
+            .is_some()
+        {
+            return Err(format!(
+                "duplicate interface binding for {}",
+                supplied.module
+            ));
+        }
+    }
+    let program = project::load_with_interfaces(entry, sources)?;
+    super::check_program(&program).map_err(|failure| failure.message)
+}

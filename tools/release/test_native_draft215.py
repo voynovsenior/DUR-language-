@@ -20,8 +20,8 @@ class NativeTranches(unittest.TestCase):
             seen.update(ids)
             self.assertTrue(rows)
 
-    def test_enums_and_modules_require_both_cli_entries_and_negative_cases(self):
-        for key in ("generic-enums", "scoped-modules"):
+    def test_enums_modules_and_sums_require_both_cli_entries_and_negative_cases(self):
+        for key in ("generic-enums", "scoped-modules", "standard-sums"):
             with self.subTest(key=key):
                 doc, definition = read(key)
                 rows = d.tranche(key, doc, definition)["cases"]

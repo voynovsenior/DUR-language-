@@ -180,6 +180,20 @@ fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
     })
 }
 
+pub(super) fn interface_provider_source(src: String) -> Result<(String, String), String> {
+    let parsed = source(src, None)?;
+    if parsed.scoped || !parsed.imports.is_empty() {
+        return Err(
+            "standalone interface provider requires an ordinary module header and no imports"
+                .into(),
+        );
+    }
+    let module = parsed
+        .module
+        .ok_or("standalone interface provider requires a module header")?;
+    Ok((module, parsed.body))
+}
+
 pub(super) fn redirect(m: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -196,6 +210,8 @@ pub(super) fn redirect(m: &fs::Metadata) -> bool {
 struct Project {
     root: PathBuf,
     graph: Option<ImportGraph>,
+    interface_mode: bool,
+    interface_sources: BTreeMap<String, String>,
     active: Vec<PathBuf>, // Relative paths; also ordered cycle diagnostics.
     heights: BTreeMap<PathBuf, usize>, // Number of files on longest suffix.
     files: usize,
@@ -255,39 +271,54 @@ impl Project {
         if self.files >= MAX_FILES {
             return Err(format!("{here}: project file limit ({MAX_FILES})"));
         }
-        let path = self.resolve(rel).map_err(|e| format!("{here}: {e}"))?;
-        let file = fs::File::open(&path).map_err(|e| format!("{here}: {e}"))?;
-        let metadata = file.metadata().map_err(|e| format!("{here}: {e}"))?;
-        if !metadata.is_file() {
-            return Err(format!("{here}: expected a regular source file"));
-        }
         let limit = FILE_BYTES.min(PROJECT_BYTES - self.bytes);
         let too_large =
             || format!("{here}: source byte limit ({FILE_BYTES}/file, {PROJECT_BYTES}/project)");
-        if metadata.len() > limit as u64 {
-            return Err(too_large());
-        }
-        let mut bytes = Vec::new();
-        file.take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("{here}: {e}"))?;
-        if bytes.len() > limit {
-            return Err(too_large());
-        }
-        self.bytes += bytes.len();
+        let src = if let Some(text) = expected.and_then(|name| self.interface_sources.remove(name))
+        {
+            if text.len() > limit {
+                return Err(too_large());
+            }
+            text
+        } else {
+            let path = self.resolve(rel).map_err(|e| format!("{here}: {e}"))?;
+            let file = fs::File::open(&path).map_err(|e| format!("{here}: {e}"))?;
+            let metadata = file.metadata().map_err(|e| format!("{here}: {e}"))?;
+            if !metadata.is_file() {
+                return Err(format!("{here}: expected a regular source file"));
+            }
+            if metadata.len() > limit as u64 {
+                return Err(too_large());
+            }
+            let mut bytes = Vec::new();
+            file.take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("{here}: {e}"))?;
+            if bytes.len() > limit {
+                return Err(too_large());
+            }
+            String::from_utf8(bytes).map_err(|e| {
+                format!(
+                    "{here}: byte {}: invalid UTF-8",
+                    e.utf8_error().valid_up_to()
+                )
+            })?
+        };
+        self.bytes += src.len();
         self.files += 1;
-        let src = String::from_utf8(bytes).map_err(|e| {
-            format!(
-                "{here}: byte {}: invalid UTF-8",
-                e.utf8_error().valid_up_to()
-            )
-        })?;
         let parsed = source(src, expected).map_err(|e| format!("{here}: {e}"))?;
         let entry = expected.is_none();
         if entry {
             self.scoped = parsed.scoped;
+            if self.interface_mode && !self.scoped {
+                return Err(format!(
+                    "{here}: separate interfaces require a scoped entry module"
+                ));
+            }
             if self.graph.is_some() && !self.scoped {
-                return Err(format!("{here}: locked package imports require a scoped entry module"));
+                return Err(format!(
+                    "{here}: locked package imports require a scoped entry module"
+                ));
             }
             if self.scoped {
                 if let Some(command) = self.c_abi {
@@ -382,14 +413,25 @@ impl Project {
 /// Parse each source at its original offsets and link declarations, in import
 /// order, before invoking the existing whole-program semantic checker.
 pub(super) fn load(entry: &Path) -> Result<Program, String> {
-    load_project(entry, None)
+    load_project(entry, None, BTreeMap::new())
+}
+
+pub(super) fn load_with_interfaces(
+    entry: &Path,
+    sources: BTreeMap<String, String>,
+) -> Result<Program, String> {
+    load_project(entry, None, sources)
 }
 
 pub(super) fn load_for_c_abi(entry: &Path, command: &'static str) -> Result<Program, String> {
-    load_project(entry, Some(command))
+    load_project(entry, Some(command), BTreeMap::new())
 }
 
-fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, String> {
+fn load_project(
+    entry: &Path,
+    c_abi: Option<&'static str>,
+    interface_sources: BTreeMap<String, String>,
+) -> Result<Program, String> {
     let name = entry
         .file_name()
         .ok_or_else(|| format!("{}: expected source filename", entry.display()))?;
@@ -402,6 +444,8 @@ fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, St
         .map_err(|e| format!("{}: {e}", parent.display()))?;
     let mut project = Project {
         graph: ImportGraph::load(&root)?,
+        interface_mode: !interface_sources.is_empty(),
+        interface_sources,
         root,
         active: Vec::new(),
         heights: BTreeMap::new(),
@@ -422,6 +466,9 @@ fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, St
         },
     };
     project.visit(Path::new(name), None)?;
+    if let Some(unused) = project.interface_sources.keys().next() {
+        return Err(format!("unused separate interface binding for {unused}"));
+    }
     let mut program = if project.scoped {
         module_scope::link(project.units, project.program)?
     } else {

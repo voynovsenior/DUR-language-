@@ -74,7 +74,7 @@ fn checks_exact_constructor_payloads_types_and_exhaustiveness() {
         ("int main(){match(Option<int>::None){Result::Err(e)=>{return 0;}}}", "wrong enum in match pattern"),
         ("int main(){match(Result<int,bool>::Ok(1)){Result::Ok(n)=>{return n;},Result::Ok(other)=>{return other;}}}", "duplicate match arm"),
         ("int main(){match(Option<int>::Some(1)){Option::Some=>{return 1;},Option::None=>{return 0;}}}", "wrong match payload arity"),
-        ("int main(){Option<own Bytes> x = Option<own Bytes>::None; return 0;}", "invalid Option/Result payload"),
+        ("int refuse(Result<own Bytes,ref Bytes> x){return 0;} int main(){return 0;}", "invalid Option/Result payload"),
         ("int main(){Option<Result<int,ref Bytes>> x = Option<Result<int,ref Bytes>>::None; return 0;}", "invalid Option/Result payload"),
         ("Option<U> wrap<T>(T x){return Option<U>::None;} int main(){return 0;}", "invalid Option/Result payload"),
         ("int Option(){ return 1; } int main(){return 0;}", "invalid or reserved name"),

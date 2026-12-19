@@ -45,3 +45,18 @@ python3 tools/workspace/dur_workspace.py run examples/workspace214 --compiler ./
 
 Пакетный пример `examples/warehouse215` проверяется через `package check` без Rust.
 С установленным Rust выполните `package run --profile speed examples/warehouse215`: ожидаемый остаток — `35`.
+
+В поставку с `dur` входит [описание формата D3B1](docs/adr/0082-d3b1-atomic-transaction-batches.md).
+Из папки архива можно проверить атомарное применение двух контрактов без
+Rust и Cargo; команды создают новые файлы и не перезаписывают существующие:
+
+```sh
+./dur build-transaction examples/dur3_source214/contract.dur add.durb
+./dur make-dur3-state start.d3s 40 2
+./dur make-dur3-batch twice.d3b 6 add.durb 6 add.durb
+./dur run-dur3-batch twice.d3b start.d3s finish.d3s
+./dur inspect-dur3-state finish.d3s
+```
+
+Ожидаемые итоговые слоты: `["44","2"]`. Исходные слоты остаются
+`["40","2"]`; при ловушке новой записи состояния не будет.

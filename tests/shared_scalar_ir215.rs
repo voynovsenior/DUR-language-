@@ -1430,3 +1430,47 @@ fn unconditional_loops_preserve_control_and_budget_in_native_profiles() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"42\n");
 }
+
+#[test]
+fn scoped_constants_fold_with_runtime_arithmetic_and_never_execute_skipped_traps() {
+    let dir = Temp::new();
+    let src = dir.0.join("constants.dur");
+    fs::write(
+        &src,
+        "int main(){
+           const int base=0x5;
+           const int64 whole=(base << 3)+2;
+           const bool quiet=false && ((1/0)==0);
+           const bool also_quiet=true || (1<<63)==0;
+           if(quiet || !also_quiet){return -1;}
+           { const int base=whole+1; if(base!=43){return -2;} }
+           return whole;
+         }",
+    )
+    .unwrap();
+    let emitted = cli("emit-rust", None, &src);
+    assert!(emitted.status.success(), "{emitted:?}");
+    let body = String::from_utf8_lossy(&emitted.stdout);
+    let main = rust_body(&body, "dur_fn_6d61696e");
+    assert!(main.contains("42i64"));
+    assert!(!main.contains("dur_div("));
+    for op in ["run", "run-deterministic"] {
+        let out = cli(op, Some("speed"), &src);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    for (source, reason) in [
+        ("int main(){const int x=1/0;return x;}", "division by zero"),
+        ("int main(){const int x=1<<63;return x;}", "left shift overflow"),
+        ("int main(){const bool x=false && (true + 1 == 2); return 42;}", "expected int operand"),
+        ("int main(){const int x=1; { int x=2; const int y=x; return y; }}", "x is not a preceding visible local constant"),
+        ("int main(){const int i=1; for (int i in 0..1){const int y=i;} return i;}", "i is not a preceding visible local constant"),
+        ("int main(){const int i=1; match(Option<int>::Some(2)){ Option::Some(i) => {const int y=i;return y;}, Option::None => {return 0;} } }", "i is not a preceding visible local constant"),
+        ("int main(){const int x=later; const int later=42; return x;}", "later is not a preceding visible local constant"),
+    ] {
+        fs::write(&src, source).unwrap();
+        let bad = cli("check-json", None, &src);
+        assert_eq!(bad.status.code(), Some(1), "{source}: {bad:?}");
+        assert!(String::from_utf8_lossy(&bad.stdout).contains(reason), "{source}: {bad:?}");
+    }
+}

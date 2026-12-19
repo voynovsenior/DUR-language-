@@ -6,6 +6,7 @@ mod builtins;
 mod c_abi;
 pub use c_abi::CAbi;
 mod check;
+mod constant;
 mod deterministic;
 mod diagnostics;
 mod effects;

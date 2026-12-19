@@ -1,4 +1,4 @@
-use super::{ast::*, generic_records};
+use super::{ast::*, constant, generic_records};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SOURCE: usize = 65_536;
@@ -447,6 +447,8 @@ struct Parser<'a> {
     pos: usize,
     in_default: bool,
     scoped_exports: Option<BTreeSet<String>>,
+    constant_scopes: Vec<BTreeMap<String, Option<constant::Value>>>,
+    track_constants: bool,
     // The result type precedes bounds in the surface grammar. A preliminary
     // syntax scan is discarded before creating any ordinary Function AST.
     scan_result_type: bool,
@@ -1217,7 +1219,7 @@ impl<'a> Parser<'a> {
                 Vec::new()
             };
             p.sym("=>")?;
-            let body = p.block(depth + 1)?;
+            let body = p.block_with_bindings(depth + 1, bindings.iter().map(String::as_str))?;
             Ok(MatchArm {
                 enum_name,
                 variant,
@@ -1298,16 +1300,90 @@ impl<'a> Parser<'a> {
     }
 
     fn block(&mut self, depth: usize) -> Result<Vec<Stmt>, String> {
+        self.block_with_bindings(depth, std::iter::empty())
+    }
+
+    fn block_with_bindings<'b>(
+        &mut self,
+        depth: usize,
+        bindings: impl IntoIterator<Item = &'b str>,
+    ) -> Result<Vec<Stmt>, String> {
         self.guard_depth(depth, "block")?;
         self.sym("{")?;
-        let mut body = Vec::new();
-        while !self.accept(Token::Sym("}")) {
-            if self.peek() == Token::Eof {
-                return Err(self.fail("expected '}' to close block"));
-            }
-            body.push(self.statement(depth)?);
+        if self.track_constants {
+            self.constant_scopes.push(
+                bindings
+                    .into_iter()
+                    .map(|name| (name.to_owned(), None))
+                    .collect(),
+            );
         }
-        Ok(body)
+        let parsed = (|| {
+            let mut body = Vec::new();
+            while !self.accept(Token::Sym("}")) {
+                if self.peek() == Token::Eof {
+                    return Err(self.fail("expected '}' to close block"));
+                }
+                body.push(self.statement(depth)?);
+            }
+            Ok(body)
+        })();
+        if self.track_constants {
+            self.constant_scopes.pop();
+        }
+        parsed
+    }
+
+    fn bind_in_constant_scope(&mut self, name: &str, value: Option<constant::Value>) {
+        if self.track_constants {
+            self.constant_scopes
+                .last_mut()
+                .expect("local binding is always parsed inside a block")
+                .insert(name.to_string(), value);
+        }
+    }
+
+    fn constant_statement(&mut self) -> Result<Stmt, String> {
+        let start = self.cursor().byte;
+        let ty = match self.take().token {
+            Token::Name("int" | "int64") => Type::Int,
+            Token::Name("bool") => Type::Bool,
+            _ => return Err(error(start, "const local type must be int, int64 or bool")),
+        };
+        let name = self.name()?;
+        self.sym("=")?;
+        let at = self.cursor().byte;
+        let expr = self.expr(1, 0)?.expr;
+        self.sym(";")?;
+        let resolver = |ident: &str| {
+            self.constant_scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(ident).copied())
+                .flatten()
+        };
+        // Apply constant-subset and static type rules before executing
+        // arithmetic; this also checks short-circuited operands.
+        let typed = constant::evaluate(&expr, &resolver, false)
+            .map_err(|why| error(at, format!("const initializer: {why}")))?;
+        if typed.ty() != ty {
+            return Err(error(
+                at,
+                format!(
+                    "const initializer must have type {ty:?}, found {:?}",
+                    typed.ty()
+                ),
+            ));
+        }
+        let value = constant::evaluate(&expr, &resolver, true)
+            .map_err(|why| error(at, format!("const initializer: {why}")))?;
+        self.bind_in_constant_scope(&name, Some(value));
+        Ok(Stmt::Let {
+            mutable: false,
+            ty,
+            name,
+            value: value.expression(),
+        })
     }
 
     fn condition(&mut self) -> Result<Expr, String> {
@@ -1365,7 +1441,7 @@ impl<'a> Parser<'a> {
         let bound = self.expr(1, 0)?.expr;
         self.sym(")")?;
         let span = self.range_since(at);
-        let mut source = self.block(depth + 1)?;
+        let mut source = self.block_with_bindings(depth + 1, [name.as_str()])?;
         let index = format!("@range:{at}:start");
         let end = format!("@range:{at}:end");
 
@@ -1427,6 +1503,10 @@ impl<'a> Parser<'a> {
                 let value = self.expr(1, 0)?.expr;
                 self.sym(";")?;
                 return Ok(Stmt::AssignDeref { name, range, value });
+            }
+            Token::Name("const") => {
+                self.take();
+                return self.constant_statement();
             }
             Token::Name("for") => {
                 let at = self.take().byte;
@@ -1525,11 +1605,13 @@ impl<'a> Parser<'a> {
         let name = self.name()?;
         if self.peek() == Token::Sym(";") && mutable && ty == Type::OwnBytes {
             self.sym(";")?;
+            self.bind_in_constant_scope(&name, None);
             return Ok(Stmt::UninitOwner { name });
         }
         self.sym("=")?;
         let value = self.expr(1, 0)?.expr;
         self.sym(";")?;
+        self.bind_in_constant_scope(&name, None);
         Ok(Stmt::Let {
             mutable,
             ty,
@@ -1987,6 +2069,8 @@ pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
         pos: 0,
         in_default: false,
         scoped_exports: None,
+        constant_scopes: Vec::new(),
+        track_constants: source.contains("const"),
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
@@ -2006,6 +2090,8 @@ pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<S
         pos: 0,
         in_default: false,
         scoped_exports: Some(BTreeSet::new()),
+        constant_scopes: Vec::new(),
+        track_constants: source.contains("const"),
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),

@@ -10,9 +10,10 @@ parameter     = scalar-type, identifier ;
 scalar-type   = "int" | "int64" | "bool" ;
 
 block         = "{", { statement }, "}" ;
-statement     = declaration | assignment | return | conditional | while | range-for | loop
+statement     = declaration | constant | assignment | return | conditional | while | range-for | loop
               | "break", ";" | "continue", ";" | block ;
 declaration   = [ "mut" ], scalar-type, identifier, "=", expression, ";" ;
+constant      = "const", scalar-type, identifier, "=", expression, ";" ;
 assignment    = identifier, assign-op, expression, ";" ;
 assign-op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
 return        = "return", expression, ";" ;

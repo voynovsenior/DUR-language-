@@ -57,6 +57,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-SCALAR-CONST": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -1283,6 +1288,134 @@
       "expected": {
         "stage": "type",
         "message": "main: not all paths provably return (a while loop alone does not count)"
+      }
+    },
+    {
+      "id": "constant-earlier-scalar-and-boolean",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const int a=5; const bool ok=a < 6; if(ok){return 42;}return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "constant-short-circuit-and-local-shadow",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const int a=5; const int64 whole=(a<<3)+2; const bool ok=true || (1/0)==0; if(!ok){return -1;} {const int a=whole+1;if(a!=43){return -2;}}return whole;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "constant-type-mismatch",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){const int x=true;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: const initializer must have type Int, found Bool"
+      }
+    },
+    {
+      "id": "constant-overflow",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){const int x=9223372036854775807 + 1;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: const initializer: addition overflow"
+      }
+    },
+    {
+      "id": "constant-division-zero",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){const int x=1/0;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: const initializer: division by zero"
+      }
+    },
+    {
+      "id": "constant-shift-overflow",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){const int x=1<<63;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: const initializer: left shift overflow"
+      }
+    },
+    {
+      "id": "constant-unexecuted-operand-typecheck",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){const bool x=false && (true + 1 == 2);return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 33: const initializer: expected int operand"
+      }
+    },
+    {
+      "id": "constant-runtime-binding-rejected",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){int a=7;const int x=a;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 40: const initializer: a is not a preceding visible local constant"
+      }
+    },
+    {
+      "id": "constant-function-call-rejected",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){const int x=f();return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: const initializer: unsupported constant expression (use int/bool literals and operators)"
+      }
+    },
+    {
+      "id": "constant-cannot-be-reassigned",
+      "rule": "DUR-SCALAR-CONST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const int x=42;x=0;return x;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: x"
       }
     }
   ]

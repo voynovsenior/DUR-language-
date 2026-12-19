@@ -101,7 +101,7 @@ fn refuses_missing_path_initialization_and_aliasing_without_rust() {
 }
 
 #[test]
-fn rejects_whole_affine_values_nested_owners_and_non_owned_destinations() {
+fn rejects_implicit_affine_values_and_non_owned_destinations() {
     let dir = Fixture::new();
     for (add, body, reason) in [
         ("", "Packet copy=p; return 0;", "local record initializer"),
@@ -110,10 +110,9 @@ fn rejects_whole_affine_values_nested_owners_and_non_owned_destinations() {
         ("", "int tag=move p.tag; return tag;", "move field"),
         ("", "p.tag=1; return 0;", "field assignment target"),
         ("", "p=Packet{left:move p.left,right:move p.right,tag:1}; return 0;", "cannot assign a record"),
-        ("", "return take(move p.left.deep);", "one named owned field"),
+        ("", "return take(move p.left.deep);", "requires a structure"),
         ("int bad(Packet p){return p.tag;}", "return 0;", "cannot accept a whole record"),
         ("Packet bad(){return Packet{left:own_bytes(bytes_from_hex(\"00\")),right:own_bytes(bytes_from_hex(\"00\")),tag:0};}", "return 0;", "cannot return a whole record"),
-        ("struct Outer { Packet child; }", "return 0;", "cannot contain a record with owned Bytes"),
     ] {
         let path=dir.put(&format!("{PRE}{add} int main(){{{INITIAL}{body}}}"));
         let checked=dir.without_tools("check-json",&path);
@@ -241,4 +240,71 @@ fn joins_require_each_field_on_every_continuing_path() {
             }
         }
     }
+}
+
+const NESTED: &str = r#"
+struct Bus { Pair data; }
+struct Pair { Cell front; Cell back; }
+struct Cell { own Bytes octet; int count; }
+int read(ref Bytes b){return bytes_get(borrow_bytes(b),0);}
+int take(own Bytes b){return read(ref b);}
+ref Bytes relay(ref Bytes b) from b { return b; }
+"#;
+const BUS: &str = r#"mut Bus bus=Bus{data:Pair{front:Cell{octet:own_bytes(bytes_from_hex("15")),count:0}, back:Cell{octet:own_bytes(bytes_from_hex("15")),count:0}}};"#;
+
+#[test]
+fn nested_siblings_survive_loans_moves_and_whole_record_transfer() {
+    let dir = Fixture::new();
+    let source = format!(
+        r#"{NESTED}
+        int main(){{
+            {BUS}
+            ref Bytes prior=relay(ref bus.data.back.octet);
+            own Bytes next=move bus.data.front.octet;
+            bus.data.front.octet=move next;
+            int first=read(prior);
+            Bus passed=move bus;
+            return first+take(move passed.data.front.octet)+passed.data.front.count;
+        }}"#
+    );
+    let path = dir.put(&source);
+    let ok = dir.without_tools("check-json", &path);
+    assert!(ok.status.success(), "{ok:?}");
+    let out = cli("run", &path).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+}
+
+#[test]
+fn nested_affine_places_reject_partial_initialization_aliases_and_escapes() {
+    let dir = Fixture::new();
+    for (body, reason) in [
+        ("int n=take(move bus.data.front.octet); Bus p=move bus; return 0;", "DUR-O001"),
+        ("if (true) {int n=take(move bus.data.front.octet);} return read(ref bus.data.front.octet);", "DUR-O001"),
+        ("Bus p=move bus; bus.data.back.octet=own_bytes(bytes_from_hex(\"15\")); return 0;", "DUR-O001"),
+        ("Bus p=move bus; return bus.data.front.count;", "DUR-O001"),
+        ("ref Bytes prior=relay(ref bus.data.front.octet); return take(move bus.data.front.octet)+read(prior);", "DUR-O002"),
+        ("ref Bytes prior=relay(ref bus.data.front.octet); bus.data.front.octet=own_bytes(bytes_from_hex(\"15\")); return read(prior);", "DUR-O002"),
+        ("ref int r=ref bus.data.front.count; Bus p=move bus; return *r;", "DUR-O002"),
+        ("Cell p=bus.data.front; return 0;", "local record initializer"),
+        ("Cell p=move bus.data.front; return 0;", "local record initializer"),
+        ("bus.data.front=Cell{octet:move bus.data.back.octet,count:0}; return 0;", "field assignment target"),
+        ("return take(move bus.data.front.octet[0]);", "named owned field path"),
+        ("return take(move bus.data.a.b.c.d.e.f.g.h);", "record move path exceeds"),
+        ("bus.data.a.b.c.d.e.f.g.h=own_bytes(bytes_from_hex(\"15\")); return 0;", "record assignment path exceeds")
+    ] {
+        let path = dir.put(&format!("{NESTED} int main(){{{BUS}{body}}}"));
+        let checked = dir.without_tools("check-json", &path);
+        let doc = String::from_utf8_lossy(&checked.stdout);
+        assert!(checked.status.code() == Some(1) && doc.contains(reason), "{body}: {doc}");
+        if reason == "DUR-O002" {
+            assert!(doc.contains(r#""primary":"#) && doc.contains(r#""related":"#), "{doc}");
+        }
+    }
+    let path = dir.put(&format!("{NESTED} ref Bytes bad(ref Bytes caller) from caller {{{BUS} return relay(ref bus.data.front.octet);}} int main(){{return 0;}}"));
+    let out = dir.without_tools("check-json", &path);
+    assert!(
+        out.status.code() == Some(1) && String::from_utf8_lossy(&out.stdout).contains("DUR-O005"),
+        "{out:?}"
+    );
 }

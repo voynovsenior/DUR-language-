@@ -283,11 +283,11 @@ impl<'a> Graph<'a> {
                 };
                 self.step_at(Event::Move(root), *range)?;
             }
-            Expr::MoveField { root, field, range } => {
+            Expr::MoveField { root, path, range } => {
                 let Binding::Place(base) = self.lookup(root)? else {
                     return Err("DUR-O004: projected move lacks its typed record binding".into());
                 };
-                let place = self.projected(base, vec![field]);
+                let place = self.projected(base, path.iter().map(String::as_str).collect());
                 self.step_at(Event::Move(place), *range)?;
             }
             Expr::Borrow(n, range) | Expr::BorrowMut(n, range) => {
@@ -437,7 +437,7 @@ impl<'a> Graph<'a> {
             }
             Stmt::AssignOwnerField {
                 root,
-                field,
+                path,
                 range,
                 value,
             } => {
@@ -446,7 +446,7 @@ impl<'a> Graph<'a> {
                 let Binding::Place(base) = self.lookup(root)? else {
                     return Err("DUR-O004: projected write lacks its typed record binding".into());
                 };
-                let place = self.projected(base, vec![field]);
+                let place = self.projected(base, path.iter().map(String::as_str).collect());
                 self.step_at(Event::Init(place), *range)?;
             }
             Stmt::AssignDeref { name, value, range } => {

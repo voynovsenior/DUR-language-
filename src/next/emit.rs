@@ -1,5 +1,6 @@
 //! Translate an already-checked DUR Next program to stable, safe Rust.
 use super::{ast::*, builtins};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 // Only compiler-owned, disjoint namespaces enter Rust syntax. Encode bytes
@@ -16,7 +17,7 @@ fn identifier(prefix: &str, name: &str) -> String {
 fn local(name: &str) -> String {
     identifier("dur_v_", name)
 }
-fn function(name: &str) -> String {
+pub(super) fn function(name: &str) -> String {
     identifier("dur_fn_", name)
 }
 fn record(name: &str) -> String {
@@ -113,6 +114,13 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
     }
 }
 
+fn emit_field_path(out: &mut String, root: &str, path: &[String]) {
+    out.push_str(&local(root));
+    for member in path {
+        write!(out, ".{}", field(member)).unwrap();
+    }
+}
+
 fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut Features) {
     match value {
         Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
@@ -131,13 +139,9 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             features.ownership = true;
             out.push_str(&local(name));
         }
-        Expr::MoveField {
-            root,
-            field: member,
-            ..
-        } => {
+        Expr::MoveField { root, path, .. } => {
             features.ownership = true;
-            write!(out, "{}.{}", local(root), field(member)).unwrap();
+            emit_field_path(out, root, path);
         }
         Expr::Borrow(name, _) => {
             write!(out, "({}.dur_reborrow_shared())", local(name)).unwrap();
@@ -151,16 +155,8 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             exclusive,
             ..
         } => {
-            write!(
-                out,
-                "(&{}{}",
-                if *exclusive { "mut " } else { "" },
-                local(root)
-            )
-            .unwrap();
-            for member in path {
-                write!(out, ".{}", field(member)).unwrap();
-            }
+            out.push_str(if *exclusive { "(&mut " } else { "(&" });
+            emit_field_path(out, root, path);
             out.push(')');
         }
         Expr::Deref(name, _) => {
@@ -370,12 +366,10 @@ fn stmt(
             out.push_str(";\n");
         }
         Stmt::AssignOwnerField {
-            root,
-            field: member,
-            value,
-            ..
+            root, path, value, ..
         } => {
-            write!(out, "{}.{} = ", local(root), field(member)).unwrap();
+            emit_field_path(out, root, path);
+            out.push_str(" = ");
             expr(out, value, type_params, features);
             out.push_str(";\n");
         }
@@ -698,11 +692,50 @@ fn signature_type(
     }
 }
 
-pub fn emit(program: &Program) -> String {
+// Type checking already proves finite acyclic layouts. Find all ancestors
+// of a direct owner once, regardless of record declaration order.
+fn affine_records(program: &Program) -> BTreeSet<&str> {
+    let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut pending = Vec::new();
+    let mut affine = BTreeSet::new();
+    for def in &program.structs {
+        let name = def.name.as_str();
+        for (ty, _) in &def.fields {
+            if *ty == Type::OwnBytes && affine.insert(name) {
+                pending.push(name);
+            }
+            if let Type::Named(child) = ty {
+                parents.entry(child).or_default().push(name);
+            }
+        }
+    }
+    while let Some(child) = pending.pop() {
+        for &parent in parents.get(child).into_iter().flatten() {
+            if affine.insert(parent) {
+                pending.push(parent);
+            }
+        }
+    }
+    affine
+}
+
+pub fn emit(program: &Program) -> Result<String, String> {
+    let scalars = super::scalar_ir::compile_general(program)?;
     let mut out = PRELUDE.to_owned();
     let mut features = Features::default();
+    let mut hierarchy = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (child, parent) in &program.trait_parents {
+        hierarchy
+            .entry(child.as_str())
+            .or_default()
+            .push(marker_trait(parent));
+    }
     for name in &program.traits {
-        writeln!(out, "trait {} {{}}", marker_trait(name)).unwrap();
+        write!(out, "trait {}", marker_trait(name)).unwrap();
+        if let Some(parents) = hierarchy.get(name.as_str()) {
+            write!(out, ": {}", parents.join(" + ")).unwrap();
+        }
+        writeln!(out, " {{}}").unwrap();
     }
     for implementation in &program.impls {
         writeln!(
@@ -713,8 +746,9 @@ pub fn emit(program: &Program) -> String {
         )
         .unwrap();
     }
+    let affine = affine_records(program);
     for def in &program.structs {
-        if !def.fields.iter().any(|(ty, _)| *ty == Type::OwnBytes) {
+        if !affine.contains(def.name.as_str()) {
             out.push_str("#[derive(Clone, Copy)]\n");
         }
         writeln!(out, "struct {} {{", record(&def.name)).unwrap();
@@ -758,6 +792,9 @@ enum {} {{",
         );
     }
     for fun in &program.functions {
+        if scalars.emit_function(&mut out, &fun.name) {
+            continue;
+        }
         let type_params = &fun.type_params;
         let borrow_origin = fun.return_borrow_parameter();
         write!(out, "fn {}", function(&fun.name)).unwrap();
@@ -850,5 +887,5 @@ enum {} {{",
             out.push_str("#[cfg(test)]\npub(crate) use dur_host::{make_bytes, read_bytes};\n");
         }
     }
-    out
+    Ok(out)
 }

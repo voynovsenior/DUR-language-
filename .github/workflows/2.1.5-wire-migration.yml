@@ -1,0 +1,43 @@
+name: DUR 2.1.5 bidirectional wire migration
+on:
+  push:
+    branches: [dev/dur-2.1.5-readiness]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  PREVIOUS: 4aff9c00217131be3502844694336e093f3178f8
+jobs:
+  migrate:
+    if: github.repository == 'voynovsenior/DUR-language-'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, binary: dur, python: python3}
+          - {os: macos-15, binary: dur, python: python3}
+          - {os: macos-15-intel, binary: dur, python: python3}
+          - {os: windows-2022, binary: dur.exe, python: python}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.PREVIOUS }}
+          path: compatibility-baseline
+          persist-credentials: false
+      - name: Build both exact source trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C compatibility-baseline rev-parse HEAD)" = "$PREVIOUS"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$PREVIOUS" != "$GITHUB_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo build --locked --offline --release --bin dur
+          cargo build --manifest-path compatibility-baseline/Cargo.toml --locked --offline --release --bin dur --target-dir compatibility-baseline/target
+      - name: Exchange native-tool-produced artifacts without a toolchain
+        run: ${{ matrix.python }} -B tools/release/wire_migration215.py --previous compatibility-baseline/target/release/${{ matrix.binary }} --candidate target/release/${{ matrix.binary }}

@@ -24,7 +24,7 @@ ENUMS = "examples/enums214.dur"
 NESTED_LOANS = "examples/nested-record-loans214.dur"
 EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215.dur",
                 "examples/generic_enums215.dur", "examples/deferred-owner215.dur",
-                "examples/partial-owned-fields215.dur")
+                "examples/partial-owned-fields215.dur", "examples/decimal-text215.dur")
 WAREHOUSE_215 = "examples/warehouse215"
 WAREHOUSE_215_FILES = tuple(f"{WAREHOUSE_215}/{name}" for name in
                             ("README.md", "dur.project", "main.dur", "lib/stock.dur"))
@@ -153,6 +153,25 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
             bundle.extractall(unpacked)
         check([sys.executable, helper, "verify", unpacked], work, sans, "verified")
         check([sys.executable, helper, "check", unpacked, "--compiler", cli], work, sans, "OK")
+        pinned = work / "pinned native workspace.zip"
+        compiler_pin = "sha256:" + hashlib.sha256(cli.read_bytes()).hexdigest()
+        lock_pin = "sha256:" + hashlib.sha256((unpacked / "dur.lock").read_bytes()).hexdigest()
+        pins = ("--compiler-pin", compiler_pin, "--lock-pin", lock_pin)
+        compiled = run([sys.executable, helper, "build-pinned", unpacked, pinned, "--compiler", cli, *pins],
+                       work, env, timeout=600)
+        if compiled.returncode != 0 or compiled.stderr or not pinned.is_file():
+            raise ValueError(f"pinned native workspace build failed: {compiled!r}")
+        artifact_pin = "sha256:" + hashlib.sha256(pinned.read_bytes()).hexdigest()
+        if compiled.stdout.strip() != artifact_pin:
+            raise ValueError("pinned workspace build returned the wrong artifact pin")
+        check([sys.executable, helper, "verify-build", unpacked, pinned, "--artifact-pin", artifact_pin, *pins],
+              work, sans, "verified native artifact")
+        program = "program.exe" if os.name == "nt" else "program"
+        with ZipFile(pinned) as bundle:
+            extracted = Path(bundle.extract(program, work))
+            if os.name != "nt":
+                extracted.chmod(0o700)
+        check([extracted], work, sans, "214")
     check([sys.executable, helper, "check", workspace, "--compiler", cli], work, sans, "OK")
     check([sys.executable, helper, "run", workspace, "--compiler", cli], work, env, "214", timeout=600)
     check([cli, "check", folder / "examples/static214.dur"], work, sans, "OK")
@@ -323,6 +342,13 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0060-pinned-offline-package-sources.md",
                      "docs/adr/0061-hosted-record-abi.md",
                      "docs/adr/0064-scalar-verifier-budget.md",
+                     "docs/adr/0065-nested-affine-byte-places.md",
+                     "docs/adr/0066-intersection-bounds-and-supertraits.md",
+                     "docs/adr/0068-canonical-int64-decimal-text.md",
+                     "docs/adr/0069-shared-scalar-native-ir.md",
+                     "docs/adr/0074-wire-migration-check.md",
+                     "docs/specification/DUR-2.1.5-scoped-modules.md",
+                     "docs/adr/0072-pinned-native-workspace-artifacts.md",
                      "docs/specification/DUR-2.1.5-generic-enums.md",
                      "docs/specification/DUR-2.1.5-scalar-core.md",
                      "docs/specification/DUR-2.1.5-scalar-core.ebnf",

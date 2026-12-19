@@ -40,7 +40,7 @@ pub fn check(source: &str) -> Result<(), String> {
 pub fn emit_rust(source: &str) -> Result<String, String> {
     let program = parse::parse(source)?;
     check_program(&program).map_err(|failure| failure.message)?;
-    Ok(emit::emit(&program))
+    emit::emit(&program)
 }
 
 /// Validate the opt-in deterministic scalar profile without compiling or
@@ -84,7 +84,7 @@ fn check_file_with_stage(entry: &Path) -> Result<(), Failure> {
 pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
     let program = project::load(entry)?;
     check_program(&program).map_err(|failure| failure.message)?;
-    Ok(emit::emit(&program))
+    emit::emit(&program)
 }
 
 /// Generate the restricted C ABI v1 static-library source and header.

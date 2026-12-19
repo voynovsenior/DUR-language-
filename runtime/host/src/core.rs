@@ -245,6 +245,34 @@ pub(crate) fn text_scalar_slice_raw(value: Text, start: i64, end: i64) -> Option
     })
 }
 
+pub fn int_to_decimal_text(value: i64) -> Text {
+    make_text(value.to_string())
+}
+
+pub(crate) fn decimal_text_to_int_raw(value: Text) -> Option<i64> {
+    with_text(value, |input| {
+        // The largest permitted signed value in text occupies 20 bytes.
+        // Check the whole grammar before invoking Rust's checked integer parser.
+        if input.len() > 20 {
+            return None;
+        }
+        if input == "0" {
+            return Some(0);
+        }
+        let digits = input.strip_prefix('-').unwrap_or(input).as_bytes();
+        let [first, rest @ ..] = digits else {
+            return None;
+        };
+        if digits.len() > 19
+            || !(b'1'..=b'9').contains(first)
+            || !rest.iter().all(u8::is_ascii_digit)
+        {
+            return None;
+        }
+        input.parse::<i64>().ok()
+    })
+}
+
 pub fn text_eq(left: Text, right: Text) -> bool {
     with_text(left, |left| with_text(right, |right| left == right))
 }

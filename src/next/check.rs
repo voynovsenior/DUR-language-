@@ -31,6 +31,7 @@ struct Checker<'a> {
     enum_templates: BTreeSet<&'a str>,
     enums: BTreeMap<&'a str, &'a EnumDef>,
     traits: BTreeSet<&'a str>,
+    trait_ancestors: BTreeMap<&'a str, BTreeSet<&'a str>>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
     funcs: BTreeMap<&'a str, &'a Function>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
@@ -139,9 +140,7 @@ fn record_layout<'a>(
                 ));
             }
             let child = record_layout(records, memo, active, child)?;
-            if child.owns_bytes {
-                return Err(format!("structure field {name}.{field} cannot contain a record with owned Bytes fields"));
-            }
+            result.owns_bytes |= child.owns_bytes;
             result.depth = result.depth.max(1 + child.depth);
             if result.depth > MAX_RECORD_DEPTH {
                 return Err(depth_error());
@@ -417,8 +416,16 @@ impl<'a> Checker<'a> {
 
     fn prove_bound(&self, actual: &Type, marker: &str, at: &str) -> Result<(), String> {
         let satisfied = if let Type::Param(p) = actual {
-            self.current
-                .is_some_and(|f| f.type_bounds.iter().any(|(t, m)| t == p && m == marker))
+            self.current.is_some_and(|f| {
+                f.type_bounds.iter().any(|(t, given)| {
+                    t == p
+                        && (given == marker
+                            || self
+                                .trait_ancestors
+                                .get(given.as_str())
+                                .is_some_and(|parents| parents.contains(marker)))
+                })
+            })
         } else {
             Argument::from_type(actual, None)
                 .is_some_and(|arg| self.trait_impls.contains(&(marker, arg)))
@@ -475,6 +482,26 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| format!("unknown field {name}.{field}"))
     }
 
+    fn field_path_type(&self, root: &Type, path: &[String]) -> Result<&'a Type, String> {
+        let (first, rest) = path.split_first().ok_or("empty record path")?;
+        rest.iter()
+            .try_fold(self.field_type(root, first)?, |ty, field| {
+                self.field_type(ty, field)
+            })
+    }
+
+    fn field_operand_type(&self, expr: &Expr) -> Result<Type, String> {
+        match expr {
+            Expr::Name(name, _) => Ok(self.lookup(name)?.ty.clone()),
+            // Traversing an affine prefix is not an implicit whole-value read.
+            Expr::Field(object, field, _) => {
+                let owner = self.field_operand_type(object)?;
+                Ok(self.field_type(&owner, field)?.clone())
+            }
+            _ => self.expr(expr),
+        }
+    }
+
     fn affine_record(&self, ty: &Type) -> bool {
         matches!(ty, Type::Named(name) if self.record_layouts.get(name.as_str()).is_some_and(|layout| layout.owns_bytes))
     }
@@ -494,7 +521,17 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|(_, n)| n == key)
                 .ok_or_else(|| format!("unknown field {name}.{key}"))?;
-            require(&self.expr(value)?, t, &format!("initializer {name}.{key}"))?;
+            let actual = if self.affine_record(t) {
+                let Expr::Record(child, fields) = value else {
+                    return Err(format!(
+                        "affine field {name}.{key} requires a nested record initializer"
+                    ));
+                };
+                self.record_literal(child, fields)?
+            } else {
+                self.expr(value)?
+            };
+            require(&actual, t, &format!("initializer {name}.{key}"))?;
         }
         for (_, key) in &def.fields {
             if !seen.contains(key.as_str()) {
@@ -530,9 +567,9 @@ impl<'a> Checker<'a> {
                 require(&self.lookup(n)?.ty, &Type::OwnBytes, "move operand")?;
                 Type::OwnBytes
             }
-            Expr::MoveField { root, field, .. } => {
+            Expr::MoveField { root, path, .. } => {
                 require(
-                    self.field_type(&self.lookup(root)?.ty, field)?,
+                    self.field_path_type(&self.lookup(root)?.ty, path)?,
                     &Type::OwnBytes,
                     "move field",
                 )?;
@@ -547,10 +584,7 @@ impl<'a> Checker<'a> {
                 ..
             } => {
                 let b = self.lookup(root)?;
-                let mut ty = &b.ty;
-                for component in path {
-                    ty = self.field_type(ty, component)?;
-                }
+                let ty = self.field_path_type(&b.ty, path)?;
                 let target = if *ty == Type::OwnBytes {
                     Referent::Bytes
                 } else {
@@ -777,15 +811,16 @@ impl<'a> Checker<'a> {
             }
             Expr::Field(object, field, _) => {
                 // Starting at a local place is not a read of the whole record.
-                let ty = if let Expr::Name(name, _) = &**object {
-                    self.lookup(name)?.ty.clone()
-                } else {
-                    self.expr(object)?
-                };
+                let ty = self.field_operand_type(object)?;
                 let result = self.field_type(&ty, field)?;
                 if *result == Type::OwnBytes {
                     return Err(format!(
                         "owned Bytes field {field} requires move or an explicit borrow"
+                    ));
+                }
+                if self.affine_record(result) {
+                    return Err(format!(
+                        "affine field {field} cannot be used as a whole value"
                     ));
                 }
                 result.clone()
@@ -929,7 +964,7 @@ impl<'a> Checker<'a> {
                     false
                 }
                 Stmt::AssignOwnerField {
-                    root, field, value, ..
+                    root, path, value, ..
                 } => {
                     let var = self.lookup(root)?;
                     if !var.mutable {
@@ -938,7 +973,7 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     require(
-                        self.field_type(&var.ty, field)?,
+                        self.field_path_type(&var.ty, path)?,
                         &Type::OwnBytes,
                         "field assignment target",
                     )?;
@@ -1138,6 +1173,76 @@ fn bound_instances(p: &Program, edges: &InstanceCalls<'_>) -> Result<(), String>
     Ok(())
 }
 
+const MAX_TRAIT_DEPTH: usize = 16;
+const MAX_TRAIT_ANCESTORS: usize = 64;
+
+/// Resolve the transitive entailment relation. Kahn's algorithm bounds
+/// compiler stack use even for long cyclic malformed graphs.
+fn trait_hierarchy<'a>(
+    traits: &BTreeSet<&'a str>,
+    edges: &'a [(String, String)],
+) -> Result<BTreeMap<&'a str, BTreeSet<&'a str>>, String> {
+    let mut parents = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut dependents = BTreeMap::<_, Vec<_>>::new();
+    for (child, parent) in edges {
+        let child = child.as_str();
+        let parent = parent.as_str();
+        if !traits.contains(child) || !traits.contains(parent) {
+            return Err(format!("trait {child} has unknown supertrait {parent}"));
+        }
+        let direct = parents.entry(child).or_default();
+        if !direct.insert(parent) {
+            return Err(format!(
+                "duplicate direct supertrait {parent} for trait {child}"
+            ));
+        }
+        if direct.len() > MAX_DIRECT_TRAIT_OBLIGATIONS {
+            return Err(format!(
+                "trait {child} exceeds {MAX_DIRECT_TRAIT_OBLIGATIONS} direct supertraits"
+            ));
+        }
+        dependents.entry(parent).or_default().push(child);
+    }
+
+    let mut pending: BTreeMap<_, _> = parents.iter().map(|(&c, p)| (c, p.len())).collect();
+    let mut ready: Vec<_> = dependents
+        .keys()
+        .copied()
+        .filter(|t| !parents.contains_key(t))
+        .collect();
+    let mut done = BTreeMap::<_, (BTreeSet<_>, usize)>::new();
+    while let Some(t) = ready.pop() {
+        let mut ancestors = BTreeSet::new();
+        let mut depth = 0;
+        if let Some(direct) = parents.get(t) {
+            for &parent in direct {
+                let (inherited, parent_depth) = &done[parent];
+                depth = depth.max(parent_depth + 1);
+                ancestors.insert(parent);
+                ancestors.extend(inherited.iter().copied());
+                if depth > MAX_TRAIT_DEPTH || ancestors.len() > MAX_TRAIT_ANCESTORS {
+                    return Err(format!("supertrait hierarchy of {t} exceeds depth {MAX_TRAIT_DEPTH} or {MAX_TRAIT_ANCESTORS} distinct ancestors"));
+                }
+            }
+        }
+        done.insert(t, (ancestors, depth));
+        for &child in dependents.get(t).into_iter().flatten() {
+            let left = pending.get_mut(child).expect("child has a parent");
+            *left -= 1;
+            if *left == 0 {
+                ready.push(child);
+            }
+        }
+    }
+    if let Some((name, _)) = pending.iter().find(|(_, count)| **count != 0) {
+        return Err(format!("cyclic supertrait requirements involving {name}"));
+    }
+    Ok(done
+        .into_iter()
+        .map(|(name, (ancestors, _))| (name, ancestors))
+        .collect())
+}
+
 pub fn check(p: &Program) -> Result<(), String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
@@ -1146,6 +1251,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         enum_templates: BTreeSet::new(),
         enums: BTreeMap::new(),
         traits: BTreeSet::new(),
+        trait_ancestors: BTreeMap::new(),
         trait_impls: BTreeSet::new(),
         funcs: BTreeMap::new(),
         scopes: Vec::new(),
@@ -1165,6 +1271,7 @@ pub fn check(p: &Program) -> Result<(), String> {
             return Err(format!("duplicate marker trait: {name}"));
         }
     }
+    c.trait_ancestors = trait_hierarchy(&c.traits, &p.trait_parents)?;
     let associated = super::associated::declarations(p)?;
     // Qualified symbols begin with @ (not an identifier byte in source).
     let mut signatures: BTreeMap<&str, BTreeMap<&str, &StaticSignature>> = BTreeMap::new();
@@ -1234,6 +1341,17 @@ pub fn check(p: &Program) -> Result<(), String> {
         if let Some(methods) = expected {
             if let Some(key) = methods.keys().find(|k| !supplied.contains(**k)) {
                 return Err(format!("missing static method {name}::{key}"));
+            }
+        }
+    }
+    // Validate prerequisites independent of source/import order.
+    for imp in &p.impls {
+        let target = Argument::from_type(&imp.ty, None).expect("impl target already checked");
+        if let Some((child, parents)) = c.trait_ancestors.get_key_value(imp.trait_name.as_str()) {
+            for parent in parents {
+                if !c.trait_impls.contains(&(parent, target)) {
+                    return Err(format!("marker impl {child} for {:?} requires explicit impl of supertrait {parent}", imp.ty));
+                }
             }
         }
     }
@@ -1352,13 +1470,17 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err(format!("cannot infer type parameter {t}: it must appear directly or within Option/Result in a formal parameter"));
                 }
             }
-            let mut bounded = BTreeSet::new();
+            let mut bounded = BTreeMap::<_, BTreeSet<_>>::new();
             for (p, marker) in &f.type_bounds {
                 if !seen.contains(p) {
                     return Err(format!("marker bound on undeclared type parameter: {p}"));
                 }
-                if !bounded.insert(p) {
-                    return Err(format!("duplicate marker bound on type parameter: {p}"));
+                let bounds = bounded.entry(p).or_default();
+                if !bounds.insert(marker) {
+                    return Err(format!("duplicate marker bound {marker} on type parameter: {p}"));
+                }
+                if bounds.len() > MAX_DIRECT_TRAIT_OBLIGATIONS {
+                    return Err(format!("maximum {MAX_DIRECT_TRAIT_OBLIGATIONS} bounds per type parameter"));
                 }
                 if !c.traits.contains(marker.as_str()) {
                     return Err(format!("unknown marker trait: {marker}"));
@@ -1442,6 +1564,7 @@ mod tests {
             enum_templates: BTreeSet::new(),
             enums: BTreeMap::new(),
             traits: BTreeSet::new(),
+            trait_ancestors: BTreeMap::new(),
             trait_impls: BTreeSet::new(),
             funcs: BTreeMap::new(),
             scopes: vec![BTreeMap::new()],
@@ -1590,6 +1713,7 @@ mod tests {
                         enum_templates: BTreeSet::new(),
                         enums: BTreeMap::new(),
                         traits: BTreeSet::new(),
+                        trait_ancestors: BTreeMap::new(),
                         trait_impls: BTreeSet::new(),
                         funcs: BTreeMap::new(),
                         scopes: vec![BTreeMap::new()],
@@ -1992,8 +2116,8 @@ mod tests {
                 "returning borrowed Bytes",
             ),
             (
-                "struct Inner {own Bytes v;} struct Outer {Inner rec;} int main(){return 0;}",
-                "cannot contain a record with owned Bytes fields",
+                "struct Inner {own Bytes v;} struct Outer {Inner rec;} int f(Outer r){return 0;} int main(){return 0;}",
+                "cannot accept a whole record with owned Bytes",
             ),
             (
                 "struct Rec {ref Bytes v;} int main(){return 0;}",

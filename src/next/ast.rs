@@ -113,6 +113,7 @@ impl Type {
 #[derive(Debug)]
 pub struct Program {
     pub traits: Vec<String>,
+    pub trait_parents: Vec<(String, String)>,
     pub static_methods: Vec<StaticSignature>,
     pub associated_types: Vec<AssociatedType>,
     pub impls: Vec<TraitImpl>,
@@ -139,6 +140,7 @@ pub struct EnumDef {
     pub type_params: Vec<String>,
     pub variants: Vec<(String, Vec<Type>)>,
 }
+pub const MAX_DIRECT_TRAIT_OBLIGATIONS: usize = 8;
 pub const MAX_RECORD_DEPTH: usize = 8;
 pub const MAX_RECORD_FIELDS: usize = 32;
 pub const MAX_RECORD_CELLS: usize = 256;
@@ -191,7 +193,7 @@ pub enum Stmt {
     },
     AssignOwnerField {
         root: String,
-        field: String,
+        path: Vec<String>,
         range: TextRange,
         value: Expr,
     },
@@ -234,7 +236,7 @@ pub enum Expr {
     Move(String, TextRange),
     MoveField {
         root: String,
-        field: String,
+        path: Vec<String>,
         range: TextRange,
     },
     Borrow(String, TextRange),

@@ -19,12 +19,13 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
     // Only ordinary functions in the linked project are allowed as call
     // targets. Scan every body rather than following calls: this covers
     // indirect calls, mutual recursion and unreachable code in one pass.
-    let allowed = program
+    let allowed: BTreeSet<_> = program
         .functions
         .iter()
         .map(|function| function.name.as_str())
         .collect();
-    let profile = Profile { allowed };
+    let allowed = |name: &str| allowed.contains(name);
+    let profile = Profile { allowed: &allowed };
     for function in &program.functions {
         profile
             .function(function)
@@ -33,8 +34,14 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
     Ok(())
 }
 
+/// Reuse the body subset without requiring all other declarations or callees
+/// to be deterministic. Ordinary native emission has only verified their ABI.
+pub(super) fn admits_scalar_body(function: &Function, allowed: impl Fn(&str) -> bool) -> bool {
+    Profile { allowed: &allowed }.function(function).is_ok()
+}
+
 struct Profile<'a> {
-    allowed: BTreeSet<&'a str>,
+    allowed: &'a dyn Fn(&str) -> bool,
 }
 
 fn scalar(value: &Type, context: &str) -> Result<(), String> {
@@ -124,7 +131,7 @@ impl Profile<'_> {
                 if builtins::resolve(name).is_some() {
                     return Err(format!("host/runtime call '{name}' is not allowed"));
                 }
-                if !self.allowed.contains(name.as_str()) {
+                if !(self.allowed)(name) {
                     return Err(format!("call '{name}' is not a project function"));
                 }
                 for arg in args {

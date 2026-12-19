@@ -137,6 +137,13 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
                 .traits
                 .push(resolver.locals()[&name].lowered.clone());
         }
+        for (child, parent) in unit.program.trait_parents.drain(..) {
+            let item = &resolver.locals()[&child];
+            let resolved = resolver
+                .trait_name(&parent, item.public)
+                .map_err(|why| format!("{file}: trait {child} supertrait: {why}"))?;
+            program.trait_parents.push((item.lowered.clone(), resolved));
+        }
         for mut associated in unit.program.associated_types.drain(..) {
             associated.trait_name = resolver.locals()[&associated.trait_name].lowered.clone();
             program.associated_types.push(associated);

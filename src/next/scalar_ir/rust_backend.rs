@@ -8,20 +8,14 @@ pub(super) fn emit(program: &VerifiedProgram) -> String {
     // not change DUR semantics; generated Rust cannot read them prematurely.
     let mut out = "#![allow(unused_assignments)]\n".to_owned();
     out.push_str(super::super::emit::PRELUDE);
-    for (id, (function, signature)) in program
-        .functions
-        .iter()
-        .zip(&program.signatures)
-        .enumerate()
-    {
-        emit_function(&mut out, id, function, signature, &program.signatures);
+    let names = (0..program.functions.len())
+        .map(|id| format!("dur_ir_fn_{id}"))
+        .collect::<Vec<_>>();
+    for (id, function) in program.functions.iter().enumerate() {
+        emit_function(&mut out, id, function, &program.signatures, &names);
     }
-    writeln!(
-        out,
-        "fn main() {{ println!(\"{{}}\", dur_ir_fn_{}()); }}",
-        program.entry
-    )
-    .unwrap();
+    let entry = &names[program.entry];
+    writeln!(out, "fn main() {{ println!(\"{{}}\", {entry}()); }}").unwrap();
     out
 }
 
@@ -39,18 +33,20 @@ fn default_value(t: Ty) -> &'static str {
     }
 }
 
-fn emit_function(
+pub(super) fn emit_function(
     out: &mut String,
     id: Id,
     function: &VerifiedFunction,
-    sig: &Signature,
     signatures: &[Signature],
+    names: &[String],
 ) {
+    let sig = &signatures[id];
+    let name = &names[id];
     let VerifiedFunction {
         graph: Graph { blocks, locals },
         block_stacks,
     } = function;
-    write!(out, "fn dur_ir_fn_{id}(").unwrap();
+    write!(out, "fn {name}(").unwrap();
     for (slot, &kind) in sig.params.iter().enumerate() {
         write!(out, "dur_slot_{slot}: {}, ", ty(kind)).unwrap();
     }
@@ -133,12 +129,8 @@ fn emit_function(
                 Op::Call(function) => {
                     let count = signatures[function].params.len();
                     let args = stack.split_off(stack.len() - count).join(", ");
-                    push(
-                        out,
-                        &mut stack,
-                        i,
-                        format_args!("dur_ir_fn_{function}({args})"),
-                    );
+                    let name = &names[function];
+                    push(out, &mut stack, i, format_args!("{name}({args})"));
                 }
             }
         }

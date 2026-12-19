@@ -115,6 +115,13 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "bytes_to_hex" => (None, "dur_host::bytes_to_hex", &[Bytes], Text),
         "bytes_from_utf8" => (None, "dur_host::bytes_from_utf8", &[Text], Bytes),
         "bytes_to_utf8" => (None, "dur_host::bytes_to_utf8", &[Bytes], Text),
+        "int_to_decimal_text" => (None, "dur_host::int_to_decimal_text", &[Int], Text),
+        "try_decimal_text_to_int" => (
+            None,
+            "dur_host::results::try_decimal_text_to_int",
+            &[Text],
+            IntResult,
+        ),
         "text_len" => (None, "dur_host::text_len", &[Text], Int),
         "text_scalar_count" => (None, "dur_host::text_scalar_count", &[Text], Int),
         "try_text_scalar_at" => (

@@ -40,6 +40,11 @@
       "host-runtime",
       "check-accept",
       "check-reject"
+    ],
+    "DUR-OWN-NESTED-BYTE-PLACES": [
+      "host-runtime",
+      "check-accept",
+      "check-reject"
     ]
   },
   "cases": [
@@ -599,6 +604,69 @@
         "stage": "ownership",
         "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p'"
       }
+    },
+    {
+      "id": "nested-move-with-live-sibling-loan-and-restoration",
+      "rule": "DUR-OWN-NESTED-BYTE-PLACES",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Box { Pair pair; } struct Pair { Leaf left; Leaf right; } struct Leaf { own Bytes b; }\nref Bytes relay(ref Bytes b) from b { return b; }\nint read(ref Bytes b) { return bytes_get(borrow_bytes(b),0); }\nint main() { mut Box b=Box{pair:Pair{left:Leaf{b:own_bytes(bytes_from_hex(\"15\"))},right:Leaf{b:own_bytes(bytes_from_hex(\"15\"))}}}; ref Bytes other=relay(ref b.pair.right.b); own Bytes part=move b.pair.left.b; b.pair.left.b=move part; int first=read(other); Box q=move b; return first+read(ref q.pair.left.b); }\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "different-branches-can-repair-same-deep-leaf",
+      "rule": "DUR-OWN-NESTED-BYTE-PLACES",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Box { Pair pair; } struct Pair { Leaf left; Leaf right; } struct Leaf { own Bytes b; }\nref Bytes relay(ref Bytes b) from b { return b; }\nint read(ref Bytes b) { return bytes_get(borrow_bytes(b),0); }\nint main() { mut Box b=Box{pair:Pair{left:Leaf{b:own_bytes(bytes_from_hex(\"15\"))},right:Leaf{b:own_bytes(bytes_from_hex(\"15\"))}}}; own Bytes part=move b.pair.left.b; if(true){b.pair.left.b=move part;}else{b.pair.left.b=own_bytes(bytes_from_hex(\"00\"));} Box q=move b; return read(ref q.pair.left.b); }\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "deep-move-prevents-transfer-of-root",
+      "rule": "DUR-OWN-NESTED-BYTE-PLACES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Box { Pair pair; } struct Pair { Leaf left; Leaf right; } struct Leaf { own Bytes b; }\nref Bytes relay(ref Bytes b) from b { return b; }\nint read(ref Bytes b) { return bytes_get(borrow_bytes(b),0); }\nint main() { mut Box b=Box{pair:Pair{left:Leaf{b:own_bytes(bytes_from_hex(\"15\"))},right:Leaf{b:own_bytes(bytes_from_hex(\"15\"))}}}; own Bytes part=move b.pair.left.b; Box q=move b; return 0; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'b.pair.left.b'"
+      }
+    },
+    {
+      "id": "deep-leaf-write-after-root-transfer-rejected",
+      "rule": "DUR-OWN-NESTED-BYTE-PLACES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Box { Pair pair; } struct Pair { Leaf left; Leaf right; } struct Leaf { own Bytes b; }\nref Bytes relay(ref Bytes b) from b { return b; }\nint read(ref Bytes b) { return bytes_get(borrow_bytes(b),0); }\nint main() { mut Box b=Box{pair:Pair{left:Leaf{b:own_bytes(bytes_from_hex(\"15\"))},right:Leaf{b:own_bytes(bytes_from_hex(\"15\"))}}}; Box q=move b; b.pair.left.b=own_bytes(bytes_from_hex(\"00\")); return 0; }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'b'"
+      }
+    },
+    {
+      "id": "returned-deep-loan-conflicts-with-leaf-move",
+      "rule": "DUR-OWN-NESTED-BYTE-PLACES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Box { Pair pair; } struct Pair { Leaf left; Leaf right; } struct Leaf { own Bytes b; }\nref Bytes relay(ref Bytes b) from b { return b; }\nint read(ref Bytes b) { return bytes_get(borrow_bytes(b),0); }\nint main() { mut Box b=Box{pair:Pair{left:Leaf{b:own_bytes(bytes_from_hex(\"15\"))},right:Leaf{b:own_bytes(bytes_from_hex(\"15\"))}}}; ref Bytes r=relay(ref b.pair.left.b); own Bytes part=move b.pair.left.b; return read(r); }\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'b.pair.left.b'"
+      }
     }
   ],
   "conflict_ranges": {
@@ -636,6 +704,18 @@
         "file": "main.dur",
         "start": 134,
         "end": 143
+      }
+    },
+    "returned-deep-loan-conflicts-with-leaf-move": {
+      "primary": {
+        "file": "main.dur",
+        "start": 391,
+        "end": 409
+      },
+      "related": {
+        "file": "main.dur",
+        "start": 356,
+        "end": 373
       }
     }
   }

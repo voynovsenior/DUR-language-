@@ -1,5 +1,6 @@
-//! Typed control-flow IR for the deterministic scalar native profile.
-//! Native emission uses the same verified artifact as source admission.
+//! Typed control-flow IR for native scalar functions.
+//! Deterministic admission checks the entire program; general emission also
+//! verifies compatible individual bodies after normal frontend validation.
 use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace as Ty, Stmt, Type, Unary};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -90,21 +91,117 @@ pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
         .iter()
         .zip(&sigs)
         .map(|(f, sig)| {
-            let mut build = || {
-                let graph = lower(f, &ids)?;
-                let block_stacks = verify(&graph, sig, &sigs, &mut budget)?;
-                Ok(VerifiedFunction {
-                    graph,
-                    block_stacks,
-                })
-            };
-            build().map_err(|e: String| format!("{}: {e}", f.name))
+            lower_and_verify(f, &ids, sig, &sigs, &mut budget)
+                .map_err(|error| format!("{}: {}", f.name, error.diagnostic()))
         })
         .collect::<R<_>>()?;
     Ok(VerifiedProgram {
         signatures: sigs,
         functions,
         entry,
+    })
+}
+
+/// A scalar-call ABI table for ordinary native output, with verified bodies
+/// present only where the scalar CFG is applicable and within its own budget.
+pub(super) struct GeneralScalars<'a> {
+    ids: BTreeMap<&'a str, Id>,
+    names: Vec<String>,
+    signatures: Vec<Signature>,
+    verified: BTreeMap<Id, VerifiedFunction>,
+}
+
+impl GeneralScalars<'_> {
+    pub(super) fn emit_function(&self, out: &mut String, name: &str) -> bool {
+        let Some(id) = self.ids.get(name) else {
+            return false;
+        };
+        let Some(body) = self.verified.get(id) else {
+            return false;
+        };
+        // Initialization in Rust is an implementation detail of the verified
+        // block state machine, not a user-visible DUR write or warning.
+        out.push_str("#[allow(unused_assignments)]\n");
+        rust_backend::emit_function(out, *id, body, &self.signatures, &self.names);
+        true
+    }
+}
+
+pub(super) fn compile_general(p: &Program) -> R<GeneralScalars<'_>> {
+    compile_general_with_budget(p, MAX_VERIFY_WORK)
+}
+
+fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>> {
+    let mut result = GeneralScalars {
+        ids: BTreeMap::new(),
+        names: Vec::new(),
+        signatures: Vec::new(),
+        verified: BTreeMap::new(),
+    };
+    for function in &p.functions {
+        if !function.type_params.is_empty()
+            || !function.type_bounds.is_empty()
+            || function.return_borrow.is_some()
+        {
+            continue;
+        }
+        let params = function
+            .params
+            .iter()
+            .map(|(t, _)| Ty::from_type(t))
+            .collect::<Option<Vec<_>>>();
+        if let (Some(params), Some(ret)) = (params, Ty::from_type(&function.ret)) {
+            let id = result.signatures.len();
+            result.ids.insert(&function.name, id);
+            result.names.push(super::emit::function(&function.name));
+            result.signatures.push(Signature { params, ret });
+        }
+    }
+
+    let mut budget = VerifyBudget(work);
+    for function in &p.functions {
+        let Some(&id) = result.ids.get(function.name.as_str()) else {
+            continue;
+        };
+        if !super::deterministic::admits_scalar_body(function, |name| result.ids.contains_key(name))
+        {
+            continue;
+        }
+        match lower_and_verify(
+            function,
+            &result.ids,
+            &result.signatures[id],
+            &result.signatures,
+            &mut budget,
+        ) {
+            Ok(body) => {
+                result.verified.insert(id, body);
+            }
+            Err(VerifyError::WorkLimit) => break,
+            Err(error) => {
+                return Err(format!(
+                    "scalar control flow: {}: {}",
+                    function.name,
+                    error.diagnostic()
+                ))
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn lower_and_verify(
+    function: &Function,
+    ids: &BTreeMap<&str, Id>,
+    signature: &Signature,
+    signatures: &[Signature],
+    budget: &mut VerifyBudget,
+) -> VerifyResult<VerifiedFunction> {
+    let graph = lower(function, ids)?;
+    let block_stacks = verify(&graph, signature, signatures, budget)?;
+    Ok(VerifiedFunction {
+        graph,
+        block_stacks,
     })
 }
 
@@ -307,21 +404,47 @@ fn pop(stack: &mut Vec<Ty>, ty: Ty) -> R<()> {
 const MAX_VERIFY_WORK: usize = 1 << 20;
 struct VerifyBudget(usize);
 impl VerifyBudget {
-    fn charge(&mut self, units: usize) -> R<()> {
-        self.0 = self
-            .0
-            .checked_sub(units)
-            .ok_or_else(|| format!("scalar verification work limit ({MAX_VERIFY_WORK})"))?;
+    fn charge(&mut self, units: usize) -> VerifyResult<()> {
+        self.0 = self.0.checked_sub(units).ok_or(VerifyError::WorkLimit)?;
         Ok(())
     }
 }
+
+#[derive(Debug)]
+enum VerifyError {
+    WorkLimit,
+    Invalid(String),
+}
+
+impl VerifyError {
+    fn diagnostic(self) -> String {
+        match self {
+            Self::WorkLimit => format!("scalar verification work limit ({MAX_VERIFY_WORK})"),
+            Self::Invalid(message) => message,
+        }
+    }
+}
+
+impl From<String> for VerifyError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+impl From<&str> for VerifyError {
+    fn from(message: &str) -> Self {
+        Self::Invalid(message.to_owned())
+    }
+}
+
+type VerifyResult<T> = Result<T, VerifyError>;
 
 fn verify(
     g: &Graph,
     sig: &Signature,
     sigs: &[Signature],
     budget: &mut VerifyBudget,
-) -> R<Vec<Vec<Ty>>> {
+) -> VerifyResult<Vec<Vec<Ty>>> {
     let words = g.locals.len().div_ceil(64);
     budget.charge(g.blocks.len())?;
     budget.charge(words)?;
@@ -358,7 +481,7 @@ fn verify(
                 Op::Read(id) => {
                     let ty = *g.locals.get(id).ok_or("unknown local slot")?;
                     if (init[id / 64] & (1u64 << (id % 64))) == 0 {
-                        return Err(format!("read of uninitialized slot {id}"));
+                        return Err(format!("read of uninitialized slot {id}").into());
                     }
                     stack.push(ty);
                 }
@@ -519,6 +642,22 @@ mod tests {
             &mut VerifyBudget(MAX_VERIFY_WORK),
         )
         .map(|_| ())
+        .map_err(VerifyError::diagnostic)
+    }
+
+    #[test]
+    fn general_budget_fallback_retains_verified_bodies_and_shared_call_symbols() {
+        let p = super::super::parse::parse(
+            "int first() {return last();} int last(){return 42;} int main(){return first();}",
+        )
+        .unwrap();
+        // One block, one visit, and two ops consumes exactly four units.
+        let scalars = compile_general_with_budget(&p, 4).unwrap();
+        let mut out = String::new();
+        assert!(scalars.emit_function(&mut out, "first"));
+        assert!(!scalars.emit_function(&mut out, "last"));
+        assert!(!scalars.emit_function(&mut out, "main"));
+        assert!(out.contains("dur_fn_6c617374()")); // Call the AST-emitted last.
     }
 
     #[test]
@@ -630,7 +769,9 @@ mod tests {
             )],
         };
         assert_eq!(
-            verify(&graph, &sig, &[], &mut VerifyBudget(MAX_VERIFY_WORK)).unwrap_err(),
+            verify(&graph, &sig, &[], &mut VerifyBudget(MAX_VERIFY_WORK))
+                .unwrap_err()
+                .diagnostic(),
             "cannot write parameter slot"
         );
     }

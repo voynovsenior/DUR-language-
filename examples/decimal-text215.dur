@@ -1,0 +1,25 @@
+// Canonical signed int64 decimal text, not the general DUR literal grammar.
+pure bool round_trips(int value, string exact) {
+    string encoded = int_to_decimal_text(value);
+    IntResult decoded = try_decimal_text_to_int(exact);
+    return text_eq(encoded, exact) && int_result_ok(decoded) && int_result_or(decoded, 7) == value;
+}
+
+pure bool rejects(string value) {
+    IntResult result = try_decimal_text_to_int(value);
+    return !int_result_ok(result) && int_result_code(result) == 1 && int_result_or(result, 17) == 17;
+}
+
+int main() {
+    if (!round_trips(-9223372036854775808, "-9223372036854775808")) { return -1; }
+    if (!round_trips(9223372036854775807, "9223372036854775807")) { return -2; }
+    if (!round_trips(9007199254740993, "9007199254740993")) { return -3; }
+    if (!round_trips(-42, "-42") || !round_trips(0, "0") || !round_trips(42, "42")) { return -4; }
+
+    if (!rejects("9223372036854775808") || !rejects("-9223372036854775809")) { return -5; }
+    if (!rejects("") || !rejects("-") || !rejects("-0") || !rejects("+1")) { return -6; }
+    if (!rejects("01") || !rejects("-01") || !rejects("1e2") || !rejects("1.0")) { return -7; }
+    if (!rejects(" 1") || !rejects("1 ") || !rejects("1\n") || !rejects("１") || !rejects("−1")) { return -8; }
+    if (!rejects(bytes_to_utf8(bytes_from_hex("3100"))) || !rejects("123456789012345678901")) { return -9; }
+    return 42;
+}

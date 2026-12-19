@@ -14,6 +14,7 @@ import stable_spec215 as spec
 TRANCHES = {
     "scalar-core": r"DUR-SCALAR-[A-Z]+",
     "generic-enums": r"DUR-GENUM-[A-Z]+",
+    "scoped-modules": r"DUR-SCOPE-[A-Z]+",
 }
 ALLOWED = frozenset(("check-accept", "check-reject", "native-run"))
 

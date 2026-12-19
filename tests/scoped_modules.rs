@@ -238,7 +238,11 @@ fn refuses_scoped_c_export_and_keeps_flat_modules() {
             target_os = "macos",
             any(target_arch = "aarch64", target_arch = "x86_64")
         ),
-        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            target_env = "msvc"
+        )
     )) {
         "build-c does not support scoped modules"
     } else {
@@ -463,4 +467,18 @@ fn scoped_nested_bound_uses_trait_identity_across_forwarding_and_aliases() {
         ),
         "duplicate marker impl",
     );
+}
+
+#[test]
+fn deeply_scoped_type_initializer_is_not_a_field_assignment() {
+    let f = Fixture::new();
+    let path = "one.two.three.four.five.six.seven.eight.nine";
+    f.put(
+        &format!("{}.dur", path.replace('.', "/")),
+        &format!("module {path}; pub struct Cell {{ int value; }}"),
+    );
+    let out = f.check(&format!(
+        "module app scoped; import {path}; int main() {{ {path}.Cell c={path}.Cell{{value:42}}; return c.value; }}"
+    ));
+    assert!(out.status.success(), "{out:?}");
 }

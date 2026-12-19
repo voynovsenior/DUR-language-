@@ -1,6 +1,7 @@
 // Opaque inline result values. No additional runtime arena is needed.
 use super::{
-    make_bytes, read_bytes, read_text, text_scalar_at_raw, text_scalar_slice_raw, trap, Bytes, Text,
+    decimal_text_to_int_raw, make_bytes, read_bytes, read_text, text_scalar_at_raw,
+    text_scalar_slice_raw, trap, Bytes, Text,
 };
 
 pub const INVALID_INPUT: i64 = 1;
@@ -53,6 +54,10 @@ pub fn bytes_result_code(result: BytesResult) -> i64 {
 
 pub fn bytes_result_or(result: BytesResult, fallback: Bytes) -> Bytes {
     result.0.unwrap_or(fallback)
+}
+
+pub fn try_decimal_text_to_int(value: Text) -> IntResult {
+    IntResult(decimal_text_to_int_raw(value).ok_or(INVALID_INPUT))
 }
 
 pub fn try_text_scalar_at(value: Text, at: i64) -> IntResult {
@@ -172,6 +177,73 @@ mod tests {
         let empty = text_literal("");
         assert_eq!(int_result_code(try_text_scalar_at(empty, 0)), INVALID_INPUT);
         assert!(bytes_result_ok(try_text_scalar_slice_utf8(empty, 0, 0)));
+    }
+
+    #[test]
+    fn decimal_text_matches_known_values_and_round_trips() {
+        use super::super::int_to_decimal_text;
+
+        for (text, n) in [
+            ("0", 0),
+            ("42", 42),
+            ("-42", -42),
+            ("9223372036854775807", i64::MAX),
+            ("-9223372036854775808", i64::MIN),
+            ("9007199254740993", 9_007_199_254_740_993),
+        ] {
+            let from_text = try_decimal_text_to_int(text_literal(text));
+            assert_eq!(int_result_code(from_text), 0);
+            assert_eq!(int_result_or(from_text, 17), n);
+            assert_eq!(read_text(int_to_decimal_text(n)), text);
+        }
+        let mut sample = 0x092a_d5b8_17e4_4c13_u64;
+        for _ in 0..512 {
+            sample = sample
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let n = sample as i64;
+            let parsed = try_decimal_text_to_int(int_to_decimal_text(n));
+            assert_eq!(
+                (int_result_ok(parsed), int_result_or(parsed, 17)),
+                (true, n)
+            );
+        }
+    }
+
+    #[test]
+    fn decimal_text_rejects_noncanonical_forms_and_overflow_without_trapping() {
+        for text in [
+            "",
+            "+1",
+            "-",
+            "-0",
+            "00",
+            "01",
+            "-01",
+            " 1",
+            "1 ",
+            "1\x00",
+            "1\n",
+            "1.0",
+            "1e2",
+            "1_000",
+            "0x36",
+            "−1",
+            "１",
+            "٤",
+            "9223372036854775808",
+            "-9223372036854775809",
+            "922337203685477580812",
+        ] {
+            let parsed = try_decimal_text_to_int(text_literal(text));
+            assert_eq!(int_result_code(parsed), INVALID_INPUT, "{text:?}");
+            assert_eq!(int_result_or(parsed, 17), 17);
+        }
+        let at_input_limit = "7".repeat(1 << 20);
+        assert_eq!(
+            int_result_code(try_decimal_text_to_int(text_literal(&at_input_limit))),
+            INVALID_INPUT
+        );
     }
 
     #[test]

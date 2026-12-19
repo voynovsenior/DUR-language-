@@ -22,9 +22,9 @@ class WorkspaceTest(unittest.TestCase):
         self.root = Path(self.temp.name) / "workspace"
         shutil.copytree(EXAMPLE, self.root)
 
-    def invoke(self, action, *extra, error=None):
+    def invoke(self, action, *extra, error=None, env=None):
         p = subprocess.run([sys.executable, str(TOOL), action, str(self.root), *extra],
-                           capture_output=True, text=True, timeout=90)
+                           capture_output=True, text=True, timeout=190, env=env)
         if error is None:
             self.assertEqual(p.returncode, 0, p.stderr)
         else:
@@ -276,6 +276,79 @@ class WorkspaceTest(unittest.TestCase):
         self.config(lambda c: c.update(format=2))
         self.config(lambda c: c["packages"].update(app={"pin": app_pin, "version": "2.1.4"}))
         self.invoke("lock", error="root must be local")
+
+    @staticmethod
+    def digest_pin(path):
+        return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_build_and_verify_real_artifact_from_v2_pinned_dependencies(self):
+        compiler = Path(os.environ["DUR_TEST_COMPILER"]).resolve()
+        self.pin_package("base")
+        self.pin_package("calc")
+        lock = self.root / "dur.lock"
+        lock_pin, compiler_pin = self.digest_pin(lock), self.digest_pin(compiler)
+        args = ("--lock-pin", lock_pin, "--compiler-pin", compiler_pin)
+        artifact = self.root.parent / "artifact with spaces.zip"
+        archive_pin = self.invoke("build-pinned", str(artifact), "--compiler", str(compiler), *args)
+        self.assertEqual(archive_pin, self.digest_pin(artifact))
+        program_name = "program.exe" if os.name == "nt" else "program"
+        with ZipFile(artifact) as bundle:
+            names = ["dur.build.json", "dur.lock", program_name]
+            self.assertEqual(bundle.namelist(), names)
+            self.assertEqual(bundle.read("dur.lock"), lock.read_bytes())
+            program = self.root.parent / program_name
+            program.write_bytes(bundle.read(program_name))
+            program.chmod(0o700)
+            receipt = json.loads(bundle.read("dur.build.json"))
+            self.assertEqual(receipt["profile"], "deterministic-native-speed")
+            self.assertEqual(receipt["compiler_pin"], compiler_pin)
+            self.assertEqual(receipt["lock_pin"], lock_pin)
+            self.assertEqual(receipt["program"], {"bytes": program.stat().st_size,
+                                                 "path": program_name, "pin": self.digest_pin(program)})
+        self.assertEqual(subprocess.check_output([program], text=True, timeout=30).strip(), "214")
+        verify = ("--artifact-pin", archive_pin, *args)
+        self.assertEqual(self.invoke("verify-build", str(artifact), *verify,
+                                     env=dict(os.environ, PATH="")), "verified native artifact")
+        self.invoke("build-pinned", str(artifact), "--compiler", str(compiler), *args, error="already exists")
+        self.assertEqual(self.digest_pin(artifact), archive_pin)
+        self.invoke("verify-build", str(artifact), "--artifact-pin", "sha256:" + "0" * 64, *args,
+                    error="artifact pin mismatch")
+        self.invoke("verify-build", str(artifact), "--artifact-pin", archive_pin, "--lock-pin", lock_pin,
+                    "--compiler-pin", "sha256:" + "0" * 64, error="receipt mismatch")
+        wrong = self.root.parent / "wrong receipt.zip"
+        with ZipFile(artifact) as original, ZipFile(wrong, "x") as altered:
+            for info in original.infolist():
+                altered.writestr(info, b"{}\n" if info.filename == "dur.build.json" else original.read(info))
+        self.invoke("verify-build", str(wrong), "--artifact-pin", self.digest_pin(wrong), *args,
+                    error="receipt mismatch")
+        appended = self.root.parent / "appended.zip"
+        appended.write_bytes(artifact.read_bytes() + b"\x00")
+        self.invoke("verify-build", str(appended), "--artifact-pin", self.digest_pin(appended), *args,
+                    error="invalid artifact ZIP directory")
+
+    def test_build_pin_mismatch_precedes_execution_or_publication(self):
+        compiler = self.root.parent / "untrusted executable"
+        compiler.write_bytes(b"not an executable")
+        lock_pin = self.digest_pin(self.root / "dur.lock")
+        fake = "sha256:" + "0" * 64
+        output = self.root.parent / "mismatch.zip"
+        self.invoke("build-pinned", str(output), "--compiler", str(compiler), "--compiler-pin", fake,
+                    "--lock-pin", fake, error="lock pin mismatch")
+        self.invoke("build-pinned", str(output), "--compiler", str(compiler), "--compiler-pin", fake,
+                    "--lock-pin", lock_pin, error="compiler pin mismatch")
+        self.assertFalse(output.exists())
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_native_build_failure_has_no_artifact_even_with_exact_pins(self):
+        compiler = Path(os.environ["DUR_TEST_COMPILER"]).resolve()
+        (self.root / "app/main.dur").write_bytes(b'int main(){return print_text("non-deterministic profile");}')
+        self.invoke("lock")
+        output = self.root.parent / "not-built.zip"
+        self.invoke("build-pinned", str(output), "--compiler", str(compiler),
+                    "--compiler-pin", self.digest_pin(compiler), "--lock-pin",
+                    self.digest_pin(self.root / "dur.lock"), error="pinned deterministic native package build failed")
+        self.assertFalse(output.exists())
 
     @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
     def test_check_build_run_real_compiler_and_exclude_unlisted_files(self):

@@ -352,6 +352,9 @@ impl Project {
         } else {
             self.program.traits.append(&mut program.traits);
             self.program
+                .trait_parents
+                .append(&mut program.trait_parents);
+            self.program
                 .associated_types
                 .append(&mut program.associated_types);
             self.program
@@ -399,6 +402,7 @@ fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, St
         units: Vec::new(),
         program: Program {
             traits: Vec::new(),
+            trait_parents: Vec::new(),
             static_methods: Vec::new(),
             associated_types: Vec::new(),
             impls: Vec::new(),

@@ -1,4 +1,4 @@
-"""Both native tranches remain explicitly partial and strictly validated."""
+"""Native tranches remain explicitly partial and strictly validated."""
 import unittest
 
 import native_draft215 as d
@@ -20,13 +20,15 @@ class NativeTranches(unittest.TestCase):
             seen.update(ids)
             self.assertTrue(rows)
 
-    def test_generic_enums_require_both_cli_entries_and_negative_cases(self):
-        doc, definition = read("generic-enums")
-        rows = d.tranche("generic-enums", doc, definition)["cases"]
-        self.assertEqual({x["entry"] for x in rows}, {"source", "package"})
-        for ops in doc["rules"].values():
-            self.assertIn("check-reject", ops)
-            self.assertTrue({"check-accept", "native-run"} & set(ops))
+    def test_enums_and_modules_require_both_cli_entries_and_negative_cases(self):
+        for key in ("generic-enums", "scoped-modules"):
+            with self.subTest(key=key):
+                doc, definition = read(key)
+                rows = d.tranche(key, doc, definition)["cases"]
+                self.assertEqual({x["entry"] for x in rows}, {"source", "package"})
+                for ops in doc["rules"].values():
+                    self.assertIn("check-reject", ops)
+                    self.assertTrue({"check-accept", "native-run"} & set(ops))
 
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")

@@ -1,0 +1,703 @@
+{
+  "schema": "scoped-modules-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-SCOPE-MODE": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-SCOPE-GRAPH": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-SCOPE-DIRECT": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-SCOPE-FUNCTION": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SCOPE-NAMESPACE": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SCOPE-ENTRY": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-SCOPE-DATA": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SCOPE-EXPOSURE": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "scoped-legacy-flat-header",
+      "rule": "DUR-SCOPE-MODE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app; import lib; int main(){return value();}",
+        "lib.dur": "int value(){return 3;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "3\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-legacy-flat-no-header",
+      "rule": "DUR-SCOPE-MODE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "import lib; int main(){return value();}",
+        "lib.dur": "int value(){return 3;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "scoped-manifest-selects-source-entry",
+      "rule": "DUR-SCOPE-MODE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=module_fixture\nversion=1.0.0\nentry=start.dur\n",
+        "main.dur": "not valid DUR source",
+        "start.dur": "module app scoped; import lib; int main(){return lib.value();}",
+        "lib.dur": "module lib; pub int value(){return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-child-cannot-opt-in",
+      "rule": "DUR-SCOPE-MODE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib scoped; int value(){return 3;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 19: import lib: lib.dur: only the entry module can declare scoped mode"
+      }
+    },
+    {
+      "id": "scoped-child-must-declare-name",
+      "rule": "DUR-SCOPE-MODE",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=module_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "int value(){return 3;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 19: import lib: lib.dur: scoped imports require a matching module declaration"
+      }
+    },
+    {
+      "id": "scoped-module-after-import",
+      "rule": "DUR-SCOPE-MODE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "import lib; module app scoped; int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 12: module declaration must appear once, before imports"
+      }
+    },
+    {
+      "id": "scoped-duplicate-header",
+      "rule": "DUR-SCOPE-MODE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; module another; int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 19: module declaration must appear once, before imports"
+      }
+    },
+    {
+      "id": "scoped-diamond-loaded-once",
+      "rule": "DUR-SCOPE-GRAPH",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=module_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped; import lib.left; import lib.right; int main(){return lib.left.value()+lib.right.value();}",
+        "lib/left.dur": "module lib.left; import lib.base; pub int value(){return lib.base.value()+1;}",
+        "lib/right.dur": "module lib.right; import lib.base; pub int value(){return lib.base.value()+3;}",
+        "lib/base.dur": "module lib.base; pub int value(){return 19;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-duplicate-import-same-file",
+      "rule": "DUR-SCOPE-GRAPH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; import lib; int main(){return lib.value();}",
+        "lib.dur": "module lib; pub int value(){return 5;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "scoped-path-expects-its-full-name",
+      "rule": "DUR-SCOPE-GRAPH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib.math; int main(){return 0;}",
+        "lib/math.dur": "module math;"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 19: import lib.math: lib/math.dur: byte 0: module 'math' does not match import 'lib.math'"
+      }
+    },
+    {
+      "id": "scoped-distinct-files-duplicate-name",
+      "rule": "DUR-SCOPE-GRAPH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import app; int main(){return 0;}",
+        "app.dur": "module app;"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: duplicate module 'app'"
+      }
+    },
+    {
+      "id": "scoped-cycle",
+      "rule": "DUR-SCOPE-GRAPH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import a; int main(){return 0;}",
+        "a.dur": "module a; import b;",
+        "b.dur": "module b; import a;"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 19: import a: a.dur: byte 10: import b: b.dur: byte 10: import a: import cycle: a.dur -> b.dur -> a.dur"
+      }
+    },
+    {
+      "id": "scoped-direct-import-works",
+      "rule": "DUR-SCOPE-DIRECT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import relay; import lib.base; int main(){return lib.base.read();}",
+        "relay.dur": "module relay; import lib.base; pub int read(){return lib.base.read();}",
+        "lib/base.dur": "module lib.base; pub int read(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "scoped-abbreviated-module-name",
+      "rule": "DUR-SCOPE-DIRECT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib.base; int main(){return base.read();}",
+        "relay.dur": "module relay; import lib.base; pub int read(){return lib.base.read();}",
+        "lib/base.dur": "module lib.base; pub int read(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: module 'base' is not directly imported"
+      }
+    },
+    {
+      "id": "scoped-transitive-call",
+      "rule": "DUR-SCOPE-DIRECT",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=module_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped; import relay; int main(){return lib.base.read();}",
+        "relay.dur": "module relay; import lib.base; pub int read(){return lib.base.read();}",
+        "lib/base.dur": "module lib.base; pub int read(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: module 'lib.base' is not directly imported"
+      }
+    },
+    {
+      "id": "scoped-sibling-call",
+      "rule": "DUR-SCOPE-DIRECT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import relay; import lib.base; int main(){return 0;}",
+        "relay.dur": "module relay; pub int read(){return lib.base.read();}",
+        "lib/base.dur": "module lib.base; pub int read(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "relay.dur: read: module 'lib.base' is not directly imported"
+      }
+    },
+    {
+      "id": "scoped-exported-result-not-a-reexport",
+      "rule": "DUR-SCOPE-DIRECT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import relay; int main(){lib.base.E x=relay.read();return 0;}",
+        "relay.dur": "module relay; import lib.base; pub lib.base.E read(){return lib.base.make();}",
+        "lib/base.dur": "module lib.base; pub enum E{V(int)} pub E make(){return E::V(42);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: module 'lib.base' is not directly imported"
+      }
+    },
+    {
+      "id": "scoped-exported-function-private-helper",
+      "rule": "DUR-SCOPE-FUNCTION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return lib.value();}",
+        "lib.dur": "module lib; pub int value(){return secret();} int secret(){return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-private-function",
+      "rule": "DUR-SCOPE-FUNCTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return lib.secret();}",
+        "lib.dur": "module lib; pub int value(){return secret();} int secret(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: function 'lib.secret' is private"
+      }
+    },
+    {
+      "id": "scoped-not-imported-unqualified",
+      "rule": "DUR-SCOPE-FUNCTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return value();}",
+        "lib.dur": "module lib; pub int value(){return secret();} int secret(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: unknown local function 'value'; use a qualified name for an import"
+      }
+    },
+    {
+      "id": "scoped-unused-and-unreachable-privacy",
+      "rule": "DUR-SCOPE-FUNCTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int dormant(){if(false){return lib.secret();}return 0;}int main(){return 0;}",
+        "lib.dur": "module lib; pub int value(){return secret();} int secret(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: dormant: function 'lib.secret' is private"
+      }
+    },
+    {
+      "id": "scoped-wrong-kind-qualified-call",
+      "rule": "DUR-SCOPE-FUNCTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return lib.Value();}",
+        "lib.dur": "module lib; pub struct Value{int n;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: module 'lib' has no function 'Value'"
+      }
+    },
+    {
+      "id": "scoped-generated-name-is-not-alias",
+      "rule": "DUR-SCOPE-FUNCTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return __dur_module_6c6962_736563726574();}",
+        "lib.dur": "module lib; pub int value(){return secret();} int secret(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: unknown local function '__dur_module_6c6962_736563726574'; use a qualified name for an import"
+      }
+    },
+    {
+      "id": "scoped-separate-same-names-and-lexical-resolution",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import left; import right; int exemplar(){return 1;} int main(){int exemplar=exemplar();int left=3;return left.same()+right.same()+exemplar+left;}",
+        "left.dur": "module left; pub int same(){return 18;}",
+        "right.dur": "module right; pub int same(){return 20;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-local-callable-shadow",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; int value(){return 42;} int main(){int value=2;return value();}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: local binding is not callable: value"
+      }
+    },
+    {
+      "id": "scoped-duplicate-functions",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; int value(){return 1;} int value(){return 2;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: duplicate function 'value' in module 'app'"
+      }
+    },
+    {
+      "id": "scoped-cross-kind-collision",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; int value(){return 1;} struct value{int n;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: duplicate declaration 'value' in module 'app'"
+      }
+    },
+    {
+      "id": "scoped-private-main-entry",
+      "rule": "DUR-SCOPE-ENTRY",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "scoped-public-main",
+      "rule": "DUR-SCOPE-ENTRY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; pub int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: only the entry module may define main, without pub"
+      }
+    },
+    {
+      "id": "scoped-imported-main",
+      "rule": "DUR-SCOPE-ENTRY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: only the entry module may define main, without pub"
+      }
+    },
+    {
+      "id": "scoped-main-is-not-callable",
+      "rule": "DUR-SCOPE-ENTRY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; int main(){return main();}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: main is the entry point, not a callable function"
+      }
+    },
+    {
+      "id": "scoped-qualified-data-runtime",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=module_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped; import lib; int main(){lib.Point p=lib.Point{x:1};Option<lib.Frame> f=Option<lib.Frame>::Some(lib.read());match(f){Option::Some(x)=>{match(x){lib.Frame::Empty=>{return 0;},lib.Frame::Data(n)=>{return n+p.x;}}},Option::None=>{return 0;}}}",
+        "lib.dur": "module lib; pub enum Frame{Data(int),Empty} pub struct Point{int x;} enum Secret{Data(int)} struct Hidden{int x;} pub Frame read(){return Frame::Data(41);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-private-annotation",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){lib.Secret s=lib.Secret::Data(1);return 0;}",
+        "lib.dur": "module lib; pub enum Frame{Data(int),Empty} pub struct Point{int x;} enum Secret{Data(int)} struct Hidden{int x;} pub Frame read(){return Frame::Data(41);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: type 'lib.Secret' is private"
+      }
+    },
+    {
+      "id": "scoped-private-generic-argument",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){Option<lib.Secret> s=Option<lib.Secret>::None;return 0;}",
+        "lib.dur": "module lib; pub enum Frame{Data(int),Empty} pub struct Point{int x;} enum Secret{Data(int)} struct Hidden{int x;} pub Frame read(){return Frame::Data(41);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: type 'lib.Secret' is private"
+      }
+    },
+    {
+      "id": "scoped-private-constructor",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){lib.Frame s=lib.Secret::Data(1);return 0;}",
+        "lib.dur": "module lib; pub enum Frame{Data(int),Empty} pub struct Point{int x;} enum Secret{Data(int)} struct Hidden{int x;} pub Frame read(){return Frame::Data(41);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: enum 'lib.Secret' is private"
+      }
+    },
+    {
+      "id": "scoped-private-record-literal",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){lib.Point p=lib.Hidden{x:1};return 0;}",
+        "lib.dur": "module lib; pub enum Frame{Data(int),Empty} pub struct Point{int x;} enum Secret{Data(int)} struct Hidden{int x;} pub Frame read(){return Frame::Data(41);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: struct 'lib.Hidden' is private"
+      }
+    },
+    {
+      "id": "scoped-private-pattern",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){lib.Frame f=lib.read();match(f){lib.Secret::Data(n)=>{return n;}}}",
+        "lib.dur": "module lib; pub enum Frame{Data(int),Empty} pub struct Point{int x;} enum Secret{Data(int)} struct Hidden{int x;} pub Frame read(){return Frame::Data(41);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: enum 'lib.Secret' is private"
+      }
+    },
+    {
+      "id": "scoped-no-implicit-type-import",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){Frame f=lib.read();return 0;}",
+        "lib.dur": "module lib; pub enum Frame{Data(int),Empty} pub struct Point{int x;} enum Secret{Data(int)} struct Hidden{int x;} pub Frame read(){return Frame::Data(41);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: unknown local type 'Frame'; use a qualified name for an import"
+      }
+    },
+    {
+      "id": "scoped-nominal-type-includes-module",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import a; import b; int main(){b.Item v=a.Item::Value(1);return 0;}",
+        "a.dur": "module a; pub enum Item{Value(int)}",
+        "b.dur": "module b; pub enum Item{Value(int)}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer v: expected Named(\"__dur_module_62_4974656d\"), found Named(\"__dur_module_61_4974656d\")"
+      }
+    },
+    {
+      "id": "scoped-imported-public-name-may-appear-in-result",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import relay; import lib.base; int main(){lib.base.E f=relay.read();match(f){lib.base.E::V(n)=>{return n;}}}",
+        "relay.dur": "module relay; import lib.base; pub lib.base.E read(){return lib.base.make();}",
+        "lib/base.dur": "module lib.base; pub enum E{V(int)} pub E make(){return E::V(42);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-private-types-in-private-functions",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return lib.read();}",
+        "lib.dur": "module lib; enum H{V(int)} H hidden(){return H::V(42);} pub int read(){match(hidden()){H::V(n)=>{return n;}}}"
+      },
+      "expected": null
+    },
+    {
+      "id": "scoped-private-type-in-return",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; enum Hidden{Tag(int)} pub Hidden expose(){return Hidden::Tag(1);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: expose: return type: public declaration exposes private type 'Hidden'"
+      }
+    },
+    {
+      "id": "scoped-private-type-in-parameter",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; enum Hidden{Tag(int)} pub int expose(Hidden argument){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: expose: parameter argument: public declaration exposes private type 'Hidden'"
+      }
+    },
+    {
+      "id": "scoped-private-type-in-nested-result-option",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; enum Hidden{Tag(int)} pub int expose(Result<int,Option<Hidden>> argument){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: expose: parameter argument: public declaration exposes private type 'Hidden'"
+      }
+    },
+    {
+      "id": "scoped-private-type-in-array",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; enum Hidden{Tag(int)} pub int expose(Hidden[2] argument){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: expose: parameter argument: public declaration exposes private type 'Hidden'"
+      }
+    },
+    {
+      "id": "scoped-private-type-in-variant",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; enum Hidden{Tag(int)} pub enum Wrapper{Item(Hidden)}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: Wrapper::Item payload: public declaration exposes private type 'Hidden'"
+      }
+    },
+    {
+      "id": "scoped-private-type-in-field",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; enum Hidden{Tag(int)} pub struct Wrapper{Hidden item;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: Wrapper.item field: public declaration exposes private type 'Hidden'"
+      }
+    }
+  ]
+}

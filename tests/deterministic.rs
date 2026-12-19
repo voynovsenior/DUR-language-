@@ -359,7 +359,10 @@ fn verified_block_emitter_preserves_values_and_typed_payloads() {
     assert!(!rust.contains("mod dur_host"));
     let plain = cli("emit-rust", &main);
     assert!(plain.status.success());
-    assert!(!String::from_utf8_lossy(&plain.stdout).contains("enum DurBlock"));
+    let rust = String::from_utf8(plain.stdout).unwrap();
+    assert!(rust.contains("enum DurBlock"));
+    assert!(rust.contains("fn dur_fn_6d61696e(")); // shared general ABI: main
+    assert!(!rust.contains("dur_ir_fn_")); // deterministic-only numbering
 }
 
 #[test]

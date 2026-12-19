@@ -576,7 +576,9 @@ impl<'a> Parser<'a> {
                 return Err(error(at, format!("duplicate type parameter '{name}'")));
             }
             if self.accept(Token::Sym(":")) {
-                params.bounds.push((name.clone(), self.scoped_name()?));
+                for bound in self.trait_list("bounds per type parameter")? {
+                    params.bounds.push((name.clone(), bound));
+                }
             }
             params.names.push(name);
             if self.accept(Token::Sym(">")) {
@@ -586,11 +588,25 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn trait_list(&mut self, label: &str) -> Result<Vec<String>, String> {
+        let mut traits = Vec::new();
+        loop {
+            if traits.len() == MAX_DIRECT_TRAIT_OBLIGATIONS {
+                return Err(self.fail(format!("maximum {MAX_DIRECT_TRAIT_OBLIGATIONS} {label}")));
+            }
+            traits.push(self.scoped_name()?);
+            if !self.accept(Token::Sym("+")) {
+                return Ok(traits);
+            }
+        }
+    }
+
     fn program(&mut self) -> Result<Program, String> {
         let mut structs = Vec::new();
         let mut enums = Vec::new();
         let mut functions = Vec::new();
         let mut traits = Vec::new();
+        let mut trait_parents = Vec::new();
         let mut impls = Vec::new();
         let mut static_methods = Vec::new();
         let mut associated_types = Vec::new();
@@ -603,6 +619,11 @@ impl<'a> Parser<'a> {
                 let name = self.name()?;
                 if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
                     exports.insert(name.clone());
+                }
+                if self.accept(Token::Sym(":")) {
+                    for parent in self.trait_list("direct supertraits")? {
+                        trait_parents.push((name.clone(), parent));
+                    }
                 }
                 self.sym("{")?;
                 let mut count = 0;
@@ -784,6 +805,7 @@ impl<'a> Parser<'a> {
             associated_types,
             functions,
             traits,
+            trait_parents,
             impls,
         })
     }
@@ -953,6 +975,38 @@ impl<'a> Parser<'a> {
         Ok(Stmt::If { cond, yes, no })
     }
 
+    fn looks_like_owned_field_assignment(&self) -> bool {
+        if !matches!(self.peek(), Token::Name(name) if !reserved(name)) {
+            return false;
+        }
+        // Stop at the end of the contiguous path before deciding. A scoped
+        // type in a declaration can have more components than a place.
+        let mut next = self.pos + 1;
+        while matches!(
+            (self.tokens.get(next), self.tokens.get(next + 1)),
+            (Some(dot), Some(member)) if dot.token == Token::Sym(".")
+                && matches!(member.token, Token::Name(_))
+        ) {
+            next += 2;
+        }
+        next != self.pos + 1
+            && self
+                .tokens
+                .get(next)
+                .is_some_and(|t| t.token == Token::Sym("="))
+    }
+
+    fn ownership_path(&mut self, error: &str) -> Result<Vec<String>, String> {
+        let mut path = Vec::new();
+        while self.accept(Token::Sym(".")) {
+            if path.len() == MAX_RECORD_DEPTH {
+                return Err(self.fail(error));
+            }
+            path.push(self.name()?);
+        }
+        Ok(path)
+    }
+
     fn statement(&mut self, depth: usize) -> Result<Stmt, String> {
         match self.peek() {
             Token::Sym("{") => return Ok(Stmt::Block(self.block(depth + 1)?)),
@@ -997,24 +1051,17 @@ impl<'a> Parser<'a> {
             _ => {}
         }
 
-        if matches!(self.peek(), Token::Name(name) if !reserved(name))
-            && self.next_token() == Token::Sym(".")
-            && self
-                .tokens
-                .get(self.pos + 3)
-                .is_some_and(|t| t.token == Token::Sym("="))
-        {
+        if self.looks_like_owned_field_assignment() {
             let start = self.cursor().byte;
             let root = self.name()?;
-            self.sym(".")?;
-            let field = self.name()?;
+            let path = self.ownership_path("record assignment path exceeds the 8-field limit")?;
             let range = self.range_since(start);
             self.sym("=")?;
             let value = self.expr(1, 0)?.expr;
             self.sym(";")?;
             return Ok(Stmt::AssignOwnerField {
                 root,
-                field,
+                path,
                 range,
                 value,
             });
@@ -1083,13 +1130,7 @@ impl<'a> Parser<'a> {
 
     fn borrow_operand(&mut self, start: usize, exclusive: bool) -> Result<Expr, String> {
         let root = self.name()?;
-        let mut path = Vec::new();
-        while self.accept(Token::Sym(".")) {
-            if path.len() == MAX_RECORD_DEPTH {
-                return Err(self.fail("record borrow path exceeds the 8-field limit"));
-            }
-            path.push(self.name()?);
-        }
+        let path = self.ownership_path("record borrow path exceeds the 8-field limit")?;
         if matches!(self.peek(), Token::Sym("[" | "(" | "{")) {
             return Err(self.fail("borrow requires a named binding or named record field path"));
         }
@@ -1120,18 +1161,17 @@ impl<'a> Parser<'a> {
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
             Token::Name("move") => {
                 let root = self.name()?;
-                let member = if self.accept(Token::Sym(".")) {
-                    Some(self.name()?)
-                } else {
-                    None
-                };
-                if matches!(self.peek(), Token::Sym("." | "[" | "(" | "{")) {
-                    return Err(self.fail("move requires a named binding or one named owned field"));
+                let path = self.ownership_path("record move path exceeds the 8-field limit")?;
+                if matches!(self.peek(), Token::Sym("[" | "(" | "{")) {
+                    return Err(
+                        self.fail("move requires a named binding or named owned field path")
+                    );
                 }
                 let range = self.range_since(start.byte);
-                Measured::leaf(match member {
-                    Some(field) => Expr::MoveField { root, field, range },
-                    None => Expr::Move(root, range),
+                Measured::leaf(if path.is_empty() {
+                    Expr::Move(root, range)
+                } else {
+                    Expr::MoveField { root, path, range }
                 })
             }
             Token::Name("ref") => Measured::leaf(self.borrow_operand(start.byte, false)?),

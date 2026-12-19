@@ -35,8 +35,9 @@ charge. This is the native statement budget only, not the DUR2/DUR3 VM tariff.
 `build-deterministic`, `run-deterministic`, and their package variants compile
 that same emitted code with the existing host Cargo pipeline. Admission or
 verification failure in any deterministic command is an error, never a
-silent fallback. General `build`/`run`/`emit-rust` still use the checked AST
-emitter; C ABI, freestanding, DUR2, and DUR3 are unchanged.
+silent fallback. The ordinary commands used the checked AST in this increment; see
+[ADR 0069](0069-shared-scalar-native-ir.md) for the later mixed backend.
+C ABI, freestanding, DUR2, and DUR3 are unchanged.
 
 ```sh
 dur-next check-deterministic examples/deterministic-ledger214/main.dur

@@ -61,6 +61,18 @@ does not terminate the token or cause a second round of escapes.
 This is the string form defined by [ADR 0130](../adr/0130-string-unicode-escapes.md);
 a separate character literal type is not enabled by this rule.
 
+### `DUR-TEXT-BYTES`
+
+`try_bytes_get(Bytes, int) -> IntResult` returns the unsigned value
+0..255 at a zero-based **byte** index. `try_bytes_slice(Bytes, int, int)
+-> BytesResult` returns the original bytes in the half-open interval
+[start, end). Empty intervals, including at the end, are valid. Negative,
+descending and out-of-range coordinates return `INVALID_INPUT` (1)
+without allocating a value or trapping on the invalid coordinate.
+A successful slice remains subject to shared value and arena limits.
+Both operations work independently of whether the buffer is valid UTF-8.
+Existing strict byte operations are unchanged.
+
 ### `DUR-TEXT-FORMAT`
 
 `int_to_decimal_text(int) -> string` takes one signed 64-bit integer and

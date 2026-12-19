@@ -131,6 +131,16 @@ pub fn bytes_slice(value: Bytes, start: i64, end: i64) -> Bytes {
     make_bytes(copied)
 }
 
+pub(crate) fn bytes_get_raw(value: Bytes, at: i64) -> Option<i64> {
+    let at = usize::try_from(at).ok()?;
+    with_bytes(value, |data| data.get(at).copied().map(i64::from))
+}
+
+pub(crate) fn bytes_slice_raw(value: Bytes, start: i64, end: i64) -> Option<Vec<u8>> {
+    let (start, end) = (usize::try_from(start).ok()?, usize::try_from(end).ok()?);
+    with_bytes(value, |data| data.get(start..end).map(<[u8]>::to_vec))
+}
+
 pub fn bytes_concat(left: Bytes, right: Bytes) -> Bytes {
     let copied = with_bytes(left, |left| {
         with_bytes(right, |right| {

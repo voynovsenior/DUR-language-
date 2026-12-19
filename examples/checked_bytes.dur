@@ -1,0 +1,13 @@
+pure int main() {
+    Bytes raw = bytes_from_hex("0080ff2a");
+    Bytes fallback = bytes_from_hex("07");
+    IntResult last = try_bytes_get(raw, 3);
+    BytesResult middle = try_bytes_slice(raw, 1, 3);
+    if (!int_result_ok(last) || !bytes_result_ok(middle)) { return -1; }
+    if (!text_eq(bytes_to_hex(bytes_result_or(middle, fallback)), "80ff")) { return -2; }
+    BytesResult invalid = try_bytes_slice(raw, 4, 3);
+    if (bytes_result_code(invalid) != 1 || bytes_get(bytes_result_or(invalid, fallback), 0) != 7) { return -3; }
+    IntResult missing = try_bytes_get(raw, 4);
+    if (int_result_code(missing) != 1 || int_result_or(missing, -7) != -7) { return -4; }
+    return int_result_or(last, 0);
+}

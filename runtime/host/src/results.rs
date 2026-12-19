@@ -1,7 +1,7 @@
 // Opaque inline result values. No additional runtime arena is needed.
 use super::{
-    decimal_text_to_int_raw, make_bytes, read_bytes, read_text, text_scalar_at_raw,
-    text_scalar_slice_raw, trap, Bytes, Text,
+    bytes_get_raw, bytes_slice_raw, decimal_text_to_int_raw, make_bytes, read_bytes, read_text,
+    text_scalar_at_raw, text_scalar_slice_raw, trap, Bytes, Text,
 };
 
 pub const INVALID_INPUT: i64 = 1;
@@ -54,6 +54,17 @@ pub fn bytes_result_code(result: BytesResult) -> i64 {
 
 pub fn bytes_result_or(result: BytesResult, fallback: Bytes) -> Bytes {
     result.0.unwrap_or(fallback)
+}
+
+pub fn try_bytes_get(value: Bytes, at: i64) -> IntResult {
+    IntResult(bytes_get_raw(value, at).ok_or(INVALID_INPUT))
+}
+
+pub fn try_bytes_slice(value: Bytes, start: i64, end: i64) -> BytesResult {
+    match bytes_slice_raw(value, start, end) {
+        Some(bytes) => bytes_succeed(make_bytes(bytes)),
+        None => bytes_fail(INVALID_INPUT),
+    }
 }
 
 pub fn try_decimal_text_to_int(value: Text) -> IntResult {
@@ -144,6 +155,44 @@ mod tests {
             assert_eq!(bytes_result_code(bad), code);
             assert_eq!(bytes_result_or(bad, fallback), fallback);
         }
+    }
+
+    #[test]
+    fn recoverable_bytes_use_half_open_coordinates_without_allocating_on_error() {
+        let data = make_bytes(vec![0, 0xff, 42, 0x80]);
+        let fallback = make_bytes(vec![7]);
+        for (index, expected) in [(0, 0), (1, 255), (2, 42), (3, 128)] {
+            let at = try_bytes_get(data, index);
+            assert!(int_result_ok(at));
+            assert_eq!(int_result_code(at), 0);
+            assert_eq!(int_result_or(at, -1), expected);
+        }
+        for (start, end, expected) in [
+            (0, 4, &[0, 0xff, 42, 0x80][..]),
+            (1, 3, &[0xff, 42][..]),
+            (0, 0, &[][..]),
+            (4, 4, &[][..]),
+        ] {
+            let cut = try_bytes_slice(data, start, end);
+            assert!(bytes_result_ok(cut));
+            assert_eq!(bytes_result_code(cut), 0);
+            assert_eq!(read_bytes(bytes_result_or(cut, fallback)), expected);
+        }
+        // Repeated invalid queries exceed the handle count by design;
+        // a result or fallback allocation at each error would trap.
+        for _ in 0..8193 {
+            for at in [i64::MIN, -1, 4, i64::MAX] {
+                let err = try_bytes_get(data, at);
+                assert_eq!(int_result_code(err), INVALID_INPUT);
+                assert_eq!(int_result_or(err, -7), -7);
+            }
+            for (start, end) in [(-1, 0), (3, 2), (0, 5), (5, 5), (0, i64::MAX)] {
+                let err = try_bytes_slice(data, start, end);
+                assert_eq!(bytes_result_code(err), INVALID_INPUT);
+                assert_eq!(bytes_result_or(err, fallback), fallback);
+            }
+        }
+        assert_eq!(read_bytes(data), [0, 0xff, 42, 0x80]);
     }
 
     #[test]

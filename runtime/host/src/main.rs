@@ -11,8 +11,8 @@ mod ownership;
 #[allow(dead_code)]
 mod results;
 pub(crate) use core::{
-    decimal_text_to_int_raw, make_bytes, read_bytes, read_text, text_scalar_at_raw,
-    text_scalar_slice_raw, trap, Bytes, Text,
+    bytes_get_raw, bytes_slice_raw, decimal_text_to_int_raw, make_bytes, read_bytes, read_text,
+    text_scalar_at_raw, text_scalar_slice_raw, trap, Bytes, Text,
 };
 #[cfg(test)]
 pub(crate) use core::{int_to_decimal_text, text_literal};

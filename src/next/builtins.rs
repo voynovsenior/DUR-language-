@@ -110,6 +110,18 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "bytes_len" => (None, "dur_host::bytes_len", &[Bytes], Int),
         "bytes_get" => (None, "dur_host::bytes_get", &[Bytes, Int], Int),
         "bytes_slice" => (None, "dur_host::bytes_slice", &[Bytes, Int, Int], Bytes),
+        "try_bytes_get" => (
+            None,
+            "dur_host::results::try_bytes_get",
+            &[Bytes, Int],
+            IntResult,
+        ),
+        "try_bytes_slice" => (
+            None,
+            "dur_host::results::try_bytes_slice",
+            &[Bytes, Int, Int],
+            BytesResult,
+        ),
         "bytes_concat" => (None, "dur_host::bytes_concat", &[Bytes, Bytes], Bytes),
         "bytes_from_hex" => (None, "dur_host::bytes_from_hex", &[Text], Bytes),
         "bytes_to_hex" => (None, "dur_host::bytes_to_hex", &[Bytes], Text),

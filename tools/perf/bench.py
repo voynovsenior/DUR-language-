@@ -79,6 +79,7 @@ def run(compiler, samples):
     compiler = compiler.resolve(strict=True)
     env = safe_env()
     ledger = ROOT / 'examples' / 'ledger_batch.dur'
+    ownership = ROOT / 'examples' / 'ownership141.dur'
     times = {}
     def record(label, args, wd, expected=None):
         _, elapsed = execute(args, wd, env, expected)
@@ -92,6 +93,9 @@ def run(compiler, samples):
             wd.mkdir()
             src = wd / 'ledger_batch.dur'
             shutil.copyfile(ledger, src)
+            owner_src = wd / 'ownership.dur'
+            shutil.copyfile(ownership, owner_src)
+            record('ownership.check_fresh_workspace', [compiler, 'check', owner_src], wd, 'OK')
             output = wd / ('ledger' + SUFFIX)
             record('ledger.check_fresh_workspace', [compiler, 'check', src], wd, 'OK')
             record('ledger.check_unchanged', [compiler, 'check', src], wd, 'OK')
@@ -115,7 +119,7 @@ def run(compiler, samples):
             execute(['/usr/bin/time', '-f', '%M', '-o', peak_file, compiler, 'check', ledger], folder, env, 'OK')
             peak = int(peak_file.read_text().strip())
     return {'schema': SCHEMA, 'samples': samples, 'git_commit': meta_tool(['git', 'rev-parse', 'HEAD'], env),
-            'suite_sha256': digest(Path(__file__)), 'fixture_sha256': digest(ledger), 'compiler_sha256': digest(compiler), 'compiler_version': version,
+            'suite_sha256': digest(Path(__file__)), 'fixture_sha256': hashlib.sha256((digest(ledger) + digest(ownership)).encode('ascii')).hexdigest(), 'compiler_sha256': digest(compiler), 'compiler_version': version,
             'machine': {'system': platform.system(), 'release': platform.release(), 'architecture': platform.machine(),
                         'processor': platform.processor() or None, 'logical_cpus': os.cpu_count(),
                         'rustc': meta_tool(['rustc', '-vV'], env), 'python': platform.python_version()},

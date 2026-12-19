@@ -68,6 +68,9 @@ jobs:
         run: python3 tools/release/spec214.py --compiler target/release/dur-next --json
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Run reproducible generative scalar checks
+        if: runner.os == 'Linux'
+        run: python3 tools/release/generated214.py --compiler target/release/dur-next
       - name: Verify native programs from extracted development ZIP
         run: ${{ matrix.python }} tools/next/package214.py ${{ matrix.variant }} ${{ matrix.binary }}
         env:

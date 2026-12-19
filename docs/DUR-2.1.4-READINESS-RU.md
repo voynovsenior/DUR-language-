@@ -29,6 +29,7 @@ target/release/dur-next run examples/ownership141.dur
 cargo test --locked --all-targets
 cargo test --locked --manifest-path runtime/host/Cargo.toml --all-targets
 python3 tools/release/spec214.py --compiler target/release/dur-next --json
+python3 tools/release/generated214.py --compiler target/release/dur-next
 python3 tools/perf/bench.py --compiler target/release/dur-next --samples 21 --output dur-perf.json
 python3 tools/release/stability.py --candidate 2.1.4 --require-stable
 ```

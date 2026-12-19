@@ -146,7 +146,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: type mismatch in compound assignment: expected int or float64, found Bool"
+        "message": "main: type mismatch in compound assignment: expected int or float64 or uint64, found Bool"
       }
     },
     {

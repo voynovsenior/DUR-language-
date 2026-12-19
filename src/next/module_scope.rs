@@ -408,6 +408,7 @@ impl Resolver<'_> {
             | Type::ScalarRef(..)
             | Type::Bool
             | Type::Char
+            | Type::UInt
             | Type::Bytes
             | Type::Text
             | Type::Json => {}

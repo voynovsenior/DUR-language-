@@ -48,7 +48,7 @@ struct Checker<'a> {
 }
 
 fn numeric(t: &Type) -> bool {
-    matches!(t, Type::Int | Type::Float)
+    matches!(t, Type::Int | Type::UInt | Type::Float)
 }
 
 fn scalar(t: &Type) -> bool {
@@ -58,15 +58,23 @@ fn scalar(t: &Type) -> bool {
 fn require_numeric(t: &Type, at: &str) -> Result<(), String> {
     if !numeric(t) {
         return Err(format!(
-            "type mismatch in {at}: expected int or float64, found {t:?}"
+            "type mismatch in {at}: expected int or float64 or uint64, found {t:?}"
         ));
     }
     Ok(())
 }
 
+fn require_integer(ty: &Type, context: &str) -> Result<(), String> {
+    if matches!(ty, Type::Int | Type::UInt) {
+        Ok(())
+    } else {
+        Err(format!("type mismatch in {context}: expected Int or UInt, found {ty:?}"))
+    }
+}
+
 fn require_compound(op: AssignOp, ty: &Type, context: &str) -> Result<(), String> {
     if op.integer_only() {
-        require(ty, &Type::Int, context)
+        require_integer(ty, context)
     } else {
         require_numeric(ty, context)
     }
@@ -194,6 +202,7 @@ impl Argument {
             | Type::Never
             | Type::CastError
             | Type::Char
+            | Type::UInt
             | Type::Array(..)
             | Type::Option(_)
             | Type::Result(..)
@@ -890,9 +899,12 @@ impl<'a> Checker<'a> {
             Expr::Unary(op, value) => {
                 let t = self.expr(value)?;
                 match op {
+                    Unary::Neg if t == Type::UInt => {
+                        return Err("unary minus requires a signed number".into());
+                    }
                     Unary::Neg => require_numeric(&t, "unary minus")?,
                     Unary::Not => require(&t, &Type::Bool, "logical negation")?,
-                    Unary::BitNot => require(&t, &Type::Int, "bitwise complement")?,
+                    Unary::BitNot => require_integer(&t, "bitwise complement")?,
                 }
                 t
             }
@@ -906,8 +918,8 @@ impl<'a> Checker<'a> {
                         left
                     }
                     Shl | Shr | BitAnd | BitXor | BitOr => {
-                        require(&left, &Type::Int, "integer shift or bitwise operator")?;
-                        Type::Int
+                        require_integer(&left, "integer shift or bitwise operator")?;
+                        left
                     }
                     Lt | Le | Gt | Ge => {
                         require_numeric(&left, "comparison")?;

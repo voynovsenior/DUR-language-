@@ -740,6 +740,8 @@ impl<'a> Parser<'a> {
             self.reference_type(true)?
         } else if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
             Type::Int
+        } else if self.accept(Token::Name("uint")) || self.accept(Token::Name("uint64")) {
+            Type::UInt
         } else if self.accept(Token::Name("float64")) {
             Type::Float
         } else if self.accept(Token::Name("bool")) {
@@ -1785,6 +1787,10 @@ impl<'a> Parser<'a> {
                         ..
                     } => Type::Int,
                     Spanned {
+                        token: Token::Name("uint" | "uint64"),
+                        ..
+                    } => Type::UInt,
+                    Spanned {
                         token: Token::Name("float64"),
                         ..
                     } => Type::Float,
@@ -1799,7 +1805,7 @@ impl<'a> Parser<'a> {
                     other => {
                         return Err(error(
                             other.byte,
-                            "cast target must be int, float64, char or bool",
+                            "cast target must be int, uint64, float64, char or bool",
                         ))
                     }
                 };

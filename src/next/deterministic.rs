@@ -64,12 +64,12 @@ impl Profile<'_> {
     fn scalar(&self, value: &Type, context: &str) -> Result<(), String> {
         let admitted = match value {
             Type::Int | Type::Bool => true,
-            Type::Float | Type::Char | Type::CastError => self.native,
+            Type::Float | Type::Char | Type::UInt | Type::CastError => self.native,
             Type::Void | Type::Never => self.native && context == "return type",
             Type::Named(name) => self.native && (self.record)(name),
             Type::Array(item, len) if self.native => {
                 (1..=64).contains(len)
-                    && matches!(**item, Type::Int | Type::Bool | Type::Float | Type::Char)
+                    && matches!(**item, Type::Int | Type::UInt | Type::Bool | Type::Float | Type::Char)
             }
             kind if self.native => super::scalar_ir::admits_scalar_sum(kind),
             _ => false,

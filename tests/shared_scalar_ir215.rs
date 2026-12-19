@@ -1594,7 +1594,7 @@ fn verified_checked_casts_produce_exact_results_and_propagate_errors() {
         ),
         (
             "int main(){auto bad=cast<Bytes>(42);return 0;}",
-            "cast target must be int, float64, char or bool",
+            "cast target must be int, uint64, float64, char or bool",
         ),
         (
             "int main(){return cast<int>(42.0);}",
@@ -1717,5 +1717,68 @@ fn compound_bit_assignment_agrees_with_ordinary_fallback_and_profile_checks() {
             String::from_utf8_lossy(&result.stderr).contains(diagnostic),
             "{result:?}"
         );
+    }
+}
+
+#[test]
+fn unsigned_width_preserves_maximum_checked_casts_and_native_parity() {
+    let dir = Temp::new();
+    let main = dir.0.join("unsigned.dur");
+    let fallback = dir.0.join("fallback.dur");
+    let prefix = r#"
+        uint64 u(int a) {
+            match(cast<uint64>(a)){
+                Result::Ok(value) => {return value;},
+                Result::Err(e) => {return u(0);}
+            }
+        }
+        int i(uint a) {
+            match(cast<int>(a)){
+                Result::Ok(value) => {return value;},
+                Result::Err(e) => {return -1;}
+            }
+        }
+        struct Inner{uint64 value;}
+    "#;
+    for (tail, expected, trap) in [
+        ("uint64 max=~u(0);mut Inner r=Inner{value:u(5)};r.value<<=u(3);r.value|=u(2); if(i(max)!=-1||i(max>>u(63))!=1){ return 0; }return i(r.value);", Some(42), ""),
+        ("uint64 x=~u(0);return i(x+u(1));", None, "addition overflow"),
+        ("return i(u(0)-u(1));", None, "subtraction overflow"),
+        ("return i(u(4)/u(0));", None, "division by zero"),
+        ("return i(u(0)<<u(64));", None, "shift count out of range"),
+        ("return i((~u(0))<<u(1));", None, "left shift overflow"),
+        ("match(cast<uint64>(-1)){Result::Ok(v)=>{return i(v);},Result::Err(e)=>{if(e==CastError::OutOfRange){return 42;}return 0;}}", Some(42), ""),
+        ("mut uint64[2] x=[u(1),u(5)];x[1]<<=u(3);x[1]|=u(2);return i(x[1]);", Some(42), ""),
+    ] {
+        fs::write(&main,format!("{prefix}int main(){{{tail}}}")).unwrap();
+        fs::write(&fallback,format!("{prefix}struct Guard{{bool ok;Option<Option<int>> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<Option<int>>::None}}).ok){{{tail}}}return 0;}}")).unwrap();
+        let ir=cli("run",Some("speed"),&main);
+        let ast=cli("run",Some("speed"),&fallback);
+        assert_eq!(ir.status,ast.status,"{ir:?} {ast:?}");
+        assert_eq!(ir.stdout,ast.stdout);
+        assert_eq!(ir.stderr,ast.stderr);
+        if let Some(value) = expected {
+            assert!(ir.status.success(),"{ir:?}");
+            assert_eq!(ir.stdout,format!("{value}\n").as_bytes());
+        } else {
+            assert_eq!(ir.status.code(),Some(1),"{ir:?}");
+            assert!(String::from_utf8_lossy(&ir.stderr).contains(trap),"{ir:?}");
+        }
+    }
+    let rendered = cli("emit-rust", None, &main);
+    assert!(rendered.status.success(),"{rendered:?}");
+    assert!(rust_body(&String::from_utf8(rendered.stdout).unwrap(), "dur_fn_6d61696e").contains("enum DurBlock"));
+    let rejected = cli("check-deterministic", None, &main);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    for (statement, expected) in [
+        ("uint64 value=u(1);return i(value+1);","binary operator right operand"),
+        ("return i(-u(1));","unary minus requires a signed number"),
+        ("return i(u(1)>>1);","binary operator right operand"),
+        ("uint64 value=u(1);return value;","return"),
+    ] {
+        fs::write(&main,format!("{prefix}int main(){{{statement}}}")).unwrap();
+        let out=cli("check",None,&main);
+        assert!(!out.status.success(),"{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(expected),"{out:?}");
     }
 }

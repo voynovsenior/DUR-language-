@@ -21,6 +21,7 @@ enum Ty {
     Never,
     CastError,
     Int,
+    UInt,
     Bool,
     Char,
     Float,
@@ -35,6 +36,7 @@ enum Ty {
 enum Atom {
     CastError,
     Int,
+    UInt,
     Bool,
     Char,
     Float,
@@ -266,6 +268,7 @@ impl Atom {
         match self {
             Self::CastError => Type::CastError,
             Self::Int => Type::Int,
+            Self::UInt => Type::UInt,
             Self::Bool => Type::Bool,
             Self::Float => Type::Float,
             Self::Char => Type::Char,
@@ -279,6 +282,7 @@ impl Atom {
     fn from_type(kind: &Type) -> Option<Self> {
         match kind {
             Type::Int => Some(Self::Int),
+            Type::UInt => Some(Self::UInt),
             Type::Bool => Some(Self::Bool),
             Type::Char => Some(Self::Char),
             Type::CastError => Some(Self::CastError),
@@ -293,6 +297,7 @@ impl Ty {
         match kind {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
+            Type::UInt if mode == Mode::Native => Some(Self::UInt),
             Type::Char if mode == Mode::Native => Some(Self::Char),
             Type::CastError if mode == Mode::Native => Some(Self::CastError),
             Type::Void if mode == Mode::Native => Some(Self::Void),
@@ -313,6 +318,7 @@ impl Ty {
     fn atom(self) -> Option<Atom> {
         match self {
             Self::Int => Some(Atom::Int),
+            Self::UInt => Some(Atom::UInt),
             Self::Bool => Some(Atom::Bool),
             Self::Char => Some(Atom::Char),
             Self::CastError => Some(Atom::CastError),
@@ -324,6 +330,7 @@ impl Ty {
     fn from_atom(atom: Atom) -> Self {
         match atom {
             Atom::Int => Self::Int,
+            Atom::UInt => Self::UInt,
             Atom::Bool => Self::Bool,
             Atom::Char => Self::Char,
             Atom::CastError => Self::CastError,
@@ -360,6 +367,9 @@ impl Ty {
             Self::CastError if mode == Mode::Deterministic => Err(format!(
                 "CastError {context} are not allowed in deterministic IR"
             )),
+            Self::UInt if mode == Mode::Deterministic => Err(format!(
+                "UInt {context} are not allowed in deterministic IR"
+            )),
             Self::Char if mode == Mode::Deterministic => Err(format!(
                 "Char {context} are not allowed in deterministic IR"
             )),
@@ -382,7 +392,7 @@ impl Ty {
     }
 
     fn numeric(self) -> bool {
-        matches!(self, Self::Int | Self::Float)
+        matches!(self, Self::Int | Self::UInt | Self::Float)
     }
 }
 
@@ -1274,6 +1284,13 @@ impl Builder<'_> {
     }
 }
 
+fn integer_operand(stack: &[Ty]) -> R<Ty> {
+    match stack.last().copied() {
+        Some(ty @ (Ty::Int | Ty::UInt)) => Ok(ty),
+        _ => Err("expected signed or unsigned integer operand on stack".into()),
+    }
+}
+
 fn numeric_operand(stack: &[Ty]) -> R<Ty> {
     match stack.last().copied() {
         Some(ty) if ty.numeric() => Ok(ty),
@@ -1546,9 +1563,12 @@ fn verify(
                 }
                 Op::Unary(u) => {
                     let ty = match u {
-                        Unary::Neg => numeric_operand(&stack)?,
+                        Unary::Neg => match numeric_operand(&stack)? {
+                            Ty::UInt => return Err("unsigned IR negation is not allowed".into()),
+                            ty => ty,
+                        },
                         Unary::Not => Ty::Bool,
-                        Unary::BitNot => Ty::Int,
+                        Unary::BitNot => integer_operand(&stack)?,
                     };
                     pop(&mut stack, ty)?;
                     stack.push(ty)
@@ -1560,7 +1580,10 @@ fn verify(
                             let ty = numeric_operand(&stack)?;
                             (ty, ty)
                         }
-                        Shl | Shr | BitAnd | BitXor | BitOr => (Ty::Int, Ty::Int),
+                        Shl | Shr | BitAnd | BitXor | BitOr => {
+                            let ty = integer_operand(&stack)?;
+                            (ty, ty)
+                        }
                         Lt | Le | Gt | Ge => (numeric_operand(&stack)?, Ty::Bool),
                         Eq | Ne => {
                             let ty = *stack.last().ok_or("missing equality operands")?;

@@ -63,6 +63,7 @@ fn sum_path(sum: SumShape) -> &'static str {
 fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
     match t {
         Ty::Int => "i64".into(),
+        Ty::UInt => "u64".into(),
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
         Ty::Void => "()".into(),
@@ -90,6 +91,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
 fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
+        Ty::UInt => "0u64".into(),
         Ty::Bool => "false".into(),
         Ty::Void => "()".into(),
         Ty::Never => unreachable!("never cannot be a verified operand slot"),

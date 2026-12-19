@@ -83,6 +83,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
     match value {
         Type::Auto(_) => unreachable!("checked auto local must be materialized before emission"),
         Type::Int => "i64".into(),
+        Type::UInt => "u64".into(),
         Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => {
             features.ownership = true;
             let reference = match value {
@@ -753,6 +754,16 @@ impl DurNumber for i64 {
     fn rem(self, b: Self) -> Option<Self> { self.checked_rem(b) }
 }
 
+impl DurNumber for u64 {
+    fn is_zero(self) -> bool { self == 0 }
+    fn neg(self) -> Option<Self> { None } // front end and IR disallow unsigned negation
+    fn add(self, b: Self) -> Option<Self> { self.checked_add(b) }
+    fn sub(self, b: Self) -> Option<Self> { self.checked_sub(b) }
+    fn mul(self, b: Self) -> Option<Self> { self.checked_mul(b) }
+    fn div(self, b: Self) -> Option<Self> { self.checked_div(b) }
+    fn rem(self, b: Self) -> Option<Self> { self.checked_rem(b) }
+}
+
 // All Float inputs are finite (literal and host ingress validated); underflow
 // to signed zero is valid, as are subnormals. Non-finite results are traps.
 fn dur_finite(value: f64) -> Option<f64> { value.is_finite().then_some(value) }
@@ -785,9 +796,9 @@ fn dur_rem<T: DurNumber>(a: T, b: T) -> T {
 // Identical core-only arithmetic is shared by native, C ABI and no-OS
 // outputs. The C ABI maps each invalid outcome to its existing status.
 pub(super) const CHECKED_SHIFT_CORE: &str = r#"
-fn dur_bit_and(a: i64, b: i64) -> i64 { a & b }
-fn dur_bit_xor(a: i64, b: i64) -> i64 { a ^ b }
-fn dur_bit_or(a: i64, b: i64) -> i64 { a | b }
+fn dur_bit_and<T: core::ops::BitAnd<Output=T>>(a: T, b: T) -> T { a & b }
+fn dur_bit_xor<T: core::ops::BitXor<Output=T>>(a: T, b: T) -> T { a ^ b }
+fn dur_bit_or<T: core::ops::BitOr<Output=T>>(a: T, b: T) -> T { a | b }
 fn dur_shift_count(count: i64) -> Option<u32> {
     if (0..64).contains(&count) { Some(count as u32) } else { None }
 }
@@ -798,13 +809,31 @@ fn dur_checked_shl(value: i64, count: u32) -> Option<i64> {
 "#;
 
 pub(super) const EXECUTABLE_SHIFT_WRAPPERS: &str = r#"
-fn dur_shl(value: i64, count: i64) -> i64 {
-    let count = dur_shift_count(count).unwrap_or_else(|| dur_trap("shift count out of range"));
-    dur_checked_shl(value, count).unwrap_or_else(|| dur_trap("left shift overflow"))
+trait DurShift: Copy {
+    fn count(self) -> Option<u32>;
+    fn left(self, count: u32) -> Option<Self>;
+    fn right(self, count: u32) -> Self;
 }
-fn dur_shr(value: i64, count: i64) -> i64 {
-    let count = dur_shift_count(count).unwrap_or_else(|| dur_trap("shift count out of range"));
-    value.wrapping_shr(count)
+impl DurShift for i64 {
+    fn count(self) -> Option<u32> { dur_shift_count(self) }
+    fn left(self, count: u32) -> Option<Self> { dur_checked_shl(self, count) }
+    fn right(self, count: u32) -> Self { self.wrapping_shr(count) }
+}
+impl DurShift for u64 {
+    fn count(self) -> Option<u32> { (self < 64).then_some(self as u32) }
+    fn left(self, count: u32) -> Option<Self> {
+        let shifted = self.wrapping_shl(count);
+        (shifted.wrapping_shr(count) == self).then_some(shifted)
+    }
+    fn right(self, count: u32) -> Self { self.wrapping_shr(count) }
+}
+fn dur_shl<T: DurShift>(value: T, count: T) -> T {
+    let count = count.count().unwrap_or_else(|| dur_trap("shift count out of range"));
+    value.left(count).unwrap_or_else(|| dur_trap("left shift overflow"))
+}
+fn dur_shr<T: DurShift>(value: T, count: T) -> T {
+    let count = count.count().unwrap_or_else(|| dur_trap("shift count out of range"));
+    value.right(count)
 }
 "#;
 
@@ -815,6 +844,13 @@ trait DurCast<T> { fn dur_cast(self) -> Result<T, DurCastError>; }
 fn dur_cast<T, S: DurCast<T>>(value: S) -> Result<T, DurCastError> { value.dur_cast() }
 
 impl DurCast<i64> for i64 { fn dur_cast(self) -> Result<i64, DurCastError> { Ok(self) } }
+impl DurCast<u64> for u64 { fn dur_cast(self) -> Result<u64, DurCastError> { Ok(self) } }
+impl DurCast<u64> for i64 { fn dur_cast(self) -> Result<u64, DurCastError> {
+    u64::try_from(self).map_err(|_| DurCastError::OutOfRange)
+} }
+impl DurCast<i64> for u64 { fn dur_cast(self) -> Result<i64, DurCastError> {
+    i64::try_from(self).map_err(|_| DurCastError::OutOfRange)
+} }
 impl DurCast<bool> for bool { fn dur_cast(self) -> Result<bool, DurCastError> { Ok(self) } }
 impl DurCast<char> for char { fn dur_cast(self) -> Result<char, DurCastError> { Ok(self) } }
 impl DurCast<f64> for f64 { fn dur_cast(self) -> Result<f64, DurCastError> {

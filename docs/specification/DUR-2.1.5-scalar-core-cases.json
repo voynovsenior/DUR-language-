@@ -1105,7 +1105,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: type mismatch in bitwise complement: expected Int, found Bool"
+        "message": "main: type mismatch in bitwise complement: expected Int or UInt, found Bool"
       }
     },
     {
@@ -1118,7 +1118,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: type mismatch in integer shift or bitwise operator: expected Int, found Bool"
+        "message": "main: type mismatch in integer shift or bitwise operator: expected Int or UInt, found Bool"
       }
     },
     {
@@ -1131,7 +1131,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: type mismatch in integer shift or bitwise operator: expected Int, found Float"
+        "message": "main: type mismatch in integer shift or bitwise operator: expected Int or UInt, found Float"
       }
     },
     {
@@ -1759,7 +1759,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "main.dur: byte 23: cast target must be int, float64, char or bool"
+        "message": "main.dur: byte 23: cast target must be int, uint64, float64, char or bool"
       }
     },
     {
@@ -1908,6 +1908,90 @@
         "exit": 1,
         "stdout": "",
         "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "uint64-maximum-zero-fill-and-conversion",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint u(int x){match(cast<uint64>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return u(0);}}} int i(uint64 x){match(cast<int>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return -1;}}} int main(){uint max=~u(0);if(i(max)!=-1||i(max>>u(63))!=1){return -1;}return i(u(42));}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uint64-cast-negative-rejects-discriminant",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint u(int x){match(cast<uint64>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return u(0);}}} int i(uint64 x){match(cast<int>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return -1;}}} int main(){match(cast<uint64>(-1)){Result::Ok(v)=>{return 0;},Result::Err(e)=>{if(e==CastError::OutOfRange){return 42;}}}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uint64-unsigned-add-boundary",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint u(int x){match(cast<uint64>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return u(0);}}} int i(uint64 x){match(cast<int>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return -1;}}} int main(){return i(~u(0)+u(1));}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "uint64-unsigned-subtract-boundary",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint u(int x){match(cast<uint64>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return u(0);}}} int i(uint64 x){match(cast<int>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return -1;}}} int main(){return i(u(0)-u(1));}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: subtraction overflow\n"
+      }
+    },
+    {
+      "id": "uint64-unsigned-shift-count-boundary",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint u(int x){match(cast<uint64>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return u(0);}}} int i(uint64 x){match(cast<int>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return -1;}}} int main(){return i(u(0)>>u(64));}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: shift count out of range\n"
+      }
+    },
+    {
+      "id": "uint64-unsigned-shift_overflow",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint u(int x){match(cast<uint64>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return u(0);}}} int i(uint64 x){match(cast<int>(x)){Result::Ok(v)=>{return v;},Result::Err(e)=>{return -1;}}} int main(){return i((~u(0))<<u(1));}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: left shift overflow\n"
       }
     }
   ]

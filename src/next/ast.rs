@@ -29,6 +29,7 @@ pub enum Type {
     Never,
     CastError,
     Int,
+    UInt,
     Float,
     IntVec,
     IntResult,
@@ -90,7 +91,8 @@ impl Type {
     pub(super) fn admits_cast_from(&self, source: &Self) -> bool {
         matches!(
             (self, source),
-            (Self::Int, Self::Int | Self::Float | Self::Char | Self::Bool)
+            (Self::Int, Self::Int | Self::UInt | Self::Float | Self::Char | Self::Bool)
+                | (Self::UInt, Self::UInt | Self::Int)
                 | (Self::Float, Self::Int | Self::Float)
                 | (Self::Char, Self::Int | Self::Char)
                 | (Self::Bool, Self::Int | Self::Bool)
@@ -108,6 +110,7 @@ impl Type {
         matches!(
             self,
             Self::Int
+                | Self::UInt
                 | Self::Float
                 | Self::Bool
                 | Self::Char

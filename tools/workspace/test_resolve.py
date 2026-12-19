@@ -1,0 +1,121 @@
+"""Focused tests for offline resolution and exact format-3 lock interoperability."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from dur_resolve import requirement, resolve
+from dur_workspace import canonical, pin_bytes, snapshot, source_object, stage_sources
+
+
+class ResolveTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / ".dur-cache").mkdir()
+        (self.root / "app").mkdir()
+        (self.root / "app" / "dur.project").write_text(
+            "name=app\nversion=1.0.0\nentry=main.dur\n", encoding="utf-8")
+        (self.root / "app" / "main.dur").write_text(
+            "module app scoped;import vendor.library.main;int main(){return vendor.library.main.value();}",
+            encoding="utf-8")
+        self.req, self.reg = self.root / "needs.json", self.root / "registry.json"
+
+    def package(self, name, version, deps):
+        raw = source_object(name, version, deps,
+                            f"name={name}\nversion={version}\nentry=main.dur\n".encode(),
+                            {"main.dur": f"module vendor.{name}.main;pub int value(){{return 42;}}".encode()})
+        pin = pin_bytes(raw)
+        (self.root / ".dur-cache" / (pin.split(":")[1] + ".json")).write_bytes(raw)
+        return pin
+
+    def request(self, deps):
+        self.req.write_bytes(canonical({
+            "format": "dur-requirements/1", "root": "app", "version": "1.0.0", "path": "app",
+            "sources": ["main.dur"], "dependencies": deps,
+        }))
+
+    def index(self, pkgs):
+        raw = canonical({"format": "dur-offline-index/1", "packages": pkgs})
+        self.reg.write_bytes(raw)
+        return pin_bytes(raw)
+
+    def test_strict_version_ranges(self):
+        edge = requirement("^0.1.4")
+        self.assertTrue(edge.includes((0, 1, 21)))
+        self.assertFalse(edge.includes((0, 2, 0)))
+        self.assertTrue(requirement("^0.0.4").includes((0, 0, 4)))
+        self.assertFalse(requirement("^0.0.4").includes((0, 0, 5)))
+        self.assertTrue(requirement(">=1.2.3 <1.4.0").includes((1, 3, 0)))
+        self.assertFalse(requirement(">=1.2.3 <1.4.0").includes((1, 4, 0)))
+        for text in ["1.*", "01.2.3", "1.2.3-alpha", ">=2.0.0 <1.0.0", "9999999999.0.0"]:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    requirement(text)
+
+    def test_backtracks_and_builds_a_strict_existing_lock_without_side_effects(self):
+        older = self.package("library", "1.2.0", {"support": "1.1.0"})
+        newer = self.package("library", "1.3.0", {"support": "1.2.0"})
+        supporter = self.package("support", "1.1.0", {})
+        other = self.package("support", "1.2.0", {})
+        unused = self.package("unused", "1.0.0", {})
+        self.request({"library": "^1.0.0", "support": ">=1.0.0 <1.2.0"})
+        pin = self.index({"library": {"1.3.0": newer, "1.2.0": older},
+                          "support": {"1.1.0": supporter, "1.2.0": other},
+                          "unused": {"1.0.0": unused}})
+        one = resolve(self.root, self.req, self.reg, pin)
+        two = resolve(self.root, self.req, self.reg, pin)
+        self.assertEqual(one, two)
+        self.assertEqual(one["packages"]["library"], {"version": "1.2.0", "pin": older})
+        self.assertEqual(one["packages"]["support"], {"version": "1.1.0", "pin": supporter})
+        self.assertNotIn("unused", one["packages"])
+        self.assertFalse((self.root / "dur.lock").exists())
+        self.assertFalse((self.root / "dur.workspace.json").exists())
+        (self.root / "dur.workspace.json").write_bytes(canonical(one))
+        lock, staged = snapshot(self.root)
+        self.assertEqual(json.loads(lock)["packages"]["library"]["version"], "1.2.0")
+        self.assertIn(b"app library support", staged["dur.imports.v1"])
+        compiler = os.environ.get("DUR_TEST_COMPILER")
+        if compiler:
+            with tempfile.TemporaryDirectory() as work:
+                dur = Path(work)
+                stage_sources(dur, staged)
+                checked = subprocess.run([compiler, "package", "check", dur],
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual((checked.returncode, checked.stdout, checked.stderr), (0, "OK\n", ""))
+                native = subprocess.run([compiler, "package", "run-deterministic", "--profile", "speed", dur],
+                    capture_output=True, text=True, timeout=120)
+                self.assertEqual((native.returncode, native.stdout, native.stderr), (0, "42\n", ""))
+
+
+    def test_falls_back_from_a_cycle_and_rejects_unsatisfied_requirements(self):
+        old = self.package("library", "1.0.0", {})
+        cyclic = self.package("library", "1.1.0", {"support": "2.0.0"})
+        support = self.package("support", "2.0.0", {"library": "1.1.0"})
+        pin = self.index({"library": {"1.0.0": old, "1.1.0": cyclic}, "support": {"2.0.0": support}})
+        self.request({"library": "^1.0.0"})
+        self.assertEqual(resolve(self.root, self.req, self.reg, pin)["packages"]["library"]["version"], "1.0.0")
+        self.request({"library": "=1.1.0"})
+        with self.assertRaisesRegex(ValueError, "no compatible acyclic solution"):
+            resolve(self.root, self.req, self.reg, pin)
+        self.request({"library": "^9.0.0"})
+        with self.assertRaisesRegex(ValueError, "no compatible acyclic solution"):
+            resolve(self.root, self.req, self.reg, pin)
+
+    def test_index_and_selected_package_integrity_are_required(self):
+        pick = self.package("library", "1.0.0", {})
+        pin = self.index({"library": {"1.0.0": pick}})
+        self.request({"library": "1.0.0"})
+        with self.assertRaisesRegex(ValueError, "offline index pin mismatch"):
+            resolve(self.root, self.req, self.reg, "sha256:" + "1" * 64)
+        where = self.root / ".dur-cache" / (pick.split(":")[1] + ".json")
+        where.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "source pin mismatch"):
+            resolve(self.root, self.req, self.reg, pin)
+
+
+if __name__ == "__main__":
+    unittest.main()

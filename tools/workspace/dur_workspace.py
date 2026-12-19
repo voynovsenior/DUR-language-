@@ -157,8 +157,11 @@ def source_object(name, version, deps, manifest, sources):
                           manifest=b64(manifest), sources={path: b64(data) for path, data in sources.items()}))
 
 
-def snapshot(root, *, portable=None, export_name=None, exported=None):
-    cfg = json.loads(read(root / "dur.workspace.json", 65536).decode("utf-8"), object_pairs_hook=object_pairs)
+def snapshot(root, *, portable=None, export_name=None, exported=None, configuration=None):
+    cfg = configuration
+    if cfg is None:
+        cfg = json.loads(read(root / "dur.workspace.json", 65536).decode("utf-8"),
+                         object_pairs_hook=object_pairs)
     keys(cfg, "format root packages", "dur.workspace.json")
     fmt = cfg["format"]
     require(type(fmt) is int and fmt in (1, 2, 3), "unsupported workspace format")

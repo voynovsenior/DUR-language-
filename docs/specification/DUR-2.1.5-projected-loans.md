@@ -6,7 +6,7 @@ the concrete generic record extension in [ADR 0112](../adr/0112-concrete-generic
 The local alias and whole-record result cases also exercise
 [ADR 0117](../adr/0117-local-named-record-reference-aliases.md) and
 [ADR 0122](../adr/0122-whole-record-source-bound-returns.md).
-It specifies shared int/bool loans returned from named shared record
+It specifies shared scalar loans returned from named shared record
 parameters in the ordinary native profile. It does not specify exclusive
 projected return rules, arbitrary region inference, abstract generic
 borrowed types or external ownership/ABI conventions.
@@ -14,7 +14,7 @@ borrowed types or external ownership/ABI conventions.
 ### `DUR-PROVENANCE-DOMAIN`
 
 An ordinary function can take a shared `ref Record` parameter when
-the named record or concrete generic record contains only int/int64 or bool leaves,
+the named record or concrete generic record contains only int/int64, uint/uint64, bool, char or float64 leaves,
 possibly nested. The parameter permits read-only field access. A caller
 may lend a named whole record binding or forward a matching shared record
 parameter. It does not store a record reference in an aggregate or infer

@@ -33,6 +33,7 @@ pub enum Type {
     Int,
     UInt,
     Narrow(NarrowInt),
+    Wide(WideInt),
     Float,
     Float32,
     IntVec,
@@ -52,9 +53,39 @@ pub enum Type {
     Json,
     Named(String),
     Array(Box<Type>, usize),
+    Tuple(Vec<Type>),
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WideInt { I128, U128 }
+
+impl WideInt {
+    pub(super) fn from_source(name: &str) -> Option<Self> {
+        match name {
+            "int128" => Some(Self::I128),
+            "uint128" => Some(Self::U128),
+            _ => None,
+        }
+    }
+
+    pub(super) fn rust_type(self) -> &'static str {
+        match self { Self::I128 => "i128", Self::U128 => "u128" }
+    }
+
+    pub(super) fn source_type(self) -> &'static str {
+        match self { Self::I128 => "int128", Self::U128 => "uint128" }
+    }
+
+    pub(super) fn format_value(self, bits: u128) -> String {
+        match self {
+            Self::I128 if bits == (1 << 127) => "i128::MIN".into(),
+            Self::I128 => format!("{}i128", i128::from_ne_bytes(bits.to_ne_bytes())),
+            Self::U128 => format!("{bits}u128"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NarrowInt {
     I8, U8, I16, U16, I32, U32,
@@ -162,20 +193,33 @@ impl VectorOp {
 pub enum ScalarPlace {
     Int,
     Bool,
+    UInt,
+    Char,
+    Float,
 }
 impl ScalarPlace {
     pub fn from_type(ty: &Type) -> Option<Self> {
         match ty {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
+            Type::UInt => Some(Self::UInt),
+            Type::Char => Some(Self::Char),
+            Type::Float => Some(Self::Float),
             _ => None,
         }
+    }
+
+    pub(super) fn trait_receiver(ty: &Type) -> Option<Self> {
+        Self::from_type(ty).filter(|place| matches!(place, Self::Int | Self::Bool))
     }
 
     pub fn value_type(self) -> Type {
         match self {
             Self::Int => Type::Int,
             Self::Bool => Type::Bool,
+            Self::UInt => Type::UInt,
+            Self::Char => Type::Char,
+            Self::Float => Type::Float,
         }
     }
 }
@@ -187,6 +231,8 @@ pub enum Referent {
 }
 
 pub const MAX_STANDARD_TYPE_DEPTH: usize = 16;
+pub const MAX_TUPLE_ITEMS: usize = 8;
+pub const MAX_TUPLE_CELLS: usize = 64;
 type StandardCases<'a> = (&'static str, [(&'static str, &'a [Type]); 2]);
 
 #[derive(Clone, Copy)]
@@ -197,11 +243,11 @@ pub(super) struct ClosedValueLayout {
 
 impl Type {
     pub(super) fn integer(&self) -> bool {
-        matches!(self, Self::Int | Self::UInt | Self::Narrow(_))
+        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Wide(_))
     }
 
     pub(super) fn unsigned_integer(&self) -> bool {
-        matches!(self, Self::UInt) || matches!(self, Self::Narrow(tag) if tag.unsigned())
+        matches!(self, Self::UInt | Self::Wide(WideInt::U128)) || matches!(self, Self::Narrow(tag) if tag.unsigned())
     }
 
     pub(super) fn admits_cast_from(&self, source: &Self) -> bool {
@@ -232,6 +278,7 @@ impl Type {
             Self::Int
                 | Self::UInt
                 | Self::Narrow(_)
+                | Self::Wide(_)
                 | Self::Float
                 | Self::Float32
                 | Self::Bool
@@ -256,6 +303,22 @@ impl Type {
         let (cells, owns_bytes) = match self {
             t if t.is_copy_atom() => (1, false),
             Self::OwnBytes => (1, true),
+            Self::Tuple(items) if depth < MAX_STANDARD_TYPE_DEPTH
+                && (1..=MAX_TUPLE_ITEMS).contains(&items.len()) =>
+            {
+                let mut cells = 0;
+                for item in items {
+                    let child = item.closed_value_layout(depth + 1)?;
+                    if child.owns_bytes {
+                        return None;
+                    }
+                    cells += child.cells;
+                    if cells > MAX_TUPLE_CELLS {
+                        return None;
+                    }
+                }
+                (cells, false)
+            }
             Self::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
                 let item = item.closed_value_layout(depth + 1)?;
                 (1 + item.cells, item.owns_bytes)
@@ -364,6 +427,16 @@ pub struct MatchArm {
     pub variant: String,
     pub bindings: Vec<String>,
     pub body: Vec<Stmt>,
+}
+
+impl MatchArm {
+    pub(super) fn wildcard(&self) -> bool {
+        self.enum_name.is_empty()
+    }
+
+    pub(super) fn named_bindings(&self) -> impl Iterator<Item = &str> {
+        self.bindings.iter().map(String::as_str).filter(|&name| name != "_")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -484,6 +557,7 @@ pub enum Expr {
     Int(i64),
     UInt(u64),
     Narrow(NarrowInt, i64),
+    Wide(WideInt, u128),
     Float(f64),
     Float32(f32),
     Bool(bool),
@@ -517,6 +591,8 @@ pub enum Expr {
     StdVariant(Type, String, Vec<Expr>),
     Field(Box<Expr>, String, TextRange),
     Array(Vec<Expr>),
+    Tuple(Vec<Expr>),
+    TupleIndex(Box<Expr>, usize),
     Index(Box<Expr>, Box<Expr>),
     ArrayGet(Box<Expr>, Box<Expr>),
     VectorNew(VectorElement),

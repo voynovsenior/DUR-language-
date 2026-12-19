@@ -76,20 +76,20 @@
       },
       "expected": {
         "stage": "type",
-        "message": "no: record loan R requires a declared record or concrete generic record of int/bool leaves"
+        "message": "no: record loan R requires a declared record or concrete generic record of borrowable scalar leaves"
       }
     },
     {
-      "id": "loan-domain-float-record-not-admitted",
+      "id": "loan-domain-text-record-not-admitted",
       "rule": "DUR-PROVENANCE-DOMAIN",
       "operation": "check-reject",
       "entry": "source",
       "files": {
-        "main.dur": "struct R{float64 value;} int no(ref R v){return 0;} int main(){return 0;}"
+        "main.dur": "struct R{string value;} int no(ref R v){return 0;} int main(){return 0;}"
       },
       "expected": {
         "stage": "type",
-        "message": "no: record loan R requires a declared record or concrete generic record of int/bool leaves"
+        "message": "no: record loan R requires a declared record or concrete generic record of borrowable scalar leaves"
       }
     },
     {
@@ -102,7 +102,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "no: record loan R requires a declared record or concrete generic record of int/bool leaves"
+        "message": "no: record loan R requires a declared record or concrete generic record of borrowable scalar leaves"
       }
     },
     {
@@ -694,11 +694,25 @@
       "operation": "check-reject",
       "entry": "source",
       "files": {
-        "main.dur": "struct Cell<T,U>{T value;U other;} ref int no(ref Cell<int,float64> p) from p.value {return ref p.value;} int main(){return 0;}\n"
+        "main.dur": "struct Cell<T,U>{Option<bool> extra;T value;U other;} ref int no(ref Cell<int,float64> p) from p.value {return ref p.value;} int main(){return 0;}\n"
       },
       "expected": {
         "stage": "type",
-        "message": "no: record loan @record:int,float64:Cell requires a declared record or concrete generic record of int/bool leaves"
+        "message": "no: record loan @record:int,float64:Cell requires a declared record or concrete generic record of borrowable scalar leaves"
+      }
+    },
+    {
+      "id": "loan-domain-float-record-admitted",
+      "rule": "DUR-PROVENANCE-DOMAIN",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{float64 value;} ref float64 observe(ref R v) from v.value{return ref v.value;} int main(){R record=R{value:42.0};ref float64 loan=observe(ref record);if(*loan==42.0){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
       }
     }
   ]

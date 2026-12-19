@@ -14,13 +14,17 @@ structure = "struct", identifier, "{", { type, identifier, ";" }, "}" ;
 enumeration = "enum", identifier, "{", variant, { ",", variant }, [ "," ], "}" ;
 variant = identifier, [ "(", type, { ",", type }, ")" ] ;
 block = "{", { statement }, "}" ;
-statement = variable | return | conditional | while | for | loop | "break", ";" | "continue", ";" | block | expression, [ assignment, expression ], ";" ;
+statement = variable | return | conditional | while | for | loop | match | "break", ";" | "continue", ";" | block | expression, [ assignment, expression ], ";" ;
 variable = [ "mut" | "const" ], (type | "auto"), identifier, "=", expression, ";" ;
 return = "return", [ expression ], ";" ;
 conditional = "if", "(", expression, ")", block, [ "else", (block | conditional) ] ;
 while = "while", "(", expression, ")", block ;
 for = "for", "(", type, identifier, "in", expression, "..", expression, ")", block ;
 loop = "loop", block ;
+match = "match", "(", expression, ")", "{", match-arm, { ",", match-arm }, [ "," ], "}" ;
+match-arm = ( "_" | path, [ "<", type, { ",", type }, ">" ], "::", identifier,
+              [ "(", binding-pattern, { ",", binding-pattern }, ")" ] ), "=>", block ;
+binding-pattern = "_" | identifier ;
 assignment = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "^=" | "|=" | "<<=" | ">>=" ;
 expression = logical_or ;
 logical_or = logical_and, { "||", logical_and } ;

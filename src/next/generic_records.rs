@@ -216,6 +216,7 @@ impl Requests {
     fn ty(&mut self, t: &Type) {
         match t {
             Type::Named(symbol) | Type::RecordRef(symbol, _) => self.add(symbol),
+            Type::Tuple(items) => { for item in items {self.ty(item);} }
             Type::Array(inner, _) | Type::Option(inner) => self.ty(inner),
             Type::Result(first, second) => {
                 self.ty(first);
@@ -251,7 +252,7 @@ impl Requests {
                     self.expr(item);
                 }
             }
-            Expr::Call(_, items) | Expr::Array(items) | Expr::VectorOp(_, items) => {
+            Expr::Call(_, items) | Expr::Array(items) | Expr::Tuple(items) | Expr::VectorOp(_, items) => {
                 for item in items {
                     self.expr(item);
                 }
@@ -262,6 +263,7 @@ impl Requests {
             }
             Expr::Unary(_, item)
             | Expr::Try(item)
+            | Expr::TupleIndex(item, _)
             | Expr::Field(item, _, _)
             | Expr::CodePoint(item) => self.expr(item),
             Expr::Binary(_, left, right)

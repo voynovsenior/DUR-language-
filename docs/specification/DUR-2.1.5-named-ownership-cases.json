@@ -112,7 +112,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: borrow operand 'plain' must be an owned or borrowed Bytes binding, an int/bool place, or a reference to one"
+        "message": "main: borrow operand 'plain' must be an owned or borrowed Bytes binding, a supported scalar place, or a reference to one"
       }
     },
     {

@@ -103,7 +103,7 @@ impl StaticSignature {
         let resolve = |ty: &StaticType| match ty {
             StaticType::Concrete(ty) => Ok(ty.clone()),
             StaticType::SelfType => Ok(implementation.ty.clone()),
-            StaticType::SelfRef(exclusive) => ScalarPlace::from_type(&implementation.ty)
+            StaticType::SelfRef(exclusive) => ScalarPlace::trait_receiver(&implementation.ty)
                 .map(|scalar| Type::ScalarRef(scalar, *exclusive))
                 .ok_or_else(|| {
                     format!(
@@ -228,6 +228,7 @@ fn visit_expr_calls(
         | Expr::CodePoint(value)
         | Expr::Cast(_, value)
         | Expr::Try(value)
+        | Expr::TupleIndex(value, _)
         | Expr::Field(value, _, _) => {
             visit_expr_calls(value, visit)?;
         }
@@ -240,7 +241,7 @@ fn visit_expr_calls(
                 visit_expr_calls(value, visit)?;
             }
         }
-        Expr::Variant(_, _, args) | Expr::StdVariant(_, _, args) | Expr::Array(args) | Expr::VectorOp(_, args) => {
+        Expr::Variant(_, _, args) | Expr::StdVariant(_, _, args) | Expr::Array(args) | Expr::Tuple(args) | Expr::VectorOp(_, args) => {
             for arg in args {
                 visit_expr_calls(arg, visit)?;
             }
@@ -254,6 +255,7 @@ fn visit_expr_calls(
         | Expr::VectorNew(_)
         | Expr::UInt(_)
         | Expr::Narrow(..)
+        | Expr::Wide(..)
         | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
@@ -466,7 +468,7 @@ impl<'a> Projections<'a> {
                 Stmt::Match { value, arms } => {
                     self.expr(value)?;
                     for arm in arms {
-                        self.resolve_nominal(&mut arm.enum_name)?;
+                        if !arm.wildcard() { self.resolve_nominal(&mut arm.enum_name)?; }
                         self.body(&mut arm.body)?;
                     }
                 }
@@ -487,6 +489,7 @@ impl<'a> Projections<'a> {
             | Expr::CodePoint(child)
             | Expr::Cast(_, child)
             | Expr::Try(child)
+            | Expr::TupleIndex(child, _)
             | Expr::Field(child, _, _) => self.expr(child)?,
             Expr::Index(left, right)
             | Expr::ArrayGet(left, right)
@@ -527,7 +530,7 @@ impl<'a> Projections<'a> {
                     self.expr(arg)?;
                 }
             }
-            Expr::Array(args) | Expr::VectorOp(_, args) => {
+            Expr::Array(args) | Expr::Tuple(args) | Expr::VectorOp(_, args) => {
                 for arg in args {
                     self.expr(arg)?;
                 }
@@ -541,6 +544,7 @@ impl<'a> Projections<'a> {
         | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::Narrow(..)
+            | Expr::Wide(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)

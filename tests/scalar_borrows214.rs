@@ -117,7 +117,7 @@ int main() {
 fn rejects_borrowing_invalid_types_nonexclusive_writes_rebinding_and_escape() {
     for (source, reason) in [
         ("int main(){ int x=1; mut ref int p=mut ref x; return *p; }","requires a mutable scalar binding"),
-        ("int main(){ float64 x=1.0; ref int p=ref x; return *p; }","borrow operand"),
+        ("int main(){ float64 x=1.0; ref int p=ref x; return *p; }","type mismatch in initializer p"),
         ("int main(){ int x=1; ref int p=ref x; *p=2; return 0; }","mutable scalar reference"),
         ("int main(){ mut bool x=true; mut ref bool p=mut ref x; *p=2; return 0; }","type mismatch in dereference assignment"),
         ("int main(){ int x=1; ref int p=ref x; mut ref int q=mut ref p; return *q; }","shared scalar reference"),
@@ -242,7 +242,7 @@ fn check_json_rejects_field_aliases_overlap_escapes_and_invalid_projections_with
         ("ref int r=ref p.left; mut int i=0; while(i<2){int a=*r; p=Pair{left:2,right:a,ratio:0.0}; i+=1;} return i;", "DUR-O002"),
         ("mut ref int w=mut ref p.left; if(p.right==2){Pair copy=p;}return *w;", "DUR-O002"),
         ("Pair copy=p; mut ref int w=mut ref copy.left; return *w;", "mutable field borrow requires a mutable record"),
-        ("ref int b=ref p.ratio; return *b;", "must have type int or bool"),
+        ("ref int b=ref p.ratio; return *b;", "type mismatch in initializer b"),
         ("ref bool b=ref p.left; return 0;", "type mismatch"),
         ("ref int b=ref p.missing; return *b;", "unknown field"),
         ("int n=3;ref int b=ref n.left;return *b;", "requires a structure"),

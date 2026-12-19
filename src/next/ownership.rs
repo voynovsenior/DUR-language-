@@ -356,11 +356,11 @@ impl<'a> Graph<'a> {
                 self.pointee_access(name, false, *range)?;
             }
             Expr::Call(callee, args) => return self.call(callee, args),
-            Expr::Array(args) | Expr::VectorOp(_, args) | Expr::Variant(_, _, args) => self.args(args)?,
+            Expr::Array(args) | Expr::Tuple(args) | Expr::VectorOp(_, args) | Expr::Variant(_, _, args) => self.args(args)?,
             Expr::StdVariant(_, _, args) => self.args(args)?,
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
             Expr::Field(_, _, range) => self.projected_read(e, *range)?,
-            Expr::Unary(_, a) | Expr::CodePoint(a) | Expr::Cast(_, a) => {
+            Expr::Unary(_, a) | Expr::CodePoint(a) | Expr::Cast(_, a) | Expr::TupleIndex(a, _) => {
                 self.expr(a)?;
             }
             Expr::Try(operand) => {
@@ -397,6 +397,7 @@ impl<'a> Graph<'a> {
             | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::Narrow(..)
+            | Expr::Wide(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Float(_) => {}
@@ -579,7 +580,7 @@ impl<'a> Graph<'a> {
                 for arm in arms {
                     self.at = start.clone();
                     self.scopes.push(BTreeMap::new());
-                    for binding in &arm.bindings {
+                    for binding in arm.named_bindings() {
                         // Every payload starts as a fresh initialized place,
                         // including on loop re-entry. Type checking decides
                         // whether it can be borrowed or moved.
@@ -844,12 +845,13 @@ fn ownership_expr(expr: &Expr) -> bool {
         Expr::Unary(_, value)
         | Expr::CodePoint(value)
         | Expr::Cast(_, value)
+        | Expr::TupleIndex(value, _)
         | Expr::Field(value, _, _)
         | Expr::Try(value) => ownership_expr(value),
         Expr::Binary(_, first, second)
         | Expr::Index(first, second)
         | Expr::ArrayGet(first, second) => ownership_expr(first) || ownership_expr(second),
-        Expr::Call(_, args) | Expr::Array(args) | Expr::VectorOp(_, args) | Expr::Variant(_, _, args) => {
+        Expr::Call(_, args) | Expr::Array(args) | Expr::Tuple(args) | Expr::VectorOp(_, args) | Expr::Variant(_, _, args) => {
             args.iter().any(ownership_expr)
         }
         Expr::StdVariant(ty, _, args) => ownership_type(ty) || args.iter().any(ownership_expr),

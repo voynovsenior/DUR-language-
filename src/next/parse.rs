@@ -13,6 +13,7 @@ enum Token<'a> {
     Int(i64),
     IntMinMagnitude,
     UIntMagnitude(u64),
+    WideMagnitude(u128),
     IntegerTooLarge,
     Float(f64, &'a str),
     Char(char),
@@ -61,6 +62,7 @@ fn reserved(name: &str) -> bool {
         "int"
             | "array_get"
             | "Vec"
+            | "Tuple"
             | "vector_new"
             | "vector_len"
             | "vector_get"
@@ -284,15 +286,15 @@ fn integer_digits(
 }
 
 fn integer_token(raw: &[u8], start: usize, radix: u64) -> Result<Token<'static>, String> {
-    let limit = i64::MIN.unsigned_abs();
-    let mut value = 0u64;
+    let limit = u128::from(i64::MIN.unsigned_abs());
+    let mut value = 0u128;
     for &byte in raw {
         if byte == b'_' {
             continue;
         }
         let digit =
             integer_digit(byte, radix).ok_or_else(|| error(start, "invalid integer literal"))?;
-        let Some(next) = value.checked_mul(radix).and_then(|v| v.checked_add(digit)) else {
+        let Some(next) = value.checked_mul(u128::from(radix)).and_then(|v| v.checked_add(u128::from(digit))) else {
             // Complete lexing already validated every digit. The requested
             // source type, if any, determines the diagnostic in the parser.
             return Ok(Token::IntegerTooLarge);
@@ -302,7 +304,8 @@ fn integer_token(raw: &[u8], start: usize, radix: u64) -> Result<Token<'static>,
     Ok(match value.cmp(&limit) {
         std::cmp::Ordering::Less => Token::Int(value as i64),
         std::cmp::Ordering::Equal => Token::IntMinMagnitude,
-        std::cmp::Ordering::Greater => Token::UIntMagnitude(value),
+        std::cmp::Ordering::Greater if value <= u128::from(u64::MAX) => Token::UIntMagnitude(value as u64),
+        std::cmp::Ordering::Greater => Token::WideMagnitude(value),
     })
 }
 
@@ -447,7 +450,12 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
             return Err(error(start, "token limit (10000)"));
         }
 
-        let token = if start_name(head) {
+        let token = if head.is_ascii_digit()
+            && tokens.last().is_some_and(|spanned: &Spanned<'_>| spanned.token == Token::Sym("."))
+        {
+            while bytes.get(pos).is_some_and(u8::is_ascii_digit) { pos += 1; }
+            integer_token(&bytes[start..pos], start, 10)?
+        } else if start_name(head) {
             pos += 1;
             while bytes.get(pos).is_some_and(|b| continue_name(*b)) {
                 pos += 1;
@@ -574,6 +582,7 @@ impl Measured {
 enum ContextNumeric {
     UInt,
     Narrow(NarrowInt),
+    Wide(WideInt),
     Float32,
 }
 
@@ -585,6 +594,7 @@ fn numeric_context(kind: &Type) -> Option<(ContextNumeric, bool)> {
     Some((match kind {
         Type::UInt => ContextNumeric::UInt,
         Type::Narrow(kind) => ContextNumeric::Narrow(*kind),
+        Type::Wide(kind) => ContextNumeric::Wide(*kind),
         Type::Float32 => ContextNumeric::Float32,
         _ => return None,
     }, array))
@@ -606,7 +616,7 @@ impl<'a> Parser<'a> {
             self.guard_depth(literal - start + 1, "expression")?;
             literal += 1;
         }
-        let negative = matches!(kind, ContextNumeric::Narrow(_) | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
+        let negative = matches!(kind, ContextNumeric::Narrow(_) | ContextNumeric::Wide(_) | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
         let digits = literal + usize::from(negative);
         let mut end = digits + 1;
         for _ in start..literal {
@@ -630,15 +640,27 @@ impl<'a> Parser<'a> {
             return Ok(Some(Measured::leaf(Expr::Float32(if negative { -value } else { value }))));
         }
         let magnitude = match self.token_at(digits) {
-            Token::Int(value) => Some(value as u64),
-            Token::IntMinMagnitude => Some(i64::MIN.unsigned_abs()),
-            Token::UIntMagnitude(value) => Some(value),
+            Token::Int(value) => Some(value as u128),
+            Token::IntMinMagnitude => Some(u128::from(i64::MIN.unsigned_abs())),
+            Token::UIntMagnitude(value) => Some(u128::from(value)),
+            Token::WideMagnitude(value) => Some(value),
             Token::IntegerTooLarge => None,
             _ => return Ok(None),
         };
         let fail = |name| error(self.tokens[digits].byte, format!("integer literal out of {name} range"));
         let expr = match kind {
-            ContextNumeric::UInt => Expr::UInt(magnitude.ok_or_else(|| fail("uint64"))?),
+            ContextNumeric::UInt => Expr::UInt(magnitude.and_then(|m|u64::try_from(m).ok()).ok_or_else(||fail("uint64"))?),
+            ContextNumeric::Wide(tag) => {
+                let max = match (tag, negative) {
+                    (WideInt::I128, false) => i128::MAX as u128,
+                    (WideInt::I128, true) => 1u128 << 127,
+                    (WideInt::U128, false) => u128::MAX,
+                    (WideInt::U128, true) => return Err(fail(tag.source_type())),
+                };
+                let magnitude=magnitude.filter(|&value|value<=max).ok_or_else(||fail(tag.source_type()))?;
+                Expr::Wide(tag, if negative {0u128.wrapping_sub(magnitude)} else {magnitude})
+            }
+
             ContextNumeric::Float32 => unreachable!("float32 handled before integer literals"),
             ContextNumeric::Narrow(tag) => {
                 let value = magnitude
@@ -811,6 +833,12 @@ impl<'a> Parser<'a> {
             Referent::Scalar(ScalarPlace::Int)
         } else if self.accept(Token::Name("bool")) {
             Referent::Scalar(ScalarPlace::Bool)
+        } else if self.accept(Token::Name("uint")) || self.accept(Token::Name("uint64")) {
+            Referent::Scalar(ScalarPlace::UInt)
+        } else if self.accept(Token::Name("char")) {
+            Referent::Scalar(ScalarPlace::Char)
+        } else if self.accept(Token::Name("float64")) {
+            Referent::Scalar(ScalarPlace::Float)
         } else {
             return Ok(Type::RecordRef(self.nominal_type_name()?, exclusive));
         };
@@ -893,6 +921,7 @@ impl<'a> Parser<'a> {
     }
 
     fn ty_at(&mut self, depth: usize) -> Result<Type, String> {
+        let wide = match self.peek() { Token::Name(word) => WideInt::from_source(word), _ => None };
         let narrow = match self.peek() {
             Token::Name(word) => NarrowInt::from_source(word),
             _ => None,
@@ -914,6 +943,9 @@ impl<'a> Parser<'a> {
             Type::Int
         } else if self.accept(Token::Name("uint")) || self.accept(Token::Name("uint64")) {
             Type::UInt
+        } else if let Some(kind) = wide {
+            self.take();
+            Type::Wide(kind)
         } else if let Some(kind) = narrow {
             self.take();
             Type::Narrow(kind)
@@ -935,6 +967,13 @@ impl<'a> Parser<'a> {
             Type::Never
         } else if self.accept(Token::Name("char")) {
             Type::Char
+        } else if self.accept(Token::Name("Tuple")) {
+            if depth >= MAX_STANDARD_TYPE_DEPTH {
+                return Err(self.fail("tuple type nesting limit (16)"));
+            }
+            self.sym("<")?;
+            Type::Tuple(self.separated(MAX_TUPLE_ITEMS, ">", "tuple type items", false,
+                                     |parser| parser.ty_at(depth + 1))?)
         } else if self.accept(Token::Name("Vec")) {
             Type::Vector(self.vector_element()?)
         } else if self.accept(Token::Name("IntVec")) {
@@ -1457,6 +1496,16 @@ impl<'a> Parser<'a> {
         let value = self.condition()?;
         self.sym("{")?;
         let arms = self.separated(MAX_VARIANTS, "}", "match arms", true, |p| {
+            if p.peek() == Token::Name("_") && p.next_token() == Token::Sym("=>") {
+                p.take();
+                p.take();
+                return Ok(MatchArm {
+                    enum_name: String::new(),
+                    variant: String::new(),
+                    bindings: Vec::new(),
+                    body: p.block(depth + 1)?,
+                });
+            }
             let enum_name = p.scoped_name()?;
             let enum_name = if p.peek() == Token::Sym("<") {
                 p.nominal_application(&enum_name)?
@@ -1472,7 +1521,7 @@ impl<'a> Parser<'a> {
                 Vec::new()
             };
             p.sym("=>")?;
-            let body = p.block_with_bindings(depth + 1, bindings.iter().map(String::as_str))?;
+            let body = p.block_with_bindings(depth + 1, bindings.iter().map(String::as_str).filter(|&name| name != "_"))?;
             Ok(MatchArm {
                 enum_name,
                 variant,
@@ -1940,7 +1989,7 @@ impl<'a> Parser<'a> {
         let start = self.take();
         let mut left = match start.token {
             Token::Int(value) => Measured::leaf(Expr::Int(value)),
-            Token::IntMinMagnitude | Token::UIntMagnitude(_) | Token::IntegerTooLarge => {
+            Token::IntMinMagnitude | Token::UIntMagnitude(_) | Token::WideMagnitude(_) | Token::IntegerTooLarge => {
                 return Err(error(start.byte, "integer literal out of int64 range"));
             }
             Token::Float(value, _) => Measured::leaf(Expr::Float(value)),
@@ -1992,6 +2041,8 @@ impl<'a> Parser<'a> {
                         token: Token::Name("bool"),
                         ..
                     } => Type::Bool,
+                    Spanned { token: Token::Name(word), .. } if WideInt::from_source(word).is_some() =>
+                        Type::Wide(WideInt::from_source(word).expect("tested wide type")),
                     Spanned { token: Token::Name(word), .. }
                         if NarrowInt::from_source(word).is_some() =>
                     {
@@ -2000,7 +2051,7 @@ impl<'a> Parser<'a> {
                     other => {
                         return Err(error(
                             other.byte,
-                            "cast target must be int, uint64, float64, char or bool, or a supported narrow integer or float32",
+                            "cast target must be int, uint64, float64, char or bool, or another supported integer or float32",
                         ))
                     }
                 };
@@ -2088,11 +2139,7 @@ impl<'a> Parser<'a> {
                 )?
             }
             Token::Sym("[") => self.array_literal(start.byte, recursion, None)?,
-            Token::Sym("(") => {
-                let measured = self.expr(1, recursion + 1)?;
-                self.sym(")")?;
-                measured
-            }
+            Token::Sym("(") => self.group_or_tuple(start.byte, recursion)?,
             _ => return Err(error(start.byte, "expected expression")),
         };
 
@@ -2101,12 +2148,20 @@ impl<'a> Parser<'a> {
         loop {
             let pos = self.cursor().byte;
             if self.accept(Token::Sym(".")) {
-                let name = self.name()?;
-                left = Measured::new(
-                    Expr::Field(Box::new(left.expr), name, self.range_since(start.byte)),
-                    left.depth + 1,
-                    pos,
-                )?;
+                if let Token::Int(field) = self.peek() {
+                    let token = self.take();
+                    if token.end - token.byte != 1 || !(0..MAX_TUPLE_ITEMS as i64).contains(&field) {
+                        return Err(error(token.byte, "tuple projection requires a decimal index from 0 to 7"));
+                    }
+                    left = Measured::new(Expr::TupleIndex(Box::new(left.expr), field as usize), left.depth+1,pos)?;
+                } else {
+                    let name = self.name()?;
+                    left = Measured::new(
+                        Expr::Field(Box::new(left.expr), name, self.range_since(start.byte)),
+                        left.depth + 1,
+                        pos,
+                    )?;
+                }
             } else if self.accept(Token::Sym("[")) {
                 let idx = self.expr(1, recursion + 1)?;
                 self.sym("]")?;
@@ -2138,6 +2193,29 @@ impl<'a> Parser<'a> {
             )?;
         }
         Ok(left)
+    }
+
+    fn group_or_tuple(&mut self, byte: usize, recursion: usize) -> Result<Measured, String> {
+        let first = self.expr(1, recursion + 1)?;
+        if !self.accept(Token::Sym(",")) {
+            self.sym(")")?;
+            return Ok(first);
+        }
+        let mut depth = first.depth + 1;
+        let mut items = vec![first.expr];
+        while !self.accept(Token::Sym(")")) {
+            if items.len() >= MAX_TUPLE_ITEMS {
+                return Err(self.fail("tuple literal exceeds 8 items"));
+            }
+            let item = self.expr(1, recursion + 1)?;
+            depth = depth.max(item.depth + 1);
+            items.push(item.expr);
+            if !self.accept(Token::Sym(",")) {
+                self.sym(")")?;
+                break;
+            }
+        }
+        Measured::new(Expr::Tuple(items), depth, byte)
     }
 
     fn array_literal(&mut self, byte: usize, recursion: usize, integer: Option<ContextNumeric>) -> Result<Measured, String> {
@@ -2635,6 +2713,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::CodePoint(inner)
         | Expr::Cast(_, inner)
         | Expr::Try(inner)
+        | Expr::TupleIndex(inner, _)
         | Expr::Field(inner, _, _) => {
             substitute_calls(inner, concrete, tag);
         }
@@ -2653,7 +2732,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
                 substitute_calls(value, concrete, tag);
             }
         }
-        Expr::Array(items) | Expr::VectorOp(_, items) | Expr::Variant(_, _, items) => {
+        Expr::Array(items) | Expr::Tuple(items) | Expr::VectorOp(_, items) | Expr::Variant(_, _, items) => {
             for value in items {
                 substitute_calls(value, concrete, tag);
             }
@@ -2667,6 +2746,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::VectorNew(_)
         | Expr::UInt(_)
         | Expr::Narrow(..)
+        | Expr::Wide(..)
         | Expr::CastError
         | Expr::Text(_)
         | Expr::Name(..)
@@ -3064,7 +3144,8 @@ mod tests {
             ("0x8000_0000_0000_0000", Token::IntMinMagnitude),
             ("0x8000000000000001", Token::UIntMagnitude(0x8000000000000001)),
             ("18_446_744_073_709_551_615", Token::UIntMagnitude(u64::MAX)),
-            ("18_446_744_073_709_551_616", Token::IntegerTooLarge),
+            ("18_446_744_073_709_551_616", Token::WideMagnitude(18446744073709551616)),
+            ("340282366920938463463374607431768211456", Token::IntegerTooLarge),
             ("0o1000000000000000000000", Token::IntMinMagnitude),
             ("9_223_372_036_854_775_808", Token::IntMinMagnitude),
         ] {

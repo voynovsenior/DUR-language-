@@ -2,7 +2,7 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Tuple Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -209,8 +209,10 @@ impl Argument {
             | Type::LoopbackTcpCap
             | Type::Vector(_)
             | Type::Narrow(_)
+            | Type::Wide(_)
             | Type::Float32
             | Type::Array(..)
+            | Type::Tuple(_)
             | Type::Option(_)
             | Type::Result(..)
             | Type::Named(_)
@@ -537,7 +539,7 @@ impl<'a> Checker<'a> {
             Ok(())
         } else {
             Err(format!(
-                "record loan {name} requires a declared record or concrete generic record of int/bool leaves"
+                "record loan {name} requires a declared record or concrete generic record of borrowable scalar leaves"
             ))
         }
     }
@@ -588,7 +590,7 @@ impl<'a> Checker<'a> {
             }
             Referent::Scalar(scalar)
         } else {
-            return Err(format!("borrow operand '{name}' must be an owned or borrowed Bytes binding, an int/bool place, or a reference to one"));
+            return Err(format!("borrow operand '{name}' must be an owned or borrowed Bytes binding, a supported scalar place, or a reference to one"));
         };
         Ok(Type::reference_to(target, exclusive))
     }
@@ -748,6 +750,7 @@ impl<'a> Checker<'a> {
             Expr::UInt(_) => Type::UInt,
             Expr::Narrow(kind, value) if kind.admits(*value) => Type::Narrow(*kind),
             Expr::Narrow(..) => return Err("narrow integer literal is out of range".into()),
+            Expr::Wide(kind, _) => Type::Wide(*kind),
             Expr::Float32(value) if value.is_finite() => Type::Float32,
             Expr::Float32(_) => return Err("float32 literal must be finite".into()),
             Expr::Float(value) if value.is_finite() => Type::Float,
@@ -860,6 +863,19 @@ impl<'a> Checker<'a> {
                         Type::Option(Box::new(Type::Vector(kind)))
                     }
                 }
+            }
+            Expr::Tuple(values) => {
+                let ty = Type::Tuple(values.iter().map(|value|self.expr(value)).collect::<Result<Vec<_>, _>>()?);
+                if ty.aggregate_copy_cells(0).is_none() {
+                    return Err("tuple requires a bounded Copy value in each position".into());
+                }
+                ty
+            }
+            Expr::TupleIndex(value, index) => {
+                let Type::Tuple(items) = self.expr(value)? else {
+                    return Err("numeric projection requires a Tuple value".into());
+                };
+                items.get(*index).cloned().ok_or("tuple projection index is out of bounds")?
             }
             Expr::Array(values) => {
                 if values.is_empty() || values.len() > 64 {
@@ -1178,7 +1194,25 @@ impl<'a> Checker<'a> {
         };
         let mut seen = BTreeSet::new();
         let mut all_return = true;
-        for arm in arms {
+        let mut covers_rest = false;
+        for (index, arm) in arms.iter().enumerate() {
+            if arm.wildcard() {
+                if index + 1 != arms.len() {
+                    return Err("wildcard match arm must be last".into());
+                }
+                if seen.len() == cases.len() {
+                    return Err("wildcard match arm follows exhaustive patterns".into());
+                }
+                if self.explicit_only(&actual) || cases.iter()
+                    .filter(|(variant, _)| !seen.contains(variant))
+                    .any(|(_, payload)| payload.iter().any(|ty| self.explicit_only(ty)))
+                {
+                    return Err("wildcard match cannot discard a value with affine ownership".into());
+                }
+                covers_rest = true;
+                all_return &= self.block(&arm.body, returns)?;
+                continue;
+            }
             if arm.enum_name != name {
                 return Err(format!(
                     "wrong enum in match pattern: expected {name}, got {}",
@@ -1204,7 +1238,13 @@ impl<'a> Checker<'a> {
             self.scopes.push(BTreeMap::new());
             let checked = (|| {
                 for (binding, ty) in arm.bindings.iter().zip(types) {
-                    self.define(binding, ty, false)?;
+                    if binding == "_" {
+                        if self.explicit_only(ty) {
+                            return Err("wildcard payload cannot discard a value with affine ownership".into());
+                        }
+                    } else {
+                        self.define(binding, ty, false)?;
+                    }
                 }
                 self.body(&arm.body, returns)
             })();
@@ -1216,7 +1256,7 @@ impl<'a> Checker<'a> {
             .map(|(tag, _)| *tag)
             .filter(|tag| !seen.contains(tag))
             .collect();
-        if !missing.is_empty() {
+        if !covers_rest && !missing.is_empty() {
             return Err(format!(
                 "non-exhaustive match for {name}: missing {}",
                 missing.join(", ")
@@ -1714,7 +1754,7 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
         if expected.is_some() && scalar_tag(&imp.ty).is_none() {
             return Err(format!("static impl {name} requires a scalar type"));
         }
-        if ScalarPlace::from_type(&imp.ty).is_none()
+        if ScalarPlace::trait_receiver(&imp.ty).is_none()
             && expected.is_some_and(|methods| {
                 methods
                     .values()
@@ -1982,6 +2022,12 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
                             (Referent::Scalar(ScalarPlace::Int), true) => "a mut ref int parameter",
                             (Referent::Scalar(ScalarPlace::Bool), false) => "a borrowed bool parameter",
                             (Referent::Scalar(ScalarPlace::Bool), true) => "a mut ref bool parameter",
+                            (Referent::Scalar(ScalarPlace::UInt), false) => "a borrowed uint64 parameter",
+                            (Referent::Scalar(ScalarPlace::UInt), true) => "a mut ref uint64 parameter",
+                            (Referent::Scalar(ScalarPlace::Char), false) => "a borrowed char parameter",
+                            (Referent::Scalar(ScalarPlace::Char), true) => "a mut ref char parameter",
+                            (Referent::Scalar(ScalarPlace::Float), false) => "a borrowed float64 parameter",
+                            (Referent::Scalar(ScalarPlace::Float), true) => "a mut ref float64 parameter",
                         };
                         let kind = if referent == Referent::Bytes && exclusive {
                             "exclusive "

@@ -85,6 +85,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::Int => "i64".into(),
         Type::UInt => "u64".into(),
         Type::Narrow(kind) => kind.rust_type().into(),
+        Type::Wide(kind) => kind.rust_type().into(),
         Type::OwnBytes | Type::RefBytes | Type::MutRefBytes => {
             features.ownership = true;
             let reference = match value {
@@ -99,6 +100,9 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
             let pointee = match scalar {
                 ScalarPlace::Int => "i64",
                 ScalarPlace::Bool => "bool",
+                ScalarPlace::UInt => "u64",
+                ScalarPlace::Char => "char",
+                ScalarPlace::Float => "f64",
             };
             format!("&{}{pointee}", if *exclusive { "mut " } else { "" })
         }
@@ -133,6 +137,10 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
             ty(ok, type_params, features),
             ty(err, type_params, features)
         ),
+        Type::Tuple(items) => {
+            let entries = items.iter().map(|item|ty(item,type_params,features)).collect::<Vec<_>>().join(", ");
+            format!("({entries},)")
+        }
         Type::Array(inner, len) => format!("[{}; {len}]", ty(inner, type_params, features)),
     }
 }
@@ -153,6 +161,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         // and subnormals, and never permits a non-finite value into DUR.
         Expr::UInt(value) => write!(out, "{value}u64").unwrap(),
         Expr::Narrow(kind, value) => write!(out, "{value}{}", kind.rust_type()).unwrap(),
+        Expr::Wide(kind, bits) => out.push_str(&kind.format_value(*bits)),
         Expr::Float32(value) if value.is_finite() => {
             write!(out, "f32::from_bits(0x{:08x}u32)", value.to_bits()).unwrap();
         }
@@ -356,6 +365,16 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
                 expr(out, arg, type_params, features);
             }
             out.push(')');
+        }
+        Expr::Tuple(items) => {
+            out.push('(');
+            for item in items { expr(out, item, type_params, features); out.push_str(", "); }
+            out.push(')');
+        }
+        Expr::TupleIndex(value,index) => {
+            out.push('(');
+            expr(out, value, type_params, features);
+            write!(out, ").{index}").unwrap();
         }
         Expr::Array(entries) => {
             out.push('[');
@@ -577,7 +596,9 @@ fn stmt(
                 for _ in 0..depth + 1 {
                     out.push_str("    ");
                 }
-                if let Some(path) = standard_path(&arm.enum_name) {
+                if arm.wildcard() {
+                    out.push('_');
+                } else if let Some(path) = standard_path(&arm.enum_name) {
                     write!(
                         out,
                         "{path}::{}",
@@ -590,7 +611,8 @@ fn stmt(
                 if !arm.bindings.is_empty() {
                     out.push('(');
                     for binding in &arm.bindings {
-                        write!(out, "{}, ", local(binding)).unwrap();
+                        if binding == "_" { out.push_str("_, "); }
+                        else { write!(out, "{}, ", local(binding)).unwrap(); }
                     }
                     out.push(')');
                 }
@@ -797,7 +819,7 @@ macro_rules! dur_narrow_number {
         }
     )+ };
 }
-dur_narrow_number!(i8,u8,i16,u16,i32,u32);
+dur_narrow_number!(i8,u8,i16,u16,i32,u32,i128,u128);
 
 // All Float inputs are finite (literal and host ingress validated); underflow
 // to signed zero is valid, as are subnormals. Non-finite results are traps.
@@ -887,7 +909,7 @@ macro_rules! dur_narrow_shift {
         }
     )+ };
 }
-dur_narrow_shift!(i8,u8,i16,u16,i32,u32);
+dur_narrow_shift!(i8,u8,i16,u16,i32,u32,i128,u128);
 fn dur_shl<T: DurShift>(value: T, count: T) -> T {
     let count = count.count().unwrap_or_else(|| dur_trap("shift count out of range"));
     value.left(count).unwrap_or_else(|| dur_trap("left shift overflow"))
@@ -913,14 +935,16 @@ macro_rules! dur_int_casts {
         }
     )+ };
 }
-dur_int_casts!(i8;i8,u8,i16,u16,i32,u32,i64,u64);
-dur_int_casts!(u8;i8,u8,i16,u16,i32,u32,i64,u64);
-dur_int_casts!(i16;i8,u8,i16,u16,i32,u32,i64,u64);
-dur_int_casts!(u16;i8,u8,i16,u16,i32,u32,i64,u64);
-dur_int_casts!(i32;i8,u8,i16,u16,i32,u32,i64,u64);
-dur_int_casts!(u32;i8,u8,i16,u16,i32,u32,i64,u64);
-dur_int_casts!(i64;i8,u8,i16,u16,i32,u32,i64,u64);
-dur_int_casts!(u64;i8,u8,i16,u16,i32,u32,i64,u64);
+dur_int_casts!(i8;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(u8;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(i16;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(u16;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(i32;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(u32;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(i64;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(u64;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(i128;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
+dur_int_casts!(u128;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128);
 impl DurCast<bool> for bool { fn dur_cast(self) -> Result<bool, DurCastError> { Ok(self) } }
 impl DurCast<char> for char { fn dur_cast(self) -> Result<char, DurCastError> { Ok(self) } }
 impl DurCast<f64> for f64 { fn dur_cast(self) -> Result<f64, DurCastError> {
@@ -974,6 +998,9 @@ trait DurScalarBorrow {
 }
 impl DurScalarBorrow for i64 {}
 impl DurScalarBorrow for bool {}
+impl DurScalarBorrow for u64 {}
+impl DurScalarBorrow for char {}
+impl DurScalarBorrow for f64 {}
 "#;
 
 fn signature_type(

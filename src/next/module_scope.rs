@@ -385,6 +385,9 @@ impl Resolver<'_> {
             Type::Param(name) if !projections_only && !self.type_params.contains(name) => {
                 return Err(format!("unknown type parameter '{name}'"));
             }
+            Type::Tuple(items) => {
+                for item in items { self.ty_with_mode(item, exposed, projections_only)?; }
+            }
             Type::Array(item, _) | Type::Option(item) => {
                 self.ty_with_mode(item, exposed, projections_only)?
             }
@@ -413,6 +416,7 @@ impl Resolver<'_> {
             | Type::Char
             | Type::UInt
             | Type::Narrow(_)
+            | Type::Wide(_)
             | Type::Bytes
             | Type::Text
             | Type::Json => {}
@@ -532,7 +536,7 @@ impl Resolver<'_> {
                 Stmt::Match { value, arms } => {
                     self.expression(value)?;
                     for arm in arms {
-                        if !matches!(arm.enum_name.as_str(), "Option" | "Result") {
+                        if !arm.wildcard() && !matches!(arm.enum_name.as_str(), "Option" | "Result") {
                             arm.enum_name = self.nominal_name(
                                 &arm.enum_name,
                                 "enum",
@@ -540,7 +544,7 @@ impl Resolver<'_> {
                                 false,
                             )?;
                         }
-                        self.scope(arm.bindings.iter().map(String::as_str), &mut arm.body)?;
+                        self.scope(arm.bindings.iter().map(String::as_str).filter(|&name| name != "_"), &mut arm.body)?;
                     }
                 }
                 Stmt::Block(statements) | Stmt::Loop(statements) => {
@@ -563,6 +567,7 @@ impl Resolver<'_> {
             | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::Narrow(..)
+            | Expr::Wide(..)
             | Expr::CastError
             | Expr::Text(_)
             | Expr::Name(..)
@@ -576,6 +581,7 @@ impl Resolver<'_> {
             | Expr::CodePoint(operand)
             | Expr::Cast(_, operand)
             | Expr::Try(operand)
+            | Expr::TupleIndex(operand, _)
             | Expr::Field(operand, _, _) => self.expression(operand)?,
             Expr::Binary(_, lhs, rhs) | Expr::Index(lhs, rhs) | Expr::ArrayGet(lhs, rhs) => {
                 self.expression(lhs)?;
@@ -605,7 +611,7 @@ impl Resolver<'_> {
                     self.expression(arg)?;
                 }
             }
-            Expr::Array(args) | Expr::VectorOp(_, args) => {
+            Expr::Array(args) | Expr::Tuple(args) | Expr::VectorOp(_, args) => {
                 for arg in args {
                     self.expression(arg)?;
                 }

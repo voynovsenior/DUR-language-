@@ -159,7 +159,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "borrow: record loan P requires a declared record or concrete generic record of int/bool leaves"
+        "message": "borrow: record loan P requires a declared record or concrete generic record of borrowable scalar leaves"
       }
     },
     {

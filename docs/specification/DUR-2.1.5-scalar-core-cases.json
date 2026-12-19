@@ -1759,7 +1759,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "main.dur: byte 23: cast target must be int, uint64, float64, char or bool, or a supported narrow integer or float32"
+        "message": "main.dur: byte 23: cast target must be int, uint64, float64, char or bool, or another supported integer or float32"
       }
     },
     {
@@ -2181,6 +2181,47 @@
       "expected": {
         "stage": "load",
         "message": "main.dur: byte 21: float32 literal must be finite"
+      }
+    },
+    {
+      "id": "wide-full-literal-bounds",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int128 minimum(){return -170141183460469231731687303715884105728;} int main(){uint128 max=340282366920938463463374607431768211455;uint128 shift=127;uint128 one=1;int128 neg=-1;int128 size=127;if((max>>shift)==one && (neg<<size)==minimum()){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "wide-unsigned-to-signed-narrowing",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint128 max=340282366920938463463374607431768211455;match(cast<int128>(max)){Result::Ok(v)=>{return -1;},Result::Err(e)=>{if(e==CastError::OutOfRange){return 42;}return -2;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "wide-unsigned-overflow-literal",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint128 n=340282366920938463463374607431768211456;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 21: integer literal out of uint128 range"
       }
     }
   ]

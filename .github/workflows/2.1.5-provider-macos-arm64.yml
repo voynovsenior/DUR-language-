@@ -1,0 +1,46 @@
+name: DUR Apple Silicon Mach-O native provider run
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-macos-arm64.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-macos-arm64.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  native-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 18
+    env:
+      CARGO_BUILD_JOBS: "2"
+      RUST_TEST_THREADS: "1"
+      DUR_TEST_REQUIRE_NATIVE_MACOS_ARM64: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+      - name: Require actual Apple Silicon and native SDK tools
+        run: |
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = arm64
+          test "$(rustc -vV | sed -n 's/^host: //p')" = aarch64-apple-darwin
+          xcrun --find clang
+          xcrun --find nm
+          xcrun --show-sdk-path
+      - name: Build native Apple Silicon compiler
+        run: cargo build --locked --release --bin dur-next
+      - name: Link pinned Mach-O providers and directly execute a native DUR program
+        env:
+          DUR_TEST_COMPILER: ${{ github.workspace }}/target/release/dur-next
+        run: python3 tools/workspace/test_provider_objects.py ProviderObjects.test_native_macos_arm64_provider_links_and_runs_real_dur

@@ -27,6 +27,8 @@ unchanged.
 
 ### `DUR-ARRAY-MUTATION`
 
+Projected element stores through Copy records are described in [ADR 0114](../adr/0114-verified-projected-array-element-writes.md), outside this tranche.
+
 A mutable local fixed scalar array can admit an indexed store to the
 verified renderer under the same projection cap. Evaluate the signed
 integer index once and check its bounds before evaluating the RHS.

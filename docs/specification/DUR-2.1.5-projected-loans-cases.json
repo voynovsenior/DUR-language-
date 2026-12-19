@@ -36,6 +36,11 @@
     "DUR-PROVENANCE-SCOPED": [
       "native-run",
       "check-reject"
+    ],
+    "DUR-PROVENANCE-INSTANCES": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -54,7 +59,7 @@
       }
     },
     {
-      "id": "loan-domain-generic-record-not-admitted",
+      "id": "loan-domain-uninstantiated-template-not-admitted",
       "rule": "DUR-PROVENANCE-DOMAIN",
       "operation": "check-reject",
       "entry": "source",
@@ -63,7 +68,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "no: shared record loan R requires a declared non-generic record of int/bool leaves"
+        "message": "no: record loan R requires a declared record or concrete generic record of int/bool leaves"
       }
     },
     {
@@ -76,7 +81,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "no: shared record loan R requires a declared non-generic record of int/bool leaves"
+        "message": "no: record loan R requires a declared record or concrete generic record of int/bool leaves"
       }
     },
     {
@@ -89,7 +94,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "no: shared record loan R requires a declared non-generic record of int/bool leaves"
+        "message": "no: record loan R requires a declared record or concrete generic record of int/bool leaves"
       }
     },
     {
@@ -102,7 +107,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: shared record references are scoped parameters, not local binding types"
+        "message": "main: record references are scoped parameters, not local binding types"
       }
     },
     {
@@ -115,7 +120,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "no: a shared record reference cannot be returned as a whole value"
+        "message": "no: a record reference cannot be returned as a whole value"
       }
     },
     {
@@ -535,7 +540,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: type mismatch in __dur_module_70726f7669646572_72656164 argument p: expected RecordRef(\"__dur_module_70726f7669646572_50616972\"), found RecordRef(\"__dur_module_6f74686572_50616972\")"
+        "message": "main: type mismatch in __dur_module_70726f7669646572_72656164 argument p: expected RecordRef(\"__dur_module_70726f7669646572_50616972\", false), found RecordRef(\"__dur_module_6f74686572_50616972\", false)"
       }
     },
     {
@@ -557,6 +562,56 @@
         "main.dur": "struct Outer{Inner child;} struct Inner{bool enabled;} ref bool flag(ref Outer p) from p.child.enabled{return ref p.child.enabled;} int main(){return 0;}"
       },
       "expected": null
+    },
+    {
+      "id": "loan-concrete-instance-with-normalized-scalar-alias",
+      "rule": "DUR-PROVENANCE-INSTANCES",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Cell<T,U>{T value;U flag;} ref int view(ref Cell<int64,bool> p) from p.value {return ref p.value;} int main(){Cell<int,bool> c=Cell<int64,bool>{value:42,flag:true};ref int n=view(ref c);return *n;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-concrete-instance-nested-under-record",
+      "rule": "DUR-PROVENANCE-INSTANCES",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Cell<T>{T value;} struct Outer{Cell<int> child;} ref int view(ref Outer p) from p.child.value {return ref p.child.value;} int main(){return 0;}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "loan-concrete-instance-requires-exact-type-arguments",
+      "rule": "DUR-PROVENANCE-INSTANCES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Cell<T>{T value;} ref int view(ref Cell<int> p) from p.value {return ref p.value;} int main(){Cell<bool> c=Cell<bool>{value:true};ref int n=view(ref c);return *n;}\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in view argument p: expected RecordRef(\"@record:int:Cell\", false), found RecordRef(\"@record:bool:Cell\", false)"
+      }
+    },
+    {
+      "id": "loan-instance-with-non-scalar-leaf-not-admitted",
+      "rule": "DUR-PROVENANCE-INSTANCES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Cell<T,U>{T value;U other;} ref int no(ref Cell<int,float64> p) from p.value {return ref p.value;} int main(){return 0;}\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "no: record loan @record:int,float64:Cell requires a declared record or concrete generic record of int/bool leaves"
+      }
     }
   ]
 }

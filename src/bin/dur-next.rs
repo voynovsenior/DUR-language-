@@ -5,6 +5,8 @@ mod c_abi214;
 mod freestanding214;
 #[path = "support/provider_object.rs"]
 mod provider_object;
+#[path = "support/provider_macho.rs"]
+mod provider_macho;
 #[path = "support/profile214.rs"]
 mod profile214;
 use profile214::Profile;

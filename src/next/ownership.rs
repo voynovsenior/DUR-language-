@@ -491,9 +491,31 @@ impl<'a> Graph<'a> {
                 self.expr(value)?;
                 self.pointee_access(name, true, *range)?;
             }
-            Stmt::AssignIndex { index, value, .. } => {
+            Stmt::AssignIndex {
+                name,
+                path,
+                range,
+                index,
+                op,
+                value,
+            } => {
                 self.expr(index)?;
-                self.expr(value)?;
+                if path.is_empty() {
+                    self.expr(value)?;
+                } else {
+                    let Binding::Place(base) = self.lookup(name)? else {
+                        return Err(
+                            "DUR-O004: projected indexed write lacks its typed record binding"
+                                .into(),
+                        );
+                    };
+                    let array = self.projected(base, path.iter().map(String::as_str).collect());
+                    if *op != AssignOp::Set {
+                        self.step_at(Event::Read(array), *range)?;
+                    }
+                    self.expr(value)?;
+                    self.step_at(Event::Init(array), *range)?;
+                }
             }
             Stmt::Return(e) => {
                 let value = self.expr(e)?;
@@ -799,7 +821,9 @@ fn needed(ss: &[Stmt]) -> bool {
         Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
         Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } | Stmt::AssignField { .. } => true,
         Stmt::Assign { value, .. } | Stmt::Return(value) => ownership_expr(value),
-        Stmt::AssignIndex { index, value, .. } => ownership_expr(index) || ownership_expr(value),
+        Stmt::AssignIndex {
+            path, index, value, ..
+        } => !path.is_empty() || ownership_expr(index) || ownership_expr(value),
         Stmt::If { cond, yes, no } => ownership_expr(cond) || needed(yes) || needed(no),
         Stmt::Match { value, arms } => {
             ownership_expr(value) || arms.iter().any(|arm| needed(&arm.body))

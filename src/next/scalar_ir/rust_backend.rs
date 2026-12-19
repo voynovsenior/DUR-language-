@@ -1,7 +1,7 @@
 //! Translate verified blocks to native Rust control flow. Compiler-generated
 //! identifiers refer to numbered functions, locals, blocks and temporaries.
 use super::{
-    Binary, Exit, Graph, Id, LinkedFunction, Op, RecordTable, Signature, Ty, Unary,
+    ArrayPlace, Binary, Exit, Graph, Id, LinkedFunction, Op, RecordTable, Signature, Ty, Unary,
     VerifiedFunction, VerifiedProgram,
 };
 use std::borrow::Cow;
@@ -54,7 +54,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
     match t {
         Ty::Int => "i64".into(),
         Ty::Bool => "bool".into(),
-        Ty::CheckedIndex(_) => "usize".into(),
+        Ty::CheckedIndex(..) => "usize".into(),
         Ty::CapturedField(_) => "()".into(),
         Ty::Float => "f64".into(),
         Ty::Record(id) => records.layouts[id].symbol.as_str().into(),
@@ -66,7 +66,7 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
         Ty::Bool => "false".into(),
-        Ty::CheckedIndex(_) | Ty::CapturedField(_) => {
+        Ty::CheckedIndex(..) | Ty::CapturedField(_) => {
             unreachable!("checked lvalues are never local slots")
         }
         Ty::Float => "0.0f64".into(),
@@ -223,31 +223,34 @@ pub(super) fn emit_function(
                         format_args!("dur_index({array}, {index})"),
                     );
                 }
-                Op::CheckIndex(slot) => {
+                Op::CheckIndex(place) => {
                     let index = pop(&mut stack);
+                    let path = indexed_path(graph, records, place);
                     push(
                         out,
                         &mut stack,
                         i,
-                        format_args!("dur_offset({index}, dur_slot_{slot}.len())"),
+                        format_args!("dur_offset({index}, {path}.len())"),
                     );
                 }
-                Op::ReadIndexed(slot) => {
+                Op::ReadIndexed(place) => {
                     let offset = stack.last().expect("verified offset");
                     let value = format!("dur_value_{i}");
+                    let path = indexed_path(graph, records, place);
                     writeln!(
                         out,
-                        "                let {value} = dur_slot_value(&dur_slot_{slot}, {offset});"
+                        "                let {value} = dur_slot_value(&{path}, {offset});"
                     )
                     .unwrap();
                     stack.push(value);
                 }
-                Op::WriteIndexed(slot) => {
+                Op::WriteIndexed(place, _) => {
                     let value = pop(&mut stack);
                     let offset = pop(&mut stack);
+                    let path = indexed_path(graph, records, place);
                     writeln!(
                         out,
-                        "                dur_slot_set(&mut dur_slot_{slot}, {offset}, {value});"
+                        "                dur_slot_set(&mut {path}, {offset}, {value});"
                     )
                     .unwrap();
                 }
@@ -295,6 +298,13 @@ pub(super) fn emit_function(
         out.push_str("            }\n");
     }
     out.push_str("        }\n    }\n}\n\n");
+}
+
+fn indexed_path(graph: &Graph, records: &RecordTable<'_>, place: ArrayPlace) -> String {
+    match place {
+        ArrayPlace::Local(id) => format!("dur_slot_{id}"),
+        ArrayPlace::Projected(id) => write_path(graph, records, id),
+    }
 }
 
 fn write_path(graph: &Graph, records: &RecordTable<'_>, place: Id) -> String {

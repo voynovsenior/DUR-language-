@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a native scalar provider bundle and link a checked Linux C or DUR consumer."""
+"""Build, inspect, and link pinned scalar providers on supported native hosts."""
 import argparse
 import io
 import json
@@ -20,7 +20,14 @@ from dur_workspace import (MAX_NATIVE, ZIP_TIMESTAMP, canonical, check_pin, crea
 TARGETS = {
     "linux-x86_64-gnu": ("x86_64", 62, "x86_64-unknown-linux-gnu"),
     "linux-aarch64-gnu": ("aarch64", 183, "aarch64-unknown-linux-gnu"),
+    "macos-arm64": ("arm64", 0x0100000C, "aarch64-apple-darwin"),
 }
+NATIVE_TARGETS = {
+    ("linux", "x86_64"): "linux-x86_64-gnu",
+    ("linux", "aarch64"): "linux-aarch64-gnu",
+    ("darwin", "arm64"): "macos-arm64",
+}
+MACH = "macos-arm64"
 LIMITS = {"module.duri": 24 * 1024, "module.h": 64 * 1024,
           "module.o": 8 * 1024 * 1024, "receipt.json": 4096}
 MAX_ARCHIVE = sum(LIMITS.values()) + 4096
@@ -103,6 +110,27 @@ def verified_members(path, pin, expected, target, namespace):
     return files
 
 
+def native_target():
+    return NATIVE_TARGETS.get((sys.platform, platform.machine()))
+
+
+def inspect_artifact(args):
+    # Inspection is portable and deliberately needs no rustc, C driver or nm.
+    compiler = executable(args.compiler)
+    expected = read(args.expected, LIMITS["module.duri"])
+    files = verified_members(args.artifact, args.artifact_pin, expected, args.target, args.namespace)
+    with tempfile.TemporaryDirectory(prefix="dur-inspect-provider-") as directory:
+        work = Path(directory)
+        for name in ("module.duri", "module.o"):
+            (work / name).write_bytes(files[name])
+        command([compiler, "verify-interface-object", "--target", args.target,
+                 "module.duri", args.namespace, "module.o"], work, b"OK (provider object verified)\n")
+    proof = dict(format="dur-provider-inspection-v1", target=args.target, namespace=args.namespace,
+                 artifact_pin=args.artifact_pin, interface_pin=pin_bytes(expected),
+                 object_pin=pin_bytes(files["module.o"]))
+    return canonical(proof).decode("ascii").rstrip("\n")
+
+
 def rust_driver():
     # Keep the rustc proxy basename: resolving a rustup symlink would run
     # the rustup CLI rather than selecting its pinned rustc toolchain.
@@ -118,12 +146,14 @@ def compile_dur(driver, work, target, linker, objects, symbols=()):
              "lowered/bridge.rs", "-o", "libdur_provider_bridge.rlib"], work)
     link_args = [arg for path in objects for arg in ("-C", "link-arg=" + path)]
     link_args.extend(("-C", "linker=" + os.fspath(linker)))
+    retain = "link-arg=-Wl,-u,_" if target == MACH else "link-arg=-Wl,--undefined="
     if symbols:
-        link_args.extend(arg for symbol in symbols
-                         for arg in ("-C", "link-arg=-Wl,--undefined=" + symbol))
+        link_args.extend(arg for symbol in symbols for arg in ("-C", retain + symbol))
+    if target != MACH:
+        link_args.extend(("-C", "link-arg=-Wl,-z,noexecstack"))
     command([*common, "--crate-name", "dur_consumer", "lowered/consumer.rs",
              "--extern", "dur_provider_bridge=libdur_provider_bridge.rlib",
-             *link_args, "-C", "link-arg=-Wl,-z,noexecstack", "-o", "program"], work)
+             *link_args, "-o", "program"], work)
 
 
 def publish_program(work, output, target):
@@ -131,9 +161,13 @@ def publish_program(work, output, target):
     require(program.is_file() and 64 <= program.stat().st_size <= MAX_NATIVE, "missing or oversized linker result")
     with program.open("rb") as file:
         header = file.read(64)
-    require(len(header) == 64 and header.startswith(b"\x7fELF\x02\x01\x01")
-            and struct.unpack_from("<HH", header, 16) in ((2, TARGETS[target][1]), (3, TARGETS[target][1])),
-            "linked ELF machine does not match the requested provider target")
+    if target == MACH:
+        require(len(header) == 64 and struct.unpack_from("<4I", header) == (0xFEEDFACF, TARGETS[target][1], 0, 2),
+                "linked Mach-O executable does not match the requested arm64 target")
+    else:
+        require(len(header) == 64 and header.startswith(b"\x7fELF\x02\x01\x01")
+                and struct.unpack_from("<HH", header, 16) in ((2, TARGETS[target][1]), (3, TARGETS[target][1])),
+                "linked ELF machine does not match the requested provider target")
     try:
         os.link(program, output)
     except FileExistsError as err:
@@ -142,15 +176,23 @@ def publish_program(work, output, target):
 
 def linker_for(args, work):
     arch = TARGETS[args.target][0]
-    name = args.linker or ("cc" if arch == platform.machine() else arch + "-linux-gnu-gcc")
+    native = native_target()
+    require(args.target == native or (sys.platform == "linux" and args.target != MACH),
+            "macOS arm64 linking requires a native Apple Silicon host and SDK; cross-object inspection is available")
+    name = args.linker or ("cc" if args.target == native else arch + "-linux-gnu-gcc")
     selected = shutil.which(os.fspath(name))
-    require(selected is not None, "trusted GNU link driver not found: " + os.fspath(name))
-    # Keep the caller-selected driver basename, including target-selecting
-    # symlinks. Only rustc/proxy and this trusted driver are invoked.
+    require(selected is not None, "trusted link driver not found: " + os.fspath(name))
+    # Keep target-selecting symlink basenames (including a native Apple cc).
     driver = Path(selected).absolute()
     machine = command([driver, "-dumpmachine"], work).decode("ascii").strip()
-    require(re.fullmatch(re.escape(arch) + r"(?:-[A-Za-z0-9_]+)?-linux-gnu", machine),
-            f"GNU link driver target mismatch: expected {args.target}, got {machine!r}")
+    if args.target == MACH:
+        pattern = r"(?:arm64|aarch64)-apple-darwin(?:[0-9]+(?:\.[0-9]+)*)?"
+        label = "Apple"
+    else:
+        pattern = re.escape(arch) + r"(?:-[A-Za-z0-9_]+)?-linux-gnu"
+        label = "GNU"
+    require(re.fullmatch(pattern, machine),
+            f"{label} link driver target mismatch: expected {args.target}, got {machine!r}")
     return driver
 
 
@@ -179,7 +221,8 @@ def link(args):
             (work / "consumer.c").write_bytes(consumer)
             command([driver, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIE", "-c",
                      "consumer.c", "-o", "consumer.o"], work)
-            command([driver, "-pie", "-Wl,-z,noexecstack", "consumer.o", "module.o", "-o", "program"], work)
+            flags = [] if args.target == MACH else ["-pie", "-Wl,-z,noexecstack"]
+            command([driver, *flags, "consumer.o", "module.o", "-o", "program"], work)
         publish_program(work, args.output, args.target)
     return "linked"
 
@@ -209,18 +252,20 @@ def inventory(path, providers):
     return exports, sorted(symbols)
 
 
-def confirm_symbols(nm, work, expected):
-    listing = command([nm, "-g", "--defined-only", "--format=posix", "program"], work)
+def confirm_symbols(nm, work, expected, target):
+    options = ["-g", "-U", "-P"] if target == MACH else ["-g", "--defined-only", "--format=posix"]
+    listing = command([nm, *options, "program"], work)
+    prefix = b"_dur_provider_v1_" if target == MACH else b"dur_provider_v1_"
     actual = set()
     for line in listing.splitlines():
         fields = line.split()
-        if not fields or not fields[0].startswith(b"dur_provider_v1_"):
+        if not fields or not fields[0].startswith(prefix):
             continue
-        name = fields[0].decode("ascii")
+        name = fields[0][1 if target == MACH else 0:].decode("ascii")
         require(len(fields) >= 3 and fields[1] == b"T" and name not in actual,
                 "linked provider symbol is duplicate or not a global function: " + name)
         actual.add(name)
-    require(actual == set(expected), "linked ELF provider export inventory does not match the checked imports")
+    require(actual == set(expected), "linked provider export inventory does not match the checked imports")
 
 
 def link_many(args):
@@ -228,7 +273,7 @@ def link_many(args):
     require(2 <= len(args.provider) <= MAX_PROVIDERS, "provide 2..=16 separately pinned providers")
     compiler, driver = executable(args.compiler), rust_driver()
     arch = TARGETS[args.target][0]
-    nm = executable(args.nm or ("nm" if arch == platform.machine() else arch + "-linux-gnu-nm"))
+    nm = executable(args.nm or ("nm" if args.target in (native_target(), MACH) else arch + "-linux-gnu-nm"))
     with tempfile.TemporaryDirectory(prefix=".dur-link-providers-", dir=args.output.parent) as directory:
         work = Path(directory).resolve(strict=True)
         providers, paths = {}, {}
@@ -260,7 +305,7 @@ def link_many(args):
         command([compiler, "emit-provider-consumer-set", args.consumer.absolute(), "lowered", *descriptors], work)
         exports, symbols = inventory(work / "lowered" / "provider-exports.tsv", providers)
         compile_dur(driver, work, args.target, linker, [paths[module][1] for module in ordered], symbols)
-        confirm_symbols(nm, work, symbols)
+        confirm_symbols(nm, work, symbols, args.target)
         binary_pin = pin_bytes(read(work / "program", MAX_NATIVE))
         proof = canonical(dict(format="dur-multi-provider-link-v1", target=args.target, binary_pin=binary_pin,
                                providers=[dict(providers[name], exports=exports[name]) for name in ordered]))
@@ -298,12 +343,20 @@ def main(argv=None):
     many.add_argument("--target", choices=TARGETS)
     many.add_argument("--linker")
     many.add_argument("--nm")
+    inspect = sub.add_parser("inspect")
+    inspect.add_argument("expected", type=Path)
+    inspect.add_argument("namespace")
+    inspect.add_argument("artifact", type=Path)
+    inspect.add_argument("--target", choices=TARGETS, required=True)
+    inspect.add_argument("--artifact-pin", required=True)
+    inspect.add_argument("--compiler", default="dur-next")
     args = parser.parse_args(argv)
-    arch = platform.machine()
-    require(sys.platform == "linux" and arch in ("x86_64", "aarch64"),
-            "provider objects require a Linux x86-64 or AArch64 GNU host")
-    args.target = args.target or "linux-" + arch + "-gnu"
-    action = {"build": build, "link": link, "link-dur": link, "link-dur-many": link_many}[args.action]
+    if args.action != "inspect":
+        native = native_target()
+        require(native is not None, "provider builds require Linux GNU x86-64/AArch64 or macOS arm64")
+        args.target = args.target or native
+    action = {"build": build, "link": link, "link-dur": link,
+              "link-dur-many": link_many, "inspect": inspect_artifact}[args.action]
     print(action(args))
 
 

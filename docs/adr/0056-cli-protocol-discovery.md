@@ -40,3 +40,8 @@ implemented:
 
 Clients may ignore unknown keys and should probe each required interface rather
 than inferring it from a development version string.
+
+`dur3_args` version 1 identifies
+[`run-dur3-args-v1`](0111-dur3-readonly-argument-abi.md), which separates
+readonly invocation data from the published state. It is not a promise
+of confidentiality, authentication or support in legacy VM binaries.

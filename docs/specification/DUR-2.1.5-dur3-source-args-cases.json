@@ -1,0 +1,2533 @@
+{
+  "schema": "dur3-source-args-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": [
+    "DUR-TRANSACTION-SIGNED",
+    "DUR-TRANSACTION-LOGIC",
+    "DUR-TRANSACTION-LOCALS",
+    "DUR-TRANSACTION-ARGUMENTS",
+    "DUR-TRANSACTION-PREFLIGHT",
+    "DUR-TRANSACTION-ROLLBACK",
+    "DUR-TRANSACTION-LEGACY"
+  ],
+  "cases": [
+    {
+      "id": "tx-signed-equal",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(mut int marker,int a,int b){if(a == b){marker=12;}else{marker=-4;}return marker;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 13
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 13
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -1,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 17
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            0,
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 17
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 16
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 16
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-not-equal",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(mut int marker,int a,int b){if(a != b){marker=12;}else{marker=-4;}return marker;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 13
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 13
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -1,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 17
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            0,
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 17
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 16
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 16
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-less",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(mut int marker,int a,int b){if(a < b){marker=12;}else{marker=-4;}return marker;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 20
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 21
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -1,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 23
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            0,
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 23
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 24
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-less-equal",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(mut int marker,int a,int b){if(a <= b){marker=12;}else{marker=-4;}return marker;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 21
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 20
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -1,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            0,
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 24
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-greater",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(mut int marker,int a,int b){if(a > b){marker=12;}else{marker=-4;}return marker;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 21
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 20
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -1,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            0,
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 24
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-greater-equal",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(mut int marker,int a,int b){if(a >= b){marker=12;}else{marker=-4;}return marker;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 20
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 21
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -1,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 23
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            0,
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            -4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-4",
+            "fuel_used": 23
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            -9223372036854775808,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 24
+          },
+          "error": null
+        },
+        {
+          "state": [
+            7
+          ],
+          "args": [
+            9223372036854775807,
+            9223372036854775807
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 24
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-arithmetic-binds-before-comparison",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(int a,int b){if((a+1)*2==b-3){return 42;}return 0;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [],
+          "args": [
+            4,
+            13
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 19
+          },
+          "error": null
+        },
+        {
+          "state": [],
+          "args": [
+            4,
+            12
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "0",
+            "fuel_used": 16
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-left-trap-before-overflowing-right",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(mut int x,int y){x=x+1;if(1/0 < -y){return 1;}else{return 2;}}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 3,
+            "pc": 6,
+            "offset": 58,
+            "fuel_used": 7
+          },
+          "error": null
+        },
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            -9223372036854775808
+          ],
+          "fuel": 4,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 4,
+            "offset": 40,
+            "fuel_used": 4
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-signed-relations-are-not-ordinary-values",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(int a,int b){return a<b;}",
+      "source_error": "DUR: byte 30: unexpected token\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-signed-relations-cannot-chain",
+      "rule": "DUR-TRANSACTION-SIGNED",
+      "source": "int main(int a,int b){if(a<b<9){return 1;}return 0;}",
+      "source_error": "DUR: byte 28: unexpected token\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-logic-and-binds-tighter",
+      "rule": "DUR-TRANSACTION-LOGIC",
+      "source": "int main(int a,int b,int c){if(a||b&&c){return 42;}return 0;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [],
+          "args": [
+            1,
+            0,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 5
+          },
+          "error": null
+        },
+        {
+          "state": [],
+          "args": [
+            0,
+            1,
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 8
+          },
+          "error": null
+        },
+        {
+          "state": [],
+          "args": [
+            0,
+            1,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "0",
+            "fuel_used": 8
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-logic-grouping-changes-order",
+      "rule": "DUR-TRANSACTION-LOGIC",
+      "source": "int main(int a,int b,int c){if((a||b)&&c){return 42;}return 0;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [],
+          "args": [
+            1,
+            0,
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "0",
+            "fuel_used": 7
+          },
+          "error": null
+        },
+        {
+          "state": [],
+          "args": [
+            0,
+            1,
+            3
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 8
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-logic-skip-does-not-execute-trap",
+      "rule": "DUR-TRANSACTION-LOGIC",
+      "source": "int main(mut int b,int n){b=b+1;if((false && (1/0)) || (true || (n/0))){return b;}return 0;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            41
+          ],
+          "args": [
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 11
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-logic-evaluated-right-leaf-traps",
+      "rule": "DUR-TRANSACTION-LOGIC",
+      "source": "int main(mut int b,int n){b=b+1;if(n || !(1/0)){return b;}return 0;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            41
+          ],
+          "args": [
+            9
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 9
+          },
+          "error": null
+        },
+        {
+          "state": [
+            41
+          ],
+          "args": [
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 3,
+            "pc": 9,
+            "offset": 77,
+            "fuel_used": 9
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-logic-skipped-source-still-checked",
+      "rule": "DUR-TRANSACTION-LOGIC",
+      "source": "int main(){if(false&&missing){return 1;}return 0;}",
+      "source_error": "DUR: byte 21: unknown variable\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-logic-negation-needs-group",
+      "rule": "DUR-TRANSACTION-LOGIC",
+      "source": "int main(int a){if(!a){return 1;}return 0;}",
+      "source_error": "DUR: byte 19: expected !(condition)\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-logic-conditions-not-first-class",
+      "rule": "DUR-TRANSACTION-LOGIC",
+      "source": "int main(){return false;}",
+      "source_error": "DUR: byte 18: unknown variable\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-shadow-initializer-reads-outer-state",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(mut int count){let int64 saved=count;{let int count=count+10;if(count!=30){return -1;}} count=saved+22;return count;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            20
+          ],
+          "args": [],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 19
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-locals-recompute-in-each-loop-visit",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(mut int balance,int top){let int outer=balance;while(balance<top){let int old=balance;let int delta=(old-outer)+1;balance=balance+delta;}return outer+balance+balance;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            -3
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            4
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "5",
+            "fuel_used": 94
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-locals-read-register-without-a-new-slot-or-load",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "pure int twice(int n){return n+n;} int main(mut int balance,int delta){let int amount=twice(delta);let int alias=amount;balance=balance+alias;return amount+alias;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 7,
+          "prior": null,
+          "after": [
+            22
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "4",
+            "fuel_used": 7
+          },
+          "error": null
+        },
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 5,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 5,
+            "offset": 45,
+            "fuel_used": 5
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-locals-contextual-let-can-still-be-parameter",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(mut int let,int amt){let=let+amt;return let;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            2
+          ],
+          "fuel": 6,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 6
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-locals-exact-declaration-cap",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(){let int v0=1;let int v1=1;let int v2=1;let int v3=1;let int v4=1;let int v5=1;let int v6=1;let int v7=1;let int v8=1;let int v9=1;let int v10=1;let int v11=1;let int v12=1;let int v13=1;let int v14=1;let int v15=1;let int v16=1;let int v17=1;let int v18=1;let int v19=1;let int v20=1;let int v21=1;let int v22=1;let int v23=1;let int v24=1;let int v25=1;let int v26=1;let int v27=1;let int v28=1;let int v29=1;let int v30=1;let int v31=1;let int v32=1;let int v33=1;let int v34=1;let int v35=1;let int v36=1;let int v37=1;let int v38=1;let int v39=1;let int v40=1;let int v41=1;let int v42=1;let int v43=1;let int v44=1;let int v45=1;let int v46=1;let int v47=1;let int v48=1;let int v49=1;let int v50=1;let int v51=1;let int v52=1;let int v53=1;let int v54=1;let int v55=1;let int v56=1;let int v57=1;let int v58=1;let int v59=1;let int v60=1;let int v61=1;let int v62=1;let int v63=1;return v63;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [],
+          "args": [],
+          "fuel": 65,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "1",
+            "fuel_used": 65
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-locals-extra-declaration-rejected",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(){let int v0=1;let int v1=1;let int v2=1;let int v3=1;let int v4=1;let int v5=1;let int v6=1;let int v7=1;let int v8=1;let int v9=1;let int v10=1;let int v11=1;let int v12=1;let int v13=1;let int v14=1;let int v15=1;let int v16=1;let int v17=1;let int v18=1;let int v19=1;let int v20=1;let int v21=1;let int v22=1;let int v23=1;let int v24=1;let int v25=1;let int v26=1;let int v27=1;let int v28=1;let int v29=1;let int v30=1;let int v31=1;let int v32=1;let int v33=1;let int v34=1;let int v35=1;let int v36=1;let int v37=1;let int v38=1;let int v39=1;let int v40=1;let int v41=1;let int v42=1;let int v43=1;let int v44=1;let int v45=1;let int v46=1;let int v47=1;let int v48=1;let int v49=1;let int v50=1;let int v51=1;let int v52=1;let int v53=1;let int v54=1;let int v55=1;let int v56=1;let int v57=1;let int v58=1;let int v59=1;let int v60=1;let int v61=1;let int v62=1;let int v63=1;let int v64=1;return v64;}",
+      "source_error": "DUR: byte 897: transaction local declaration limit\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-cannot-assign-even-when-shadowing-mut",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(mut int n){{let int n=n;n=42;}return n;}",
+      "source_error": "DUR: byte 33: assignment to immutable local\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-not-visible-in-own-initializer",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(){let int n=n;return n;}",
+      "source_error": "DUR: byte 21: unknown variable\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-do-not-escape-block",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(){{let int n=42;}return n;}",
+      "source_error": "DUR: byte 33: unknown variable\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-duplicate-in-one-scope",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(){let int n=1;let int n=2;return n;}",
+      "source_error": "DUR: byte 31: reserved or duplicate name\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-plain-old-form-still-rejected",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(){int n=42;return n;}",
+      "source_error": "DUR: byte 11: no local declarations in transaction profile\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-mutable-old-form-still-rejected",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "int main(){mut int n=42;return n;}",
+      "source_error": "DUR: byte 11: no local declarations in transaction profile\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-locals-may-not-shadow-helper",
+      "rule": "DUR-TRANSACTION-LOCALS",
+      "source": "pure int item(int x){return x;} int main(){let int item=42;return item;}",
+      "source_error": "DUR: byte 51: reserved or duplicate name\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-args-exact-boundary-and-legacy-full-state-distinction",
+      "rule": "DUR-TRANSACTION-ARGUMENTS",
+      "source": "int main(mut int balance, int delta) { balance = balance + delta; return balance; }\n",
+      "source_error": null,
+      "wire": "4455523302000000070000000007010000002b00000000010000000800000000020000000700000000060400000000",
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            22
+          ],
+          "fuel": 6,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 6
+          },
+          "error": null
+        },
+        {
+          "state": [
+            20,
+            22
+          ],
+          "args": null,
+          "fuel": 6,
+          "prior": null,
+          "after": [
+            42,
+            22
+          ],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 42,
+            "fuel_used": 6
+          },
+          "error": null
+        },
+        {
+          "state": [
+            20
+          ],
+          "args": [],
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: expected 2 total slots, got 1 state slots and 0 argument slots\n"
+        },
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            1,
+            2
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: expected 2 total slots, got 1 state slots and 2 argument slots\n"
+        }
+      ]
+    },
+    {
+      "id": "tx-args-either-vector-may-be-empty",
+      "rule": "DUR-TRANSACTION-ARGUMENTS",
+      "source": "int main(int x){return x;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [],
+          "args": [
+            9223372036854775807
+          ],
+          "fuel": 2,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "9223372036854775807",
+            "fuel_used": 2
+          },
+          "error": null
+        },
+        {
+          "state": [
+            -9223372036854775808
+          ],
+          "args": [],
+          "fuel": 2,
+          "prior": null,
+          "after": [
+            -9223372036854775808
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-9223372036854775808",
+            "fuel_used": 2
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-args-full-256-slot-boundary",
+      "rule": "DUR-TRANSACTION-ARGUMENTS",
+      "source": "int main(int s0, int s1, int s2, int s3, int s4, int s5, int s6, int s7, int s8, int s9, int s10, int s11, int s12, int s13, int s14, int s15, int s16, int s17, int s18, int s19, int s20, int s21, int s22, int s23, int s24, int s25, int s26, int s27, int s28, int s29, int s30, int s31, int s32, int s33, int s34, int s35, int s36, int s37, int s38, int s39, int s40, int s41, int s42, int s43, int s44, int s45, int s46, int s47, int s48, int s49, int s50, int s51, int s52, int s53, int s54, int s55, int s56, int s57, int s58, int s59, int s60, int s61, int s62, int s63, int s64, int s65, int s66, int s67, int s68, int s69, int s70, int s71, int s72, int s73, int s74, int s75, int s76, int s77, int s78, int s79, int s80, int s81, int s82, int s83, int s84, int s85, int s86, int s87, int s88, int s89, int s90, int s91, int s92, int s93, int s94, int s95, int s96, int s97, int s98, int s99, int s100, int s101, int s102, int s103, int s104, int s105, int s106, int s107, int s108, int s109, int s110, int s111, int s112, int s113, int s114, int s115, int s116, int s117, int s118, int s119, int s120, int s121, int s122, int s123, int s124, int s125, int s126, int s127, int s128, int s129, int s130, int s131, int s132, int s133, int s134, int s135, int s136, int s137, int s138, int s139, int s140, int s141, int s142, int s143, int s144, int s145, int s146, int s147, int s148, int s149, int s150, int s151, int s152, int s153, int s154, int s155, int s156, int s157, int s158, int s159, int s160, int s161, int s162, int s163, int s164, int s165, int s166, int s167, int s168, int s169, int s170, int s171, int s172, int s173, int s174, int s175, int s176, int s177, int s178, int s179, int s180, int s181, int s182, int s183, int s184, int s185, int s186, int s187, int s188, int s189, int s190, int s191, int s192, int s193, int s194, int s195, int s196, int s197, int s198, int s199, int s200, int s201, int s202, int s203, int s204, int s205, int s206, int s207, int s208, int s209, int s210, int s211, int s212, int s213, int s214, int s215, int s216, int s217, int s218, int s219, int s220, int s221, int s222, int s223, int s224, int s225, int s226, int s227, int s228, int s229, int s230, int s231, int s232, int s233, int s234, int s235, int s236, int s237, int s238, int s239, int s240, int s241, int s242, int s243, int s244, int s245, int s246, int s247, int s248, int s249, int s250, int s251, int s252, int s253, int s254, int s255) { return s255; }\n",
+      "source_error": null,
+      "wire": "445552330001000007ff000000060000000000",
+      "legacy": {},
+      "steps": [
+        {
+          "state": [],
+          "args": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            -9223372036854775808
+          ],
+          "fuel": 2,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "-9223372036854775808",
+            "fuel_used": 2
+          },
+          "error": null
+        },
+        {
+          "state": [
+            9
+          ],
+          "args": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: expected 256 total slots, got 1 state slots and 256 argument slots\n"
+        }
+      ]
+    },
+    {
+      "id": "tx-args-source-immutable-param-not-a-store",
+      "rule": "DUR-TRANSACTION-ARGUMENTS",
+      "source": "int main(mut int b,int arg){arg=0;return b;}",
+      "source_error": "DUR: byte 28: assignment to immutable local\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-preflight-readonly-even-identity-and-no-fuel",
+      "rule": "DUR-TRANSACTION-PREFLIGHT",
+      "source": "int main(int persisted,mut int arg){arg=arg;return persisted;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 0,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: read-only DUR3 argument slot 1 written at instruction 1, byte 13\n"
+        },
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 50,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: read-only DUR3 argument slot 1 written at instruction 1, byte 13\n"
+        },
+        {
+          "state": [
+            20,
+            1
+          ],
+          "args": null,
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            20,
+            1
+          ],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 20,
+            "fuel_used": 4
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-preflight-check-first-dead-store-across-multiple-candidates",
+      "rule": "DUR-TRANSACTION-PREFLIGHT",
+      "source": "int main(int persisted,mut int arg,mut int next){if(0){next=next;}arg=arg;return persisted;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            1,
+            2
+          ],
+          "fuel": 0,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: read-only DUR3 argument slot 2 written at instruction 3, byte 31\n"
+        },
+        {
+          "state": [
+            20,
+            1,
+            2
+          ],
+          "args": null,
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            20,
+            1,
+            2
+          ],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 20,
+            "fuel_used": 6
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-preflight-rejects-truncated-or-noncanonical-args",
+      "rule": "DUR-TRANSACTION-PREFLIGHT",
+      "source": "int main(mut int balance, int delta) { balance = balance + delta; return balance; }\n",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            20
+          ],
+          "args": {
+            "hex": "4433533101000000"
+          },
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: byte 4: DUR3 state size does not match slot count\n"
+        },
+        {
+          "state": [
+            20
+          ],
+          "args": {
+            "hex": "4433533101000000010000000000000000"
+          },
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: byte 4: DUR3 state size does not match slot count\n"
+        },
+        {
+          "state": [
+            20
+          ],
+          "args": {
+            "hex": "4433533000000000"
+          },
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: byte 0: invalid DUR3 state header or size\n"
+        },
+        {
+          "state": [
+            20
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 1000001,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: execution fuel limit\n"
+        }
+      ]
+    },
+    {
+      "id": "tx-rollback-local-initializer-after-staged-write",
+      "rule": "DUR-TRANSACTION-ROLLBACK",
+      "source": "int main(mut int b,int d){b=b+1;let int never_used=1/d;return b;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            41
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 9
+          },
+          "error": null
+        },
+        {
+          "state": [
+            41
+          ],
+          "args": [
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 3,
+            "pc": 6,
+            "offset": 54,
+            "fuel_used": 7
+          },
+          "error": null
+        },
+        {
+          "state": [
+            41
+          ],
+          "args": [
+            0
+          ],
+          "fuel": 400,
+          "prior": [
+            999
+          ],
+          "after": [
+            999
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 3,
+            "pc": 6,
+            "offset": 54,
+            "fuel_used": 7
+          },
+          "error": null
+        },
+        {
+          "state": [
+            41
+          ],
+          "args": [
+            1
+          ],
+          "fuel": 4,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 4,
+            "offset": 40,
+            "fuel_used": 4
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-rollback-prior-write-on-overflow",
+      "rule": "DUR-TRANSACTION-ROLLBACK",
+      "source": "int main(mut int b,int d){b=12;let int never_used=-d;return b;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            50
+          ],
+          "args": [
+            0
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": [
+            12
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "12",
+            "fuel_used": 6
+          },
+          "error": null
+        },
+        {
+          "state": [
+            50
+          ],
+          "args": [
+            -9223372036854775808
+          ],
+          "fuel": 400,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 2,
+            "pc": 3,
+            "offset": 31,
+            "fuel_used": 4
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-rollback-successful-prefix-replay-uses-actual-output",
+      "rule": "DUR-TRANSACTION-ROLLBACK",
+      "source": "int main(mut int balance, int delta) { balance = balance + delta; return balance; }\n",
+      "source_error": null,
+      "wire": "4455523302000000070000000007010000002b00000000010000000800000000020000000700000000060400000000",
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            9223372036854775807
+          ],
+          "args": [
+            -1
+          ],
+          "fuel": 6,
+          "prior": null,
+          "after": [
+            9223372036854775806
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "9223372036854775806",
+            "fuel_used": 6
+          },
+          "error": null
+        },
+        {
+          "state": "previous",
+          "args": [
+            -1
+          ],
+          "fuel": 6,
+          "prior": null,
+          "after": [
+            9223372036854775805
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "9223372036854775805",
+            "fuel_used": 6
+          },
+          "error": null
+        },
+        {
+          "state": "previous",
+          "args": [
+            1
+          ],
+          "fuel": 5,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 5,
+            "offset": 41,
+            "fuel_used": 5
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-legacy-old-golden-wire-and-reader-isolation",
+      "rule": "DUR-TRANSACTION-LEGACY",
+      "source": "int main(mut int balance, int delta) { balance = balance + delta; return balance; }\n",
+      "source_error": null,
+      "wire": "4455523302000000070000000007010000002b00000000010000000800000000020000000700000000060400000000",
+      "legacy": {
+        "verify": "DUR: byte 0: invalid bytecode header or size\n",
+        "run-dur2-v1": "DUR: byte 0: invalid DUR2 bytecode header or size\n"
+      },
+      "steps": [
+        {
+          "state": [
+            41,
+            1
+          ],
+          "args": null,
+          "fuel": 6,
+          "prior": null,
+          "after": [
+            42,
+            1
+          ],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 42,
+            "fuel_used": 6
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-legacy-nontransaction-sources-do-not-understand-let",
+      "rule": "DUR-TRANSACTION-LEGACY",
+      "source": "int main(){let int n=42;return n;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {
+        "check": "DUR: byte 11: unexpected token\n",
+        "check-flow": "DUR: byte 11: expected return or exhaustive if\n",
+        "check-loop": "DUR: byte 15: unexpected token\n"
+      },
+      "steps": [
+        {
+          "state": [],
+          "args": [],
+          "fuel": 2,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 2
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-legacy-loop-source-does-not-understand-relations",
+      "rule": "DUR-TRANSACTION-LEGACY",
+      "source": "int main(){if(0<=1){return 42;}return 0;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {
+        "check-loop": "DUR: byte 15: unsupported character\n"
+      },
+      "steps": [
+        {
+          "state": [],
+          "args": [],
+          "fuel": 400,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 21
+          },
+          "error": null
+        }
+      ]
+    }
+  ]
+}

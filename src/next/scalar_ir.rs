@@ -21,8 +21,8 @@ enum Ty {
     Float,
     Array(Atom, usize),
     Record(Id),
-    CheckedIndex(Id),  // Internal operand for exactly one array local.
-    CapturedField(Id), // Internal operand for exactly one compound projected write.
+    CheckedIndex(ArrayPlace, bool), // Exact place; true after a compound capture.
+    CapturedField(Id),              // Internal operand for exactly one compound projected write.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,12 @@ enum Atom {
 
 const MAX_ARRAY_LEN: usize = 64;
 const MAX_AGGREGATE_CELLS: usize = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArrayPlace {
+    Local(Id),
+    Projected(Id),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -184,7 +190,7 @@ impl Ty {
             Self::Int => Some(Atom::Int),
             Self::Bool => Some(Atom::Bool),
             Self::Float => Some(Atom::Float),
-            Self::Array(..) | Self::Record(_) | Self::CheckedIndex(_) | Self::CapturedField(_) => {
+            Self::Array(..) | Self::Record(_) | Self::CheckedIndex(..) | Self::CapturedField(_) => {
                 None
             }
         }
@@ -208,7 +214,7 @@ impl Ty {
 
     fn check_mode(self, mode: Mode, context: &str, records: &RecordTable<'_>) -> R<()> {
         match self {
-            Self::CheckedIndex(_) => {
+            Self::CheckedIndex(..) => {
                 Err("checked IR offset cannot appear in a slot or signature".into())
             }
             Self::CapturedField(_) => {
@@ -250,9 +256,9 @@ enum Op {
     MakeRecord(Id, Box<[usize]>), // Layout and literal field indices in source order.
     Field(Id),                    // Global field ID, checked against operand layout.
     Index,
-    CheckIndex(Id),
-    ReadIndexed(Id),
-    WriteIndexed(Id),
+    CheckIndex(ArrayPlace),
+    ReadIndexed(ArrayPlace),
+    WriteIndexed(ArrayPlace, bool),
     CaptureField(Id),
     WriteField { place: Id, compound: bool },
     Call(Id),
@@ -637,6 +643,25 @@ impl Builder<'_> {
         }
         Ok(id)
     }
+    fn record_place(&mut self, local: Id, path: &[String]) -> R<Id> {
+        let fields = path
+            .iter()
+            .map(|name| {
+                self.records
+                    .field_ids
+                    .get(name.as_str())
+                    .copied()
+                    .ok_or("unknown IR projected write field")
+            })
+            .collect::<Result<Box<[_]>, _>>()?;
+        let place = self.g.record_writes.places.len();
+        self.g
+            .record_writes
+            .places
+            .push(RecordPlace { local, fields });
+        Ok(place)
+    }
+
     fn body(&mut self, stmts: &[Stmt], mut at: Option<Id>, loops: Loops) -> R<Option<Id>> {
         self.scopes.push(BTreeMap::new());
         for s in stmts {
@@ -679,21 +704,7 @@ impl Builder<'_> {
                     ..
                 } => {
                     let local = self.lookup(root)?;
-                    let fields = path
-                        .iter()
-                        .map(|name| {
-                            self.records
-                                .field_ids
-                                .get(name.as_str())
-                                .copied()
-                                .ok_or("unknown IR projected write field")
-                        })
-                        .collect::<Result<Box<[_]>, _>>()?;
-                    let place = self.g.record_writes.places.len();
-                    self.g
-                        .record_writes
-                        .places
-                        .push(RecordPlace { local, fields });
+                    let place = self.record_place(local, path)?;
                     let bin = compound_op(*op);
                     if bin.is_some() {
                         self.g.blocks[i].ops.push(Op::CaptureField(place));
@@ -709,22 +720,31 @@ impl Builder<'_> {
                 }
                 Stmt::AssignIndex {
                     name,
+                    path,
                     index,
                     op,
                     value,
+                    ..
                 } => {
                     let slot = self.lookup(name)?;
+                    let place = if path.is_empty() {
+                        ArrayPlace::Local(slot)
+                    } else {
+                        ArrayPlace::Projected(self.record_place(slot, path)?)
+                    };
                     i = self.expr(i, index)?;
-                    self.g.blocks[i].ops.push(Op::CheckIndex(slot));
+                    self.g.blocks[i].ops.push(Op::CheckIndex(place));
                     let bin = compound_op(*op);
                     if bin.is_some() {
-                        self.g.blocks[i].ops.push(Op::ReadIndexed(slot));
+                        self.g.blocks[i].ops.push(Op::ReadIndexed(place));
                     }
                     i = self.expr(i, value)?;
                     if let Some(bin) = bin {
                         self.g.blocks[i].ops.push(Op::Binary(bin));
                     }
-                    self.g.blocks[i].ops.push(Op::WriteIndexed(slot));
+                    self.g.blocks[i]
+                        .ops
+                        .push(Op::WriteIndexed(place, bin.is_some()));
                 }
                 Stmt::Return(e) => {
                     i = self.expr(i, e)?;
@@ -992,6 +1012,27 @@ fn write_field_type(
     Ok(ty)
 }
 
+fn indexed_element(
+    graph: &Graph,
+    init: &[u64],
+    signature: &Signature,
+    records: &RecordTable<'_>,
+    mode: Mode,
+    place: ArrayPlace,
+    budget: &mut VerifyBudget,
+) -> VerifyResult<Ty> {
+    match place {
+        ArrayPlace::Local(id) => Ok(mutable_array_element(graph, init, signature, mode, id)?),
+        ArrayPlace::Projected(id) => {
+            let ty = write_field_type(graph, init, signature, records, mode, id, budget)?;
+            let Ty::Array(atom, _) = ty else {
+                return Err("IR indexed field mutation requires a fixed scalar array field".into());
+            };
+            Ok(Ty::from_atom(atom))
+        }
+    }
+}
+
 fn verify(
     g: &Graph,
     sig: &Signature,
@@ -1043,7 +1084,7 @@ fn verify(
                     // A checked offset is the bottom operand of its indexed
                     // assignment; it never survives to another statement.
                     match stack.first() {
-                        Some(Ty::CheckedIndex(_)) => {
+                        Some(Ty::CheckedIndex(..)) => {
                             return Err("checked IR offset crosses a statement boundary".into());
                         }
                         Some(Ty::CapturedField(_)) => {
@@ -1072,7 +1113,7 @@ fn verify(
                 }
                 Op::Write(id) => {
                     match stack.first() {
-                        Some(Ty::CheckedIndex(_)) => {
+                        Some(Ty::CheckedIndex(..)) => {
                             return Err("IR local write escapes live indexed assignment".into());
                         }
                         Some(Ty::CapturedField(_)) => {
@@ -1185,27 +1226,34 @@ fn verify(
                     };
                     stack.push(Ty::from_atom(atom));
                 }
-                Op::CheckIndex(id) => {
-                    mutable_array_element(g, &init, sig, mode, id)?;
+                Op::CheckIndex(place) => {
+                    indexed_element(g, &init, sig, records, mode, place, budget)?;
                     pop(&mut stack, Ty::Int)?;
                     if !stack.is_empty() {
                         return Err("indexed mutation must begin without live IR operands".into());
                     }
-                    stack.push(Ty::CheckedIndex(id));
+                    stack.push(Ty::CheckedIndex(place, false));
                 }
-                Op::ReadIndexed(id) => {
-                    let element = mutable_array_element(g, &init, sig, mode, id)?;
-                    if stack.as_slice() != [Ty::CheckedIndex(id)] {
+                Op::ReadIndexed(place) => {
+                    let element = indexed_element(g, &init, sig, records, mode, place, budget)?;
+                    if stack.as_slice() != [Ty::CheckedIndex(place, false)] {
                         return Err(
-                            "IR capture requires the checked offset for its array local".into()
+                            "IR capture requires the uncaptured checked offset for its array place"
+                                .into(),
                         );
                     }
+                    if !element.numeric() {
+                        return Err(
+                            "IR indexed compound mutation requires a numeric element".into()
+                        );
+                    }
+                    stack[0] = Ty::CheckedIndex(place, true);
                     stack.push(element);
                 }
-                Op::WriteIndexed(id) => {
-                    let element = mutable_array_element(g, &init, sig, mode, id)?;
+                Op::WriteIndexed(place, compound) => {
+                    let element = indexed_element(g, &init, sig, records, mode, place, budget)?;
                     pop(&mut stack, element)?;
-                    pop(&mut stack, Ty::CheckedIndex(id))?;
+                    pop(&mut stack, Ty::CheckedIndex(place, compound))?;
                     if !stack.is_empty() {
                         return Err("indexed mutation left extra IR operands".into());
                     }
@@ -1588,9 +1636,9 @@ mod tests {
         ];
         let valid = [
             Int(0),
-            CheckIndex(0),
-            ReadIndexed(0),
-            WriteIndexed(0),
+            CheckIndex(ArrayPlace::Local(0)),
+            ReadIndexed(ArrayPlace::Local(0)),
+            WriteIndexed(ArrayPlace::Local(0), true),
             Int(42),
         ];
         let check = |body: &[Op]| {
@@ -1611,31 +1659,58 @@ mod tests {
         assert!(check(&valid).is_ok());
         for (body, reason) in [
             (
-                vec![Int(0), Int(9), WriteIndexed(0), Int(42)],
-                "expected CheckedIndex(0)",
+                vec![
+                    Int(0),
+                    Int(9),
+                    WriteIndexed(ArrayPlace::Local(0), false),
+                    Int(42),
+                ],
+                "expected CheckedIndex(Local(0), false)",
             ),
             (
-                vec![Int(0), CheckIndex(0), Int(9), WriteIndexed(1), Int(42)],
-                "expected CheckedIndex(1)",
+                vec![
+                    Int(0),
+                    CheckIndex(ArrayPlace::Local(0)),
+                    Int(9),
+                    WriteIndexed(ArrayPlace::Local(1), false),
+                    Int(42),
+                ],
+                "expected CheckedIndex(Local(1), false)",
             ),
             (
-                vec![Int(0), CheckIndex(0), ReadIndexed(1)],
-                "capture requires the checked offset",
+                vec![
+                    Int(0),
+                    CheckIndex(ArrayPlace::Local(0)),
+                    ReadIndexed(ArrayPlace::Local(1)),
+                ],
+                "capture requires the uncaptured checked offset",
             ),
             (
-                vec![Int(0), CheckIndex(0), Tick],
+                vec![Int(0), CheckIndex(ArrayPlace::Local(0)), Tick],
                 "offset crosses a statement boundary",
             ),
             (
-                vec![Int(0), CheckIndex(0), Int(3), MakeArray(1), Write(0)],
+                vec![
+                    Int(0),
+                    CheckIndex(ArrayPlace::Local(0)),
+                    Int(3),
+                    MakeArray(1),
+                    Write(0),
+                ],
                 "write escapes live indexed assignment",
             ),
             (
-                vec![Int(0), CheckIndex(0), Int(3), Int(0), CheckIndex(1)],
+                vec![
+                    Int(0),
+                    CheckIndex(ArrayPlace::Local(0)),
+                    Int(3),
+                    Int(0),
+                    CheckIndex(ArrayPlace::Local(1)),
+                ],
                 "without live IR operands",
             ),
             (
-                vec![Int(0), CheckIndex(0), Int(42)],
+                vec![Int(0), CheckIndex(ArrayPlace::Local(0)), Int(42)],
                 "extra values at return",
             ),
         ] {
@@ -1646,7 +1721,13 @@ mod tests {
             record_writes: RecordWrites::default(),
             locals: vec![array],
             blocks: vec![block(
-                vec![Int(0), CheckIndex(0), Int(1), WriteIndexed(0), Int(42)],
+                vec![
+                    Int(0),
+                    CheckIndex(ArrayPlace::Local(0)),
+                    Int(1),
+                    WriteIndexed(ArrayPlace::Local(0), false),
+                    Int(42),
+                ],
                 Exit::Return,
             )],
         };
@@ -1668,7 +1749,7 @@ mod tests {
             (
                 Signature {
                     params: vec![],
-                    ret: Ty::CheckedIndex(0),
+                    ret: Ty::CheckedIndex(ArrayPlace::Local(0), false),
                 },
                 "offset cannot appear",
             ),
@@ -1693,9 +1774,18 @@ mod tests {
                     [init.as_slice(), &[Op::Bool(true)]].concat(),
                     Exit::If(1, 2),
                 ),
-                block(vec![Int(0), CheckIndex(0)], Exit::Jump(3)),
-                block(vec![Int(0), CheckIndex(1)], Exit::Jump(3)),
-                block(vec![Int(1), WriteIndexed(0), Int(42)], Exit::Return),
+                block(
+                    vec![Int(0), CheckIndex(ArrayPlace::Local(0))],
+                    Exit::Jump(3),
+                ),
+                block(
+                    vec![Int(0), CheckIndex(ArrayPlace::Local(1))],
+                    Exit::Jump(3),
+                ),
+                block(
+                    vec![Int(1), WriteIndexed(ArrayPlace::Local(0), false), Int(42)],
+                    Exit::Return,
+                ),
             ],
         };
         let error = verify(
@@ -2116,6 +2206,136 @@ mod tests {
             wrong_atom.contains("expected Array(Int, 2)"),
             "{wrong_atom}"
         );
+    }
+
+    #[test]
+    fn projected_offsets_cannot_change_roots_paths_or_capture_state() {
+        let p = super::super::parse::parse(
+            "struct Boxed { int[1] first; int[1] second; bool[1] flags; int plain; } int main(){return 0;}"
+        ).unwrap();
+        let records = RecordTable::from_program(&p);
+        let id = records.ids["Boxed"];
+        let fields = ["first", "second", "flags", "plain"];
+        let projected = ArrayPlace::Projected(0);
+        let other = ArrayPlace::Projected(1);
+        let standalone = ArrayPlace::Local(1);
+        use Op::{Bool, CheckIndex, Int, MakeArray, MakeRecord, ReadIndexed, Write, WriteIndexed};
+        let init = [
+            Int(1),
+            MakeArray(1),
+            Int(2),
+            MakeArray(1),
+            Bool(false),
+            MakeArray(1),
+            Int(3),
+            MakeRecord(id, Box::new([0, 1, 2, 3])),
+            Write(0),
+            Int(4),
+            MakeArray(1),
+            Write(1),
+        ];
+        let run = |ops: &[Op]| {
+            let graph = Graph {
+                locals: vec![Ty::Record(id), Ty::Array(Atom::Int, 1)],
+                record_writes: RecordWrites {
+                    places: fields
+                        .iter()
+                        .map(|name| RecordPlace {
+                            local: 0,
+                            fields: Box::new([records.field_ids[*name]]),
+                        })
+                        .collect(),
+                    writable: BTreeSet::from([0]),
+                },
+                blocks: vec![block([init.as_slice(), ops].concat(), Exit::Return)],
+            };
+            verify(
+                &graph,
+                &Signature {
+                    params: vec![],
+                    ret: Ty::Int,
+                },
+                &[],
+                &records,
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+        };
+        assert!(run(&[
+            Int(0),
+            CheckIndex(projected),
+            Int(42),
+            WriteIndexed(projected, false),
+            Int(42),
+        ])
+        .is_ok());
+        assert!(run(&[
+            Int(0),
+            CheckIndex(projected),
+            ReadIndexed(projected),
+            Int(41),
+            Op::Binary(Binary::Add),
+            WriteIndexed(projected, true),
+            Int(42),
+        ])
+        .is_ok());
+        for (ops, reason) in [
+            (
+                vec![
+                    Int(0),
+                    CheckIndex(projected),
+                    Int(1),
+                    WriteIndexed(other, false),
+                ],
+                "CheckedIndex(Projected(1), false)",
+            ),
+            (
+                vec![
+                    Int(0),
+                    CheckIndex(projected),
+                    Int(1),
+                    WriteIndexed(standalone, false),
+                ],
+                "CheckedIndex(Local(1), false)",
+            ),
+            (
+                vec![
+                    Int(0),
+                    CheckIndex(projected),
+                    Int(1),
+                    WriteIndexed(projected, true),
+                ],
+                "CheckedIndex(Projected(0), true)",
+            ),
+            (
+                vec![
+                    Int(0),
+                    CheckIndex(projected),
+                    ReadIndexed(projected),
+                    WriteIndexed(projected, false),
+                ],
+                "CheckedIndex(Projected(0), false)",
+            ),
+            (
+                vec![Int(0), CheckIndex(projected), ReadIndexed(other)],
+                "uncaptured checked offset",
+            ),
+            (
+                vec![
+                    Int(0),
+                    CheckIndex(ArrayPlace::Projected(2)),
+                    ReadIndexed(ArrayPlace::Projected(2)),
+                ],
+                "requires a numeric element",
+            ),
+            (
+                vec![Int(0), CheckIndex(ArrayPlace::Projected(3))],
+                "requires a fixed scalar array field",
+            ),
+        ] {
+            let error = run(&ops).unwrap_err().diagnostic();
+            assert!(error.contains(reason), "{error:?} lacked {reason:?}");
+        }
     }
 
     #[test]

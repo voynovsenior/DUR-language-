@@ -277,3 +277,42 @@ fn projection_budget_accounts_for_literals_calls_and_branch_stack_values() {
         assert!(out.stderr.is_empty(), "{out:?}");
     }
 }
+
+#[test]
+fn projected_array_mutation_agrees_with_ast_for_values_and_bounds_priority() {
+    let d = Fixture::new();
+    let declaration = "struct Outer{Inner child;} struct Inner{int[2] values;}";
+    let initial = "mut Outer r=Outer{child:Inner{values:[20,22]}}; Outer saved=r;";
+    for (mutation, code, stdout, trap) in [
+        (
+            "r.child.values[0]+=r.child.values[1];",
+            0,
+            &b"42
+"[..],
+            None,
+        ),
+        (
+            "r.child.values[-1]=1/0;",
+            1,
+            &b""[..],
+            Some("DUR: execution trap: index out of bounds"),
+        ),
+        (
+            "r.child.values[2]+=1/0;",
+            1,
+            &b""[..],
+            Some("DUR: execution trap: index out of bounds"),
+        ),
+    ] {
+        let tail = format!("{initial}{mutation} if (saved.child.values[0]==20) {{return r.child.values[0];}} return 0;");
+        d.put("main.dur", &format!("{declaration} int main(){{{tail}}}"));
+        d.put("reference.dur", &format!(
+            "{declaration} struct Guard{{bool ok;Option<int> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<int>::None}}).ok){{{tail}}}return 0;}}"
+        ));
+        assert!(projects(&d.rust("main.dur"), "main"));
+        assert!(!projects(&d.rust("reference.dur"), "main"));
+        for profile in ["debug", "speed", "size"] {
+            equivalent(&d, profile, code, stdout, trap);
+        }
+    }
+}

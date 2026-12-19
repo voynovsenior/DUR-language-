@@ -254,16 +254,64 @@ fn visit_expr_calls(
     Ok(())
 }
 
-const PROJECTION: &str = "@associated-projection:";
+// Source names cannot contain '@', '$', ':', or ','.
+const PROJECTION: &str = "@associated-projection$";
+const PENDING_NOMINAL: &str = "@pending-projected-nominal:";
 
 pub(super) fn projection_name(tag: &str, owner: &str, member: &str) -> String {
-    format!("{PROJECTION}{tag}:{owner}:{member}")
+    format!("{PROJECTION}{tag}${owner}${member}")
 }
 
 pub(super) fn projection_parts(name: &str) -> Option<(&str, &str, &str)> {
-    let (tag, rest) = name.strip_prefix(PROJECTION)?.split_once(':')?;
-    let (owner, member) = rest.split_once(':')?;
+    let (tag, rest) = name.strip_prefix(PROJECTION)?.split_once('$')?;
+    let (owner, member) = rest.split_once('$')?;
+    if !matches!(tag, "int" | "bool" | "float64")
+        || owner.is_empty()
+        || member.is_empty()
+        || member.contains(['$', ':', ','])
+        || owner.contains([':', ','])
+    {
+        return None;
+    }
     Some((tag, owner, member))
+}
+
+pub(super) fn pending_nominal(base: &str, signature: &str) -> String {
+    format!("{PENDING_NOMINAL}{signature}:{base}")
+}
+
+pub(super) fn pending_nominal_parts(name: &str) -> Option<(&str, &str)> {
+    let (signature, base) = name.strip_prefix(PENDING_NOMINAL)?.split_once(':')?;
+    if base.is_empty() || base.contains(':') {
+        return None;
+    }
+    Some((base, signature))
+}
+
+pub(super) fn map_pending_args(
+    signature: &str,
+    mut on_projection: impl FnMut(&str, &str, &str) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut args = Vec::new();
+    let mut projected = false;
+    for arg in signature.split(',') {
+        if args.len() == super::generic_records::MAX_PARAMS {
+            return Err("too many pending projected nominal arguments".into());
+        }
+        let mapped = if let Some((tag, owner, member)) = projection_parts(arg) {
+            projected = true;
+            on_projection(tag, owner, member)?
+        } else if matches!(arg, "int" | "bool" | "float64") {
+            arg.to_owned()
+        } else {
+            return Err("invalid pending projected nominal argument".into());
+        };
+        args.push(mapped);
+    }
+    if !projected {
+        return Err("pending nominal application has no associated projection".into());
+    }
+    Ok(args.join(","))
 }
 
 // None marks an ambiguous trait/target pair, never a missing pair.
@@ -275,40 +323,55 @@ struct Projections<'a> {
 }
 
 impl<'a> Projections<'a> {
+    fn resolve_projection(&self, tag: &str, owner: &str, member: &str) -> Result<&Type, String> {
+        let members = self
+            .members
+            .get(owner)
+            .filter(|members| members.contains(member))
+            .ok_or_else(|| {
+                format!("undeclared associated type {owner}::{member} in concrete projection")
+            })?;
+        let implementation = self
+            .implementations
+            .get(owner)
+            .and_then(|by_scalar| by_scalar.get(tag))
+            .ok_or_else(|| format!("concrete projection has no linked impl of {owner} for {tag}"))?
+            .ok_or_else(|| {
+                format!("concrete projection has conflicting impls of {owner} for {tag}")
+            })?;
+        check_impl(implementation, Some(members))?;
+        implementation
+            .associated_types
+            .iter()
+            .find(|(name, _)| name == member)
+            .map(|(_, ty)| ty)
+            .ok_or_else(|| format!("missing associated type binding {owner}::{member}"))
+    }
+
+    fn resolve_nominal(&self, name: &mut String) -> Result<(), String> {
+        if let Some((base, signature)) = pending_nominal_parts(name) {
+            let signature = map_pending_args(signature, |tag, owner, member| {
+                scalar_tag(self.resolve_projection(tag, owner, member)?)
+                    .map(str::to_owned)
+                    .ok_or_else(|| {
+                        format!("projected nominal argument {owner}::{member} is not scalar")
+                    })
+            })?;
+            *name = super::generic_records::application(base, &signature);
+        }
+        Ok(())
+    }
+
     fn resolve_type(&self, ty: &mut Type) -> Result<(), String> {
         match ty {
             Type::Named(name) => {
-                let Some((tag, owner, member)) = projection_parts(name) else {
-                    return Ok(());
-                };
-                let members = self
-                    .members
-                    .get(owner)
-                    .filter(|members| members.contains(member))
-                    .ok_or_else(|| {
-                        format!(
-                            "undeclared associated type {owner}::{member} in concrete projection"
-                        )
-                    })?;
-                let implementation = self
-                    .implementations
-                    .get(owner)
-                    .and_then(|by_scalar| by_scalar.get(tag))
-                    .ok_or_else(|| {
-                        format!("concrete projection has no linked impl of {owner} for {tag}")
-                    })?
-                    .ok_or_else(|| {
-                        format!("concrete projection has conflicting impls of {owner} for {tag}")
-                    })?;
-                check_impl(implementation, Some(members))?;
-                let resolved = implementation
-                    .associated_types
-                    .iter()
-                    .find(|(name, _)| name == member)
-                    .map(|(_, ty)| ty.clone())
-                    .ok_or_else(|| format!("missing associated type binding {owner}::{member}"))?;
-                *ty = resolved;
+                if let Some((tag, owner, member)) = projection_parts(name) {
+                    *ty = self.resolve_projection(tag, owner, member)?.clone();
+                } else {
+                    self.resolve_nominal(name)?;
+                }
             }
+            Type::RecordRef(name, _) => self.resolve_nominal(name)?,
             Type::Array(inner, _) | Type::Option(inner) => self.resolve_type(inner)?,
             Type::Result(ok, err) => {
                 self.resolve_type(ok)?;
@@ -342,6 +405,7 @@ impl<'a> Projections<'a> {
                 Stmt::Match { value, arms } => {
                     self.expr(value)?;
                     for arm in arms {
+                        self.resolve_nominal(&mut arm.enum_name)?;
                         self.body(&mut arm.body)?;
                     }
                 }
@@ -365,7 +429,8 @@ impl<'a> Projections<'a> {
                 self.expr(left)?;
                 self.expr(right)?;
             }
-            Expr::Record(_, fields) => {
+            Expr::Record(name, fields) => {
+                self.resolve_nominal(name)?;
                 for (_, value) in fields {
                     self.expr(value)?;
                 }
@@ -376,7 +441,13 @@ impl<'a> Projections<'a> {
                     self.expr(arg)?;
                 }
             }
-            Expr::Call(_, args) | Expr::Array(args) | Expr::Variant(_, _, args) => {
+            Expr::Variant(name, _, args) => {
+                self.resolve_nominal(name)?;
+                for arg in args {
+                    self.expr(arg)?;
+                }
+            }
+            Expr::Call(_, args) | Expr::Array(args) => {
                 for arg in args {
                     self.expr(arg)?;
                 }
@@ -442,4 +513,39 @@ pub(super) fn normalize_projections(program: &mut Program) -> Result<(), String>
         .map_err(|why| format!("{}: {why}", function.name))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::next::generic_records;
+
+    #[test]
+    fn pending_nominal_never_decodes_as_a_canonical_application() {
+        let marker = projection_name("int", "pkg.Trait", "Out");
+        let signature = format!("{marker},float64");
+        let key = pending_nominal("Box", &signature);
+        assert!(generic_records::split_application(&key).is_none());
+        let (base, args) = pending_nominal_parts(&key).unwrap();
+        let proved = map_pending_args(args, |tag, owner, member| {
+            assert_eq!((tag, owner, member), ("int", "pkg.Trait", "Out"));
+            Ok("bool".into())
+        })
+        .unwrap();
+        let normalized = generic_records::application(base, &proved);
+        assert_eq!(
+            generic_records::split_application(&normalized),
+            Some(("Box", "bool,float64"))
+        );
+        for malformed in [
+            "int",
+            "@associated-projection$bogus$tag$Member",
+            "@associated-projection$int$pkg.Trait$",
+            "@associated-projection$int$pkg.Trait$Out$Tail",
+            "@associated-projection$int$pkg.Trait$Out,bool,int",
+            "@associated-projection$int$pkg.Trait$Out,",
+        ] {
+            assert!(map_pending_args(malformed, |_, _, _| Ok("int".into())).is_err());
+        }
+    }
 }

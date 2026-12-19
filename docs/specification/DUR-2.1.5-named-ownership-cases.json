@@ -75,6 +75,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-OWN-GENERIC-PROJECTIONS": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -1035,6 +1040,56 @@
       "expected": {
         "stage": "ownership",
         "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p.right.n'"
+      }
+    },
+    {
+      "id": "generic-exclusive-path-and-alias-normalization",
+      "rule": "DUR-OWN-GENERIC-PROJECTIONS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Slot<A,B>{A value;B flag;}\nmut ref int open(mut ref Slot<int64,bool> x) from x.value {return mut ref x.value;}\nref int observe(mut ref Slot<int,bool> x) from x.value {return ref x.value;}\nint main(){mut Slot<int,bool> p=Slot<int64,bool>{value:21,flag:true};mut ref int x=open(mut ref p);*x=42;return p.value;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "generic-shared-field-by-instantiated-path",
+      "rule": "DUR-OWN-GENERIC-PROJECTIONS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Slot<A,B>{A value;B flag;}\nmut ref int open(mut ref Slot<int64,bool> x) from x.value {return mut ref x.value;}\nref int observe(mut ref Slot<int,bool> x) from x.value {return ref x.value;}\nref bool flag(ref Slot<int64,bool> p) from p.flag {return ref p.flag;} int main(){return 0;}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "generic-returned-shared-keeps-exclusive-owner-guard",
+      "rule": "DUR-OWN-GENERIC-PROJECTIONS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Slot<A,B>{A value;B flag;}\nmut ref int open(mut ref Slot<int64,bool> x) from x.value {return mut ref x.value;}\nref int observe(mut ref Slot<int,bool> x) from x.value {return ref x.value;}\nint main(){mut Slot<int,bool> p=Slot<int,bool>{value:42,flag:false};ref int x=observe(mut ref p);p.flag=true;return *x;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'p.flag'"
+      }
+    },
+    {
+      "id": "generic-exclusive-cannot-return-local-leaf",
+      "rule": "DUR-OWN-GENERIC-PROJECTIONS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Slot<A,B>{A value;B flag;}\nmut ref int open(mut ref Slot<int64,bool> x) from x.value {return mut ref x.value;}\nref int observe(mut ref Slot<int,bool> x) from x.value {return ref x.value;}\nmut ref int bad(mut ref int caller) from caller {mut Slot<int,bool> p=Slot<int,bool>{value:42,flag:false};return open(mut ref p);} int main(){return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "bad: DUR-O005: returned reference does not originate from borrowed parameter 'caller' with the declared loan kind"
       }
     }
   ],

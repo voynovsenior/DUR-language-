@@ -1,10 +1,10 @@
 //! Explicit file capabilities around the pure caller-seeded VM profile.
 use durc::bytecode::{
     decode_dur3_state, decode_dur3_state_text, encode_dur3_batch, encode_dur3_state,
-    encode_dur3_state_text, verify_dur3, verify_dur3_batch, Dur3BatchResult, Dur3Outcome,
-    Dur3Result, DUR3_ARGS_PROFILE_ID, DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES,
-    DUR3_MAX_BATCH_STEPS, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS, DUR3_MAX_STATE_TEXT_BYTES,
-    DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
+    encode_dur3_state_text, verify_dur3, verify_dur3_batch, Dur3BatchOutcome, Dur3BatchResult,
+    Dur3Outcome, Dur3Result, DUR3_ARGS_PROFILE_ID, DUR3_BATCH_ARGS_PROFILE_ID,
+    DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES, DUR3_MAX_BATCH_STEPS, DUR3_MAX_STATE_BYTES,
+    DUR3_MAX_STATE_SLOTS, DUR3_MAX_STATE_TEXT_BYTES, DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
 };
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -256,15 +256,47 @@ pub(super) fn run_batch(
     let batch = verify_dur3_batch(&bounded_read(Path::new(batch), DUR3_MAX_BATCH_BYTES)?)?;
     let input = decode_dur3_state(&bounded_read(Path::new(input), DUR3_MAX_STATE_BYTES)?)?;
     let outcome = batch.execute_transaction(&input)?;
+    Ok(publish_batch_outcome(
+        output,
+        outcome,
+        batch.step_count(),
+        DUR3_BATCH_PROFILE_ID,
+    )?)
+}
+
+pub(super) fn run_batch_with_arguments(
+    batch: &str,
+    state: &str,
+    arguments: &str,
+    output: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let batch = verify_dur3_batch(&bounded_read(Path::new(batch), DUR3_MAX_BATCH_BYTES)?)?;
+    let state = decode_dur3_state(&bounded_read(Path::new(state), DUR3_MAX_STATE_BYTES)?)?;
+    let arguments = decode_dur3_state(&bounded_read(Path::new(arguments), DUR3_MAX_STATE_BYTES)?)?;
+    let outcome = batch.execute_with_arguments(&state, &arguments)?;
+    Ok(publish_batch_outcome(
+        output,
+        outcome,
+        batch.step_count(),
+        DUR3_BATCH_ARGS_PROFILE_ID,
+    )?)
+}
+
+fn publish_batch_outcome(
+    output: &str,
+    outcome: Dur3BatchOutcome,
+    steps: usize,
+    profile: &str,
+) -> io::Result<()> {
     let used = outcome.fuel_used;
     let stdout = io::stdout();
     match outcome.result {
         Dur3BatchResult::Committed { value, state } => {
-            publish(Path::new(output), &encode_dur3_state(&state)?)?;
-            let steps = batch.step_count();
+            let bytes = encode_dur3_state(&state).map_err(io::Error::other)?;
+            publish(Path::new(output), &bytes)?;
             let _ = writeln!(
                 stdout.lock(),
-                r#"{{"profile":"{DUR3_BATCH_PROFILE_ID}","outcome":"committed","steps":{steps},"value":"{value}","fuel_used":{used}}}"#
+                r#"{{"profile":"{profile}","outcome":"committed","steps":{steps},"value":"{value}","fuel_used":{used}}}"#
             );
         }
         Dur3BatchResult::RolledBack {
@@ -276,7 +308,7 @@ pub(super) fn run_batch(
             let code = code.code();
             writeln!(
                 stdout.lock(),
-                r#"{{"profile":"{DUR3_BATCH_PROFILE_ID}","outcome":"rolled_back","step":{step},"trap":{code},"pc":{pc},"offset":{offset},"fuel_used":{used}}}"#
+                r#"{{"profile":"{profile}","outcome":"rolled_back","step":{step},"trap":{code},"pc":{pc},"offset":{offset},"fuel_used":{used}}}"#
             )?;
         }
     }

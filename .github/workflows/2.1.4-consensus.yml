@@ -45,6 +45,11 @@ jobs:
           python3 tools/release/consensus_compare214.py collect \
             --profile dur3-transaction-v1 --report transaction.json --cpu "$EXPECTED_CPU" \
             --commit "$GITHUB_SHA" --rust "$RUSTUP_TOOLCHAIN" > transaction-receipt.json
+      - name: Check the additional DUR3 source and read-only arguments draft
+        if: github.ref == 'refs/heads/dev/dur-2.1.5-readiness'
+        run: |
+          python3 -B -m unittest discover -s tools/release -p test_dur3_source_draft215.py
+          python3 -B tools/release/dur3_source_draft215.py --dur target/release/dur
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: consensus-v1-${{ matrix.cpu }}-${{ github.run_attempt }}

@@ -417,11 +417,14 @@ fn stmt(
         }
         Stmt::AssignIndex {
             name,
+            path,
             index,
             op,
             value,
+            ..
         } => {
-            let dst = local(name);
+            let mut dst = String::new();
+            emit_field_path(&mut dst, name, path);
             out.push_str("{ let dur_idx_value = ");
             expr(out, index, type_params, features);
             write!(out, "; let dur_idx_slot = dur_offset(dur_idx_value, {dst}.len()); let dur_idx_result = ").unwrap();

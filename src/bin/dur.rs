@@ -126,6 +126,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, batch, state, output] if cmd == "run-dur3-batch" => {
             transaction214::run_batch(batch, state, output)?;
         }
+        [cmd, batch, state, arguments, output] if cmd == "run-dur3-batch-args-v1" => {
+            transaction214::run_batch_with_arguments(batch, state, arguments, output)?;
+        }
         [cmd, program, state, arguments, output] if cmd == "run-dur3-args-v1" => {
             transaction214::run_with_arguments(program, state, arguments, output, bytecode::DUR3_DEFAULT_FUEL)?;
         }
@@ -140,7 +143,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur run-dur3-args-v1 PROGRAM.durb STATE_IN.d3s ARGS_IN.d3s NEW_STATE.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur import-dur3-state-text INPUT.d3t NEW.d3s | dur export-dur3-state-text INPUT.d3s NEW.d3t | dur make-dur3-batch NEW.d3b FUEL PROGRAM.durb [FUEL PROGRAM.durb ...] | dur run-dur3-batch INPUT.d3b INPUT.d3s NEW.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version | dur --protocol-json"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur run-dur3-args-v1 PROGRAM.durb STATE_IN.d3s ARGS_IN.d3s NEW_STATE.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur import-dur3-state-text INPUT.d3t NEW.d3s | dur export-dur3-state-text INPUT.d3s NEW.d3t | dur make-dur3-batch NEW.d3b FUEL PROGRAM.durb [FUEL PROGRAM.durb ...] | dur run-dur3-batch INPUT.d3b INPUT.d3s NEW.d3s | dur run-dur3-batch-args-v1 INPUT.d3b STATE_IN.d3s ARGS_IN.d3s NEW_STATE.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version | dur --protocol-json"
                     .into(),
             )
         }

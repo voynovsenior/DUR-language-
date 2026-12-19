@@ -1,4 +1,4 @@
-"""Real Linux provider object, ABI verification and separate C linkage acceptance."""
+"""Real ELF/Mach-O provider objects and separately linked consumers."""
 import hashlib
 import json
 import os
@@ -16,10 +16,12 @@ TOOL = Path(__file__).with_name("dur_provider.py").resolve()
 EXAMPLE = TOOL.parents[2] / "examples/separate_provider215"
 COMPILER = os.environ.get("DUR_TEST_COMPILER")
 HOST_ARCH = platform.machine()
-SUPPORTED = sys.platform == "linux" and HOST_ARCH in ("x86_64", "aarch64") and shutil.which("cc")
+MAC = sys.platform == "darwin" and HOST_ARCH == "arm64"
+SUPPORTED = (MAC or (sys.platform == "linux" and HOST_ARCH in ("x86_64", "aarch64"))) and shutil.which("cc")
+HOST_TARGET = "macos-arm64" if MAC else "linux-" + HOST_ARCH + "-gnu"
 
 
-@unittest.skipUnless(SUPPORTED and COMPILER, "requires GNU Linux x86-64 or AArch64, cc, rustc target and DUR_TEST_COMPILER")
+@unittest.skipUnless(SUPPORTED and COMPILER, "requires native GNU Linux or Apple Silicon, cc, rustc target, and DUR_TEST_COMPILER")
 class ProviderObjects(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -48,7 +50,8 @@ class ProviderObjects(unittest.TestCase):
         self.assertEqual(first.read_bytes(), second.read_bytes())
         with ZipFile(first) as archive:
             self.assertEqual(archive.namelist(), ["module.duri", "module.h", "module.o", "receipt.json"])
-            self.assertTrue(archive.read("module.o").startswith(b"\x7fELF"))
+            output = archive.read("module.o")
+            self.assertTrue(output.startswith(b"\xcf\xfa\xed\xfe" if MAC else b"\x7fELF"))
             self.assertNotIn(b"increment", archive.read("module.h"))
         program = self.root / "checked consumer"
         self.assertEqual(self.run_tool("link", self.interface, "math", first, EXAMPLE / "harness.c",
@@ -129,7 +132,7 @@ class ProviderObjects(unittest.TestCase):
         result = self.run_tool("link-dur-many", consumer, binary, *bindings["scale"], *bindings["math"])
         proof = json.loads(result)
         self.assertEqual(proof["format"], "dur-multi-provider-link-v1")
-        self.assertEqual(proof["target"], "linux-" + HOST_ARCH + "-gnu")
+        self.assertEqual(proof["target"], HOST_TARGET)
         self.assertEqual(proof["binary_pin"], "sha256:" + hashlib.sha256(binary.read_bytes()).hexdigest())
         self.assertEqual(subprocess.check_output([binary], timeout=30), b"42\n")
         self.assertEqual([row["module"] for row in proof["providers"]], ["lib.math", "lib.scale"])
@@ -146,9 +149,11 @@ class ProviderObjects(unittest.TestCase):
             self.assertEqual(len(row["exports"]), 1 if module == "math" else 2)  # retains unused backup()
             self.assertTrue(names.isdisjoint(row["exports"]))
             names.update(row["exports"])
-        exported = subprocess.check_output(["nm", "-g", "--defined-only", "--format=posix", binary], text=True)
-        self.assertEqual(names, {row.split()[0] for row in exported.splitlines()
-                                 if row.startswith("dur_provider_v1_")})
+        flags = ["-g", "-U", "-P"] if MAC else ["-g", "--defined-only", "--format=posix"]
+        exported = subprocess.check_output(["nm", *flags, binary], text=True)
+        prefix = "_dur_provider_v1_" if MAC else "dur_provider_v1_"
+        self.assertEqual(names, {row.split()[0][1 if MAC else 0:] for row in exported.splitlines()
+                                 if row.startswith(prefix)})
         absent = self.root / "not-linked"
         self.run_tool("link-dur-many", consumer, absent, *bindings["math"], *bindings["math"],
                       error="duplicate provider module binding")
@@ -169,7 +174,7 @@ class ProviderObjects(unittest.TestCase):
         pin = self.run_tool("build", EXAMPLE / "math.dur", self.interface, "math", artifact)
         output = self.root / "must-not-link"
         self.run_tool("link-dur", self.interface, "math", artifact, EXAMPLE / "main.dur", output,
-                      "--artifact-pin", pin, "--linker", driver, error="GNU link driver target mismatch")
+                      "--artifact-pin", pin, "--linker", driver, error="link driver target mismatch")
         self.assertFalse(output.exists())
 
     @unittest.skipUnless(HOST_ARCH == "aarch64", "requires native AArch64 GNU, not x86/QEMU cross-run")
@@ -283,6 +288,81 @@ class ProviderObjects(unittest.TestCase):
                       *entries["scale"], *tools, error="provider receipt does not match target")
         self.assertFalse(bad.exists())
 
+    @unittest.skipUnless(sys.platform == "linux" and os.environ.get("DUR_TEST_MACOS_CROSS") == "1",
+                         "enable the installed Apple Rust target to verify genuine cross-built Mach-O")
+    def test_cross_built_macos_object_can_be_inspected_without_link_tools(self):
+        target = ("--target", "macos-arm64")
+        archive = self.root / "provider-mac.zip"
+        pin = self.run_tool("build", EXAMPLE / "math.dur", self.interface, "math", archive, *target)
+        self.assertEqual(pin, "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest())
+        with ZipFile(archive) as bundle:
+            native = bundle.read("module.o")
+            self.assertEqual(struct.unpack_from("<4I", native), (0xFEEDFACF, 0x0100000C, 0, 1))
+            self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], "macos-arm64")
+            raw = Path(bundle.extract("module.o", self.root))
+        inspected = subprocess.check_output([sys.executable, TOOL, "inspect", self.interface, "math", archive,
+                                             *target, "--artifact-pin", pin, "--compiler", self.compiler],
+                                            env=dict(os.environ, PATH=""), timeout=30)
+        proof = json.loads(inspected)
+        self.assertEqual(proof["target"], "macos-arm64")
+        self.assertEqual(proof["object_pin"], "sha256:" + hashlib.sha256(native).hexdigest())
+        self.run_tool("inspect", EXAMPLE / "scale.duri", "math", archive, *target, "--artifact-pin", pin,
+                      error="provider does not match expected interface")
+        mismatch = subprocess.run([self.compiler, "verify-interface-object", "--target",
+                                   "linux-aarch64-gnu", self.interface, "math", raw],
+                                  capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("requested target", mismatch.stderr)
+        elf = self.root / "elf.zip"
+        self.run_tool("build", EXAMPLE / "math.dur", self.interface, "math", elf)
+        with ZipFile(elf) as bundle:
+            wrong = self.root / "elf-as-macho.o"
+            wrong.write_bytes(bundle.read("module.o"))
+        mismatch = subprocess.run([self.compiler, "verify-interface-object", *target, self.interface, "math", wrong],
+                                  capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("Mach-O object", mismatch.stderr)
+        self.run_tool("link-dur", self.interface, "math", archive, EXAMPLE / "main.dur", self.root / "not-linked",
+                      *target, "--artifact-pin", pin, error="requires a native Apple Silicon host")
+        self.assertFalse((self.root / "not-linked").exists())
+
+    @unittest.skipUnless(MAC, "requires native Apple Silicon macOS and Xcode tools")
+    def test_native_macos_arm64_provider_links_and_runs_real_dur(self):
+        self.assertEqual(os.uname().machine, "arm64")
+        with Path(self.compiler).open("rb") as file:
+            host_header = file.read(32)
+        self.assertEqual(struct.unpack_from("<4I", host_header), (0xFEEDFACF, 0x0100000C, 0, 2))
+        descriptors = []
+        for module in ("math", "scale"):
+            provider = self.root / (module + ".dur")
+            provider.write_bytes((EXAMPLE / (module + ".dur")).read_bytes())
+            expected = EXAMPLE / (module + ".duri")
+            archive = self.root / (module + "-mac.zip")
+            pin = self.run_tool("build", provider, expected, "calc", archive)
+            provider.unlink()
+            with ZipFile(archive) as bundle:
+                self.assertEqual(struct.unpack_from("<4I", bundle.read("module.o")), (0xFEEDFACF, 0x0100000C, 0, 1))
+                self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], "macos-arm64")
+            descriptors.extend(("--provider", expected, "calc", archive, pin))
+            proof = json.loads(self.run_tool("inspect", expected, "calc", archive, "--target", "macos-arm64",
+                                            "--artifact-pin", pin))
+            self.assertEqual(proof["artifact_pin"], pin)
+        source = self.root / "main.dur"
+        source.write_bytes((EXAMPLE / "main-many.dur").read_bytes())
+        binary = self.root / "dur-mac-app"
+        proof = json.loads(self.run_tool("link-dur-many", source, binary, *descriptors))
+        self.assertEqual(proof["target"], "macos-arm64")
+        data = binary.read_bytes()
+        self.assertEqual(struct.unpack_from("<4I", data), (0xFEEDFACF, 0x0100000C, 0, 2))
+        self.assertEqual(proof["binary_pin"], "sha256:" + hashlib.sha256(data).hexdigest())
+        self.assertEqual(subprocess.check_output([binary], timeout=30), b"42\n")
+        exports = {name for row in proof["providers"] for name in row["exports"]}
+        self.assertEqual(len(exports), 3)
+        listing = subprocess.check_output(["nm", "-g", "-U", "-P", binary], text=True, timeout=30)
+        self.assertEqual(exports, {row.split()[0][1:] for row in listing.splitlines()
+                                   if row.startswith("_dur_provider_v1_")})
+        print("Native Apple Silicon: arm64 Mach-O executable, two providers, direct DUR result 42")
+
     def test_wrong_interface_object_and_artifact_cannot_be_substituted(self):
         provider = self.root / "other.dur"
         provider.write_bytes(b"module lib.math; pub pure bool answer(int x,bool enabled){return enabled;}\n")
@@ -326,4 +406,7 @@ if __name__ == "__main__":
         if not (SUPPORTED and HOST_ARCH == "aarch64" and COMPILER
                 and Path(COMPILER).is_file() and shutil.which("nm")):
             sys.exit("required native Linux AArch64 GNU provider lane is unavailable")
+    if os.environ.get("DUR_TEST_REQUIRE_NATIVE_MACOS_ARM64") == "1":
+        if not (SUPPORTED and MAC and COMPILER and Path(COMPILER).is_file() and shutil.which("nm")):
+            sys.exit("required native Apple Silicon macOS provider lane is unavailable")
     unittest.main(verbosity=2)

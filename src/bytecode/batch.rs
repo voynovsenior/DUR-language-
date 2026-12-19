@@ -1,11 +1,14 @@
 //! Strict bounded composition of existing no-host DUR3 transactions.
 use super::{
-    read, verify_dur3, Dur2Trap, Dur3RequestError, Dur3Result, Error, VerifiedDur3, DUR3_MAX_FUEL,
-    MAX_BYTECODE_BYTES,
+    read, verify_dur3, Dur2Trap, Dur3ArgsError, Dur3RequestError, Dur3Result, Error, VerifiedDur3,
+    DUR3_MAX_FUEL, MAX_BYTECODE_BYTES,
 };
+
+use std::fmt;
 
 const MAGIC: &[u8] = b"D3B1";
 pub const DUR3_BATCH_PROFILE_ID: &str = "dur3-batch-v1";
+pub const DUR3_BATCH_ARGS_PROFILE_ID: &str = "dur3-batch-args-v1";
 pub const DUR3_MAX_BATCH_STEPS: usize = 16;
 pub const DUR3_MAX_BATCH_BYTES: usize = 256 * 1024;
 
@@ -28,6 +31,54 @@ pub struct Dur3BatchOutcome {
     pub fuel_used: u64,
     pub result: Dur3BatchResult,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dur3BatchArgsError {
+    SlotCount {
+        expected: usize,
+        state: usize,
+        arguments: usize,
+    },
+    ReadOnlyWrite {
+        step: usize,
+        slot: usize,
+        pc: u32,
+        offset: u32,
+    },
+    Execution(Dur3RequestError),
+}
+
+impl fmt::Display for Dur3BatchArgsError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::SlotCount {
+                expected,
+                state,
+                arguments,
+            } => Dur3ArgsError::SlotCount {
+                expected,
+                state,
+                arguments,
+            }
+            .fmt(out),
+            Self::ReadOnlyWrite {
+                step,
+                slot,
+                pc,
+                offset,
+            } => {
+                write!(
+                    out,
+                    "D3B1 step {step}: {}",
+                    Dur3ArgsError::ReadOnlyWrite { slot, pc, offset }
+                )
+            }
+            Self::Execution(error) => error.fmt(out),
+        }
+    }
+}
+
+impl std::error::Error for Dur3BatchArgsError {}
 
 #[derive(Debug)]
 pub struct VerifiedDur3Batch {
@@ -52,7 +103,47 @@ impl VerifiedDur3Batch {
                 actual: input.len(),
             });
         }
-        let mut state = input.to_vec();
+        self.execute_staged(input.to_vec())
+    }
+
+    /// Check every step against the same immutable argument boundary before
+    /// any step executes. Only the persistent prefix can be committed.
+    pub fn execute_with_arguments(
+        &self,
+        state: &[i64],
+        arguments: &[i64],
+    ) -> Result<Dur3BatchOutcome, Dur3BatchArgsError> {
+        if state.len().checked_add(arguments.len()) != Some(self.state_slots) {
+            return Err(Dur3BatchArgsError::SlotCount {
+                expected: self.state_slots,
+                state: state.len(),
+                arguments: arguments.len(),
+            });
+        }
+        let prefix = state.len();
+        for (step, (_, program)) in self.steps.iter().enumerate() {
+            if let Some((slot, pc, offset)) = program.first_argument_write(prefix) {
+                return Err(Dur3BatchArgsError::ReadOnlyWrite {
+                    step,
+                    slot,
+                    pc,
+                    offset,
+                });
+            }
+        }
+        let mut scratch = Vec::with_capacity(self.state_slots);
+        scratch.extend_from_slice(state);
+        scratch.extend_from_slice(arguments);
+        let mut outcome = self
+            .execute_staged(scratch)
+            .map_err(Dur3BatchArgsError::Execution)?;
+        if let Dur3BatchResult::Committed { state, .. } = &mut outcome.result {
+            state.truncate(prefix);
+        }
+        Ok(outcome)
+    }
+
+    fn execute_staged(&self, mut state: Vec<i64>) -> Result<Dur3BatchOutcome, Dur3RequestError> {
         let mut value = 0;
         let mut fuel_used = 0;
         for (step, (budget, program)) in self.steps.iter().enumerate() {

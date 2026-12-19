@@ -145,7 +145,7 @@ fn checker_rejects_wrong_path_and_unsound_caller_reborrows_without_backend() {
         ("int bad(ref Pair p){mut ref int x=mut ref p.left.value;return *x;}", "return 0;", "cannot borrow a field mutably"),
         ("int bad(ref Pair p){return measure(mut ref p,mut ref p.left.value);}", "return 0;", "cannot reborrow a shared record parameter exclusively"),
         ("ref Pair bad(ref Pair p){return p;}", "return 0;", "cannot be returned as a whole value"),
-        ("struct Other { own Bytes b; } int bad(ref Other p){return 0;}", "return 0;", "requires a declared non-generic record of int/bool leaves"),
+        ("struct Other { own Bytes b; } int bad(ref Other p){return 0;}", "return 0;", "requires a declared record or concrete generic record of int/bool leaves"),
         ("", "Pair p=example();ref Pair holder=ref p;return 0;", "scoped parameters, not local binding"),
         ("", "mut Pair p=example();ref int x=pick(ref p);mut ref int r=mut ref p.right.value;*r=1;return *x;", "DUR-O002"),
         ("", "mut Pair p=example();ref int x=direct(pick(ref p));p=example();return *x;", "DUR-O002"),
@@ -301,4 +301,139 @@ int aliased(mut ref Pair input,ref int cell){return input.left.value+*cell;}
         "{built:?}"
     );
     assert!(!binary.exists());
+}
+
+#[test]
+fn scoped_generic_record_loans_keep_exact_instances_in_both_native_modes() {
+    let dir = Fixture::new();
+    dir.put(
+        "wire.dur",
+        r#"
+          module wire;
+          pub struct Slot<A,B> { A item; B flag; }
+          pub struct Cabinet { Slot<int,bool> child; }
+          pub ref int observe(ref Slot<int64,bool> p) from p.item {return ref p.item;}
+          mut ref int change(mut ref Slot<int,bool> p,mut ref int audit) from p.item {
+              mut ref int child=mut ref p.item;
+              *child=*child+1;
+              *audit=*audit+1;
+              return mut ref child;
+          }
+          pub mut ref int open(mut ref Slot<int64,bool> p,mut ref int audit) from p.item {
+              return change(mut ref p,mut ref audit);
+          }
+          pub mut ref bool switch(mut ref Slot<int,bool> p) from p.flag {return mut ref p.flag;}
+          pub ref bool witness(ref Cabinet p) from p.child.flag {return ref p.child.flag;}
+        "#,
+    );
+    dir.put(
+        "other.dur",
+        r#"
+          module other;
+          pub struct Slot<A,B> { A item; B flag; }
+          pub ref int observe(ref Slot<int,bool> p) from p.item {return ref p.item;}
+        "#,
+    );
+    let entry = dir.put(
+        "main.dur",
+        r#"
+          module app scoped; import wire; import other;
+          int main(){
+              mut wire.Slot<int,bool> p=wire.Slot<int64,bool>{item:19,flag:false};
+              other.Slot<int,bool> other_p=other.Slot<int,bool>{item:21,flag:true};
+              ref int before=wire.observe(ref p);
+              if(*before!=19){return 1;}
+              mut int audit=0;
+              mut ref int cell=wire.open(mut ref p,mut ref audit);
+              audit+=1;
+              if(*cell!=20||audit!=2){return 2;}
+              *cell=21;
+              mut ref bool flag=wire.switch(mut ref p);
+              *flag=true;
+              wire.Cabinet cabinet=wire.Cabinet{child:p};
+              ref bool valid=wire.witness(ref cabinet);
+              if(!*valid){return 3;}
+              ref int other_value=other.observe(ref other_p);
+              return p.item+*other_value;
+          }
+        "#,
+    );
+    let checker = dir.check(&entry);
+    assert!(checker.status.success(), "{checker:?}");
+    let portable = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .arg("check-deterministic")
+        .arg(&entry)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap();
+    assert_eq!(portable.status.code(), Some(1), "{portable:?}");
+    for profile in ["debug", "speed"] {
+        let (binary, built) = dir.build(&entry, profile, true);
+        assert!(built.status.success(), "{built:?}");
+        let ran = Command::new(binary).output().unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert_eq!(
+            ran.stdout,
+            b"42
+"
+        );
+    }
+}
+
+#[test]
+fn generic_record_loan_checks_reject_mismatch_escape_and_non_scalar_layout() {
+    let dir = Fixture::new();
+    let pre = r#"
+struct Slot<A,B>{A item;B flag;}
+struct Twins<T>{T left;T right;}
+ref int observe(ref Slot<int,bool> p) from p.item {return ref p.item;}
+mut ref int change(mut ref Slot<int,bool> p) from p.item {return mut ref p.item;}
+ref int observe_exclusive(mut ref Slot<int,bool> p) from p.item {return ref p.item;}
+"#;
+    for (extra,body,expected) in [
+        ("", "Slot<bool,int> p=Slot<bool,int>{item:true,flag:42};ref int x=observe(ref p);return *x;", "type mismatch"),
+        ("int no(ref Slot<int,float64> input){return input.item;}", "return 0;", "of int/bool leaves"),
+        ("int no(ref Slot input){return 0;}", "return 0;", "concrete generic record"),
+        ("enum Domain<T>{Some(T)} int no(ref Domain<int> input){return 0;}", "return 0;", "concrete generic record"),
+        ("struct Wrapped<T>{T item;Option<bool> extra;} int no(ref Wrapped<int> input){return input.item;}", "return 0;", "of int/bool leaves"),
+        ("ref int bad(ref Twins<int> p) from p.left {return ref p.right;}", "return 0;", "DUR-O005"),
+        ("ref int bad(ref int caller) from caller {Slot<int,bool> p=Slot<int,bool>{item:42,flag:false};return observe(ref p);}", "return 0;", "DUR-O005"),
+        ("", "mut Slot<int,bool> p=Slot<int,bool>{item:42,flag:false};ref int x=observe_exclusive(mut ref p);if(p.flag){return 0;}return *x;", "DUR-O002"),
+        ("", "mut Slot<int,bool> p=Slot<int,bool>{item:42,flag:false};mut ref int x=change(mut ref p);p.flag=true;return *x;", "DUR-O002"),
+        ("", "Slot<int,bool> p=Slot<int,bool>{item:42,flag:false};ref Slot<int,bool> x=ref p;return 0;", "scoped parameters"),
+        ("int naive<T>(ref Slot<T,int> p,T marker){return 0;}", "return 0;", "generic type arguments must be"),
+    ] {
+        let entry=dir.put("main.dur",&format!("{pre}
+{extra}
+int main(){{{body}}}"));
+        let checked=dir.check(&entry);
+        let doc=String::from_utf8_lossy(&checked.stdout);
+        assert!(checked.status.code()==Some(1) && doc.contains(expected), "{extra} {body}: {doc}");
+        if expected=="DUR-O002" {
+            assert!(doc.contains(r#""primary":"#) && doc.contains(r#""related":"#), "{doc}");
+        }
+    }
+
+    dir.put("first.dur","module first;pub struct Box<T>{T payload;}pub ref int get(ref Box<int> p) from p.payload {return ref p.payload;}");
+    dir.put("second.dur", "module second;pub struct Box<T>{T payload;}");
+    let entry=dir.put("main.dur",
+        "module app scoped;import first;import second;int main(){second.Box<int> p=second.Box<int>{payload:42};ref int r=first.get(ref p);return *r;}");
+    let checked = dir.check(&entry);
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout).contains("type mismatch"),
+        "{checked:?}"
+    );
+
+    dir.put("hidden.dur","module hidden;struct Box<T>{T payload;}pub ref int get(ref Box<int> p) from p.payload {return ref p.payload;}");
+    let entry = dir.put(
+        "main.dur",
+        "module app scoped;import hidden;int main(){return 0;}",
+    );
+    let checked = dir.check(&entry);
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    assert!(
+        String::from_utf8_lossy(&checked.stdout).contains("exposes private"),
+        "{checked:?}"
+    );
 }

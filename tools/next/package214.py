@@ -300,6 +300,29 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
               '{"profile":"dur3-transaction-v1","slots":["40","2"]}')
 
         if version in ("2.1.5", "2.1.5-dev"):
+            args_state, args_ro, args_out, args_absent, empty_state = (
+                work / name for name in ("args-state.d3s", "args-readonly.d3s", "args-result.d3s",
+                                         "args-must-not-exist.d3s", "args-empty-state.d3s")
+            )
+            state_bytes = b"D3S1" + struct.pack("<Iq", 1, 40)
+            argument_bytes = b"D3S1" + struct.pack("<Iq", 1, 2)
+            args_state.write_bytes(state_bytes)
+            args_ro.write_bytes(argument_bytes)
+            empty_state.write_bytes(b"D3S1" + struct.pack("<I", 0))
+            check([vm, "run-dur3-args-v1", code, args_state, args_ro, args_out, "--fuel", "6"], work, sans,
+                  '{"profile":"dur3-args-v1","outcome":"committed","value":"42","fuel_used":6}')
+            if args_out.read_bytes() != b"D3S1" + struct.pack("<Iq", 1, 42):
+                raise ValueError("archive readonly argument output leaked the invocation suffix")
+            check([vm, "run-dur3-args-v1", code, args_state, args_ro, args_absent, "--fuel", "5"], work, sans,
+                  '{"profile":"dur3-args-v1","outcome":"rolled_back","trap":1,"pc":5,"offset":41,"fuel_used":5}')
+            rejected_args = run([vm, "run-dur3-args-v1", code, empty_state, initial, args_absent,
+                                 "--fuel", "0"], work, sans)
+            if (rejected_args.returncode != 1 or rejected_args.stdout
+                    or rejected_args.stderr.strip() != "DUR: read-only DUR3 argument slot 0 written at instruction 3, byte 27"
+                    or os.path.lexists(args_absent) or args_state.read_bytes() != state_bytes
+                    or args_ro.read_bytes() != argument_bytes):
+                raise ValueError("archive readonly guard or atomic state rollback failed")
+
             batch, final, doomed, never = (
                 work / name for name in ("source-batch.d3b", "batch-final.d3s",
                                          "source-doomed.d3b", "batch-must-not-exist.d3s")
@@ -402,12 +425,14 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0082-d3b1-atomic-transaction-batches.md",
                      "docs/adr/0093-borrowed-scalar-trait-receivers.md",
                      "docs/adr/0102-shared-record-projection-lifetimes.md",
+                     "docs/adr/0111-dur3-readonly-argument-abi.md",
                      "docs/adr/0086-separate-scalar-module-interfaces.md",
                      "docs/adr/0090-separate-linux-provider-objects.md",
                      "docs/adr/0095-dur-provider-native-consumers.md",
                      "docs/adr/0100-pinned-multi-provider-dur-linking.md",
                      "docs/adr/0105-aarch64-gnu-provider-linking.md",
                      "docs/adr/0110-native-aarch64-provider-ci.md",
+                     "docs/adr/0115-apple-silicon-provider-objects.md",
                      "tools/workspace/dur_provider.py",
                      "examples/separate_provider215/math.dur",
                      "examples/separate_provider215/main.dur",

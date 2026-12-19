@@ -11,9 +11,9 @@ trap before an index trap.
 Simple assignment may replace a whole fixed scalar array field of a
 mutable Copy record with the exact same type and length. It stores a
 Copy value after evaluating the RHS once, with existing projected loan
-checks. Numeric compound assignment of an entire array and indexed
-writes through a projected record field are still rejected. Standalone
-local-array indexed writes retain their previous semantics.
+checks. Numeric compound assignment of an entire array remains rejected.
+The later ADR 0114 covers indexed writes through a projected record field.
+Standalone local-array indexed writes retain their previous semantics.
 
 Array fields contribute their element count to the existing transitive
 256-leaf record limit, not one cell. The 512-cell renderer admission cap

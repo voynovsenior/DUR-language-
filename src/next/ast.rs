@@ -286,6 +286,8 @@ pub enum Stmt {
     },
     AssignIndex {
         name: String,
+        path: Vec<String>,
+        range: TextRange,
         index: Expr,
         op: AssignOp,
         value: Expr,

@@ -484,16 +484,18 @@ impl<'a> Checker<'a> {
     }
 
     fn check_record_loan_type(&self, name: &str) -> Result<(), String> {
+        // Layouts are keyed by resolved, materialized names. Sharing a
+        // source spelling or representation cannot substitute a template
+        // or a different instance for the borrowed record.
         if self
             .record_layouts
             .get(name)
             .is_some_and(|layout| layout.scalar_loan)
-            && super::generic_records::split_application(name).is_none()
         {
             Ok(())
         } else {
             Err(format!(
-                "record loan {name} requires a declared non-generic record of int/bool leaves"
+                "record loan {name} requires a declared record or concrete generic record of int/bool leaves"
             ))
         }
     }
@@ -1183,15 +1185,28 @@ impl<'a> Checker<'a> {
                 }
                 Stmt::AssignIndex {
                     name,
+                    path,
                     index,
                     op,
                     value,
+                    ..
                 } => {
                     let var = self.lookup(name)?;
                     if !var.mutable {
                         return Err(format!("assignment to immutable binding: {name}"));
                     }
-                    let Type::Array(item, _) = &var.ty else {
+                    let array = if path.is_empty() {
+                        &var.ty
+                    } else {
+                        if !matches!(var.ty, Type::Named(_)) || self.affine_record(&var.ty) {
+                            return Err(
+                                "indexed field assignment requires a mutable owned Copy record"
+                                    .into(),
+                            );
+                        }
+                        self.field_path_type(&var.ty, path)?
+                    };
+                    let Type::Array(item, _) = array else {
                         return Err("indexed assignment requires an array".into());
                     };
                     require(&self.expr(index)?, &Type::Int, "array index")?;
@@ -1950,6 +1965,8 @@ mod tests {
                 },
                 Stmt::AssignIndex {
                     name: "a".into(),
+                    path: Vec::new(),
+                    range: TextRange::default(),
                     op,
                     index: Expr::Int(0),
                     value: value(),

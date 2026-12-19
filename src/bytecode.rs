@@ -20,8 +20,9 @@ pub use state_text::{decode_dur3_state_text, encode_dur3_state_text, DUR3_MAX_ST
 
 mod batch;
 pub use batch::{
-    encode_dur3_batch, verify_dur3_batch, Dur3BatchOutcome, Dur3BatchResult, VerifiedDur3Batch,
-    DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES, DUR3_MAX_BATCH_STEPS,
+    encode_dur3_batch, verify_dur3_batch, Dur3BatchArgsError, Dur3BatchOutcome, Dur3BatchResult,
+    VerifiedDur3Batch, DUR3_BATCH_ARGS_PROFILE_ID, DUR3_BATCH_PROFILE_ID, DUR3_MAX_BATCH_BYTES,
+    DUR3_MAX_BATCH_STEPS,
 };
 
 const MAGIC: &[u8; 4] = b"DUR0";

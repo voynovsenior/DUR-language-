@@ -330,10 +330,66 @@ def verify(previous, candidate):
              and p.stderr.strip() == b"DUR: read-only DUR3 argument slot 1 written at instruction 1, byte 13",
              "candidate admitted an identity store to a read-only argument before execution")
         args_case_count += 1
+        # The same D3B1 bytes still replay using a full snapshot on VMs
+        # that advertise batch support. The pinned earlier VM lacks this
+        # command; its independent single-step replay above remains the
+        # state, trap, and metering oracle. The new API publishes no arguments.
+        split_state = root / "batch-split-state.d3s"
+        split_args = root / "batch-split-args.d3s"
+        split_out = root / "batch-split-out.d3s"
+        split_trap = root / "batch-split-trap.d3s"
+        split_state.write_bytes(one_slot(40))
+        split_args.write_bytes(one_slot(2))
+        separate_batch = parse(call(tools[1], "run-dur3-batch-args-v1", batch, split_state, split_args, split_out))
+        separate_batch_trap = parse(call(tools[1], "run-dur3-batch-args-v1", rollback, split_state, split_args, split_trap))
+        need(separate_batch == {"profile": "dur3-batch-args-v1", "outcome": "committed", "steps": 2,
+                                "value": str(expected_second["value"]),
+                                "fuel_used": expected_first["fuel_used"] + expected_second["fuel_used"]}
+             and split_out.read_bytes() == one_slot(44),
+             "readonly batch commit disagrees with the independent earlier-VM oracle")
+        earlier_trap = parse(failures[0])
+        need(separate_batch_trap == {"profile": "dur3-batch-args-v1", "outcome": "rolled_back", "step": 1,
+                                     "trap": earlier_trap["trap"], "pc": earlier_trap["pc"],
+                                     "offset": earlier_trap["offset"],
+                                     "fuel_used": expected_first["fuel_used"] + earlier_trap["fuel_used"]}
+             and not split_trap.exists() and split_state.read_bytes() == one_slot(40)
+             and split_args.read_bytes() == one_slot(2),
+             "readonly batch rollback disagrees with the independent earlier-VM oracle")
+        for vm_index, vm in enumerate(tools):
+            info = parse(call(vm, "--protocol-json"))
+            need(info.get("protocol") == "dur-cli" and isinstance(info.get("interfaces"), dict),
+                 "unrecognized VM protocol discovery")
+            batch_feature = info["interfaces"].get("dur3_batch")
+            if vm_index == 0 and batch_feature is None:
+                continue
+            need(type(batch_feature) is int and batch_feature == 1, "unsupported VM batch protocol")
+            full_out = root / f"prior-batch-split-{vm_index}.d3s"
+            full_trap = root / f"prior-batch-split-trap-{vm_index}.d3s"
+            previous_batch = parse(call(vm, "run-dur3-batch", batch, imported, full_out))
+            previous_trap = parse(call(vm, "run-dur3-batch", rollback, imported, full_trap))
+            need(separate_batch == {**previous_batch, "profile": "dur3-batch-args-v1"}
+                 and full_out.read_bytes() == state(44, 2) and split_out.read_bytes() == one_slot(44),
+                 "readonly batch commit disagrees with prior VM or independent state")
+            need(separate_batch_trap == {**previous_trap, "profile": "dur3-batch-args-v1"}
+                 and not split_trap.exists() and not full_trap.exists()
+                 and split_state.read_bytes() == one_slot(40) and split_args.read_bytes() == one_slot(2),
+                 "readonly batch rollback disagrees with prior VM or exposed writes")
+
+        rejected_batch = root / "batch-identity-write.d3b"
+        touched = program.read_bytes()
+        rejected_batch.write_bytes(b"D3B1" + struct.pack("<I", 2)
+                                   + struct.pack("<II", 0, len(code)) + code
+                                   + struct.pack("<II", 10, len(touched)) + touched)
+        blocked = root / "batch-must-not-publish.d3s"
+        p = subprocess.run([tools[1], "run-dur3-batch-args-v1", rejected_batch, split_state, split_args, blocked],
+                           cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
+        need(p.returncode == 1 and not p.stdout and not blocked.exists()
+             and p.stderr.strip() == b"DUR: D3B1 step 1: read-only DUR3 argument slot 1 written at instruction 1, byte 13",
+             "later readonly batch write bypassed static preflight when a prior step would trap")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
             "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
-            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "dur3_argument_cases": args_case_count, "stable_release_verified": False}
+            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "dur3_argument_cases": args_case_count, "dur3_batch_argument_cases": 3, "stable_release_verified": False}
 
 
 def main():

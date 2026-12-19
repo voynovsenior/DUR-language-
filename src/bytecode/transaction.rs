@@ -120,6 +120,10 @@ impl VerifiedDur3 {
             .map_err(|_| Dur3RequestError::FuelLimit)
     }
 
+    pub(super) fn first_argument_write(&self, prefix: usize) -> Option<(usize, u32, u32)> {
+        self.program.first_store_in_suffix(prefix)
+    }
+
     /// The caller chooses a persistent state prefix and read-only parameter
     /// suffix. Reject any verified store to the suffix before consuming fuel.
     /// A commit discloses only the resulting state prefix.
@@ -137,7 +141,7 @@ impl VerifiedDur3 {
                 arguments: arguments.len(),
             });
         }
-        if let Some((slot, pc, offset)) = self.program.first_store_in_suffix(state.len()) {
+        if let Some((slot, pc, offset)) = self.first_argument_write(state.len()) {
             return Err(Dur3ArgsError::ReadOnlyWrite { slot, pc, offset });
         }
         if fuel > DUR3_MAX_FUEL {

@@ -311,7 +311,15 @@ impl Resolver<'_> {
         kind: impl Fn(Kind) -> bool,
         exposed: bool,
     ) -> Result<String, String> {
-        if let Some((base, signature)) = generic_records::split_application(name) {
+        if let Some((base, signature)) = super::associated::pending_nominal_parts(name) {
+            let lowered = &self.item(base, label, kind, exposed)?.lowered;
+            let signature =
+                super::associated::map_pending_args(signature, |tag, owner, member| {
+                    let resolved = self.trait_name(owner, exposed)?;
+                    Ok(super::associated::projection_name(tag, &resolved, member))
+                })?;
+            Ok(super::associated::pending_nominal(lowered, &signature))
+        } else if let Some((base, signature)) = generic_records::split_application(name) {
             let lowered = &self.item(base, label, kind, exposed)?.lowered;
             Ok(generic_records::application(lowered, signature))
         } else {
@@ -330,7 +338,9 @@ impl Resolver<'_> {
             Type::Named(name)
                 if self.type_params.contains(name) || (self.in_default && name == "Self") => {}
             Type::Named(name) => {
-                let label = if generic_records::split_application(name).is_some() {
+                let label = if generic_records::split_application(name).is_some()
+                    || super::associated::pending_nominal_parts(name).is_some()
+                {
                     "struct/enum"
                 } else {
                     "type"

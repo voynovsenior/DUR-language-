@@ -1,4 +1,4 @@
-//! Separate Linux provider objects checked against canonical scalar contracts.
+//! Separate provider objects checked against canonical scalar contracts.
 use std::{
     env,
     error::Error,
@@ -15,20 +15,26 @@ const MAX_OBJECT: usize = 8 * 1024 * 1024;
 enum Target {
     X64,
     Arm64,
+    MacArm64,
 }
 impl Target {
     fn parse(name: &OsStr) -> Result<Self, Box<dyn Error>> {
         match name.to_str() {
             Some("linux-x86_64-gnu") => Ok(Self::X64),
             Some("linux-aarch64-gnu") => Ok(Self::Arm64),
-            _ => Err("expected linux-x86_64-gnu or linux-aarch64-gnu provider target".into()),
+            Some("macos-arm64") => Ok(Self::MacArm64),
+            _ => Err(
+                "expected linux-x86_64-gnu, linux-aarch64-gnu or macos-arm64 provider target"
+                    .into(),
+            ),
         }
     }
 
-    fn machine(self) -> u16 {
+    fn validate(self, bytes: &[u8], symbols: &[String]) -> Result<(), &'static str> {
         match self {
-            Self::X64 => 62,
-            Self::Arm64 => 183,
+            Self::X64 => super::freestanding214::validate(bytes, 62, symbols),
+            Self::Arm64 => super::freestanding214::validate(bytes, 183, symbols),
+            Self::MacArm64 => super::provider_macho::validate(bytes, symbols),
         }
     }
 
@@ -36,6 +42,7 @@ impl Target {
         match self {
             Self::X64 => "x86_64-unknown-none",
             Self::Arm64 => "aarch64-unknown-none",
+            Self::MacArm64 => "aarch64-apple-darwin",
         }
     }
 }
@@ -53,16 +60,17 @@ fn host() -> Result<Target, Box<dyn Error>> {
         target_arch = "aarch64"
     )) {
         Ok(Target::Arm64)
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Ok(Target::MacArm64)
     } else {
-        Err("provider objects require a Linux x86-64 or AArch64 GNU host".into())
+        Err("provider builds require Linux GNU x86-64/AArch64 or macOS arm64".into())
     }
 }
 
 fn select(args: &[OsString]) -> Result<(Target, &[OsString]), Box<dyn Error>> {
-    let native = host()?;
     match args {
         [flag, target, rest @ ..] if flag == "--target" => Ok((Target::parse(target)?, rest)),
-        _ => Ok((native, args)),
+        _ => Ok((host()?, args)),
     }
 }
 
@@ -79,7 +87,7 @@ fn object(path: &Path, target: Target, symbols: &[String]) -> Result<Vec<u8>, Bo
     fs::File::open(path)?
         .take(MAX_OBJECT as u64 + 1)
         .read_to_end(&mut bytes)?;
-    super::freestanding214::validate(&bytes, target.machine(), symbols)?;
+    target.validate(&bytes, symbols)?;
     Ok(bytes)
 }
 
@@ -95,6 +103,7 @@ pub(super) fn verify(args: &[OsString]) -> Result<(), Box<dyn Error>> {
 }
 
 pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    host()?;
     let (target, args) = select(args)?;
     let [provider, expected, ns, output] = args else {
         return Err(super::USAGE.into());

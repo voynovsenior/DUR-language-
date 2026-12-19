@@ -1,20 +1,33 @@
 # DUR 2.1.5: shared projected record return provenance
 
 Partial executable inventory for
-[ADR 0102](../adr/0102-shared-record-projection-lifetimes.md).
+[ADR 0102](../adr/0102-shared-record-projection-lifetimes.md) and
+the concrete generic record extension in [ADR 0112](../adr/0112-concrete-generic-record-projection-loans.md).
 It specifies shared int/bool loans returned from named shared record
 parameters in the ordinary native profile. It does not specify exclusive
-projected return rules, arbitrary region inference, borrowed generic types,
-or external ownership/ABI conventions.
+projected return rules, arbitrary region inference, abstract generic
+borrowed types or external ownership/ABI conventions.
 
 ### `DUR-PROVENANCE-DOMAIN`
 
 An ordinary function can take a shared `ref Record` parameter when
-the named, non-generic record contains only int/int64 or bool leaves,
+the named record or concrete generic record contains only int/int64 or bool leaves,
 possibly nested. The parameter permits read-only field access. A caller
 may lend a named whole record binding or forward a matching shared record
 parameter. This profile does not store a reference to a whole record in a
 local or aggregate, return it as a whole value, or infer it as a generic type.
+
+### `DUR-PROVENANCE-INSTANCES`
+
+A borrowed concrete generic record resolves by its declaring module and
+exact normalized type arguments. For example, `ref Slot<int64,bool>`
+and `ref Slot<int,bool>` refer to the same instance, but
+`ref Slot<bool,int>` and the same spelling from another module do not.
+Eligibility uses all transitive leaves of that concrete layout, including
+fields unrelated to the chosen result. A bare template is not a record
+type, and argument inference of a borrowed template is not supported.
+A non-generic record can also project into a concrete generic record
+field when its own layout is eligible.
 
 ### `DUR-PROVENANCE-PATH`
 

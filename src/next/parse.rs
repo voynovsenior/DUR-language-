@@ -445,6 +445,15 @@ impl<'a> Parser<'a> {
         Ok(ty)
     }
 
+    fn nominal_type_name(&mut self) -> Result<String, String> {
+        let name = self.scoped_name()?;
+        if self.peek() == Token::Sym("<") {
+            self.nominal_application(&name)
+        } else {
+            Ok(name)
+        }
+    }
+
     fn reference_type(&mut self, exclusive: bool) -> Result<Type, String> {
         let target = if self.accept(Token::Name("Bytes")) {
             Referent::Bytes
@@ -453,7 +462,7 @@ impl<'a> Parser<'a> {
         } else if self.accept(Token::Name("bool")) {
             Referent::Scalar(ScalarPlace::Bool)
         } else {
-            return Ok(Type::RecordRef(self.scoped_name()?, exclusive));
+            return Ok(Type::RecordRef(self.nominal_type_name()?, exclusive));
         };
         Ok(Type::reference_to(target, exclusive))
     }
@@ -549,12 +558,7 @@ impl<'a> Parser<'a> {
         } else if self.accept(Token::Name("BytesResult")) {
             Type::BytesResult
         } else {
-            let name = self.scoped_name()?;
-            Type::Named(if self.peek() == Token::Sym("<") {
-                self.nominal_application(&name)?
-            } else {
-                name
-            })
+            Type::Named(self.nominal_type_name()?)
         };
         if !self.accept(Token::Sym("[")) {
             return Ok(element);
@@ -574,27 +578,36 @@ impl<'a> Parser<'a> {
 
     fn nominal_application(&mut self, name: &str) -> Result<String, String> {
         self.sym("<")?;
+        use std::borrow::Cow;
         let mut args = Vec::new();
+        let mut pending = false;
         loop {
             let byte = self.cursor().byte;
+            let scalar = || error(byte, "generic type arguments must be int, bool or float64");
             let arg = if self.peek() == Token::Sym("<") {
                 let ty = self.projected_type()?;
-                if matches!(&ty, Type::Named(name) if super::associated::projection_parts(name).is_some()) {
-                    return Err(error(byte, "concrete associated projections are not supported as nominal generic arguments"));
+                if let Type::Named(encoded) = ty {
+                    pending = true;
+                    Cow::Owned(encoded)
+                } else {
+                    Cow::Borrowed(scalar_tag(&ty).ok_or_else(scalar)?)
                 }
-                scalar_tag(&ty)
             } else {
-                match self.take().token {
-                    Token::Name("int" | "int64") => Some("int"),
-                    Token::Name("bool") => Some("bool"),
-                    Token::Name("float64") => Some("float64"),
-                    _ => None,
-                }
-            }
-            .ok_or_else(|| error(byte, "generic type arguments must be int, bool or float64"))?;
+                Cow::Borrowed(match self.take().token {
+                    Token::Name("int" | "int64") => "int",
+                    Token::Name("bool") => "bool",
+                    Token::Name("float64") => "float64",
+                    _ => return Err(scalar()),
+                })
+            };
             args.push(arg);
             if self.accept(Token::Sym(">")) {
-                return Ok(generic_records::application(name, &args.join(",")));
+                let signature = args.join(",");
+                return Ok(if pending {
+                    super::associated::pending_nominal(name, &signature)
+                } else {
+                    generic_records::application(name, &signature)
+                });
             }
             if args.len() == generic_records::MAX_PARAMS {
                 return Err(self.fail("maximum two generic type arguments"));
@@ -603,14 +616,36 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn named_place_end(&self) -> Option<usize> {
+        if !matches!(self.peek(), Token::Name(name) if !reserved(name)) {
+            return None;
+        }
+        // Stop at the end of the contiguous path before deciding. A scoped
+        // type in a declaration can have more components than a place.
+        let mut next = self.pos + 1;
+        while matches!(
+            (self.tokens.get(next), self.tokens.get(next + 1)),
+            (Some(dot), Some(member)) if dot.token == Token::Sym(".")
+                && matches!(member.token, Token::Name(_))
+        ) {
+            next += 2;
+        }
+        Some(next)
+    }
+
     fn looks_like_index_assignment(&self) -> bool {
-        if !matches!(self.peek(), Token::Name(name) if !reserved(name))
-            || self.next_token() != Token::Sym("[")
+        let Some(open) = self.named_place_end() else {
+            return false;
+        };
+        if !self
+            .tokens
+            .get(open)
+            .is_some_and(|t| t.token == Token::Sym("["))
         {
             return false;
         }
         let mut depth = 1_usize;
-        for (i, item) in self.tokens.iter().enumerate().skip(self.pos + 2) {
+        for (i, item) in self.tokens.iter().enumerate().skip(open + 1) {
             match item.token {
                 Token::Sym("[") => depth += 1,
                 Token::Sym("]") => {
@@ -1137,24 +1172,11 @@ impl<'a> Parser<'a> {
     }
 
     fn looks_like_field_assignment(&self) -> bool {
-        if !matches!(self.peek(), Token::Name(name) if !reserved(name)) {
-            return false;
-        }
-        // Stop at the end of the contiguous path before deciding. A scoped
-        // type in a declaration can have more components than a place.
-        let mut next = self.pos + 1;
-        while matches!(
-            (self.tokens.get(next), self.tokens.get(next + 1)),
-            (Some(dot), Some(member)) if dot.token == Token::Sym(".")
-                && matches!(member.token, Token::Name(_))
-        ) {
-            next += 2;
-        }
-        next != self.pos + 1
-            && self
-                .tokens
-                .get(next)
-                .is_some_and(|t| assignment(t.token).is_some())
+        self.named_place_end()
+            .filter(|&next| next != self.pos + 1)
+            .and_then(|next| self.tokens.get(next))
+            .and_then(|token| assignment(token.token))
+            .is_some()
     }
 
     fn ownership_path(&mut self, error: &str) -> Result<Vec<String>, String> {
@@ -1232,10 +1254,14 @@ impl<'a> Parser<'a> {
         }
 
         if self.looks_like_index_assignment() {
+            let start = self.cursor().byte;
             let name = self.name()?;
+            let path =
+                self.ownership_path("record indexed assignment path exceeds the 8-field limit")?;
             self.sym("[")?;
             let index = self.expr(1, 0)?.expr;
             self.sym("]")?;
+            let range = self.range_since(start);
             let operator = self.take();
             let op = assignment(operator.token)
                 .ok_or_else(|| error(operator.byte, "expected assignment operator"))?;
@@ -1243,6 +1269,8 @@ impl<'a> Parser<'a> {
             self.sym(";")?;
             return Ok(Stmt::AssignIndex {
                 name,
+                path,
+                range,
                 index,
                 op,
                 value,

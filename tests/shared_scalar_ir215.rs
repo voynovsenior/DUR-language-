@@ -1061,7 +1061,7 @@ fn nested_record_array_values_and_whole_field_writes_agree_with_checked_ast() {
         ("r.inner.numbers=[1];", "field assignment value"),
         ("r.inner.numbers=[true,false];", "field assignment value"),
         ("r.inner.numbers+=[1,2];", "compound field assignment"),
-        ("r.inner.numbers[0]=42;", ""),
+        ("r.inner.numbers[0][0]=42;", ""),
     ] {
         fs::write(&main, format!(
             "{declarations} int main(){{mut Outer r=Outer{{inner:Inner{{numbers:[1,2]}}}}; {write} return 0;}}"
@@ -1095,5 +1095,171 @@ fn record_array_projection_and_leaf_width_count_in_the_aggregate_cap() {
             reads == 2
         );
         assert!(rust_body(&rust, "dur_fn_6d61696e").contains("enum DurBlock"));
+    }
+}
+
+#[test]
+fn composed_indexed_writes_preserve_nominal_slots_and_copy_isolation() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let reference = dir.0.join("ref.dur");
+    let program = r#"
+        struct Outer { Inner part; int sibling; }
+        struct Inner { int[2] numbers; float64[1] weights; bool[1] flags; }
+        int index(bool ok) { if (ok) { return 1; } return 0; }
+        int main() {
+            mut Outer r=Outer { part: Inner {numbers:[20,22],weights:[1.25],flags:[false]}, sibling:2 };
+            Outer saved=r;
+            r.part.numbers[index(true)] += r.part.numbers[0];
+            r.part.numbers[0] = r.part.numbers[1] - r.sibling;
+            r.part.weights[0] *= 2.0;
+            r.part.flags[0] = (true || 1/0==0) && r.part.weights[0]==2.5;
+            if (r.part.flags[0] && !saved.part.flags[0] &&
+                saved.part.weights[0]==1.25 && saved.part.numbers[0]==20 && saved.part.numbers[1]==22) {
+                return r.part.numbers[0] + r.sibling;
+            }
+            return 0;
+        }
+    "#;
+    fs::write(&main, program).unwrap();
+    fs::write(
+        &reference,
+        format!(
+            "struct Guard{{bool ok;Option<int> ast_only;}} {}",
+            program.replace(
+                "if (r.part.flags[0]",
+                "if ((Guard{ok:true,ast_only:Option<int>::None}).ok && r.part.flags[0]"
+            )
+        ),
+    )
+    .unwrap();
+    let generated = cli("emit-rust", None, &main);
+    assert!(generated.status.success(), "{generated:?}");
+    let rust = String::from_utf8(generated.stdout).unwrap();
+    let body = rust_body(&rust, "dur_fn_6d61696e");
+    assert!(body.contains("enum DurBlock"));
+    assert!(body.contains("(usize, bool)"));
+    assert!(body.contains("dur_slot_set(&mut dur_slot_"));
+    assert!(body.contains(".dur_field_70617274.dur_field_6e756d62657273,"));
+    let ast = cli("emit-rust", None, &reference);
+    assert!(ast.status.success(), "{ast:?}");
+    assert!(
+        !rust_body(&String::from_utf8(ast.stdout).unwrap(), "dur_fn_6d61696e")
+            .contains("enum DurBlock")
+    );
+    assert_eq!(
+        cli("check-deterministic", None, &main).status.code(),
+        Some(1)
+    );
+    for profile in ["debug", "speed", "size"] {
+        let actual = cli("run", Some(profile), &main);
+        let baseline = cli("run", Some(profile), &reference);
+        assert!(actual.status.success(), "{actual:?}");
+        assert_eq!(actual.status, baseline.status, "{baseline:?}");
+        assert_eq!(
+            actual.stdout,
+            b"42
+"
+        );
+        assert_eq!(actual.stdout, baseline.stdout);
+        assert_eq!(actual.stderr, baseline.stderr);
+    }
+}
+
+#[test]
+fn composed_indexed_write_checks_bounds_before_rhs_and_retains_native_metering() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let reference = dir.0.join("ref.dur");
+    let declarations = "struct Outer{Inner child;} struct Inner{int[1] values;}";
+    for (write, trap) in [
+        (
+            "r.child.values[1]=1/0;",
+            "DUR: execution trap: index out of bounds",
+        ),
+        (
+            "r.child.values[-1]+=1/0;",
+            "DUR: execution trap: index out of bounds",
+        ),
+        (
+            "r.child.values[1/0]=9223372036854775807+1;",
+            "DUR: arithmetic trap: division by zero",
+        ),
+        (
+            "r.child.values[0]+=1/0;",
+            "DUR: arithmetic trap: division by zero",
+        ),
+        (
+            "r.child.values[0]+=1;",
+            "DUR: arithmetic trap: addition overflow",
+        ),
+    ] {
+        let tail = format!("mut Outer r=Outer{{child:Inner{{values:[9223372036854775807]}}}}; {write} return r.child.values[0];");
+        fs::write(&main, format!("{declarations} int main(){{{tail}}}")).unwrap();
+        fs::write(&reference, format!(
+            "{declarations} struct Guard{{bool ok;Option<int> ast_only;}} int main(){{if((Guard{{ok:true,ast_only:Option<int>::None}}).ok){{{tail}}}return 0;}}"
+        )).unwrap();
+        let ir = cli("run", Some("speed"), &main);
+        let ast = cli("run", Some("speed"), &reference);
+        assert_eq!(ir.status.code(), Some(1), "{ir:?}");
+        assert_eq!(ir.status, ast.status, "{ast:?}");
+        assert!(ir.stdout.is_empty() && ast.stdout.is_empty());
+        assert_eq!(ir.stderr, ast.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&ir.stderr).lines().next(),
+            Some(trap)
+        );
+    }
+    for (tail, status) in [
+        ("{return r.child.values[0];}", 0),
+        ("{{return r.child.values[0];}}", 1),
+    ] {
+        let source = format!("{declarations} int main(){{mut Outer r=Outer{{child:Inner{{values:[0]}}}};while(r.child.values[0]<499997){{r.child.values[0]+=1;}}{tail}}}");
+        fs::write(&main, &source).unwrap();
+        fs::write(
+            &reference,
+            format!(
+                "struct Guard{{bool ok;Option<int> ast_only;}} {}",
+                source.replace(
+                    "r.child.values[0]<499997",
+                    "(Guard{ok:true,ast_only:Option<int>::None}).ok && r.child.values[0]<499997"
+                )
+            ),
+        )
+        .unwrap();
+        let ir = cli("run", Some("speed"), &main);
+        let ast = cli("run", Some("speed"), &reference);
+        assert_eq!(ir.status.code(), Some(status), "{ir:?}");
+        assert_eq!(ir.status, ast.status, "{ast:?}");
+        assert_eq!(ir.stdout, ast.stdout);
+        assert_eq!(ir.stderr, ast.stderr);
+        if status == 0 {
+            assert_eq!(
+                ir.stdout,
+                b"499997
+"
+            );
+        } else {
+            assert!(ir.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&ir.stderr).lines().next(),
+                Some("DUR: execution limit: statement and loop budget exhausted")
+            );
+        }
+    }
+
+    for (declaration, body, expected) in [
+        (declarations, "Outer r=Outer{child:Inner{values:[0]}};r.child.values[0]=42;return 0;", "immutable binding"),
+        (declarations, "mut Outer r=Outer{child:Inner{values:[0]}};r.child.values[true]=42;return 0;", "array index"),
+        (declarations, "mut Outer r=Outer{child:Inner{values:[0]}};r.child.values[0]=false;return 0;", "array assignment"),
+        (declarations, "mut Outer r=Outer{child:Inner{values:[0]}};r.child[0]=42;return 0;", "requires an array"),
+        ("struct A{bool[1] values;}", "mut A a=A{values:[false]};a.values[0]+=true;return 0;", "compound assignment"),
+        ("struct A{int[1] values; own Bytes owner;}", "mut A r=A{values:[0],owner:own_bytes(bytes_from_utf8(\"x\"))};r.values[0]=42;return 0;", "mutable owned Copy record"),
+    ] {
+        fs::write(&main, format!("{declaration} int main(){{{body}}}")).unwrap();
+        let out = cli("check", None, &main);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(expected), "{out:?} missing {expected}");
     }
 }

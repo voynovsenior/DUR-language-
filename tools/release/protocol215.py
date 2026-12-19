@@ -14,8 +14,10 @@ import spec_matrix as checker
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
     "dur-next": {"check_json", "package_check_json", "deterministic_native",
-                 "c_abi", "c_record_abi", "freestanding_scalar"},
-    "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text", "dur3_batch", "ledger_transfer"},
+                 "c_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
+                 "provider_object", "provider_consumer_set"},
+    "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text",
+            "dur3_batch", "ledger_transfer", "dur3_source_conditions", "dur3_source_helpers"},
 }
 
 
@@ -72,6 +74,19 @@ def verify(compiler, vm, suite):
             checker.fields(info, ("ok", "diagnostic"), "check-json response")
             checker.need(info["ok"] is False, "unexpected accepted invalid program")
             checker.validate_diagnostic_fields(info["diagnostic"], "type")
+        provider = folder / "provider.dur"
+        provider.write_bytes(b"module lib.math; pub pure int answer(int x){return x+1;}\n")
+        contract = "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int"
+        checker.need(run(compiler, ["emit-interface", provider], folder, env) == contract,
+                     "unexpected compiler interface text")
+        pinned = folder / "pinned.duri"
+        pinned.write_bytes((contract + "\n").encode("ascii"))
+        checker.need(run(compiler, ["verify-interface", provider, pinned], folder, env) ==
+                     "OK (provider interface verified)", "provider interface verification failed")
+        provider.unlink()
+        src.write_bytes(b"module app scoped; import lib.math; int main(){return lib.math.answer(41);}\n")
+        checker.need(run(compiler, ["check-with-interfaces", src, pinned, pinned], folder, env) ==
+                     "OK (interface check only)", "source-isolated consumer check failed")
         state = folder / "empty-and-min.d3s"
         checker.need(run(vm, ["make-dur3-state", state, "0", "-9223372036854775808"], folder, env) == "OK",
                      "state construction failed")

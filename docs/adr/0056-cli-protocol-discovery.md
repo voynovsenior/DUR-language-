@@ -24,3 +24,19 @@ Legacy binaries may reject the command; their `--version` and
 `--suite-version` behavior is unchanged. No toolchain or OS support is
 inferred from successful discovery. The separate runtime and portable ABI
 contracts remain the references for each interface.
+
+Additive entries in the 2.1.5 development suite identify protocols already
+implemented:
+
+- `scalar_interfaces`: emission and verification of checked canonical scalar
+  module signatures, and source-isolated `check-with-interfaces` consumers.
+- `provider_object` and `provider_consumer_set`: pinned provider-object and
+  separately emitted native consumer protocols. They are **not** a host
+  compatibility claim. Consult the current provider ABI and verify the host
+  platform and external toolchain before using those commands.
+- `dur3_source_conditions` and `dur3_source_helpers`: bounded short-circuit
+  predicates and pure inline helpers at the transaction-source entry point.
+  The bytecode format and VM instruction version are unchanged.
+
+Clients may ignore unknown keys and should probe each required interface rather
+than inferring it from a development version string.

@@ -16,7 +16,8 @@ pub fn describe(tool: CliTool) -> String {
             crate::SUITE_VERSION,
             concat!(
                 r#"{"check_json":1,"package_check_json":1,"deterministic_native":1,"#,
-                r#""c_abi":1,"c_record_abi":1,"freestanding_scalar":1}"#
+                r#""c_abi":1,"c_record_abi":1,"freestanding_scalar":1,"#,
+                r#""scalar_interfaces":1,"provider_object":1,"provider_consumer_set":1}"#
             ),
         ),
         CliTool::Portable => (
@@ -24,7 +25,8 @@ pub fn describe(tool: CliTool) -> String {
             env!("CARGO_PKG_VERSION"),
             concat!(
                 r#"{"dur0":1,"dur1":1,"dur2_integer":1,"dur3_transaction":1,"#,
-                r#""d3s_state":1,"d3t_state_text":1,"dur3_batch":1,"ledger_transfer":1}"#
+                r#""d3s_state":1,"d3t_state_text":1,"dur3_batch":1,"ledger_transfer":1,"#,
+                r#""dur3_source_conditions":1,"dur3_source_helpers":1}"#
             ),
         ),
     };

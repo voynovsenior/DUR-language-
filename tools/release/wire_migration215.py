@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise bidirectional DUR0/DUR2/DUR3 interchange between two real builds."""
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -161,18 +162,29 @@ def verify(previous, candidate):
                      "fuel exhaustion after staged write changed snapshot or trap")
                 receipts.append((result, trap))
             need(receipts[0] == receipts[1], "baseline and candidate comparison replay disagree")
-        # Pin the prior source encoding as well as running a new composition
-        # through both old and new portable VMs with no toolchain in PATH.
-        old_logic = root / "old-relations.dur"
+        # This repository's pinned cross-host migration baseline predates
+        # relational source syntax. It can still execute the shared wire.
+        old_logic = root / "old-boolean.dur"
         old_logic.write_text(
             "int main(mut int mark, int a) { if (a) { mark = mark + 1; } "
-            "while (mark > 0) { mark = mark - 1; } return mark; }", encoding="utf-8")
+            "while (mark) { mark = mark - 1; } return mark; }", encoding="utf-8")
         old_code = []
         for vm_index, vm in enumerate(tools):
             wire_file = root / f"prior-condition-{vm_index}.durb"
             need(call(vm, "build-transaction", old_logic, wire_file) == "", "prior branch source rejected")
             old_code.append(wire_file.read_bytes())
-        need(old_code[0] == old_code[1], "prior integer/relational source changed emitted bytes")
+        need(old_code[0] == old_code[1], "prior integer-predicate source changed emitted bytes")
+        relational_source = root / "old-relations.dur"
+        relational_source.write_text(
+            "int main(mut int mark, int a) { if (a) { mark = mark + 1; } "
+            "while (mark > 0) { mark = mark - 1; } return mark; }", encoding="utf-8")
+        relational_wire = root / "old-relations.durb"
+        # This golden digest was independently produced by the first
+        # relational compiler's tested dev commit 358075746769c09a5a8c9de64c9825df03336f58.
+        need(call(tools[1], "build-transaction", relational_source, relational_wire) == ""
+             and sha256(relational_wire.read_bytes()).hexdigest() ==
+             "a30af835498efbdcf79301441d63b572ea614fb96f17638892a3b9fe6ff87bf4",
+             "prior relational source changed emitted bytes")
 
         logic = root / "short-circuit.dur"
         logic.write_text(

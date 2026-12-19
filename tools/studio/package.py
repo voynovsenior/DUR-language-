@@ -157,7 +157,7 @@ def mac_signing_order(bundle, embedded):
                     if child.suffix in (".app", ".xpc", ".appex", ".bundle"):
                         yield child
             elif (child.suffix in (".dylib", ".so", ".node")
-                  or child.name == "chrome_crashpad_handler"):
+                  or child.name in ("app_shim_loader", "chrome_crashpad_handler")):
                 yield child
 
     yield embedded

@@ -70,9 +70,12 @@ class Packaging(unittest.TestCase):
         binary_dir.mkdir(parents=True)
         helper_main = binary_dir / "Electron Helper"
         helper_main.touch()
+        shim = version / "Helpers/app_shim_loader"
+        shim.parent.mkdir()
+        shim.touch()
         compiler = bundle / "Contents/Resources/compiler/dur"
         ordered = list(package.mac_signing_order(bundle, compiler))
-        self.assertEqual(ordered, [compiler, lib, version, helper, bundle])
+        self.assertEqual(ordered, [compiler, shim, lib, version, helper, bundle])
 
 
 

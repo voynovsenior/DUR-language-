@@ -19,10 +19,11 @@ PROJECT = "examples/readiness14"
 OWN = "examples/ownership141.dur"
 REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
+NESTED_LOANS = "examples/nested-record-loans214.dur"
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
 PORTABLE_LOOP = "examples/portable_loop.dur"
-EXAMPLES = ["examples/record-field-loans214.dur", OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, PORTABLE_LOOP, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur", "examples/byte-loop-return214.dur",
+EXAMPLES = ["examples/record-field-loans214.dur", NESTED_LOANS, OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, PORTABLE_LOOP, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur", "examples/byte-loop-return214.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 GAPS_PROJECT = "examples/gaps214"
@@ -90,6 +91,7 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     check([cli, "check", folder / OWN], work, sans, "OK")
     check([cli, "check", folder / REBORROW], work, sans, "OK")
     check([cli, "check", folder / ENUMS], work, sans, "OK")
+    check([cli, "check", folder / NESTED_LOANS], work, sans, "OK")
     check([cli, "check", folder / "examples/byte-loop-return214.dur"], work, sans, "OK")
     check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
@@ -121,6 +123,7 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     for source, expected in ((folder / OWN, "142"),
                              (folder / REBORROW, "142"),
                              (folder / ENUMS, "42"),
+                             (folder / NESTED_LOANS, "42"),
                              (folder / "examples/scoped_traits/main.dur", "42"),
                              (folder / "examples/static214.dur", "42"),
                              (folder / "examples/inference_int.dur", "11")):
@@ -245,6 +248,8 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                    "docs/adr/0038-dur3-transaction-source.md",
                    "docs/adr/0039-scalar-record-field-loans.md",
                    "docs/adr/0040-aarch64-freestanding-scalar.md",
+                   "docs/adr/0041-verified-scalar-native-emission.md",
+                   "docs/adr/0043-nested-record-places.md",
                    "docs/DUR-2.1.4-EVIDENCE-MAP-RU.md",
                    "docs/specification/DUR-TRANSACTION-V1-vectors.json",
                    "docs/specification/DUR-TRANSACTION-V1-vectors.md",

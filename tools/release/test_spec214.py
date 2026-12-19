@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -29,6 +30,31 @@ class SuiteTests(unittest.TestCase):
                            (dict(new, stage=[]), None), (dict(old, stage="load"), None)]:
             with self.assertRaises(ValueError):
                 s.legacy.validate_diagnostic_fields(bad, stage)
+
+    def test_fixture_ids_cannot_be_counted_twice(self):
+        groups = s.legacy.matrix(s.legacy.MANIFEST, s.ROOT)
+        doc = s.RULE_DOC.read_text(encoding="utf-8")
+        with patch.object(s, "FRONTEND_CHECKS", s.FRONTEND_CHECKS + [s.FRONTEND_CHECKS[0]]):
+            with self.assertRaisesRegex(ValueError, "IDs must be unique"):
+                s.linked_rules(groups, doc)
+
+    def test_exact_frontend_diagnostics_accept_separators_but_reject_wrong_sites(self):
+        msg = "main.dur: byte 19: import lib.bug: lib/bug.dur: byte 54: expected expression"
+        def report(message, stage="load"):
+            return CompletedProcess([], 1, json.dumps({"ok": False, "diagnostic": {
+                "message": message, "severity": "error", "stage": stage,
+                "code": s.legacy.DIAGNOSTIC_CODES[stage],
+            }}), "")
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)
+            trial = ("dur-next", path, dict(os.environ), path, "broken", (msg,), "load")
+            with patch.object(s, "invoke", return_value=report(msg.replace("/", "\\"))):
+                s.isolated_checker(*trial, exact=True)
+            for false_hit in [report(msg.replace("byte 54", "byte 53")), report("expected expression"),
+                              report(msg, "type")]:
+                with patch.object(s, "invoke", return_value=false_hit):
+                    with self.assertRaises(ValueError):
+                        s.isolated_checker(*trial, exact=True)
 
     def test_signed_oracle(self):
         self.assertEqual(s.trunc_div(-7, 3), -2)

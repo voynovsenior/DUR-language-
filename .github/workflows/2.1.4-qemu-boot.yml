@@ -53,13 +53,14 @@ jobs:
           qemu-system-aarch64 --version
       - name: Build the release compiler
         run: cargo +1.100.1 build --release --locked --bin dur-next
-      - name: Boot the linked ARM guest and check two negative oracles
+      - name: Boot the linked ARM guest and check three negative oracles
         env:
           RUSTUP_TOOLCHAIN: 1.100.1
         run: |
           examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-good
           examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-bad-sum --wrong-value
           examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-bad-trap --wrong-trap
+          examples/qemu_arm64_boot214/run.sh target/release/dur-next target/arm64-bad-svc --wrong-svc
       - name: Keep ARM guest execution evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -69,4 +70,5 @@ jobs:
             target/arm64-good
             target/arm64-bad-sum
             target/arm64-bad-trap
+            target/arm64-bad-svc
           if-no-files-found: ignore

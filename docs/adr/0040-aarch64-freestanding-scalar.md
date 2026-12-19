@@ -22,6 +22,19 @@ PSCI. Two independently compiled wrong programs must reach **different**
 failure markers. The fixture does not use a host OS, libc, semihosting,
 or a network device inside the guest.
 
+The same fixture also installs a 2 KiB-aligned EL1 vector table. The
+EL1h synchronous vector admits only SVC #0x0214, validates the syndrome,
+return address and saved exception state, then calls the generated DUR
+sum and returns via ERET. The caller observes 41 in x0 and 0 in x1,
+along with its restored status, stack and link register. The service
+permits caller-saved scratch registers to be clobbered under AAPCS64.
+A third negative test keeps the DUR object unchanged but issues SVC
+#0x0215; the guest must report the wrong syndrome rather than resume
+as if the request were valid. See the [Arm AArch64 exception model][arm-exceptions]
+for vector and exception-return rules.
+
 This is evidence for one bounded scalar ABI and one single-vCPU virtual
-machine. It does not imply a general kernel, interrupt or MMU support,
-full AAPCS64 coverage, Android support or a successful phone boot.
+machine. It does not imply a general kernel, asynchronous interrupts,
+MMU support, full AAPCS64 coverage, Android or a successful phone boot.
+
+[arm-exceptions]: https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/Learn%20the%20Architecture/Exception%20model.pdf

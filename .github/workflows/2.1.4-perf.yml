@@ -18,12 +18,16 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tools/perf -p 'test_*.py'
-      - run: cargo build --locked --offline --release --bin dur-next
+      - run: cargo build --locked --offline --release --bin dur-next --bin dur
       - name: Measure CLI on checked inputs and execute compiled outputs
         run: python3 tools/perf/bench.py --compiler target/release/dur-next --samples 21 --output dur-perf.json
+      - name: Measure verified transaction compile, commit and rollback
+        run: python3 tools/perf/transaction214.py --dur target/release/dur --compiler-commit "$GITHUB_SHA" --samples 21 --output dur3-perf.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: DUR-2.1.4-dev-perf-linux-${{ github.run_attempt }}
-          path: dur-perf.json
+          path: |
+            dur-perf.json
+            dur3-perf.json
           if-no-files-found: error
           retention-days: 30

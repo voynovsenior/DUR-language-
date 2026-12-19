@@ -246,8 +246,8 @@ fn check_json_rejects_field_aliases_overlap_escapes_and_invalid_projections_with
         ("ref bool b=ref p.left; return 0;", "type mismatch"),
         ("ref int b=ref p.missing; return *b;", "unknown field"),
         ("int n=3;ref int b=ref n.left;return *b;", "requires a structure"),
-        ("ref int b=ref p.left.deep; return *b;", "one named record field"),
-        ("ref int b=ref p.left[0]; return *b;", "one named record field"),
+        ("ref int b=ref p.left.deep; return *b;", "requires a structure"),
+        ("ref int b=ref p.left[0]; return *b;", "named record field path"),
     ] {
         let entry=dir.put("main.dur",&format!("{head} int main(){{{initial}{body}}}"));
         let result=cli("check-json",&entry).env("PATH",&dir.0).output().unwrap();
@@ -302,4 +302,178 @@ fn same_or_disjoint_field_arguments_follow_the_complete_access_kind_matrix() {
             }
         }
     }
+}
+
+#[test]
+fn nested_named_fields_use_the_full_path_with_native_rust_places() {
+    let dir = Fixture::new();
+    let main = dir.put(
+        "main.dur",
+        include_str!("../examples/nested-record-loans214.dur"),
+    );
+    let checked = cli("check-json", &main)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stdout)
+    );
+    let native = cli("run", &main).output().unwrap();
+    assert!(
+        native.status.success(),
+        "{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(native.stdout, b"42\n");
+
+    dir.put(
+        "model.dur",
+        r#"
+module model;
+pub struct Top { Leaf inside; }
+pub struct Leaf { int count; int retries; }
+pub Top make() { return Top { inside: Leaf { count: 40, retries: 2 } }; }
+"#,
+    );
+    let main = dir.put(
+        "main.dur",
+        r#"
+module app scoped;
+import model;
+int main() {
+    mut model.Top job = model.make();
+    mut ref int changed = mut ref job.inside.count;
+    *changed = *changed + (job.inside).retries;
+    return job.inside.count;
+}
+"#,
+    );
+    let native = cli("run", &main).output().unwrap();
+    assert!(
+        native.status.success(),
+        "{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(native.stdout, b"42\n");
+
+    dir.put(
+        "model.dur",
+        r#"
+module model;
+pub struct Top { Leaf inside; }
+struct Leaf { int count; int retries; }
+pub Top make() { return Top { inside: Leaf { count: 40, retries: 2 } }; }
+"#,
+    );
+    let checked = cli("check-json", &main)
+        .env("PATH", &dir.0)
+        .output()
+        .unwrap();
+    let why = String::from_utf8_lossy(&checked.stdout);
+    assert!(
+        !checked.status.success() && why.contains("private") && why.contains("inside"),
+        "{why}"
+    );
+}
+
+#[test]
+fn nested_places_only_overlap_on_the_same_root_with_a_common_prefix_path() {
+    let dir = Fixture::new();
+    const DECL: &str = r#"
+struct Job{State left;State right;}
+struct State{int count;int other;}
+mut ref int relay(mut ref int source) from source {return source;}
+int inspect(State v){return v.other;}
+int sum(mut ref int l,mut ref int r){return *l + *r;}
+"#;
+    const INITIAL: &str =
+        "mut Job job=Job{left:State{count:17,other:2},right:State{count:20,other:3}};";
+    for (body, expected) in [
+        ("mut ref int l=mut ref job.left.count; State r=job.right; return *l+r.count+r.other+job.left.other;", "42\n"),
+        ("return sum(mut ref job.left.count,mut ref job.right.count)+job.left.other+job.right.other;", "42\n"),
+        ("mut ref int l=relay(mut ref job.left.count); if(job.left.other==2){return *l+job.right.count+job.right.other+job.left.other;} return 0;", "42\n"),
+        ("ref int l=ref job.left.count; State copy=job.left; return *l+copy.count+copy.other+6;", "42\n"),
+        ("mut ref int l=mut ref job.left.count; return inspect(job.left)+*l;", "DUR-O002"),
+        ("mut ref int l=mut ref job.left.count; Job copy=job; return copy.right.count+*l;", "DUR-O002"),
+        ("mut ref int l=mut ref job.left.count; int n=job.left.count; return n+*l;", "DUR-O002"),
+        ("ref int l=ref job.left.count; job=Job{left:State{count:0,other:0},right:State{count:0,other:0}}; return *l;", "DUR-O002"),
+        ("return sum(mut ref job.left.count,mut ref job.left.count);", "DUR-O002"),
+        ("mut ref int m=relay(mut ref job.left.count); ref int s=ref job.left.count; return *m+*s;", "DUR-O002"),
+        ("ref int l=ref job.left.count; mut int i=0; while(i<2){int n=*l; job=Job{left:State{count:n,other:0},right:State{count:0,other:0}}; i+=1;} return i;", "DUR-O002"),
+        ("ref int l=ref job.left; return *l;", "must have type int or bool"),
+        ("ref int l=ref job.left.count.more; return *l;", "requires a structure"),
+        ("ref int l=ref job.left.count[0]; return *l;", "named record field path"),
+    ] {
+        let main=dir.put("main.dur", &format!("{DECL} int main(){{{INITIAL}{body}}}"));
+        let checked=cli("check-json",&main).env("PATH",&dir.0).output().unwrap();
+        let why=String::from_utf8_lossy(&checked.stdout);
+        if expected.ends_with('\n') {
+            assert!(checked.status.success(), "{body}: {why}");
+            let native=cli("run",&main).output().unwrap();
+            assert!(native.status.success(), "{body}: {}", String::from_utf8_lossy(&native.stderr));
+            assert_eq!(native.stdout,expected.as_bytes(),"{body}");
+        } else {
+            assert!(!checked.status.success() && why.contains(expected), "{body}: {why}");
+        }
+    }
+    let source=format!("{DECL} ref int bad(ref int n, Job job) from n {{return ref job.left.count;}} int main(){{return 0;}}");
+    assert!(durc::next::check(&source).unwrap_err().contains("DUR-O005"));
+}
+
+#[test]
+fn validates_nested_layouts_even_when_unused_and_charges_the_full_frame_size() {
+    for (types, reason) in [
+        ("struct A{A a;}", "cyclic record containment"),
+        ("struct B{A item;} struct A{B item;}", "cyclic record containment"),
+        ("struct A{Unknown item;}", "requires a declared record type"),
+        ("enum Tiny{Unit} struct A{Tiny item;}", "requires a declared record type"),
+        ("struct leaf{ref int item;} struct A{leaf item;}", "cannot store scalar references"),
+        ("struct Block{int[64] words;} struct Big{Block a;Block b;Block c;Block d;bool overflow;}", "256 transitive scalar cells"),
+    ] {
+        let error=durc::next::check(&format!("{types} int main(){{return 0;}}")).unwrap_err();
+        assert!(error.contains(reason), "{types}: {error}");
+    }
+    // Visit the deepest type first and last, to test fresh DFS and memoized depths.
+    for (count, success) in [(8usize, true), (9, false)] {
+        for reverse in [false, true] {
+            let mut types = Vec::new();
+            for level in 0..count {
+                let name = if reverse { level } else { count - 1 - level };
+                let inside = if reverse {
+                    name + 1
+                } else {
+                    name.saturating_sub(1)
+                };
+                types.push(if level == count - 1 {
+                    format!("struct T{name}{{int value;}}")
+                } else {
+                    format!("struct T{name}{{T{inside} next;}}")
+                });
+            }
+            let src = format!("{} int main(){{return 0;}}", types.join(" "));
+            let checked = durc::next::check(&src);
+            if success {
+                assert!(checked.is_ok(), "{src}: {checked:?}");
+            } else {
+                let reason = checked.unwrap_err();
+                assert!(reason.contains("8 record levels"), "{src}: {reason}");
+            }
+        }
+    }
+    assert!(durc::next::check(
+        "int main(){ int x=0; ref int r=ref x.a.b.c.d.e.f.g.h.i; return *r; }"
+    )
+    .unwrap_err()
+    .contains("8-field limit"));
+
+    let types = "struct Block{int[64] entries;} struct Big{Block a;Block b;Block c;Block d;}";
+    let exact = format!("{types} int size(Big a, Big b){{return 0;}} int main(){{return 0;}}");
+    durc::next::check(&exact).unwrap();
+    let over =
+        format!("{types} int size(Big a, Big b){{int x=0; return x;}} int main(){{return 0;}}");
+    assert!(durc::next::check(&over)
+        .unwrap_err()
+        .contains("512 scalar cells"));
 }

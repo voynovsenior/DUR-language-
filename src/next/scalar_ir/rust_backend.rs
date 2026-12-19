@@ -1,0 +1,185 @@
+//! Translate verified blocks to native Rust control flow. Compiler-generated
+//! identifiers refer to numbered functions, locals, blocks and temporaries.
+use super::{Binary, Exit, Graph, Id, Op, Signature, Ty, Unary, VerifiedFunction, VerifiedProgram};
+use std::fmt::{Arguments, Write as _};
+
+pub(super) fn emit(program: &VerifiedProgram) -> String {
+    // Verified local initialization spans Rust match arms. Initializers do
+    // not change DUR semantics; generated Rust cannot read them prematurely.
+    let mut out = "#![allow(unused_assignments)]\n".to_owned();
+    out.push_str(super::super::emit::PRELUDE);
+    for (id, (function, signature)) in program
+        .functions
+        .iter()
+        .zip(&program.signatures)
+        .enumerate()
+    {
+        emit_function(&mut out, id, function, signature, &program.signatures);
+    }
+    writeln!(
+        out,
+        "fn main() {{ println!(\"{{}}\", dur_ir_fn_{}()); }}",
+        program.entry
+    )
+    .unwrap();
+    out
+}
+
+fn ty(t: Ty) -> &'static str {
+    match t {
+        Ty::Int => "i64",
+        Ty::Bool => "bool",
+    }
+}
+
+fn default_value(t: Ty) -> &'static str {
+    match t {
+        Ty::Int => "0i64",
+        Ty::Bool => "false",
+    }
+}
+
+fn emit_function(
+    out: &mut String,
+    id: Id,
+    function: &VerifiedFunction,
+    sig: &Signature,
+    signatures: &[Signature],
+) {
+    let VerifiedFunction {
+        graph: Graph { blocks, locals },
+        block_stacks,
+    } = function;
+    write!(out, "fn dur_ir_fn_{id}(").unwrap();
+    for (slot, &kind) in sig.params.iter().enumerate() {
+        write!(out, "dur_slot_{slot}: {}, ", ty(kind)).unwrap();
+    }
+    writeln!(out, ") -> {} {{", ty(sig.ret)).unwrap();
+    out.push_str("    let _dur_depth = dur_enter();\n");
+    for (slot, &kind) in locals.iter().enumerate().skip(sig.params.len()) {
+        writeln!(
+            out,
+            "    let mut dur_slot_{slot}: {} = {};",
+            ty(kind),
+            default_value(kind)
+        )
+        .unwrap();
+    }
+    out.push_str("    enum DurBlock {\n");
+    for (id, inputs) in block_stacks.iter().enumerate() {
+        write!(out, "        B{id}").unwrap();
+        if !inputs.is_empty() {
+            write!(
+                out,
+                "({})",
+                inputs
+                    .iter()
+                    .map(|&kind| ty(kind))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+            .unwrap();
+        }
+        out.push_str(",\n");
+    }
+    out.push_str(
+        "    }\n    let mut dur_next = DurBlock::B0;\n    loop {\n        match dur_next {\n",
+    );
+    for (block_id, (block, inputs)) in blocks.iter().zip(block_stacks).enumerate() {
+        let mut stack = (0..inputs.len())
+            .map(|i| format!("dur_input_{i}"))
+            .collect::<Vec<_>>();
+        out.push_str("            ");
+        target(out, block_id, &stack);
+        out.push_str(" => {\n");
+        for (i, &op) in block.ops.iter().enumerate() {
+            match op {
+                Op::Tick => out.push_str("                dur_tick();\n"),
+                Op::Int(i64::MIN) => push(out, &mut stack, i, format_args!("i64::MIN")),
+                Op::Int(n) => push(out, &mut stack, i, format_args!("{n}i64")),
+                Op::Bool(b) => push(out, &mut stack, i, format_args!("{b}")),
+                Op::Read(slot) => push(out, &mut stack, i, format_args!("dur_slot_{slot}")),
+                Op::Write(slot) => {
+                    let value = pop(&mut stack);
+                    writeln!(out, "                dur_slot_{slot} = {value};").unwrap();
+                }
+                Op::Unary(unary) => {
+                    let rhs = pop(&mut stack);
+                    let expr = match unary {
+                        Unary::Neg => format!("dur_neg({rhs})"),
+                        Unary::Not => format!("!{rhs}"),
+                    };
+                    push(out, &mut stack, i, format_args!("{expr}"));
+                }
+                Op::Binary(binary) => {
+                    let rhs = pop(&mut stack);
+                    let lhs = pop(&mut stack);
+                    let expr = match binary {
+                        Binary::Add => format!("dur_add({lhs}, {rhs})"),
+                        Binary::Sub => format!("dur_sub({lhs}, {rhs})"),
+                        Binary::Mul => format!("dur_mul({lhs}, {rhs})"),
+                        Binary::Div => format!("dur_div({lhs}, {rhs})"),
+                        Binary::Rem => format!("dur_rem({lhs}, {rhs})"),
+                        Binary::Eq => format!("{lhs} == {rhs}"),
+                        Binary::Ne => format!("{lhs} != {rhs}"),
+                        Binary::Lt => format!("{lhs} < {rhs}"),
+                        Binary::Le => format!("{lhs} <= {rhs}"),
+                        Binary::Gt => format!("{lhs} > {rhs}"),
+                        Binary::Ge => format!("{lhs} >= {rhs}"),
+                        Binary::And | Binary::Or => unreachable!("verified short-circuit branches"),
+                    };
+                    push(out, &mut stack, i, format_args!("{expr}"));
+                }
+                Op::Call(function) => {
+                    let count = signatures[function].params.len();
+                    let args = stack.split_off(stack.len() - count).join(", ");
+                    push(
+                        out,
+                        &mut stack,
+                        i,
+                        format_args!("dur_ir_fn_{function}({args})"),
+                    );
+                }
+            }
+        }
+        match block.exit {
+            Exit::End => unreachable!("verified terminator"),
+            Exit::Return => {
+                let value = pop(&mut stack);
+                writeln!(out, "                return {value};").unwrap();
+            }
+            Exit::Jump(j) => {
+                out.push_str("                dur_next = ");
+                target(out, j, &stack);
+                out.push_str(";\n");
+            }
+            Exit::If(yes, no) => {
+                let pred = pop(&mut stack);
+                write!(out, "                dur_next = if {pred} {{ ").unwrap();
+                target(out, yes, &stack);
+                out.push_str(" } else { ");
+                target(out, no, &stack);
+                out.push_str(" };\n");
+            }
+        }
+        out.push_str("            }\n");
+    }
+    out.push_str("        }\n    }\n}\n\n");
+}
+
+fn pop(stack: &mut Vec<String>) -> String {
+    stack.pop().expect("verified operand")
+}
+
+fn push(out: &mut String, stack: &mut Vec<String>, i: Id, expr: Arguments<'_>) {
+    let value = format!("dur_value_{i}");
+    writeln!(out, "                let {value} = {expr};").unwrap();
+    stack.push(value);
+}
+
+fn target(out: &mut String, id: Id, inputs: &[String]) {
+    write!(out, "DurBlock::B{id}").unwrap();
+    if !inputs.is_empty() {
+        write!(out, "({})", inputs.join(", ")).unwrap();
+    }
+}

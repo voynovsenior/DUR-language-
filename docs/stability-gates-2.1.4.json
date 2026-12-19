@@ -11,7 +11,7 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Explicit source parameters bind returned shared and exclusive Bytes, int and bool loans to caller loans with escape and alias checking for named whole places. Local single-level int/bool record fields support disjoint-place borrow checks. Arbitrary lifetimes, nested projections, escaping field references, partial moves and general destructor order are not established.",
+      "reason": "Explicit source parameters bind returned shared and exclusive Bytes, int and bool loans to caller loans with escape and alias checking for named whole places. Local int/bool leaves of bounded nested Copy records support prefix-aware borrow checks. Arbitrary lifetimes and projections, escaping field references, partial moves and general destructor order are not established.",
       "evidence": []
     },
     {
@@ -41,13 +41,13 @@
     {
       "id": "compiler.verified-ir",
       "status": "blocked",
-      "reason": "A verifier checks a bounded native int/bool control-flow IR; equivalence to the Rust emitter and typed IR verification/differential coverage for the full stable profile are unverified.",
+      "reason": "The deterministic native int/bool backend emits from a verified typed control-flow representation with explicit budget ticks. General native code still uses the checked AST; whole-profile transformation equivalence and broader differential coverage are unverified.",
       "evidence": []
     },
     {
       "id": "compiler.native-abi",
       "status": "blocked",
-      "reason": "Versioned scalar C exports support designated Linux and macOS hosts; x86_64-unknown-none scalar objects link into a no-CRT Linux harness. A minimal x86-64 QEMU probe boots and exercises the scalar ABI and a software interrupt; a second minimal AArch64 QEMU virt probe also executes the scalar ABI. General layout, complex ABI behavior and hardware/OS coverage remain unverified.",
+      "reason": "Versioned scalar C exports support designated Linux and macOS hosts; x86_64-unknown-none scalar objects link into a no-CRT Linux harness. A minimal x86-64 QEMU probe boots and exercises the scalar ABI and a software interrupt; a second minimal AArch64 QEMU virt probe also executes the scalar ABI, takes a synchronous EL1 exception and returns from its handler. General layout, complex ABI behavior and hardware/OS coverage remain unverified.",
       "evidence": []
     },
     {
@@ -95,7 +95,7 @@
     {
       "id": "compiler.performance-regression",
       "status": "blocked",
-      "reason": "A fail-closed comparator validates reviewed baseline inputs for selected time, binary size and peak-RSS metrics. No reviewed fixed-runner candidate evidence covers incremental builds or representative workloads.",
+      "reason": "A fail-closed comparator validates reviewed baseline inputs for selected time, binary size and peak-RSS metrics. The bounded DUR3 workload measures checked compile, commit and rollback end to end. Reviewed fixed-runner budgets and incremental build evidence are still absent.",
       "evidence": []
     },
     {

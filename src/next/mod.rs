@@ -39,26 +39,27 @@ pub fn emit_rust(source: &str) -> Result<String, String> {
 /// Validate the opt-in deterministic scalar profile without compiling or
 /// executing the program.
 pub fn check_deterministic(source: &str) -> Result<(), String> {
-    check_deterministic_program(&parse::parse(source)?)
+    check_deterministic_program(&parse::parse(source)?).map(|_| ())
 }
 
 /// Validate the deterministic scalar profile against the whole local project.
 pub fn check_deterministic_file(entry: &Path) -> Result<(), String> {
-    check_deterministic_program(&project::load(entry)?)
+    check_deterministic_program(&project::load(entry)?).map(|_| ())
 }
 
 /// Emit the exact typed program accepted by the deterministic scalar profile.
 /// Loading, type checking and admission happen before any backend invocation.
 pub fn emit_deterministic_rust_file(entry: &Path) -> Result<String, String> {
     let program = project::load(entry)?;
-    check_deterministic_program(&program)?;
-    Ok(emit::emit(&program))
+    Ok(check_deterministic_program(&program)?.emit_rust())
 }
 
-fn check_deterministic_program(program: &ast::Program) -> Result<(), String> {
+fn check_deterministic_program(
+    program: &ast::Program,
+) -> Result<scalar_ir::VerifiedProgram, String> {
     check_program(program).map_err(|failure| failure.message)?;
     deterministic::check(program).map_err(|message| format!("deterministic profile: {message}"))?;
-    scalar_ir::check(program).map_err(|message| format!("deterministic control flow: {message}"))
+    scalar_ir::compile(program).map_err(|message| format!("deterministic control flow: {message}"))
 }
 
 /// Check the DUR front-end rules for a bounded, local multi-file project.

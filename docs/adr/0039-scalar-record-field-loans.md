@@ -1,6 +1,8 @@
 # ADR 0039: local loans of a single named scalar record field
 
-Status: bounded DUR Next development extension; no stable or consensus claim.
+Status: initial bounded DUR Next approach; no stable or consensus claim.
+For nested Copy records and scalar paths, see the extension in
+[ADR 0043](0043-nested-record-places.md).
 
 A shared `ref r.f` or exclusive `mut ref r.f` refers to the actual field
 of a named record local or value parameter, not to a temporary copy. Its

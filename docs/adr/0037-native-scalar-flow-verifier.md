@@ -1,5 +1,8 @@
 # ADR 0037: verify the native deterministic scalar control-flow projection
 
+Historical verification-only stage. See [ADR 0041](0041-verified-scalar-native-emission.md)
+for the subsequent deterministic emission path.
+
 The native deterministic admission path lowers each linked int/bool function to
 an internal, in-memory projection with numbered local slots, call targets and
 basic blocks. An if/while test consumes a boolean; break and continue have

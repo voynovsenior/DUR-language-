@@ -618,6 +618,57 @@ STAGES = [
      "return combine(ref parent, view); }",
      ("dur-o002:",), "ownership"),
 ]
+# Exact selected front-end diagnostics, with project-relative paths and source byte offsets.
+# Use literal fixtures and expectations independent of the DUR lexer/resolver.
+FRONTEND_CHECKS = [
+    ("PARSE-BYTE-OFFSET", "project-lexer-utf8-byte-offset",
+     "// π 😀\r\nmodule app; int main() { return @; }", (),
+     "main.dur: byte 44: unsupported character", "load"),
+    ("PARSE-BYTE-OFFSET", "imported-parser-keeps-original-byte-and-import-site",
+     "module app scoped;\nimport lib.bug;\nint main() { return 0; }",
+     (("lib/bug.dur", "// é 😀\r\nmodule lib.bug;\r\npub int value() { return +; }"),),
+     "main.dur: byte 19: import lib.bug: lib/bug.dur: byte 54: expected expression", "load"),
+    ("DECL-SCOPE", "local-cannot-reference-later-binding",
+     "int main() { int early = late; int late = 42; return early; }", (),
+     "main: unknown variable: late", "type"),
+    ("DECL-SCOPE", "local-cannot-initialize-from-itself",
+     "int main() { int count = count + 1; return count; }", (),
+     "main: unknown variable: count", "type"),
+    ("DECL-SCOPE", "local-not-visible-after-branch",
+     "int main() { if (true) { int inner = 42; } return inner; }", (),
+     "main: unknown variable: inner", "type"),
+    ("DECL-SCOPE", "scoped-local-hides-callable-name",
+     "module app scoped; int identity() { return 42; } "
+     "int main() { int identity = 3; return identity(); }", (),
+     "main.dur: main: local binding is not callable: identity", "load"),
+    ("EXPR-PRECEDENCE", "postfix-increment-is-not-an-expression",
+     "int main() { mut int count = 0; count++; return count; }", (),
+     "main.dur: byte 37: increment and decrement are not supported", "load"),
+    ("MOD-IMPORT-GRAPH", "ordered-nested-import-cycle",
+     "module app scoped;\nimport lib.left;\nint main() { return 0; }",
+     (("lib/left.dur", "module lib.left;\nimport lib.deep.right;\n"),
+      ("lib/deep/right.dur", "module lib.deep.right;\nimport lib.leaf;\n"),
+      ("lib/leaf.dur", "module lib.leaf;\nimport lib.left;\n")),
+     "main.dur: byte 19: import lib.left: lib/left.dur: byte 17: import lib.deep.right: "
+     "lib/deep/right.dur: byte 23: import lib.leaf: lib/leaf.dur: byte 17: import lib.left: "
+     "import cycle: lib/left.dur -> lib/deep/right.dur -> lib/leaf.dur -> lib/left.dur", "load"),
+]
+DIAMOND_FILES = (
+    ("lib/left.dur", "module lib.left; import lib.common; "
+     "pub int value() { return lib.common.factor() * 3; }"),
+    ("lib/right.dur", "module lib.right; import lib.common; "
+     "pub int value() { return lib.common.factor() * 4; }"),
+    ("lib/common.dur", "module lib.common; pub int factor() { return private_factor(); } "
+     "int private_factor() { return 6; }"),
+)
+MODULE_NATIVE_CASES = [
+    ("MOD-QUALIFIED-VIS", "scoped-duplicate-names-native", SCOPED_RUNTIME, SCOPED_SHARED_NAMES),
+    ("MOD-QUALIFIED-TYPES", "scoped-public-enum-and-record-native", SCOPED_TYPES_RUNTIME, SCOPED_TYPES_FILES),
+    ("MOD-QUALIFIED-TRAITS", "scoped-public-trait-native", SCOPED_TRAIT_RUNTIME, SCOPED_TRAIT_FILES),
+    ("MOD-IMPORT-GRAPH", "scoped-shared-dependency-diamond",
+     SCOPED_APP + "import lib.left; import lib.right; "
+     "int main() { return lib.left.value() + lib.right.value(); }", DIAMOND_FILES),
+]
 # All paths and commands come from this suite. Native fixtures are scalar-only, have no
 # capabilities or external dependencies, and are executed with explicit timeouts.
 def trunc_div(a, b):
@@ -639,6 +690,21 @@ def runtime_cases():
     return [
         ("OWN-SCALAR-RETURN-ORIGIN", "scalar-mutation-relay-native", SCALAR_MUTABLE_VIEW_RUNTIME, "42", None),
         ("OWN-SCALAR-RETURN-ORIGIN", "boolean-read-and-write-native", SCALAR_BOOLEAN_VIEW_RUNTIME, "42", None),
+        ("DECL-SCOPE", "nested-shadowing-does-not-escape",
+         "int main() { int outside = 7; mut int score = 0; "
+         "if (true) { int outside = outside * 5; score = outside; } return outside + score; }",
+         "42", None),
+        ("EXPR-PRECEDENCE", "arithmetic-precedence-and-left-associativity",
+         "int main() { int p = 2 + 3 * 4; int a = 48 / 4 / 3; int s = 36 - 8 - 4; "
+         "if (p != 14 || a != 4 || s != 24) { return 0; } "
+         "if ((4 + 3) * 2 == 14 && -2 * 3 == -6) { return p + a + s; } return 0; }",
+         "42", None),
+        ("EXPR-PRECEDENCE", "operator-precedence-controls-what-can-trap",
+         "int main() { if (true || false && 1 / 0 > 0) { "
+         "if (3 + 2 < 7 == true) { return 42; } } return 0; }",
+         "42", None),
+        ("EXPR-ORDER", "binary-left-operand-traps-before-right",
+         "int main() { return (1 % 0) + (1 / 0); }", None, "remainder by zero"),
         ("NUM-DIV", "signed-division-grid", arithmetic_oracle(), "0", None),
         ("ADT-MATCH", "match-dispatch-both-variants", ENUM_OK, "42", None),
         ("ADT-OPTION-RESULT", "all-four-option-result-discriminants", OPTION_RESULT_RUNTIME, "42", None),
@@ -680,7 +746,11 @@ def linked_rules(groups, rules_text):
     actual = [c["id"] for g in groups for c in g["cases"]]
     demand(len(old) == count == len(actual) and set(actual) == set(old),
            "historical fixture to rule mapping is incomplete or ambiguous")
-    required = set(old.values()) | {c[0] for c in CHECKS + TRAIT_CHECKS + ADT_CHECKS + HOST_RUNTIME + runtime_cases() + SCOPED_CHECKS + BORROW_RETURN_CHECKS} | {c[0] for c in STAGES}
+    suites = (CHECKS, TRAIT_CHECKS, ADT_CHECKS, HOST_RUNTIME, runtime_cases(), SCOPED_CHECKS,
+              BORROW_RETURN_CHECKS, STAGES, FRONTEND_CHECKS, MODULE_NATIVE_CASES)
+    required = set(old.values()) | {case[0] for suite in suites for case in suite}
+    all_ids = actual + [case[1] for suite in suites for case in suite]
+    demand(len(all_ids) == len(set(all_ids)), "conformance fixture IDs must be unique")
     documented = re.findall(r"^### `([A-Z-]+)`$", rules_text, re.MULTILINE)
     demand(set(documented) == required and len(documented) == len(required),
            "rule document and tested rules differ; every selected rule needs one definition")
@@ -704,7 +774,7 @@ def write_project_support(folder, files):
         out.write_bytes(text.encode("utf-8"))
 
 
-def isolated_checker(tool, folder, env, empty, source, hints, expected_stage=None, files=()):
+def isolated_checker(tool, folder, env, empty, source, hints, expected_stage=None, files=(), *, exact=False):
     src = folder / 'main.dur'
     fixture = source.encode("utf-8") if isinstance(source, str) else source
     src.write_bytes(fixture + b"\n")
@@ -725,7 +795,12 @@ def isolated_checker(tool, folder, env, empty, source, hints, expected_stage=Non
     demand(isinstance(msg, str) and not any(s in msg.casefold() for s in (
         'could not start host', 'no such file or directory', 'not found in path', 'toolchain not installed')),
         f"invalid checker diagnostic: {msg}")
-    demand(any(s in msg.casefold() for s in hints), f"unexpected diagnostic: {msg}")
+    if exact:
+        # Windows displays project-relative path components with backslashes.
+        demand(len(hints) == 1, "an exact diagnostic fixture must have one expectation")
+        demand(msg.replace("\\", "/") == hints[0], f"expected exact diagnostic {hints[0]!r}, got {msg!r}")
+    else:
+        demand(any(s in msg.casefold() for s in hints), f"unexpected diagnostic: {msg}")
 
 def check_runtime(out, value, trap):
     if trap is None:
@@ -824,18 +899,17 @@ def main(argv=None):
                 path.mkdir()
                 rows.append(record(rule, ident, "isolated-module-check",
                                    lambda: isolated_checker(tool, path, env, empty, source, hints, "load" if hints else None, files)))
-            path = root / "scoped-duplicate-names-native"
-            path.mkdir()
-            rows.append(record("MOD-QUALIFIED-VIS", "scoped-duplicate-names-native", "native-profiles-and-opt0-opt3",
-                               lambda: native_equal(tool, path, env, SCOPED_RUNTIME, "42", None, SCOPED_SHARED_NAMES)))
-            path = root / "scoped-public-enum-and-record-native"
-            path.mkdir()
-            rows.append(record("MOD-QUALIFIED-TYPES", "scoped-public-enum-and-record-native", "native-profiles-and-opt0-opt3",
-                               lambda: native_equal(tool, path, env, SCOPED_TYPES_RUNTIME, "42", None, SCOPED_TYPES_FILES)))
-            path = root / "scoped-public-trait-native"
-            path.mkdir()
-            rows.append(record("MOD-QUALIFIED-TRAITS", "scoped-public-trait-native", "native-profiles-and-opt0-opt3",
-                               lambda: native_equal(tool, path, env, SCOPED_TRAIT_RUNTIME, "42", None, SCOPED_TRAIT_FILES)))
+            for rule, ident, src, files, message, stage in FRONTEND_CHECKS:
+                path = root / ident
+                path.mkdir()
+                rows.append(record(rule, ident, "isolated-exact-frontend-diagnostic",
+                                   lambda: isolated_checker(tool, path, env, empty, src, (message,),
+                                                            stage, files, exact=True)))
+            for rule, ident, src, files in MODULE_NATIVE_CASES:
+                path = root / ident
+                path.mkdir()
+                rows.append(record(rule, ident, "native-profiles-and-opt0-opt3",
+                                   lambda: native_equal(tool, path, env, src, "42", None, files)))
             for rule, ident, source, value, trap in runtime_cases():
                 path = root / ident
                 path.mkdir()

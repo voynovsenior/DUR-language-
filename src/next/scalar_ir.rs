@@ -1,17 +1,19 @@
-//! Type projection of the native deterministic scalar profile. All reachable
-//! source operations are lowered to basic blocks before native admission. This
-//! checks control flow and stack types, not concrete values, fuel or codegen.
-//! The Rust emitter still consumes the checked AST, not this projection.
+//! Typed control-flow IR for the deterministic scalar native profile.
+//! Native emission uses the same verified artifact as source admission.
 use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace as Ty, Stmt, Type, Unary};
 use std::collections::BTreeMap;
+
+mod rust_backend;
 
 type R<T> = Result<T, String>;
 type Id = usize;
 type Loops = Option<(Id, Id)>; // (break, continue)
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Op {
-    Constant(Ty),
+    Tick,
+    Int(i64),
+    Bool(bool),
     Read(Id),
     Write(Id),
     Unary(Unary),
@@ -39,12 +41,29 @@ struct Signature {
     ret: Ty,
 }
 
+/// Only lowering plus successful verification can construct this artifact.
+pub(super) struct VerifiedProgram {
+    signatures: Vec<Signature>,
+    functions: Vec<VerifiedFunction>,
+    entry: Id,
+}
+struct VerifiedFunction {
+    graph: Graph,
+    block_stacks: Vec<Vec<Ty>>,
+}
+
+impl VerifiedProgram {
+    pub(super) fn emit_rust(&self) -> String {
+        rust_backend::emit(self)
+    }
+}
+
 fn scalar(t: &Type) -> R<Ty> {
     Ty::from_type(t).ok_or_else(|| format!("non-scalar type: {t:?}"))
 }
 
-pub(super) fn check(p: &Program) -> R<()> {
-    let ids = p
+pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
+    let ids: BTreeMap<_, _> = p
         .functions
         .iter()
         .enumerate()
@@ -60,12 +79,32 @@ pub(super) fn check(p: &Program) -> R<()> {
             })
         })
         .collect::<R<Vec<_>>>()?;
-    for (f, sig) in p.functions.iter().zip(&sigs) {
-        lower(f, &ids)
-            .and_then(|g| verify(&g, sig, &sigs))
-            .map_err(|e| format!("{}: {e}", f.name))?;
+    let entry = *ids.get("main").ok_or("missing entry point")?;
+    let signature = &sigs[entry];
+    if !signature.params.is_empty() || signature.ret != Ty::Int {
+        return Err("invalid main signature".into());
     }
-    Ok(())
+    let functions = p
+        .functions
+        .iter()
+        .zip(&sigs)
+        .map(|(f, sig)| {
+            let build = || {
+                let graph = lower(f, &ids)?;
+                let block_stacks = verify(&graph, sig, &sigs)?;
+                Ok(VerifiedFunction {
+                    graph,
+                    block_stacks,
+                })
+            };
+            build().map_err(|e: String| format!("{}: {e}", f.name))
+        })
+        .collect::<R<_>>()?;
+    Ok(VerifiedProgram {
+        signatures: sigs,
+        functions,
+        entry,
+    })
 }
 
 struct Builder<'a> {
@@ -123,6 +162,7 @@ impl Builder<'_> {
         self.scopes.push(BTreeMap::new());
         for s in stmts {
             let Some(mut i) = at else { break }; // front end and effect scan still visit dead source.
+            self.g.blocks[i].ops.push(Op::Tick); // Every executed source statement.
             match s {
                 Stmt::Let {
                     ty, name, value, ..
@@ -181,6 +221,7 @@ impl Builder<'_> {
                 Stmt::While { cond, body } => {
                     let head = self.block();
                     self.g.blocks[i].exit = Exit::Jump(head);
+                    self.g.blocks[head].ops.push(Op::Tick); // Every condition test, even false.
                     let pred = self.expr(head, cond)?;
                     let run = self.block();
                     let out = self.block();
@@ -206,8 +247,8 @@ impl Builder<'_> {
     }
     fn expr(&mut self, mut i: Id, e: &Expr) -> R<Id> {
         let op = match e {
-            Expr::Int(_) => Op::Constant(Ty::Int),
-            Expr::Bool(_) => Op::Constant(Ty::Bool),
+            Expr::Int(value) => Op::Int(*value),
+            Expr::Bool(value) => Op::Bool(*value),
             Expr::Name(n) => Op::Read(self.lookup(n)?),
             Expr::Unary(op, x) => {
                 i = self.expr(i, x)?;
@@ -223,7 +264,7 @@ impl Builder<'_> {
                 } else {
                     Exit::If(skipped, rhs)
                 };
-                self.g.blocks[skipped].ops.push(Op::Constant(Ty::Bool));
+                self.g.blocks[skipped].ops.push(Op::Bool(*op == Binary::Or));
                 self.g.blocks[skipped].exit = Exit::Jump(join);
                 let end = self.expr(rhs, r)?;
                 self.g.blocks[end].exit = Exit::Jump(join);
@@ -259,7 +300,7 @@ fn pop(stack: &mut Vec<Ty>, ty: Ty) -> R<()> {
     }
 }
 
-fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<()> {
+fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<Vec<Vec<Ty>>> {
     if !g.locals.starts_with(&sig.params) {
         return Err("parameter slot type mismatch".into());
     }
@@ -276,7 +317,9 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<()> {
         let block = &g.blocks[i];
         for op in &block.ops {
             match *op {
-                Op::Constant(t) => stack.push(t),
+                Op::Tick => (),
+                Op::Int(_) => stack.push(Ty::Int),
+                Op::Bool(_) => stack.push(Ty::Bool),
                 Op::Read(id) => {
                     let ty = *g.locals.get(id).ok_or("unknown local slot")?;
                     if !init[id] {
@@ -285,6 +328,9 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<()> {
                     stack.push(ty);
                 }
                 Op::Write(id) => {
+                    if id < sig.params.len() {
+                        return Err("cannot write parameter slot".into());
+                    }
                     pop(&mut stack, *g.locals.get(id).ok_or("unknown local slot")?)?;
                     init[id] = true;
                 }
@@ -356,8 +402,55 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<()> {
             }
         }
     }
-    if incoming.iter().any(Option::is_none) {
-        return Err("unreachable block in projected graph".into());
+    let block_stacks = incoming
+        .into_iter()
+        .map(|state| {
+            state
+                .map(|(stack, _)| stack)
+                .ok_or("unreachable block in scalar graph".into())
+        })
+        .collect::<R<_>>()?;
+    verify_metering(g)?;
+    Ok(block_stacks)
+}
+
+// Removing all metered blocks must leave an acyclic subgraph. This rules
+// out any unchecked back-edge cycle even if a future lowering omits a tick.
+fn verify_metering(g: &Graph) -> R<()> {
+    let unmetered: Vec<_> = g
+        .blocks
+        .iter()
+        .map(|b| !b.ops.iter().any(|op| matches!(op, Op::Tick)))
+        .collect();
+    let targets = |id: Id| match g.blocks[id].exit {
+        Exit::Jump(j) => [Some(j), None],
+        Exit::If(t, f) => [Some(t), Some(f)],
+        Exit::End | Exit::Return => [None, None],
+    };
+    let mut degree = vec![0usize; g.blocks.len()];
+    let mut remaining = 0;
+    for (i, clear) in unmetered.iter().copied().enumerate() {
+        if clear {
+            remaining += 1;
+            for j in targets(i).into_iter().flatten().filter(|j| unmetered[*j]) {
+                degree[j] += 1;
+            }
+        }
+    }
+    let mut pending = (0..g.blocks.len())
+        .filter(|&i| unmetered[i] && degree[i] == 0)
+        .collect::<Vec<_>>();
+    while let Some(i) = pending.pop() {
+        remaining -= 1;
+        for j in targets(i).into_iter().flatten().filter(|j| unmetered[*j]) {
+            degree[j] -= 1;
+            if degree[j] == 0 {
+                pending.push(j);
+            }
+        }
+    }
+    if remaining != 0 {
+        return Err("unmetered control-flow cycle".into());
     }
     Ok(())
 }
@@ -365,26 +458,26 @@ fn verify(g: &Graph, sig: &Signature, sigs: &[Signature]) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Ty::{Bool, Int};
     fn block(ops: Vec<Op>, exit: Exit) -> Block {
         Block { ops, exit }
     }
     fn test_graph(blocks: Vec<Block>) -> R<()> {
         let sig = Signature {
             params: vec![],
-            ret: Int,
+            ret: Ty::Int,
         };
         verify(
             &Graph {
                 blocks,
-                locals: vec![Int],
+                locals: vec![Ty::Int],
             },
             &sig,
             &[Signature {
-                params: vec![Bool, Int],
-                ret: Int,
+                params: vec![Ty::Bool, Ty::Int],
+                ret: Ty::Int,
             }],
         )
+        .map(|_| ())
     }
 
     #[test]
@@ -395,20 +488,17 @@ mod tests {
             (vec![], "missing entry"),
             (vec![block(vec![], End)], "without a value"),
             (vec![block(vec![], Jump(99))], "branch target"),
-            (vec![block(vec![Constant(Int)], If(0, 0))], "expected Bool"),
-            (vec![block(vec![Constant(Bool)], Return)], "expected Int"),
-            (
-                vec![block(vec![Constant(Int), Constant(Int)], Return)],
-                "extra values",
-            ),
+            (vec![block(vec![Int(1)], If(0, 0))], "expected Bool"),
+            (vec![block(vec![Bool(false)], Return)], "expected Int"),
+            (vec![block(vec![Int(1), Int(1)], Return)], "extra values"),
             (vec![block(vec![Read(37)], Return)], "unknown local"),
             (
-                vec![block(vec![Constant(Bool), Write(0)], Return)],
+                vec![block(vec![Bool(false), Write(0)], Return)],
                 "expected Int",
             ),
             (vec![block(vec![Call(1)], Return)], "unknown callee"),
             (
-                vec![block(vec![Constant(Int), Constant(Bool), Call(0)], Return)],
+                vec![block(vec![Int(1), Bool(false), Call(0)], Return)],
                 "expected Int",
             ),
             (
@@ -416,36 +506,29 @@ mod tests {
                 "expected Int",
             ),
             (
-                vec![block(vec![Constant(Int)], Return), block(vec![], End)],
+                vec![block(vec![Int(1)], Return), block(vec![], End)],
                 "unreachable",
             ),
         ] {
             let error = test_graph(blocks).unwrap_err();
             assert!(error.contains(reason), "{reason}: {error}")
         }
-        assert!(test_graph(vec![block(
-            vec![Constant(Bool), Constant(Int), Call(0)],
-            Return
-        )])
-        .is_ok());
+        assert!(test_graph(vec![block(vec![Bool(false), Int(1), Call(0)], Return)]).is_ok());
     }
     #[test]
     fn rejects_mismatched_join_and_loop_stack_shape() {
         use Exit::*;
         use Op::*;
         let err = test_graph(vec![
-            block(vec![Constant(Bool)], If(1, 2)),
-            block(vec![Constant(Bool)], Jump(3)),
-            block(vec![Constant(Int)], Jump(3)),
+            block(vec![Bool(false)], If(1, 2)),
+            block(vec![Bool(false)], Jump(3)),
+            block(vec![Int(1)], Jump(3)),
             block(vec![], Jump(3)),
         ])
         .unwrap_err();
         assert!(err.contains("unequal stack"));
-        let err = test_graph(vec![
-            block(vec![], Jump(1)),
-            block(vec![Constant(Int)], Jump(1)),
-        ])
-        .unwrap_err();
+        let err =
+            test_graph(vec![block(vec![], Jump(1)), block(vec![Int(1)], Jump(1))]).unwrap_err();
         assert!(err.contains("unequal stack"));
     }
     #[test]
@@ -455,16 +538,49 @@ mod tests {
         // LIFO explores block 2 first; revisiting 3 must invalidate its read.
         let make = |left| {
             vec![
-                block(vec![Constant(Bool)], If(1, 2)),
+                block(vec![Bool(false)], If(1, 2)),
                 block(left, Jump(3)),
-                block(vec![Constant(Int), Write(0)], Jump(3)),
+                block(vec![Int(1), Write(0)], Jump(3)),
                 block(vec![Read(0)], Return),
             ]
         };
         assert!(test_graph(make(vec![]))
             .unwrap_err()
             .contains("uninitialized slot"));
-        test_graph(make(vec![Constant(Int), Write(0)])).unwrap();
+        test_graph(make(vec![Int(1), Write(0)])).unwrap();
+    }
+    #[test]
+    fn rejects_parameter_writes_at_the_ir_boundary() {
+        let sig = Signature {
+            params: vec![Ty::Int],
+            ret: Ty::Int,
+        };
+        let graph = Graph {
+            locals: vec![Ty::Int],
+            blocks: vec![block(
+                vec![Op::Int(7), Op::Write(0), Op::Read(0)],
+                Exit::Return,
+            )],
+        };
+        assert_eq!(
+            verify(&graph, &sig, &[]).unwrap_err(),
+            "cannot write parameter slot"
+        );
+    }
+
+    #[test]
+    fn rejects_unmetered_cycles_even_inside_a_metered_function() {
+        assert!(test_graph(vec![
+            block(vec![Op::Tick], Exit::Jump(1)),
+            block(vec![], Exit::Jump(1)),
+        ])
+        .unwrap_err()
+        .contains("unmetered control-flow cycle"));
+        test_graph(vec![
+            block(vec![], Exit::Jump(1)),
+            block(vec![Op::Tick], Exit::Jump(1)),
+        ])
+        .unwrap();
     }
     #[test]
     fn short_circuit_has_a_real_diamond_with_rhs_call_on_one_side_only() {
@@ -484,13 +600,10 @@ mod tests {
             panic!("missing short-circuit edges")
         };
         assert!(matches!(g.blocks[rhs].ops.as_slice(), [Op::Call(_)]));
-        assert!(matches!(
-            g.blocks[skip].ops.as_slice(),
-            [Op::Constant(Bool)]
-        ));
+        assert!(matches!(g.blocks[skip].ops.as_slice(), [Op::Bool(false)]));
         assert!(
             matches!((g.blocks[rhs].exit,g.blocks[skip].exit),(Exit::Jump(a),Exit::Jump(b)) if a==b)
         );
-        check(&p).unwrap();
+        assert!(compile(&p).is_ok());
     }
 }

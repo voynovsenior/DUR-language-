@@ -922,22 +922,24 @@ impl<'a> Parser<'a> {
 
     fn borrow_operand(&mut self, exclusive: bool) -> Result<Expr, String> {
         let root = self.name()?;
-        let field = if self.accept(Token::Sym(".")) {
-            Some(self.name()?)
-        } else {
-            None
-        };
-        if matches!(self.peek(), Token::Sym("." | "[" | "(" | "{")) {
-            return Err(self.fail("borrow requires a named binding or one named record field"));
+        let mut path = Vec::new();
+        while self.accept(Token::Sym(".")) {
+            if path.len() == MAX_RECORD_DEPTH {
+                return Err(self.fail("record borrow path exceeds the 8-field limit"));
+            }
+            path.push(self.name()?);
         }
-        Ok(match field {
-            Some(field) => Expr::BorrowField {
+        if matches!(self.peek(), Token::Sym("[" | "(" | "{")) {
+            return Err(self.fail("borrow requires a named binding or named record field path"));
+        }
+        Ok(match path.is_empty() {
+            false => Expr::BorrowField {
                 root,
-                field,
+                path,
                 exclusive,
             },
-            None if exclusive => Expr::BorrowMut(root),
-            None => Expr::Borrow(root),
+            true if exclusive => Expr::BorrowMut(root),
+            true => Expr::Borrow(root),
         })
     }
 
@@ -1616,7 +1618,7 @@ mod tests {
         );
         for expr in [
             "ref foo()",
-            "ref box.data.deep",
+            "ref box.data.deep[0]",
             "ref box.data[0]",
             "move x[0]",
             "mut ref (x)",

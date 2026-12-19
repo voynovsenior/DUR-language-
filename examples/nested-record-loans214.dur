@@ -1,0 +1,20 @@
+struct Job { State started; State pending; }
+struct State { Counters counts; bool ready; }
+struct Counters { int total; int retries; }
+
+mut ref int relay(mut ref int source) from source { return mut ref source; }
+
+int main() {
+    mut Job job = Job {
+        started: State { counts: Counters { total: 14, retries: 3 }, ready: false },
+        pending: State { counts: Counters { total: 6, retries: 1 }, ready: false }
+    };
+    mut ref int total = relay(mut ref job.started.counts.total);
+    mut ref int pending = mut ref job.pending.counts.total;
+    mut ref bool ready = mut ref job.started.ready;
+    *total = *total + job.started.counts.retries + *pending;
+    *pending = 19;
+    *ready = true;
+    if (job.started.ready) { return job.started.counts.total + job.pending.counts.total; }
+    return 0;
+}

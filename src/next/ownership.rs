@@ -1,4 +1,4 @@
-//! Ownership-only CFG over resolved and typed named places (ADRs 0011, 0018, 0025, 0027, 0039).
+//! Ownership-only CFG over resolved and typed named places (ADRs 0011, 0018, 0025, 0027, 0039, 0043).
 use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace, Stmt, Type};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -50,12 +50,12 @@ struct Node {
 struct Place<'a> {
     root: Id,
     name: &'a str,
-    field: Option<&'a str>,
+    path: Vec<&'a str>,
 }
 impl std::fmt::Display for Place<'_> {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str(self.name)?;
-        if let Some(field) = self.field {
+        for field in &self.path {
             write!(out, ".{field}")?;
         }
         Ok(())
@@ -64,7 +64,7 @@ impl std::fmt::Display for Place<'_> {
 impl Place<'_> {
     fn overlaps(&self, other: &Self) -> bool {
         self.root == other.root
-            && (self.field.is_none() || other.field.is_none() || self.field == other.field)
+            && (self.path.starts_with(&other.path) || other.path.starts_with(&self.path))
     }
 }
 struct Graph<'a> {
@@ -72,7 +72,7 @@ struct Graph<'a> {
     at: Vec<Id>,
     loans: Vec<Loan>,
     owners: Vec<Place<'a>>,
-    fields: BTreeMap<(Id, &'a str), Id>,
+    fields: BTreeMap<Id, BTreeMap<Vec<&'a str>, Id>>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     loops: Vec<(Id, Id)>,
     returned_from: Option<ReturnOrigin<'a>>,
@@ -139,22 +139,44 @@ impl<'a> Graph<'a> {
         self.owners.push(Place {
             root: id,
             name: n,
-            field: None,
+            path: Vec::new(),
         });
         id
     }
-    fn projected(&mut self, root: Id, field: &'a str) -> Id {
-        if let Some(id) = self.fields.get(&(root, field)) {
-            return *id;
+    fn projected(&mut self, root: Id, path: Vec<&'a str>) -> Id {
+        let members = self.fields.entry(root).or_default();
+        if let Some(&id) = members.get(path.as_slice()) {
+            return id;
         }
         let id = self.owners.len();
         self.owners.push(Place {
             root,
             name: self.owners[root].name,
-            field: Some(field),
+            path: path.clone(),
         });
-        self.fields.insert((root, field), id);
+        members.insert(path, id);
         id
+    }
+    fn projected_read(&mut self, mut value: &'a Expr) -> Result<(), String> {
+        let mut path = Vec::new();
+        while let Expr::Field(parent, field) = value {
+            path.push(field.as_str());
+            value = parent;
+        }
+        if let Expr::Name(name) = value {
+            let Binding::Place(base) = self.lookup(name)? else {
+                return Err("DUR-O004: field read lacks its typed record binding".into());
+            };
+            // Only the final place is read; merely passing through an
+            // ancestor must not conflict with a loan of a disjoint sibling.
+            path.reverse();
+            let place = self.projected(base, path);
+            self.step(Event::Read(place))?;
+        } else {
+            // Accessing a computed record evaluates its expression once.
+            self.expr(value)?;
+        }
+        Ok(())
     }
     fn issue(&mut self, owner: Id, exclusive: bool, parent: Option<Id>) -> Result<Id, String> {
         let loan = self.loans.len();
@@ -246,13 +268,13 @@ impl<'a> Graph<'a> {
             }
             Expr::BorrowField {
                 root,
-                field,
+                path,
                 exclusive,
             } => {
                 let Binding::Place(base) = self.lookup(root)? else {
                     return Err("DUR-O004: projected loan lacks its typed record binding".into());
                 };
-                let place = self.projected(base, field);
+                let place = self.projected(base, path.iter().map(String::as_str).collect());
                 return self.issue(place, *exclusive, None).map(Some);
             }
             Expr::Deref(name) => {
@@ -262,17 +284,7 @@ impl<'a> Graph<'a> {
             Expr::Array(args) | Expr::Variant(_, _, args) => self.args(args)?,
             Expr::StdVariant(_, _, args) => self.args(args)?,
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
-            Expr::Field(a, member) => {
-                if let Expr::Name(name) = &**a {
-                    let Binding::Place(base) = self.lookup(name)? else {
-                        return Err("DUR-O004: field read lacks its typed record binding".into());
-                    };
-                    let place = self.projected(base, member);
-                    self.step(Event::Read(place))?;
-                } else {
-                    self.expr(a)?;
-                }
-            }
+            Expr::Field(..) => self.projected_read(e)?,
             Expr::Unary(_, a) => {
                 self.expr(a)?;
             }

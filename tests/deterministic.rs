@@ -310,3 +310,104 @@ fn scoped_transitive_effects_and_pure_replay_agree_at_user_entrypoints() {
         }
     }
 }
+
+#[test]
+fn verified_block_emitter_preserves_values_and_typed_payloads() {
+    let dir = TempDir::create();
+    let main = dir.0.join("main.dur");
+    fs::write(
+        &main,
+        r#"
+          int fail() { return 1 / 0; }
+          int choose(int first, bool pick, int last) {
+              if (pick) { return first + last; } else { return 0; }
+          }
+          int main() {
+              mut int n = 1;
+              {
+                  int n = -9223372036854775807 - 1;
+                  if (n + 1 == 0) { return 7; }
+              }
+              return choose(n + 19, (true || fail() == 0) && !false, 22);
+          }
+        "#,
+    )
+    .unwrap();
+    let run = |op| {
+        Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .args([op, "--profile", "debug"])
+            .arg(&main)
+            .output()
+            .unwrap()
+    };
+    for op in ["run", "run-deterministic"] {
+        let out = run(op);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    let generated = cli("emit-rust-deterministic", &main);
+    assert!(generated.status.success(), "{generated:?}");
+    assert_eq!(
+        generated.stdout,
+        cli("emit-rust-deterministic", &main).stdout
+    );
+    let rust = String::from_utf8(generated.stdout).unwrap();
+    assert!(rust.contains("enum DurBlock"));
+    assert!(rust.contains("(i64, bool)"));
+    assert!(rust.contains("9223372036854775807i64"));
+    assert!(rust.contains("dur_ir_fn_"));
+    assert!(!rust.contains("mod dur_host"));
+    let plain = cli("emit-rust", &main);
+    assert!(plain.status.success());
+    assert!(!String::from_utf8_lossy(&plain.stdout).contains("enum DurBlock"));
+}
+
+#[test]
+fn verified_backend_preserves_trap_order_and_exact_native_budget_edges() {
+    let dir = TempDir::create();
+    let main = dir.0.join("main.dur");
+    for (source, stdout, error) in [
+        (
+            "int add(int a, int b) { return a + b; } int main() { return add(1 / 0, 9223372036854775807 + 1); }",
+            "",
+            Some("DUR: arithmetic trap: division by zero\n"),
+        ),
+        // entry, let, while, 499997 tests and increments, final false test,
+        // block and return add up to precisely 1,000,000 ticks.
+        (
+            "int main() { mut int n = 0; while (n < 499997) { n += 1; } { return n; } }",
+            "499997\n",
+            None,
+        ),
+        (
+            "int main() { mut int n = 0; while (n < 499997) { n += 1; } { { return n; } } }",
+            "",
+            Some("DUR: execution limit: statement and loop budget exhausted\n"),
+        ),
+        (
+            "int depth(int n) { if (n == 0) { return 42; } return depth(n - 1); } int main() { return depth(126); }",
+            "42\n",
+            None,
+        ),
+        (
+            "int depth(int n) { if (n == 0) { return 42; } return depth(n - 1); } int main() { return depth(127); }",
+            "",
+            Some("DUR: execution limit: call depth exceeded\n"),
+        ),
+    ] {
+        fs::write(&main, source).unwrap();
+        for op in ["run", "run-deterministic"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+                .args([op, "--profile", "speed"])
+                .arg(&main)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(i32::from(error.is_some())), "{op}: {out:?}");
+            assert_eq!(out.stdout, stdout.as_bytes(), "{op}: {out:?}");
+            if let Some(error) = error {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(stderr.lines().any(|line| line == error.trim_end()), "{op}: {stderr}");
+            }
+        }
+    }
+}

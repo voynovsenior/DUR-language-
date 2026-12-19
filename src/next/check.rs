@@ -26,6 +26,7 @@ struct Binding {
 
 struct Checker<'a> {
     structs: BTreeMap<&'a str, &'a StructDef>,
+    record_layouts: BTreeMap<&'a str, RecordLayout>,
     enums: BTreeMap<&'a str, &'a EnumDef>,
     traits: BTreeSet<&'a str>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
@@ -92,6 +93,65 @@ fn leaf_cells(ty: &Type) -> Option<usize> {
         Type::Array(inner, n) if scalar(inner) && (1..=64).contains(n) => Some(*n),
         _ => None,
     }
+}
+
+#[derive(Clone, Copy)]
+struct RecordLayout {
+    depth: usize,
+    cells: usize,
+}
+
+fn record_layout<'a>(
+    records: &BTreeMap<&'a str, &'a StructDef>,
+    memo: &mut BTreeMap<&'a str, RecordLayout>,
+    active: &mut BTreeSet<&'a str>,
+    name: &'a str,
+) -> Result<RecordLayout, String> {
+    if let Some(layout) = memo.get(name) {
+        return Ok(*layout);
+    }
+    if active.contains(name) {
+        return Err(format!("cyclic record containment through {name}"));
+    }
+    let depth_error = || format!("structure {name} exceeds {MAX_RECORD_DEPTH} record levels");
+    // Bound the walk before recursing, even along a chain of unused declarations.
+    if active.len() >= MAX_RECORD_DEPTH {
+        return Err(depth_error());
+    }
+    let def = records
+        .get(name)
+        .ok_or_else(|| format!("unknown structure: {name}"))?;
+    active.insert(name);
+    let mut result = RecordLayout { depth: 1, cells: 0 };
+    for (ty, field) in &def.fields {
+        let cells = if let Type::Named(child) = ty {
+            if !records.contains_key(child.as_str()) {
+                return Err(format!(
+                    "structure field {name}.{field} requires a declared record type: {child}"
+                ));
+            }
+            let child = record_layout(records, memo, active, child)?;
+            result.depth = result.depth.max(1 + child.depth);
+            if result.depth > MAX_RECORD_DEPTH {
+                return Err(depth_error());
+            }
+            child.cells
+        } else {
+            leaf_cells(ty).ok_or_else(|| format!(
+                "structure field {name}.{field} must be scalar, a runtime handle, a scalar array or a named record"
+            ))?
+        };
+        result.cells += cells;
+        if result.cells > MAX_RECORD_CELLS {
+            return Err(format!(
+                "structure {name} exceeds {MAX_RECORD_CELLS} transitive scalar cells"
+            ));
+        }
+    }
+    result.cells = result.cells.max(1);
+    active.remove(name);
+    memo.insert(name, result);
+    Ok(result)
 }
 
 /// A symbolic generic call argument. Concrete variants are distinct; a
@@ -284,16 +344,10 @@ impl<'a> Checker<'a> {
                     // Largest payload plus one discriminant cell.
                     return Ok(1 + def.variants.iter().map(|(_, p)| p.len()).max().unwrap_or(0));
                 }
-                let def = self
-                    .structs
+                self.record_layouts
                     .get(name.as_str())
-                    .ok_or_else(|| format!("unknown type: {name}"))?;
-                Ok(def
-                    .fields
-                    .iter()
-                    .map(|(field, _)| leaf_cells(field).unwrap_or_default())
-                    .sum::<usize>()
-                    .max(1))
+                    .map(|layout| layout.cells)
+                    .ok_or_else(|| format!("unknown type: {name}"))
             }
             _ => Err("arrays need 1..=64 int, float64 or bool elements".into()),
         }
@@ -385,7 +439,7 @@ impl<'a> Checker<'a> {
         Ok(Type::reference_to(target, exclusive))
     }
 
-    fn field_type(&self, ty: &Type, field: &str) -> Result<Type, String> {
+    fn field_type(&self, ty: &Type, field: &str) -> Result<&'a Type, String> {
         let Type::Named(name) = ty else {
             return Err(format!("field {field} requires a structure"));
         };
@@ -395,7 +449,7 @@ impl<'a> Checker<'a> {
             .fields
             .iter()
             .find(|(_, n)| n == field)
-            .map(|(t, _)| t.clone())
+            .map(|(t, _)| t)
             .ok_or_else(|| format!("unknown field {name}.{field}"))
     }
 
@@ -424,14 +478,20 @@ impl<'a> Checker<'a> {
             Expr::BorrowMut(name) => self.borrow_type(name, true)?,
             Expr::BorrowField {
                 root,
-                field,
+                path,
                 exclusive,
             } => {
                 let b = self.lookup(root)?;
-                let scalar =
-                    ScalarPlace::from_type(&self.field_type(&b.ty, field)?).ok_or_else(|| {
-                        format!("borrowed field {root}.{field} must have type int or bool")
-                    })?;
+                let mut ty = &b.ty;
+                for component in path {
+                    ty = self.field_type(ty, component)?;
+                }
+                let scalar = ScalarPlace::from_type(ty).ok_or_else(|| {
+                    format!(
+                        "borrowed field {root}.{} must have type int or bool",
+                        path.join(".")
+                    )
+                })?;
                 if *exclusive && !b.mutable {
                     return Err(format!(
                         "mutable field borrow requires a mutable record: {root}"
@@ -655,7 +715,7 @@ impl<'a> Checker<'a> {
                 }
                 Type::Named(name.clone())
             }
-            Expr::Field(object, field) => self.field_type(&self.expr(object)?, field)?,
+            Expr::Field(object, field) => self.field_type(&self.expr(object)?, field)?.clone(),
         })
     }
 
@@ -961,6 +1021,7 @@ fn bound_instances(p: &Program, edges: &InstanceCalls<'_>) -> Result<(), String>
 pub fn check(p: &Program) -> Result<(), String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
+        record_layouts: BTreeMap::new(),
         enums: BTreeMap::new(),
         traits: BTreeSet::new(),
         trait_impls: BTreeSet::new(),
@@ -1093,7 +1154,12 @@ pub fn check(p: &Program) -> Result<(), String> {
             return Err(format!("duplicate structure: {}", s.name));
         }
         let mut seen = BTreeSet::new();
-        let mut cells = 0;
+        if s.fields.len() > MAX_RECORD_FIELDS {
+            return Err(format!(
+                "structure {} exceeds {MAX_RECORD_FIELDS} fields",
+                s.name
+            ));
+        }
         for (t, f) in &s.fields {
             name_ok(f, false)?;
             if matches!(t, Type::OwnBytes | Type::RefBytes | Type::MutRefBytes) {
@@ -1108,22 +1174,14 @@ pub fn check(p: &Program) -> Result<(), String> {
                     s.name
                 ));
             }
-            cells += leaf_cells(t).ok_or_else(|| {
-                format!(
-                    "structure field {}.{f} must be scalar, a runtime handle or a scalar array",
-                    s.name
-                )
-            })?;
-            if s.fields.len() > 32 || cells > 256 {
-                return Err(format!(
-                    "structure {} exceeds 32 fields or 256 scalar cells",
-                    s.name
-                ));
-            }
             if !seen.insert(f) {
                 return Err(format!("duplicate field declaration {}.{f}", s.name));
             }
         }
+    }
+    let mut active = BTreeSet::new();
+    for &name in c.structs.keys() {
+        record_layout(&c.structs, &mut c.record_layouts, &mut active, name)?;
     }
     for f in &p.functions {
         if !validated.contains(&f.name) {
@@ -1249,6 +1307,7 @@ mod tests {
     fn checker() -> Checker<'static> {
         Checker {
             structs: BTreeMap::new(),
+            record_layouts: BTreeMap::new(),
             enums: BTreeMap::new(),
             traits: BTreeSet::new(),
             trait_impls: BTreeSet::new(),
@@ -1392,6 +1451,7 @@ mod tests {
                     let stmts = [stmt];
                     let mut c = Checker {
                         structs: BTreeMap::new(),
+                        record_layouts: BTreeMap::new(),
                         enums: BTreeMap::new(),
                         traits: BTreeSet::new(),
                         trait_impls: BTreeSet::new(),

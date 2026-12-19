@@ -112,6 +112,9 @@ pub struct EnumDef {
     pub name: String,
     pub variants: Vec<(String, Vec<Type>)>,
 }
+pub const MAX_RECORD_DEPTH: usize = 8;
+pub const MAX_RECORD_FIELDS: usize = 32;
+pub const MAX_RECORD_CELLS: usize = 256;
 pub const MAX_VARIANTS: usize = 32;
 pub const MAX_PAYLOADS: usize = 8;
 
@@ -192,7 +195,7 @@ pub enum Expr {
     BorrowMut(String),
     BorrowField {
         root: String,
-        field: String,
+        path: Vec<String>,
         exclusive: bool,
     },
     Deref(String),

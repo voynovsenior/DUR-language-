@@ -139,17 +139,20 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         }
         Expr::BorrowField {
             root,
-            field: member,
+            path,
             exclusive,
         } => {
             write!(
                 out,
-                "(&{}{}.{})",
+                "(&{}{}",
                 if *exclusive { "mut " } else { "" },
-                local(root),
-                field(member)
+                local(root)
             )
             .unwrap();
+            for member in path {
+                write!(out, ".{}", field(member)).unwrap();
+            }
+            out.push(')');
         }
         Expr::Deref(name) => {
             write!(out, "(*{})", local(name)).unwrap();
@@ -519,7 +522,7 @@ fn function_body(
     out.push('}');
 }
 
-const PRELUDE: &str = r#"#![forbid(unsafe_code)]
+pub(super) const PRELUDE: &str = r#"#![forbid(unsafe_code)]
 #![allow(dead_code, non_camel_case_types, unused_parens, unused_variables, unused_mut)]
 
 std::thread_local! {

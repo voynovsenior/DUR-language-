@@ -2,19 +2,22 @@
 # Boot a bounded, repository-owned AArch64 guest. There is no host semihosting.
 set -eu
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
-    echo "usage: $0 DUR_NEXT NEW_OUTPUT_DIR [--wrong-value|--wrong-trap]" >&2
+    echo "usage: $0 DUR_NEXT NEW_OUTPUT_DIR [--wrong-value|--wrong-trap|--wrong-svc]" >&2
     exit 2
 fi
 dur_next=$1
 out=$2
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+source="$here/../qemu_boot214/kernel.dur"
+wrong_svc=0
 case "${3:-}" in
-    '') source="$here/../qemu_boot214/kernel.dur"
-        marker='DUR214_AARCH64_OK sum=42 divzero=1 overflow=1 recovered=-42' ;;
+    '') marker='DUR214_AARCH64_OK sum=42 divzero=1 overflow=1 recovered=-42 svc=41 el1h=1' ;;
     --wrong-value) source="$here/../qemu_boot214/wrong_value.dur"
         marker='DUR214_AARCH64_FAIL reason=sum' ;;
     --wrong-trap) source="$here/wrong_trap.dur"
         marker='DUR214_AARCH64_FAIL reason=trap' ;;
+    --wrong-svc) wrong_svc=1
+        marker='DUR214_AARCH64_FAIL reason=syndrome' ;;
     *) echo "unknown ARM probe: $3" >&2; exit 2 ;;
 esac
 qemu=${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}
@@ -26,7 +29,12 @@ case "$qemu" in /*) ;; *) qemu=$(pwd)/$qemu ;; esac
 
 mkdir -- "$out"
 "$dur_next" build-freestanding --target aarch64-unknown-none "$source" boot "$out/dur"
-aarch64-linux-gnu-as "$here/boot.S" -o "$out/boot.o"
+if [ "$wrong_svc" = 1 ]; then
+    set -- --defsym DUR214_BAD_SVC=1
+else
+    set --
+fi
+aarch64-linux-gnu-as "$@" "$here/boot.S" -o "$out/boot.o"
 aarch64-linux-gnu-ld --no-undefined --fatal-warnings -z max-page-size=0x1000 -z noexecstack \
     -T "$here/link.ld" "$out/boot.o" "$out/dur/dur_freestanding_v1_boot.o" -o "$out/kernel.elf"
 aarch64-linux-gnu-objcopy -O binary "$out/kernel.elf" "$out/kernel.bin"

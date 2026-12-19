@@ -74,6 +74,38 @@ pub const MAX_STANDARD_TYPE_DEPTH: usize = 16;
 type StandardCases<'a> = (&'static str, [(&'static str, &'a [Type]); 2]);
 
 impl Type {
+    pub(super) fn is_copy_atom(&self) -> bool {
+        matches!(
+            self,
+            Self::Int
+                | Self::Float
+                | Self::Bool
+                | Self::Bytes
+                | Self::Text
+                | Self::Json
+                | Self::IntVec
+                | Self::IntResult
+                | Self::BytesResult
+        )
+    }
+
+    /// The closed Copy layout shared by aggregate fields and payloads.
+    /// No nominal leaf, explicit owner, or reference can enter this shape.
+    pub(super) fn aggregate_copy_cells(&self, depth: usize) -> Option<usize> {
+        match self {
+            t if t.is_copy_atom() => Some(1),
+            Self::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
+                Some(1 + item.aggregate_copy_cells(depth + 1)?)
+            }
+            Self::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => Some(
+                1 + ok
+                    .aggregate_copy_cells(depth + 1)?
+                    .max(err.aggregate_copy_cells(depth + 1)?),
+            ),
+            _ => None,
+        }
+    }
+
     pub fn reference(&self) -> Option<(Referent, bool)> {
         match self {
             Self::RefBytes => Some((Referent::Bytes, false)),
@@ -145,6 +177,7 @@ pub const MAX_RECORD_DEPTH: usize = 8;
 pub const MAX_RECORD_FIELDS: usize = 32;
 pub const MAX_RECORD_CELLS: usize = 256;
 pub const MAX_VARIANTS: usize = 32;
+pub const MAX_ENUM_CELLS: usize = 256;
 pub const MAX_PAYLOADS: usize = 8;
 
 #[derive(Debug, Clone)]
@@ -308,6 +341,7 @@ pub enum StaticType {
 /// Scalar method interfaces. Implementations lower to ordinary functions.
 #[derive(Debug)]
 pub struct StaticSignature {
+    pub pure: bool,
     pub trait_name: String,
     pub method: String,
     pub ret: StaticType,

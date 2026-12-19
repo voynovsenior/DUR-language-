@@ -1,6 +1,6 @@
 //! Project-local imports with opt-in scoped function linking. Compile from
 //! a trusted, stable directory; portable std path checks are not an OS sandbox.
-use super::{ast::Program, module_scope, parse};
+use super::{ast::Program, import_graph::ImportGraph, module_scope, parse};
 use module_scope::{MAX_PATH_COMPONENT, MAX_PATH_PARTS};
 use std::collections::BTreeMap;
 use std::fs;
@@ -180,7 +180,7 @@ fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
     })
 }
 
-fn redirect(m: &fs::Metadata) -> bool {
+pub(super) fn redirect(m: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -195,6 +195,7 @@ fn redirect(m: &fs::Metadata) -> bool {
 
 struct Project {
     root: PathBuf,
+    graph: Option<ImportGraph>,
     active: Vec<PathBuf>, // Relative paths; also ordered cycle diagnostics.
     heights: BTreeMap<PathBuf, usize>, // Number of files on longest suffix.
     files: usize,
@@ -285,6 +286,9 @@ impl Project {
         let entry = expected.is_none();
         if entry {
             self.scoped = parsed.scoped;
+            if self.graph.is_some() && !self.scoped {
+                return Err(format!("{here}: locked package imports require a scoped entry module"));
+            }
             if self.scoped {
                 if let Some(command) = self.c_abi {
                     return Err(format!("{here}: {command} does not support scoped modules"));
@@ -332,6 +336,11 @@ impl Project {
         self.active.push(rel.to_owned());
         let mut height = 1;
         for (byte, import) in &parsed.imports {
+            if let Some(graph) = &self.graph {
+                graph
+                    .authorize(expected, import)
+                    .map_err(|why| format!("{here}: byte {byte}: import {import}: {why}"))?;
+            }
             let mut child: PathBuf = import.split('.').collect();
             child.set_extension("dur");
             let h = self
@@ -392,6 +401,7 @@ fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, St
         .canonicalize()
         .map_err(|e| format!("{}: {e}", parent.display()))?;
     let mut project = Project {
+        graph: ImportGraph::load(&root)?,
         root,
         active: Vec::new(),
         heights: BTreeMap::new(),

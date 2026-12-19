@@ -1,0 +1,71 @@
+# DUR 2.1.5: portable UTF-8 text and signed decimal conversions
+
+Partial rule inventory for the hosted native profile from
+[ADR 0016](../adr/0016-text-scalars.md) and
+[ADR 0068](../adr/0068-canonical-int64-decimal-text.md).
+This does not freeze all library behavior, resource quotas, or VM profiles.
+`string` is the source spelling of the runtime's `Text` value type.
+
+### `DUR-TEXT-MEASURE`
+
+`text_len(string) -> int` counts UTF-8 bytes.
+`text_scalar_count(string) -> int` counts Unicode scalars, not grapheme
+clusters, UTF-16 code units, or UTF-8 bytes. A combining accent contributes
+one scalar of its own. Both counts are zero for an empty string. These
+operations do not accept a `Bytes` value.
+
+### `DUR-TEXT-INDEX`
+
+`try_text_scalar_at(string, int) -> IntResult` uses zero-based scalar
+indexes and returns the integer code point, with status zero on success.
+It does not normalize or replace scalars. Negative indexes and indexes at or
+beyond the scalar count give `INVALID_INPUT` (1) with the ordinary result
+fallback, not a trap. Indexes are signed integers, not decimals or strings.
+
+### `DUR-TEXT-SLICE`
+
+`try_text_scalar_slice_utf8(string, int, int) -> BytesResult` uses the
+half-open interval `[start, end)` in scalar coordinates and returns the
+original UTF-8 bytes, with status zero on success. Empty slices, including
+at the end, are valid. Negative, descending, or out-of-range intervals give
+`INVALID_INPUT` (1) with the ordinary result fallback, not a trap.
+A successful slice remains subject to shared runtime resource limits.
+
+### `DUR-TEXT-UTF`
+
+`bytes_from_utf8(string) -> Bytes` copies the original UTF-8 bytes;
+`bytes_to_utf8(Bytes) -> string` accepts valid UTF-8 only. Invalid bytes
+cause a runtime failure, not a replacement character or a recoverable
+result; evaluation stops at the failure. Neither conversion normalizes
+text. `text_eq(string, string) -> bool` compares exact text, so composed
+and decomposed spellings need not compare equal.
+
+### `DUR-TEXT-FORMAT`
+
+`int_to_decimal_text(int) -> string` takes one signed 64-bit integer and
+emits its shortest ASCII decimal spelling, using one ASCII hyphen-minus
+only for negative values. Zero is exactly `"0"`. Neither locale, grouping,
+decimal points nor a leading plus sign change the result. The formatted
+string is valid input to the inverse parser.
+
+### `DUR-TEXT-PARSE`
+
+`try_decimal_text_to_int(string) -> IntResult` accepts exactly `0` or
+`-?[1-9][0-9]{0,18}` in ASCII and only values within signed 64-bit range.
+On success it returns the exact value and status zero. On malformed or
+out-of-range input it returns `INVALID_INPUT` (1) with the ordinary
+fallback, without trapping. This includes signs without digits, negative
+zero, leading zeroes, whitespace, ambiguous Unicode characters, embedded
+NUL, fractional or exponent forms, and any extra bytes. The source integer
+literal grammar is separate from this text parser.
+
+These value operations can be used in a `pure` function. They use the
+hosted value runtime, not a filesystem, network or platform text service.
+Some fixtures use console output outside pure code solely to observe exact
+bytes; this is not a statement that console output is pure.
+
+Run `python3 tools/release/native_draft215.py --tranche portable-text --compiler /path/to/dur-next`.
+The development runner uses the same fixture schema as stable verification.
+It checks exact acceptance and rejection without a compiler toolchain in
+PATH, verifies hosted lowering, and builds and executes actual hosted
+binaries offline using the locked dependencies. It cannot authorize release.

@@ -114,6 +114,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, input] if cmd == "inspect-dur3-state" => {
             transaction214::inspect_state(input)?;
         }
+        [cmd, input, output] if cmd == "import-dur3-state-text" => {
+            transaction214::convert_state(input, output, true)?;
+        }
+        [cmd, input, output] if cmd == "export-dur3-state-text" => {
+            transaction214::convert_state(input, output, false)?;
+        }
         [cmd, program, state, output] if cmd == "run-dur3-v1" => {
             transaction214::run(program, state, output, bytecode::DUR3_DEFAULT_FUEL)?;
         }
@@ -122,7 +128,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version | dur --protocol-json"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur import-dur3-state-text INPUT.d3t NEW.d3s | dur export-dur3-state-text INPUT.d3s NEW.d3t | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version | dur --protocol-json"
                     .into(),
             )
         }

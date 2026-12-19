@@ -1,7 +1,7 @@
 //! Typed control-flow IR for native scalar functions.
 //! Deterministic admission checks the entire program; general emission also
 //! verifies compatible individual bodies after normal frontend validation.
-use super::ast::{AssignOp, Binary, Expr, Function, Program, ScalarPlace as Ty, Stmt, Type, Unary};
+use super::ast::{AssignOp, Binary, Expr, Function, Program, Stmt, Type, Unary};
 use std::collections::{BTreeMap, VecDeque};
 
 mod rust_backend;
@@ -10,11 +10,40 @@ type R<T> = Result<T, String>;
 type Id = usize;
 type Loops = Option<(Id, Id)>; // (break, continue)
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ty {
+    Int,
+    Bool,
+    Float,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Deterministic,
+    Native,
+}
+
+impl Ty {
+    fn from_type(kind: &Type, mode: Mode) -> Option<Self> {
+        match kind {
+            Type::Int => Some(Self::Int),
+            Type::Bool => Some(Self::Bool),
+            Type::Float if mode == Mode::Native => Some(Self::Float),
+            _ => None,
+        }
+    }
+
+    fn numeric(self) -> bool {
+        matches!(self, Self::Int | Self::Float)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Op {
     Tick,
     Int(i64),
     Bool(bool),
+    Float(u64), // Exact IEEE binary64 bits, verified finite before emission.
     Read(Id),
     Write(Id),
     Unary(Unary),
@@ -59,11 +88,12 @@ impl VerifiedProgram {
     }
 }
 
-fn scalar(t: &Type) -> R<Ty> {
-    Ty::from_type(t).ok_or_else(|| format!("non-scalar type: {t:?}"))
+fn scalar(t: &Type, mode: Mode) -> R<Ty> {
+    Ty::from_type(t, mode).ok_or_else(|| format!("non-scalar type: {t:?}"))
 }
 
 pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
+    let mode = Mode::Deterministic;
     let ids: BTreeMap<_, _> = p
         .functions
         .iter()
@@ -75,8 +105,12 @@ pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
         .iter()
         .map(|f| {
             Ok(Signature {
-                params: f.params.iter().map(|(t, _)| scalar(t)).collect::<R<_>>()?,
-                ret: scalar(&f.ret)?,
+                params: f
+                    .params
+                    .iter()
+                    .map(|(t, _)| scalar(t, mode))
+                    .collect::<R<_>>()?,
+                ret: scalar(&f.ret, mode)?,
             })
         })
         .collect::<R<Vec<_>>>()?;
@@ -91,7 +125,7 @@ pub(super) fn compile(p: &Program) -> R<VerifiedProgram> {
         .iter()
         .zip(&sigs)
         .map(|(f, sig)| {
-            lower_and_verify(f, &ids, sig, &sigs, &mut budget)
+            lower_and_verify(f, &ids, sig, &sigs, mode, &mut budget)
                 .map_err(|error| format!("{}: {}", f.name, error.diagnostic()))
         })
         .collect::<R<_>>()?;
@@ -132,6 +166,7 @@ pub(super) fn compile_general(p: &Program) -> R<GeneralScalars<'_>> {
 }
 
 fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>> {
+    let mode = Mode::Native;
     let mut result = GeneralScalars {
         ids: BTreeMap::new(),
         names: Vec::new(),
@@ -148,9 +183,9 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
         let params = function
             .params
             .iter()
-            .map(|(t, _)| Ty::from_type(t))
+            .map(|(t, _)| Ty::from_type(t, mode))
             .collect::<Option<Vec<_>>>();
-        if let (Some(params), Some(ret)) = (params, Ty::from_type(&function.ret)) {
+        if let (Some(params), Some(ret)) = (params, Ty::from_type(&function.ret, mode)) {
             let id = result.signatures.len();
             result.ids.insert(&function.name, id);
             result.names.push(super::emit::function(&function.name));
@@ -172,6 +207,7 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
             &result.ids,
             &result.signatures[id],
             &result.signatures,
+            mode,
             &mut budget,
         ) {
             Ok(body) => {
@@ -195,10 +231,11 @@ fn lower_and_verify(
     ids: &BTreeMap<&str, Id>,
     signature: &Signature,
     signatures: &[Signature],
+    mode: Mode,
     budget: &mut VerifyBudget,
 ) -> VerifyResult<VerifiedFunction> {
-    let graph = lower(function, ids)?;
-    let block_stacks = verify(&graph, signature, signatures, budget)?;
+    let graph = lower(function, ids, mode)?;
+    let block_stacks = verify(&graph, signature, signatures, mode, budget)?;
     Ok(VerifiedFunction {
         graph,
         block_stacks,
@@ -209,8 +246,9 @@ struct Builder<'a> {
     ids: &'a BTreeMap<&'a str, Id>,
     g: Graph,
     scopes: Vec<BTreeMap<String, Id>>,
+    mode: Mode,
 }
-fn lower(f: &Function, ids: &BTreeMap<&str, Id>) -> R<Graph> {
+fn lower(f: &Function, ids: &BTreeMap<&str, Id>, mode: Mode) -> R<Graph> {
     let mut b = Builder {
         ids,
         g: Graph {
@@ -218,10 +256,11 @@ fn lower(f: &Function, ids: &BTreeMap<&str, Id>) -> R<Graph> {
             locals: Vec::new(),
         },
         scopes: vec![BTreeMap::new()],
+        mode,
     };
     let entry = b.block();
     for (t, n) in &f.params {
-        b.define(n, scalar(t)?)?;
+        b.define(n, scalar(t, mode)?)?;
     }
     b.body(&f.body, Some(entry), None)?;
     Ok(b.g)
@@ -266,7 +305,7 @@ impl Builder<'_> {
                     ty, name, value, ..
                 } => {
                     i = self.expr(i, value)?;
-                    let slot = self.define(name, scalar(ty)?)?;
+                    let slot = self.define(name, scalar(ty, self.mode)?)?;
                     self.g.blocks[i].ops.push(Op::Write(slot));
                 }
                 Stmt::Assign {
@@ -349,6 +388,7 @@ impl Builder<'_> {
         let op = match e {
             Expr::Int(value) => Op::Int(*value),
             Expr::Bool(value) => Op::Bool(*value),
+            Expr::Float(value) => Op::Float(value.to_bits()),
             Expr::Name(n, _) => Op::Read(self.lookup(n)?),
             Expr::Unary(op, x) => {
                 i = self.expr(i, x)?;
@@ -390,6 +430,13 @@ impl Builder<'_> {
         };
         self.g.blocks[i].ops.push(op);
         Ok(i)
+    }
+}
+
+fn numeric_operand(stack: &[Ty]) -> R<Ty> {
+    match stack.last().copied() {
+        Some(ty) if ty.numeric() => Ok(ty),
+        _ => Err("expected numeric operand on stack".into()),
     }
 }
 
@@ -443,12 +490,18 @@ fn verify(
     g: &Graph,
     sig: &Signature,
     sigs: &[Signature],
+    mode: Mode,
     budget: &mut VerifyBudget,
 ) -> VerifyResult<Vec<Vec<Ty>>> {
     let words = g.locals.len().div_ceil(64);
     budget.charge(g.blocks.len())?;
     budget.charge(words)?;
     budget.charge(sig.params.len())?;
+    // The setup charge already counts the initialization words; scanning
+    // scalar slot types costs at most 64 checks per word.
+    if mode == Mode::Deterministic && (sig.ret == Ty::Float || g.locals.contains(&Ty::Float)) {
+        return Err("Float types are not allowed in deterministic IR".into());
+    }
     if !g.locals.starts_with(&sig.params) {
         return Err("parameter slot type mismatch".into());
     }
@@ -478,6 +531,15 @@ fn verify(
                 Op::Tick => (),
                 Op::Int(_) => stack.push(Ty::Int),
                 Op::Bool(_) => stack.push(Ty::Bool),
+                Op::Float(bits) => {
+                    if mode == Mode::Deterministic {
+                        return Err("Float constants are not allowed in deterministic IR".into());
+                    }
+                    if !f64::from_bits(bits).is_finite() {
+                        return Err("non-finite float64 constant in IR".into());
+                    }
+                    stack.push(Ty::Float);
+                }
                 Op::Read(id) => {
                     let ty = *g.locals.get(id).ok_or("unknown local slot")?;
                     if (init[id / 64] & (1u64 << (id % 64))) == 0 {
@@ -493,15 +555,21 @@ fn verify(
                     init[id / 64] |= 1u64 << (id % 64);
                 }
                 Op::Unary(u) => {
-                    let ty = if u == Unary::Neg { Ty::Int } else { Ty::Bool };
+                    let ty = match u {
+                        Unary::Neg => numeric_operand(&stack)?,
+                        Unary::Not => Ty::Bool,
+                    };
                     pop(&mut stack, ty)?;
                     stack.push(ty)
                 }
                 Op::Binary(b) => {
                     use Binary::*;
                     let (input, output) = match b {
-                        Add | Sub | Mul | Div | Rem => (Ty::Int, Ty::Int),
-                        Lt | Le | Gt | Ge => (Ty::Int, Ty::Bool),
+                        Add | Sub | Mul | Div | Rem => {
+                            let ty = numeric_operand(&stack)?;
+                            (ty, ty)
+                        }
+                        Lt | Le | Gt | Ge => (numeric_operand(&stack)?, Ty::Bool),
                         Eq | Ne => (*stack.last().ok_or("missing equality operands")?, Ty::Bool),
                         And | Or => return Err("logical short circuit must use branches".into()),
                     };
@@ -512,6 +580,11 @@ fn verify(
                 Op::Call(id) => {
                     let f = sigs.get(id).ok_or("unknown callee")?;
                     budget.charge(f.params.len())?;
+                    if mode == Mode::Deterministic
+                        && (f.ret == Ty::Float || f.params.contains(&Ty::Float))
+                    {
+                        return Err("Float calls are not allowed in deterministic IR".into());
+                    }
                     for t in f.params.iter().rev() {
                         pop(&mut stack, *t)?
                     }
@@ -639,6 +712,7 @@ mod tests {
                 params: vec![Ty::Bool, Ty::Int],
                 ret: Ty::Int,
             }],
+            Mode::Deterministic,
             &mut VerifyBudget(MAX_VERIFY_WORK),
         )
         .map(|_| ())
@@ -658,6 +732,100 @@ mod tests {
         assert!(!scalars.emit_function(&mut out, "last"));
         assert!(!scalars.emit_function(&mut out, "main"));
         assert!(out.contains("dur_fn_6c617374()")); // Call the AST-emitted last.
+    }
+
+    #[test]
+    fn float_verifier_enforces_finiteness_same_type_and_deterministic_exclusion() {
+        let verify_one = |mode, locals, ret, ops, sigs: &[Signature]| {
+            verify(
+                &Graph {
+                    locals,
+                    blocks: vec![block(ops, Exit::Return)],
+                },
+                &Signature {
+                    params: vec![],
+                    ret,
+                },
+                sigs,
+                mode,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map_err(VerifyError::diagnostic)
+        };
+        let float = Op::Float(1); // The smallest positive finite subnormal.
+        let sum = vec![float, float, Op::Binary(Binary::Add)];
+        assert!(verify_one(Mode::Native, vec![], Ty::Float, sum, &[]).is_ok());
+        let rejects = |mode, locals, ret, ops, sigs, reason: &str| {
+            let message = verify_one(mode, locals, ret, ops, sigs).unwrap_err();
+            assert!(message.contains(reason), "{message:?} != {reason:?}");
+        };
+        for bits in [
+            f64::NAN.to_bits(),
+            f64::INFINITY.to_bits(),
+            f64::NEG_INFINITY.to_bits(),
+        ] {
+            rejects(
+                Mode::Native,
+                vec![],
+                Ty::Float,
+                vec![Op::Float(bits)],
+                &[],
+                "non-finite",
+            );
+        }
+        rejects(
+            Mode::Native,
+            vec![],
+            Ty::Float,
+            vec![Op::Int(1), float, Op::Binary(Binary::Add)],
+            &[],
+            "expected Float",
+        );
+        rejects(
+            Mode::Native,
+            vec![],
+            Ty::Bool,
+            vec![float, Op::Unary(Unary::Not)],
+            &[],
+            "expected Bool",
+        );
+        rejects(
+            Mode::Deterministic,
+            vec![],
+            Ty::Int,
+            vec![float],
+            &[],
+            "Float constants",
+        );
+        rejects(
+            Mode::Deterministic,
+            vec![Ty::Float],
+            Ty::Int,
+            vec![Op::Int(1)],
+            &[],
+            "Float types",
+        );
+        rejects(
+            Mode::Deterministic,
+            vec![],
+            Ty::Float,
+            vec![Op::Int(1)],
+            &[],
+            "Float types",
+        );
+        let callees = [Signature {
+            params: vec![],
+            ret: Ty::Float,
+        }];
+        let message = verify_one(
+            Mode::Deterministic,
+            vec![],
+            Ty::Int,
+            vec![Op::Call(0)],
+            &callees,
+        )
+        .unwrap_err();
+        assert!(message.contains("Float calls"), "{message:?}");
     }
 
     #[test]
@@ -683,7 +851,7 @@ mod tests {
             ),
             (
                 vec![block(vec![Binary(super::Binary::Add)], Return)],
-                "expected Int",
+                "expected numeric operand",
             ),
             (
                 vec![block(vec![Int(1)], Return), block(vec![], End)],
@@ -749,7 +917,14 @@ mod tests {
                 blocks: vec![block(reads, Exit::Return)],
             };
             assert_eq!(
-                verify(&g, &sig, &[], &mut VerifyBudget(MAX_VERIFY_WORK)).is_err(),
+                verify(
+                    &g,
+                    &sig,
+                    &[],
+                    Mode::Deterministic,
+                    &mut VerifyBudget(MAX_VERIFY_WORK)
+                )
+                .is_err(),
                 error
             );
         }
@@ -769,9 +944,15 @@ mod tests {
             )],
         };
         assert_eq!(
-            verify(&graph, &sig, &[], &mut VerifyBudget(MAX_VERIFY_WORK))
-                .unwrap_err()
-                .diagnostic(),
+            verify(
+                &graph,
+                &sig,
+                &[],
+                Mode::Deterministic,
+                &mut VerifyBudget(MAX_VERIFY_WORK)
+            )
+            .unwrap_err()
+            .diagnostic(),
             "cannot write parameter slot"
         );
     }
@@ -803,7 +984,7 @@ mod tests {
             .map(|(i, f)| (f.name.as_str(), i))
             .collect();
         let f = p.functions.iter().find(|f| f.name == "main").unwrap();
-        let g = lower(f, &ids).unwrap();
+        let g = lower(f, &ids, Mode::Deterministic).unwrap();
         let Exit::If(rhs, skip) = g.blocks[0].exit else {
             panic!("missing short-circuit edges")
         };

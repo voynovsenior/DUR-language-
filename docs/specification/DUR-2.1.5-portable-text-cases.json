@@ -1,0 +1,302 @@
+{
+  "schema": "portable-text-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-TEXT-MEASURE": [
+      "check-accept",
+      "host-runtime",
+      "check-reject"
+    ],
+    "DUR-TEXT-INDEX": [
+      "host-runtime",
+      "check-reject"
+    ],
+    "DUR-TEXT-SLICE": [
+      "host-runtime",
+      "check-reject"
+    ],
+    "DUR-TEXT-UTF": [
+      "host-runtime",
+      "check-reject"
+    ],
+    "DUR-TEXT-FORMAT": [
+      "host-runtime",
+      "check-reject"
+    ],
+    "DUR-TEXT-PARSE": [
+      "host-runtime",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "text-pure-hosted-value-ops",
+      "rule": "DUR-TEXT-MEASURE",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=text_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped;\nimport codec;\npure int main() { return codec.measure(\"42\"); }\n",
+        "codec.dur": "module codec;\npub pure int measure(string text) {\n    string decimal = int_to_decimal_text(int_result_or(try_decimal_text_to_int(text), 0));\n    Bytes copy = bytes_from_utf8(decimal);\n    IntResult point = try_text_scalar_at(bytes_to_utf8(copy), 0);\n    BytesResult prefix = try_text_scalar_slice_utf8(decimal, 0, 1);\n    if (!text_eq(decimal, text) || !bytes_result_ok(prefix)) { return -1; }\n    return text_len(decimal) + text_scalar_count(decimal) + int_result_or(point, 0);\n}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "text-measure-byte-and-scalar-units",
+      "rule": "DUR-TEXT-MEASURE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\npure int main() {\n    string input = \"éé🙂🇫🇮\";\n    if (text_len(input) != 17 || text_scalar_count(input) != 6) { return -1; }\n    if (text_len(\"\") != 0 || text_scalar_count(\"\") != 0) { return -2; }\n    string nul = bytes_to_utf8(bytes_from_hex(\"610062\"));\n    if (text_len(nul) != 3 || text_scalar_count(nul) != 3) { return -3; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-measure-raw-bytes",
+      "rule": "DUR-TEXT-MEASURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return text_len(bytes_from_hex(\"61\"));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in text_len argument 1: expected Text, found Bytes"
+      }
+    },
+    {
+      "id": "text-count-nontext",
+      "rule": "DUR-TEXT-MEASURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return text_scalar_count(false);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in text_scalar_count argument 1: expected Text, found Bool"
+      }
+    },
+    {
+      "id": "text-index-values-and-invalid-input",
+      "rule": "DUR-TEXT-INDEX",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\npure bool point(string s, int i, int expected) {\n    IntResult r = try_text_scalar_at(s, i);\n    return int_result_ok(r) && int_result_code(r) == 0 && int_result_or(r, -1) == expected;\n}\npure bool invalid(string s, int i) {\n    IntResult r = try_text_scalar_at(s, i);\n    return !int_result_ok(r) && int_result_code(r) == 1 && int_result_or(r, 19) == 19;\n}\npure int main() {\n    string s = bytes_to_utf8(bytes_from_hex(\"c3a965cc8100f48fbfbfe4b8ad\"));\n    if (!point(s, 0, 233) || !point(s, 1, 101) || !point(s, 2, 769)) { return -1; }\n    if (!point(s, 3, 0) || !point(s, 4, 1114111) || !point(s, 5, 20013)) { return -2; }\n    if (!invalid(s, -1) || !invalid(s, 6) || !invalid(s, 7) || !invalid(\"\", 0)) { return -3; }\n    if (!invalid(s, -9223372036854775808) || !invalid(s, 9223372036854775807)) { return -4; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-index-float-coordinate",
+      "rule": "DUR-TEXT-INDEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return int_result_code(try_text_scalar_at(\"x\", 0.0));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_text_scalar_at argument 2: expected Int, found Float"
+      }
+    },
+    {
+      "id": "text-index-result-not-an-int",
+      "rule": "DUR-TEXT-INDEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return try_text_scalar_at(\"x\", 0);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in return: expected Int, found IntResult"
+      }
+    },
+    {
+      "id": "text-slice-exact-utf8-intervals-and-invalid-ranges",
+      "rule": "DUR-TEXT-SLICE",
+      "operation": "host-runtime",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=text_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "\npure bool cut(string s, int a, int b, string hex) {\n    BytesResult r = try_text_scalar_slice_utf8(s, a, b);\n    Bytes fallback = bytes_from_hex(\"ff\");\n    return bytes_result_ok(r) && bytes_result_code(r) == 0\n        && text_eq(bytes_to_hex(bytes_result_or(r, fallback)), hex);\n}\npure bool invalid(string s, int a, int b) {\n    BytesResult r = try_text_scalar_slice_utf8(s, a, b);\n    Bytes fallback = bytes_from_hex(\"ff\");\n    return !bytes_result_ok(r) && bytes_result_code(r) == 1\n        && text_eq(bytes_to_hex(bytes_result_or(r, fallback)), \"ff\");\n}\npure int main() {\n    string s = \"A🙂é終\";\n    if (!cut(s, 0, 5, \"41f09f998265cc81e7b582\")) { return -1; }\n    if (!cut(s, 1, 4, \"f09f998265cc81\") || !cut(s, 2, 3, \"65\") || !cut(s, 3, 4, \"cc81\")) { return -2; }\n    if (!cut(s, 0, 0, \"\") || !cut(s, 2, 2, \"\") || !cut(s, 5, 5, \"\") || !cut(\"\", 0, 0, \"\")) { return -3; }\n    if (!invalid(s, -1, 0) || !invalid(s, 0, -1) || !invalid(s, 2, 1)) { return -4; }\n    if (!invalid(s, 0, 6) || !invalid(s, 6, 6) || !invalid(\"\", 0, 1)) { return -5; }\n    if (!invalid(s, 0, 9223372036854775807) || !invalid(s, -9223372036854775808, 0)) { return -6; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-slice-missing-end",
+      "rule": "DUR-TEXT-SLICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return bytes_result_code(try_text_scalar_slice_utf8(\"x\",0));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong number of arguments for try_text_scalar_slice_utf8: expected 3, found 2"
+      }
+    },
+    {
+      "id": "text-slice-noninteger-end",
+      "rule": "DUR-TEXT-SLICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return bytes_result_code(try_text_scalar_slice_utf8(\"x\",0,false));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_text_scalar_slice_utf8 argument 3: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "text-utf8-roundtrip-and-no-normalization",
+      "rule": "DUR-TEXT-UTF",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\npure int main() {\n    Bytes emoji = bytes_from_utf8(\"é☃🇺🇳\");\n    if (!text_eq(bytes_to_hex(emoji), \"c3a9e29883f09f87baf09f87b3\")) { return -1; }\n    if (!text_eq(bytes_to_utf8(emoji), \"é☃🇺🇳\")) { return -2; }\n    if (text_eq(\"é\", \"é\") || text_eq(\"a\", \"A\")) { return -3; }\n    Bytes nul = bytes_from_hex(\"610062\");\n    if (!text_eq(bytes_to_hex(bytes_from_utf8(bytes_to_utf8(nul))), \"610062\")) { return -4; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-utf8-invalid-stops-execution",
+      "rule": "DUR-TEXT-UTF",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nint main() {\n    int a = print_text(\"before\");\n    string invalid = bytes_to_utf8(bytes_from_hex(\"eda080\"));\n    int b = print_text(\"after\");\n    return a + b + text_len(invalid);\n}\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "before\n",
+        "stderr": "DUR runtime error: bytes are not valid UTF-8\n"
+      }
+    },
+    {
+      "id": "text-decode-rejects-text-argument",
+      "rule": "DUR-TEXT-UTF",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return text_len(bytes_to_utf8(\"abc\"));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in bytes_to_utf8 argument 1: expected Bytes, found Text"
+      }
+    },
+    {
+      "id": "text-encode-rejects-byte-argument",
+      "rule": "DUR-TEXT-UTF",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return bytes_len(bytes_from_utf8(bytes_from_hex(\"61\")));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in bytes_from_utf8 argument 1: expected Text, found Bytes"
+      }
+    },
+    {
+      "id": "text-equality-rejects-byte-argument",
+      "rule": "DUR-TEXT-UTF",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){if(text_eq(\"a\", bytes_from_hex(\"61\"))){return 1;}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in text_eq argument 2: expected Text, found Bytes"
+      }
+    },
+    {
+      "id": "text-format-exact-decimal-output",
+      "rule": "DUR-TEXT-FORMAT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nint main() {\n    int a = print_text(int_to_decimal_text(-9223372036854775808));\n    int b = print_text(int_to_decimal_text(9223372036854775807));\n    int c = print_text(int_to_decimal_text(9007199254740993));\n    int d = print_text(int_to_decimal_text(-100));\n    int e = print_text(int_to_decimal_text(0));\n    int f = print_text(int_to_decimal_text(27));\n    return a + b + c + d + e + f + 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "-9223372036854775808\n9223372036854775807\n9007199254740993\n-100\n0\n27\n42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-format-rejects-float",
+      "rule": "DUR-TEXT-FORMAT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return text_len(int_to_decimal_text(1.0));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in int_to_decimal_text argument 1: expected Int, found Float"
+      }
+    },
+    {
+      "id": "text-format-rejects-extra-argument",
+      "rule": "DUR-TEXT-FORMAT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return text_len(int_to_decimal_text(1,10));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong number of arguments for int_to_decimal_text: expected 1, found 2"
+      }
+    },
+    {
+      "id": "text-parse-language-range-status-and-fallback",
+      "rule": "DUR-TEXT-PARSE",
+      "operation": "host-runtime",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=text_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "\npure bool good(string s, int expected) {\n    IntResult r = try_decimal_text_to_int(s);\n    return int_result_ok(r) && int_result_code(r) == 0 && int_result_or(r, 7) == expected\n        && text_eq(int_to_decimal_text(int_result_or(r, 7)), s);\n}\npure bool invalid(string s) {\n    IntResult r = try_decimal_text_to_int(s);\n    return !int_result_ok(r) && int_result_code(r) == 1 && int_result_or(r, 17) == 17;\n}\npure int main() {\n    if (!good(\"0\", 0)) { return -1; }\n    if (!good(\"1\", 1)) { return -2; }\n    if (!good(\"-1\", -1)) { return -3; }\n    if (!good(\"42\", 42)) { return -4; }\n    if (!good(\"-500000\", -500000)) { return -5; }\n    if (!good(\"9007199254740993\", 9007199254740993)) { return -6; }\n    if (!good(\"9223372036854775807\", 9223372036854775807)) { return -7; }\n    if (!good(\"-9223372036854775808\", -9223372036854775808)) { return -8; }\n    if (!invalid(\"\")) { return -9; }\n    if (!invalid(\"-\")) { return -10; }\n    if (!invalid(\"+\")) { return -11; }\n    if (!invalid(\"-0\")) { return -12; }\n    if (!invalid(\"00\")) { return -13; }\n    if (!invalid(\"-01\")) { return -14; }\n    if (!invalid(\"+1\")) { return -15; }\n    if (!invalid(\"--1\")) { return -16; }\n    if (!invalid(\"−1\")) { return -17; }\n    if (!invalid(\"１\")) { return -18; }\n    if (!invalid(\"١\")) { return -19; }\n    if (!invalid(\" 1\")) { return -20; }\n    if (!invalid(\"1 \")) { return -21; }\n    if (!invalid(\"\\t1\")) { return -22; }\n    if (!invalid(\"1\\n\")) { return -23; }\n    if (!invalid(\"1 \")) { return -24; }\n    if (!invalid(\"1,000\")) { return -25; }\n    if (!invalid(\"1_000\")) { return -26; }\n    if (!invalid(\"1e2\")) { return -27; }\n    if (!invalid(\"1.0\")) { return -28; }\n    if (!invalid(\"12x\")) { return -29; }\n    if (!invalid(\"0x2a\")) { return -30; }\n    if (!invalid(\"9223372036854775808\")) { return -31; }\n    if (!invalid(\"-9223372036854775809\")) { return -32; }\n    if (!invalid(\"99999999999999999999\")) { return -33; }\n    if (!invalid(\"123456789012345678901\")) { return -34; }\n    if (!invalid(bytes_to_utf8(bytes_from_hex(\"310032\")))) { return -98; }\n    if (!invalid(bytes_to_utf8(bytes_from_hex(\"0031\")))) { return -99; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-parse-rejects-int-argument",
+      "rule": "DUR-TEXT-PARSE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return int_result_code(try_decimal_text_to_int(1));}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_decimal_text_to_int argument 1: expected Text, found Int"
+      }
+    }
+  ]
+}

@@ -23,6 +23,7 @@ fn ty(t: Ty) -> &'static str {
     match t {
         Ty::Int => "i64",
         Ty::Bool => "bool",
+        Ty::Float => "f64",
     }
 }
 
@@ -30,6 +31,7 @@ fn default_value(t: Ty) -> &'static str {
     match t {
         Ty::Int => "0i64",
         Ty::Bool => "false",
+        Ty::Float => "0.0f64",
     }
 }
 
@@ -94,6 +96,12 @@ pub(super) fn emit_function(
                 Op::Int(i64::MIN) => push(out, &mut stack, i, format_args!("i64::MIN")),
                 Op::Int(n) => push(out, &mut stack, i, format_args!("{n}i64")),
                 Op::Bool(b) => push(out, &mut stack, i, format_args!("{b}")),
+                Op::Float(bits) => push(
+                    out,
+                    &mut stack,
+                    i,
+                    format_args!("f64::from_bits(0x{bits:016x}u64)"),
+                ),
                 Op::Read(slot) => push(out, &mut stack, i, format_args!("dur_slot_{slot}")),
                 Op::Write(slot) => {
                     let value = pop(&mut stack);

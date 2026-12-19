@@ -15,6 +15,9 @@ pub use transaction::{
     DUR3_PROFILE_ID,
 };
 
+mod state_text;
+pub use state_text::{decode_dur3_state_text, encode_dur3_state_text, DUR3_MAX_STATE_TEXT_BYTES};
+
 const MAGIC: &[u8; 4] = b"DUR0";
 pub const MAX_BYTECODE_BYTES: usize = 100_000;
 pub const MAX_INSTRUCTIONS: usize = 10_000;

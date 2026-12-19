@@ -277,6 +277,77 @@ class WorkspaceTest(unittest.TestCase):
         self.config(lambda c: c["packages"].update(app={"pin": app_pin, "version": "2.1.4"}))
         self.invoke("lock", error="root must be local")
 
+    def migrate_scoped(self):
+        self.config(lambda c: c.update(format=3))
+        (self.root / "app/main.dur").write_bytes(
+            b"module app scoped; import vendor.calc.lib; "
+            b"int main(){return vendor.calc.lib.workspace_release();}\n")
+        (self.root / "calc/lib.dur").write_bytes(
+            b"module vendor.calc.lib; import vendor.base.lib; "
+            b"pub int workspace_release(){return vendor.base.lib.workspace_major()*100+14;}\n")
+        (self.root / "base/lib.dur").write_bytes(
+            b"module vendor.base.lib; pub int workspace_major(){return 2;}\n")
+        self.invoke("lock")
+
+    def test_strict_workspace_rejects_compiler_without_admission_protocol(self):
+        self.migrate_scoped()
+        self.assertEqual(self.invoke("verify"), "verified")
+        self.invoke("check", "--compiler", sys.executable, error="does not support locked workspace imports")
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_strict_workspace_imports_enforce_actual_direct_edges(self):
+        compiler = os.environ["DUR_TEST_COMPILER"]
+        self.migrate_scoped()
+        self.pin_package("base")
+        # pin_package creates a format 2 lock, so explicitly retain strict format 3.
+        self.config(lambda c: c.update(format=3))
+        self.invoke("lock")
+        self.assertEqual(self.invoke("run", "--compiler", compiler), "214")
+        main = self.root / "app/main.dur"
+        original = main.read_bytes()
+        main.write_bytes(original.replace(b"return vendor.calc.lib.workspace_release()", b"return vendor.base.lib.workspace_major()"))
+        self.invoke("lock")
+        self.invoke("check", "--compiler", compiler, error="vendor.base.lib")
+        # calc has already visited base by the time app's second import is checked.
+        main.write_bytes(original.replace(b"import vendor.calc.lib;", b"import vendor.calc.lib; import vendor.base.lib;"))
+        self.invoke("lock")
+        self.invoke("check", "--compiler", compiler, error="app -> base")
+        self.config(lambda c: c["packages"]["app"]["dependencies"].update(base="1.0.0"))
+        self.invoke("lock")
+        self.assertEqual(self.invoke("check", "--compiler", compiler), "OK")
+        main.write_bytes(main.read_bytes().replace(b"import vendor.base", b"import Vendor.base"))
+        self.invoke("lock")
+        self.invoke("check", "--compiler", compiler, error="lowercase portable identifiers")
+        main.write_bytes(original.replace(b"module app scoped; ", b""))
+        self.invoke("lock")
+        self.invoke("check", "--compiler", compiler, error="require a scoped entry module")
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_strict_workspace_bundle_recreates_edges_and_pinned_build_enforces_them(self):
+        compiler = Path(os.environ["DUR_TEST_COMPILER"]).resolve()
+        self.migrate_scoped()
+        archive = self.root.parent / "strict.zip"
+        self.invoke("bundle", str(archive))
+        self.root = self.root.parent / "strict-relocated"
+        with ZipFile(archive) as bundle:
+            self.assertNotIn("dur.imports.v1", bundle.namelist())
+            bundle.extractall(self.root)
+        artifact = self.root.parent / "strict-build.zip"
+        valid_lock = self.digest_pin(self.root / "dur.lock")
+        compiler_pin = self.digest_pin(compiler)
+        args = ("--compiler", str(compiler), "--compiler-pin", compiler_pin)
+        artifact_pin = self.invoke("build-pinned", str(artifact), *args, "--lock-pin", valid_lock)
+        self.assertEqual(self.invoke("verify-build", str(artifact), "--compiler-pin", compiler_pin,
+                                     "--lock-pin", valid_lock, "--artifact-pin", artifact_pin),
+                         "verified native artifact")
+        main = self.root / "app/main.dur"
+        main.write_bytes(main.read_bytes().replace(b"import vendor.calc.lib;", b"import vendor.calc.lib; import vendor.base.lib;"))
+        self.invoke("lock")
+        absent = self.root.parent / "should-not-build.zip"
+        self.invoke("build-pinned", str(absent), *args, "--lock-pin", self.digest_pin(self.root / "dur.lock"),
+                    error="app -> base")
+        self.assertFalse(absent.exists())
+
     @staticmethod
     def digest_pin(path):
         return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()

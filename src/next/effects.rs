@@ -1,13 +1,15 @@
 //! Check opt-in purity on the resolved, fully type-checked call graph.
-use super::ast::Program;
+use super::ast::{Function, Program};
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, VecDeque};
 
 pub(super) fn check<'a>(
     program: &'a Program,
     calls: &BTreeSet<(&'a str, &'a str)>,
     mut direct: BTreeMap<&'a str, &'static str>,
+    pure_methods: &BTreeSet<&'a str>,
 ) -> Result<(), String> {
-    if !program.functions.iter().any(|f| f.pure) {
+    let promised = |f: &Function| f.pure || pure_methods.contains(f.name.as_str());
+    if !program.functions.iter().any(promised) {
         return Ok(());
     }
     for f in &program.functions {
@@ -46,7 +48,7 @@ pub(super) fn check<'a>(
             }
         }
     }
-    for f in program.functions.iter().filter(|f| f.pure) {
+    for f in program.functions.iter().filter(|f| promised(f)) {
         let mut current = f.name.as_str();
         if !next.contains_key(current) {
             continue;

@@ -113,3 +113,124 @@ impl StaticSignature {
         Ok((ret, params))
     }
 }
+
+/// Resolve every declared-member contract before specializing a default for
+/// particular implementations. This does not invent a scalar for Self.
+pub(super) fn check_default_calls(
+    signature: &StaticSignature,
+    signatures: &BTreeMap<&str, BTreeMap<&str, &StaticSignature>>,
+) -> Result<(), String> {
+    let Some(body) = &signature.default_body else {
+        return Ok(());
+    };
+    let context = || format!("{}::{} default", signature.trait_name, signature.method);
+    visit_calls(body, &mut |name, count| {
+        if let Some(owner_and_member) = name.strip_prefix('@') {
+            let Some((owner, qualified)) = owner_and_member.split_once("::") else {
+                return Err(format!("{}: invalid static member call", context()));
+            };
+            let Some((_, member)) = qualified.split_once("::") else {
+                return Err(format!("{}: invalid static member call", context()));
+            };
+            let method = signatures
+                .get(owner)
+                .and_then(|members| members.get(member))
+                .ok_or_else(|| {
+                    format!("{}: undeclared static method {owner}::{member}", context())
+                })?;
+            let expected = method.params.len();
+            if count != expected {
+                return Err(format!(
+                    "{}: wrong number of arguments for {owner}::{member}: expected {expected}, found {count}",
+                    context()
+                ));
+            }
+        }
+        if signature.pure {
+            if let Some(effect) = super::builtins::resolve(name).and_then(|b| b.external_effect) {
+                return Err(format!("pure {} has external effect: {effect}", context()));
+            }
+        }
+        Ok(())
+    })
+}
+
+fn visit_calls(
+    body: &[Stmt],
+    visit: &mut impl FnMut(&str, usize) -> Result<(), String>,
+) -> Result<(), String> {
+    for stmt in body {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::Assign { value, .. }
+            | Stmt::AssignOwnerField { value, .. }
+            | Stmt::AssignDeref { value, .. }
+            | Stmt::Return(value) => visit_expr_calls(value, visit)?,
+            Stmt::AssignIndex { index, value, .. } => {
+                visit_expr_calls(index, visit)?;
+                visit_expr_calls(value, visit)?;
+            }
+            Stmt::If { cond, yes, no } => {
+                visit_expr_calls(cond, visit)?;
+                visit_calls(yes, visit)?;
+                visit_calls(no, visit)?;
+            }
+            Stmt::Match { value, arms } => {
+                visit_expr_calls(value, visit)?;
+                for arm in arms {
+                    visit_calls(&arm.body, visit)?;
+                }
+            }
+            Stmt::While { cond, body } => {
+                visit_expr_calls(cond, visit)?;
+                visit_calls(body, visit)?;
+            }
+            Stmt::Block(body) => visit_calls(body, visit)?,
+            Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
+        }
+    }
+    Ok(())
+}
+
+fn visit_expr_calls(
+    expr: &Expr,
+    visit: &mut impl FnMut(&str, usize) -> Result<(), String>,
+) -> Result<(), String> {
+    match expr {
+        Expr::Call(name, args) => {
+            visit(name, args.len())?;
+            for arg in args {
+                visit_expr_calls(arg, visit)?;
+            }
+        }
+        Expr::Unary(_, value) | Expr::Try(value) | Expr::Field(value, _, _) => {
+            visit_expr_calls(value, visit)?;
+        }
+        Expr::Binary(_, left, right) | Expr::Index(left, right) => {
+            visit_expr_calls(left, visit)?;
+            visit_expr_calls(right, visit)?;
+        }
+        Expr::Record(_, fields) => {
+            for (_, value) in fields {
+                visit_expr_calls(value, visit)?;
+            }
+        }
+        Expr::Variant(_, _, args) | Expr::StdVariant(_, _, args) | Expr::Array(args) => {
+            for arg in args {
+                visit_expr_calls(arg, visit)?;
+            }
+        }
+        Expr::Int(_)
+        | Expr::Float(_)
+        | Expr::Bool(_)
+        | Expr::Text(_)
+        | Expr::Name(..)
+        | Expr::Move(..)
+        | Expr::MoveField { .. }
+        | Expr::Borrow(..)
+        | Expr::BorrowMut(..)
+        | Expr::BorrowField { .. }
+        | Expr::Deref(..) => {}
+    }
+    Ok(())
+}

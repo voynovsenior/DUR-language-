@@ -1,4 +1,4 @@
-"""Native tranches remain explicitly partial and strictly validated."""
+"""Language tranches remain explicitly partial and strictly validated."""
 import unittest
 
 import native_draft215 as d
@@ -29,6 +29,22 @@ class NativeTranches(unittest.TestCase):
                 for ops in doc["rules"].values():
                     self.assertIn("check-reject", ops)
                     self.assertTrue({"check-accept", "native-run"} & set(ops))
+
+    def test_portable_text_requires_host_runtime_and_both_cli_entries(self):
+        key = "portable-text"
+        doc, definition = read(key)
+        rows = d.tranche(key, doc, definition)["cases"]
+        self.assertEqual({x["entry"] for x in rows}, {"source", "package"})
+        for ops in doc["rules"].values():
+            self.assertIn("check-reject", ops)
+            self.assertIn("host-runtime", ops)
+            self.assertNotIn("native-run", ops)
+        self.assertTrue(any(x["operation"] == "host-runtime" and x["expected"]["exit"] == 1 for x in rows))
+        first = next(x for x in rows if x["operation"] == "host-runtime")
+        first["operation"] = "native-run"
+        doc["rules"][first["rule"]].insert(0, "native-run")
+        with self.assertRaises(ValueError):
+            d.tranche(key, doc, definition)
 
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")

@@ -25,7 +25,10 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
         .map(|function| function.name.as_str())
         .collect();
     let allowed = |name: &str| allowed.contains(name);
-    let profile = Profile { allowed: &allowed };
+    let profile = Profile {
+        allowed: &allowed,
+        floats: false,
+    };
     for function in &program.functions {
         profile
             .function(function)
@@ -37,29 +40,35 @@ pub(super) fn check(program: &Program) -> Result<(), String> {
 /// Reuse the body subset without requiring all other declarations or callees
 /// to be deterministic. Ordinary native emission has only verified their ABI.
 pub(super) fn admits_scalar_body(function: &Function, allowed: impl Fn(&str) -> bool) -> bool {
-    Profile { allowed: &allowed }.function(function).is_ok()
+    Profile {
+        allowed: &allowed,
+        floats: true,
+    }
+    .function(function)
+    .is_ok()
 }
 
 struct Profile<'a> {
     allowed: &'a dyn Fn(&str) -> bool,
-}
-
-fn scalar(value: &Type, context: &str) -> Result<(), String> {
-    if matches!(value, Type::Int | Type::Bool) {
-        Ok(())
-    } else {
-        Err(format!("{context} must use int or bool, found {value:?}"))
-    }
+    floats: bool,
 }
 
 impl Profile<'_> {
+    fn scalar(&self, value: &Type, context: &str) -> Result<(), String> {
+        if matches!(value, Type::Int | Type::Bool) || (self.floats && *value == Type::Float) {
+            Ok(())
+        } else {
+            Err(format!("{context} must use int or bool, found {value:?}"))
+        }
+    }
+
     fn function(&self, function: &Function) -> Result<(), String> {
         if !function.type_params.is_empty() || !function.type_bounds.is_empty() {
             return Err("generic functions are not allowed".into());
         }
-        scalar(&function.ret, "return type")?;
+        self.scalar(&function.ret, "return type")?;
         for (kind, _) in &function.params {
-            scalar(kind, "parameter type")?;
+            self.scalar(kind, "parameter type")?;
         }
         self.body(&function.body)
     }
@@ -68,7 +77,7 @@ impl Profile<'_> {
         for statement in statements {
             match statement {
                 Stmt::Let { ty, value, .. } => {
-                    scalar(ty, "binding type")?;
+                    self.scalar(ty, "binding type")?;
                     self.expression(value)?;
                 }
                 Stmt::Assign {
@@ -105,6 +114,7 @@ impl Profile<'_> {
     fn expression(&self, expression: &Expr) -> Result<(), String> {
         match expression {
             Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
+            Expr::Float(_) if self.floats => Ok(()),
             Expr::Float(_) => Err("Float literals are not allowed".into()),
             Expr::Unary(Unary::Neg | Unary::Not, operand) => self.expression(operand),
             Expr::Binary(

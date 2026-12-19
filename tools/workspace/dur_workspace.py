@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DUR local and content-pinned source workspaces. See ADRs 0009, 0060 and 0072."""
+"""DUR local and content-pinned source workspaces. See ADRs 0009, 0060, 0072 and 0078."""
 import argparse
 import base64
 import hashlib
@@ -110,6 +110,7 @@ MAX_NATIVE_ARCHIVE = MAX_NATIVE + MAX_OBJECT + 65536
 RECEIPT_NAME = "dur.build.json"
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 BUILD_PROFILE = "deterministic-native-speed"
+IMPORT_POLICY_FILE = "dur.imports.v1"
 
 
 def pin_bytes(data):
@@ -160,7 +161,7 @@ def snapshot(root, *, portable=None, export_name=None, exported=None):
     cfg = json.loads(read(root / "dur.workspace.json", 65536).decode("utf-8"), object_pairs_hook=object_pairs)
     keys(cfg, "format root packages", "dur.workspace.json")
     fmt = cfg["format"]
-    require(type(fmt) is int and fmt in (1, 2), "unsupported workspace format")
+    require(type(fmt) is int and fmt in (1, 2, 3), "unsupported workspace format")
     pkgs, app = cfg["packages"], cfg["root"]
     require(isinstance(pkgs, dict) and 1 <= len(pkgs) <= 64, "invalid package count")
     require(identifier(app) and app in pkgs, "unknown root package")
@@ -170,7 +171,7 @@ def snapshot(root, *, portable=None, export_name=None, exported=None):
     count = total = 0
     for name, pkg in sorted(pkgs.items()):
         require(identifier(name), "invalid package name: " + name)
-        pinned = fmt == 2 and isinstance(pkg, dict) and "pin" in pkg
+        pinned = fmt >= 2 and isinstance(pkg, dict) and "pin" in pkg
         keys(pkg, "pin version" if pinned else "path version sources dependencies", name)
         version = pkg["version"]
         require(isinstance(version, str) and VERSION.fullmatch(version), "invalid exact version: " + name)
@@ -236,6 +237,10 @@ def snapshot(root, *, portable=None, export_name=None, exported=None):
         done.add(name)
     visit(app)
     require(len(done) == len(records), "unreachable workspace packages: " + ", ".join(sorted(set(records) - done)))
+    if fmt == 3:
+        rows = [name + "".join(" " + dep for dep in sorted(row["dependencies"]))
+                for name, row in sorted(records.items())]
+        staged[IMPORT_POLICY_FILE] = ("\n".join(["DUR-IMPORTS-1", app, *rows]) + "\n").encode("ascii")
     content = json.dumps(dict(format=fmt, root=app, packages=records), indent=2, sort_keys=True) + "\n"
     canonical_lock = content.encode("ascii")
     require(len(canonical_lock) <= MAX_OBJECT, "workspace lock exceeds 2 MiB")
@@ -336,6 +341,16 @@ def stage_sources(root, files):
             file.write(data)
 
 
+def require_import_policy(compiler, files, cwd):
+    if IMPORT_POLICY_FILE not in files:
+        return
+    probe = subprocess.run([compiler, "--workspace-import-policy-v1"], cwd=cwd,
+                           capture_output=True, timeout=15, check=False)
+    require(probe.returncode == 0 and probe.stdout in (b"dur-workspace-imports-v1\n",
+                                                       b"dur-workspace-imports-v1\r\n")
+            and not probe.stderr, "compiler does not support locked workspace imports v1")
+
+
 def build_receipt(lock_pin, compiler_pin, name, program):
     return canonical(dict(format="dur-workspace-native-v1", profile=BUILD_PROFILE,
                           lock_pin=lock_pin, compiler_pin=compiler_pin,
@@ -359,6 +374,7 @@ def build_pinned(output, compiler, compiler_pin, lock_pin, lock, files):
         with executable.open("xb") as out:
             out.write(compiler_bytes)
         executable.chmod(0o700)
+        require_import_policy(executable, files, work)
         name = "program" + exe_suffix
         cmd = [str(executable), "package", "build-deterministic", "--profile", "speed",
                str(src), str(work / name)]
@@ -462,7 +478,9 @@ def cli(argv=None):
     require(exe is not None, "compiler not found: " + args.compiler)
     with tempfile.TemporaryDirectory(prefix="dur-workspace-") as work:
         stage_sources(Path(work), files)
-        cmd = [os.path.abspath(exe), "package", args.action, work]
+        executable = os.path.abspath(exe)
+        require_import_policy(executable, files, work)
+        cmd = [executable, "package", args.action, work]
         if args.action == "build":
             cmd.append(str(args.output.absolute()))
         return subprocess.run(cmd, check=False).returncode

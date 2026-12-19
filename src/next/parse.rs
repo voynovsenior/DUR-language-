@@ -642,6 +642,7 @@ impl<'a> Parser<'a> {
                         });
                         continue;
                     }
+                    let pure = self.accept(Token::Name("pure"));
                     self.expect(Token::Name("static"), "'static', 'type' or '}' in trait")?;
                     let (ret, method, params) = self.static_signature(true)?;
                     if count >= 16 {
@@ -657,6 +658,7 @@ impl<'a> Parser<'a> {
                         Some(body)
                     };
                     static_methods.push(StaticSignature {
+                        pure,
                         trait_name: name.clone(),
                         method,
                         ret,

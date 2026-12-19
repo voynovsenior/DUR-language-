@@ -103,11 +103,11 @@ fn rejects_bad_templates_arguments_and_cross_instance_assignments() {
         ),
         (
             "struct X<T> { U a; } int main(){return 0;}",
-            "requires a scalar or a declared type parameter",
+            "requires a bounded Copy shape or a declared type parameter",
         ),
         (
             "struct X<T> { T[2] a; } int main(){return 0;}",
-            "requires a scalar or a declared type parameter",
+            "requires a bounded Copy shape or a declared type parameter",
         ),
         (
             "struct X<T: Marker> { T a; } int main(){return 0;}",

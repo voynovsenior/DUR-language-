@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute native-only 2.1.5 language tranches with the same runner as stable fixtures."""
+"""Execute partial 2.1.5 language tranches with the same runner as stable fixtures."""
 import argparse
 import json
 from pathlib import Path
@@ -15,25 +15,28 @@ TRANCHES = {
     "scalar-core": r"DUR-SCALAR-[A-Z]+",
     "generic-enums": r"DUR-GENUM-[A-Z]+",
     "scoped-modules": r"DUR-SCOPE-[A-Z]+",
+    "portable-text": r"DUR-TEXT-[A-Z]+",
 }
-ALLOWED = frozenset(("check-accept", "check-reject", "native-run"))
+CHECKS = frozenset(("check-accept", "check-reject"))
+EXECUTION = {"portable-text": "host-runtime"}
 
 
 def tranche(key, doc, definition):
     profile = key + "-draft"
     p.fields(doc, ("schema", "candidate", "complete", "rules", "cases"), profile)
     p.need(doc["schema"] == profile and doc["candidate"] == spec.VERSION and doc["complete"] is False,
-           "expected an explicitly partial 2.1.5 native tranche")
+           "expected an explicitly partial 2.1.5 tranche")
     rules = doc["rules"]
     ids = re.findall(r"^### `(" + TRANCHES[key] + r")`$", definition, re.M)
     p.need(type(rules) is dict and ids and len(ids) == len(set(ids)) and set(ids) == rules.keys(),
            "rule IDs must match their exact text headings")
+    allowed = CHECKS | {EXECUTION.get(key, "native-run")}
     pairs = set()
     for rule, ops in rules.items():
-        p.need(type(ops) is list and ops and all(type(o) is str and o in ALLOWED for o in ops)
-               and len(ops) == len(set(ops)), "invalid native tranche rule operations")
+        p.need(type(ops) is list and ops and all(type(o) is str and o in allowed for o in ops)
+               and len(ops) == len(set(ops)), "invalid tranche rule operations")
         pairs.update((rule, op) for op in ops)
-    p.need({o for _, o in pairs} == ALLOWED, "draft must cover acceptance, rejection and execution")
+    p.need({o for _, o in pairs} == allowed, "draft must cover acceptance, rejection and execution")
     cases = spec.validate_fixture_cases({"schema": 1, "version": spec.VERSION, "cases": doc["cases"]}, pairs)
     return {"cases": cases}
 

@@ -45,7 +45,7 @@ fn rust_body<'a>(rust: &'a str, symbol: &str) -> &'a str {
 }
 
 /// General AST -> verified IR -> general AST in one native program. Force
-/// the middle function to AST with a non-trapping floating-point comparison;
+/// the middle function to AST with a non-trapping array access;
 /// this leaves source statement charges and the observed results unchanged.
 #[test]
 fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
@@ -59,8 +59,8 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
         let source = format!(
             r#"
             int legacy(bool fail) {{
-                float64 marker = 0.25;
-                if (marker == 0.25) {{ {outcome} }}
+                int[1] marker = [1];
+                if (marker[0] == 1) {{ {outcome} }}
                 return 0;
             }}
             int scalar(bool flag) {{
@@ -83,7 +83,7 @@ fn mixed_native_calls_match_the_checked_ast_reference_in_every_profile() {
         fs::write(&main, &source).unwrap();
         fs::write(
             &reference,
-            source.replace("flag || !false", "(0.25 == 0.25) && (flag || !false)"),
+            source.replace("flag || !false", "[true][0] && (flag || !false)"),
         )
         .unwrap();
 
@@ -134,7 +134,7 @@ fn common_scalar_build_and_legacy_ast_agree_on_exact_runtime_fuel() {
         fs::write(&main, &source).unwrap();
         fs::write(
             &reference,
-            source.replace("n < 499997", "(0.25 == 0.25) && n < 499997"),
+            source.replace("n < 499997", "[true][0] && n < 499997"),
         )
         .unwrap();
         let mixed = cli("run", Some("speed"), &main);
@@ -155,6 +155,88 @@ fn common_scalar_build_and_legacy_ast_agree_on_exact_runtime_fuel() {
                     String::from_utf8_lossy(&out.stderr).lines().next(),
                     Some("DUR: execution limit: statement and loop budget exhausted")
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn float_ir_and_checked_ast_agree_on_subnormals_short_circuit_and_traps() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let reference = dir.0.join("ref.dur");
+    for (first, last, error) in [
+        ("5e-324", "5e-324", None),
+        ("1.0 / -0.0", "1e308 * 1e308", Some("division by zero")),
+        ("5e-324", "1e308 * 1e308", Some("multiplication overflow")),
+        ("5e-324", "1.0 % -0.0", Some("remainder by zero")),
+    ] {
+        let source = format!(
+            r#"
+            float64 calc(float64 first, bool pick, float64 last) {{
+                mut float64 n = first;
+                n += last;
+                n *= 2.0;
+                n /= 2.0;
+                if (!pick) {{ return 0.0; }}
+                return n - 0.0;
+            }}
+            int main() {{
+                float64 smallest = 5e-324;
+                float64 v = calc({first}, (true || 1.0 / -0.0 == 0.0) && !false, {last});
+                if (v == 1e-323 && -0.0 == 0.0) {{ return 42; }}
+                return 0;
+            }}
+        "#
+        );
+        fs::write(&main, &source).unwrap();
+        fs::write(
+            &reference,
+            source
+                .replace("if (!pick)", "if ([true][0] && !pick)")
+                .replace("if (v ==", "if ([true][0] && v =="),
+        )
+        .unwrap();
+
+        let generated = cli("emit-rust", None, &main);
+        assert!(generated.status.success(), "{generated:?}");
+        let ir = String::from_utf8(generated.stdout).unwrap();
+        assert!(rust_body(&ir, "dur_fn_63616c63").contains("enum DurBlock"));
+        assert!(rust_body(&ir, "dur_fn_6d61696e").contains("(f64, bool)"));
+        assert!(ir.contains("f64::from_bits(0x0000000000000001u64)"));
+        let ast = cli("emit-rust", None, &reference);
+        assert!(ast.status.success(), "{ast:?}");
+        assert!(!String::from_utf8(ast.stdout)
+            .unwrap()
+            .contains("enum DurBlock"));
+        for op in ["check-deterministic", "emit-rust-deterministic"] {
+            let refused = cli(op, None, &main);
+            assert_eq!(refused.status.code(), Some(1));
+            assert!(refused.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&refused.stderr).contains("must use int or bool"));
+        }
+
+        for profile in ["debug", "speed", "size"] {
+            let actual = cli("run", Some(profile), &main);
+            let legacy = cli("run", Some(profile), &reference);
+            assert_eq!(
+                actual.status.code(),
+                Some(i32::from(error.is_some())),
+                "{actual:?}"
+            );
+            assert_eq!(actual.status, legacy.status, "{legacy:?}");
+            assert_eq!(actual.stdout, legacy.stdout);
+            assert_eq!(actual.stderr, legacy.stderr);
+            if let Some(message) = error {
+                let header = format!("DUR: arithmetic trap: {message}");
+                assert!(actual.stdout.is_empty());
+                assert_eq!(
+                    String::from_utf8_lossy(&actual.stderr).lines().next(),
+                    Some(header.as_str())
+                );
+            } else {
+                assert_eq!(actual.stdout, b"42\n");
+                assert!(actual.stderr.is_empty());
             }
         }
     }

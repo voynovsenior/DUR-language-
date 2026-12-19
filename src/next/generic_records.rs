@@ -165,12 +165,24 @@ fn parameters<'a>(
     Ok(parameters)
 }
 
-fn admissible<'a>(ty: &'a Type, parameters: &BTreeSet<&str>, used: &mut BTreeSet<&'a str>) -> bool {
+fn admissible<'a>(
+    ty: &'a Type,
+    parameters: &BTreeSet<&str>,
+    used: &mut BTreeSet<&'a str>,
+    depth: usize,
+) -> bool {
     match ty {
-        Type::Int | Type::Bool | Type::Float => true,
+        t if t.is_copy_atom() => true,
         Type::Named(p) if parameters.contains(p.as_str()) => {
             used.insert(p.as_str());
             true
+        }
+        Type::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
+            admissible(item, parameters, used, depth + 1)
+        }
+        Type::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => {
+            admissible(ok, parameters, used, depth + 1)
+                && admissible(err, parameters, used, depth + 1)
         }
         _ => false,
     }
@@ -205,9 +217,9 @@ fn validate_record(def: &StructDef) -> Result<(), String> {
         if !fields.insert(field.as_str()) {
             return Err(format!("duplicate field declaration {}.{field}", def.name));
         }
-        if !admissible(ty, &params, &mut used) {
+        if !admissible(ty, &params, &mut used, 0) {
             return Err(format!(
-                "generic record field {}.{field} requires a scalar or a declared type parameter",
+                "generic record field {}.{field} requires a bounded Copy shape or a declared type parameter",
                 def.name
             ));
         }
@@ -230,9 +242,12 @@ fn validate_enum(def: &EnumDef) -> Result<(), String> {
         if !tags.insert(tag.as_str()) {
             return Err(format!("duplicate enum variant {}::{tag}", def.name));
         }
-        if types.len() > MAX_PAYLOADS || types.iter().any(|ty| !admissible(ty, &params, &mut used))
+        if types.len() > MAX_PAYLOADS
+            || types
+                .iter()
+                .any(|ty| !admissible(ty, &params, &mut used, 0))
         {
-            return Err(format!("generic enum payload {}::{tag} requires up to {MAX_PAYLOADS} scalar or declared type parameters", def.name));
+            return Err(format!("generic enum payload {}::{tag} requires up to {MAX_PAYLOADS} bounded Copy payloads with declared type parameters", def.name));
         }
     }
     require_used("enum", &def.name, &params, &used)
@@ -247,6 +262,11 @@ fn substitute(ty: &Type, params: &[String], substitutions: &[&Type]) -> Type {
                 .expect("validated parameter");
             (*substitutions[index]).clone()
         }
+        Type::Option(item) => Type::Option(Box::new(substitute(item, params, substitutions))),
+        Type::Result(ok, err) => Type::Result(
+            Box::new(substitute(ok, params, substitutions)),
+            Box::new(substitute(err, params, substitutions)),
+        ),
         concrete => concrete.clone(),
     }
 }

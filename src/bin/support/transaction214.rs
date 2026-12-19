@@ -1,7 +1,8 @@
 //! Explicit file capabilities around the pure caller-seeded VM profile.
 use durc::bytecode::{
-    decode_dur3_state, encode_dur3_state, verify_dur3, Dur3Result, DUR3_MAX_STATE_BYTES,
-    DUR3_MAX_STATE_SLOTS, DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
+    decode_dur3_state, decode_dur3_state_text, encode_dur3_state, encode_dur3_state_text,
+    verify_dur3, Dur3Result, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS, DUR3_MAX_STATE_TEXT_BYTES,
+    DUR3_PROFILE_ID, MAX_BYTECODE_BYTES,
 };
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -137,6 +138,24 @@ pub(super) fn inspect_state(input: &str) -> Result<(), Box<dyn std::error::Error
         io::stdout().lock(),
         r#"{{"profile":"{DUR3_PROFILE_ID}","slots":[{values}]}}"#
     )?;
+    Ok(())
+}
+
+pub(super) fn convert_state(
+    input: &str,
+    output: &str,
+    import_text: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let input = Path::new(input);
+    let bytes = if import_text {
+        let slots = decode_dur3_state_text(&bounded_read(input, DUR3_MAX_STATE_TEXT_BYTES)?)?;
+        encode_dur3_state(&slots)?
+    } else {
+        let slots = decode_dur3_state(&bounded_read(input, DUR3_MAX_STATE_BYTES)?)?;
+        encode_dur3_state_text(&slots)?
+    };
+    publish(Path::new(output), &bytes)?;
+    println!("OK");
     Ok(())
 }
 

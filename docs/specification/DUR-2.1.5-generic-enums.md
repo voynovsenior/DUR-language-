@@ -2,7 +2,8 @@
 
 This is a partial language inventory, not a frozen full release profile.
 These rules specify the bounded feature in [ADR 0053](../adr/0053-concrete-generic-enums.md)
-and [ADR 0014](../adr/0014-tagged-enums-and-exhaustive-match.md).
+and [ADR 0014](../adr/0014-tagged-enums-and-exhaustive-match.md), extended by
+[ADR 0075](../adr/0075-copy-wrapper-aggregate-payloads.md).
 Neither the specialized internal symbol spelling nor the Rust enum layout is a
 language-level ABI. Expected diagnostic strings in the executable fixtures pin
 the current CLI response, not a source-level name or serialization format.
@@ -10,10 +11,22 @@ the current CLI response, not a source-level name or serialization format.
 ### `DUR-GENUM-TEMPLATE`
 
 An enum template declares one or two distinct unbounded type parameters. Every
-parameter must occur directly in at least one variant payload, even in an unused
-template. Payload slots may instead name concrete int/int64, bool or float64
-scalars. Nested payloads and references are not supported. Variant names are
+parameter must occur as a payload position or inside an admitted Copy wrapper,
+even in an unused template. Payloads can also name concrete Copy scalars or
+Copy runtime handles. Variant names are
 unique within a template; they may repeat across different templates.
+
+### `DUR-GENUM-WRAPPERS`
+
+A payload may use nested `Option` or `Result` around Copy scalar or
+runtime values or declared type parameters; the same shapes are available in
+native record fields. The template substitution reaches every leaf, and
+the checker rejects references, owners, arrays, and nominal leaves in these
+wrappers. The aggregate remains Copy; transport through a function preserves
+the exact payload and tag. At most 16 nested wrapper levels are supported.
+A wrapper adds a tag cell to its largest possible payload width. Native
+layout and function-frame accounting use the largest variant plus one tag,
+not merely its count of argument positions.
 
 ### `DUR-GENUM-BOUNDARY`
 

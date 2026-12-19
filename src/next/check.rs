@@ -30,6 +30,7 @@ struct Checker<'a> {
     record_templates: BTreeSet<&'a str>,
     enum_templates: BTreeSet<&'a str>,
     enums: BTreeMap<&'a str, &'a EnumDef>,
+    enum_cells: BTreeMap<&'a str, usize>,
     traits: BTreeSet<&'a str>,
     trait_ancestors: BTreeMap<&'a str, BTreeSet<&'a str>>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
@@ -60,21 +61,6 @@ fn require_numeric(t: &Type, at: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn payload_type(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Int
-            | Type::Float
-            | Type::Bool
-            | Type::Bytes
-            | Type::Text
-            | Type::Json
-            | Type::IntVec
-            | Type::IntResult
-            | Type::BytesResult
-    )
-}
-
 fn variant<'a>(def: &'a EnumDef, name: &str) -> Result<&'a [Type], String> {
     def.variants
         .iter()
@@ -85,17 +71,8 @@ fn variant<'a>(def: &'a EnumDef, name: &str) -> Result<&'a [Type], String> {
 
 fn leaf_cells(ty: &Type) -> Option<usize> {
     match ty {
-        Type::Int
-        | Type::Float
-        | Type::Bool
-        | Type::Bytes
-        | Type::Text
-        | Type::Json
-        | Type::IntResult
-        | Type::BytesResult
-        | Type::IntVec => Some(1),
         Type::Array(inner, n) if scalar(inner) && (1..=64).contains(n) => Some(*n),
-        _ => None,
+        _ => ty.aggregate_copy_cells(0),
     }
 }
 
@@ -151,7 +128,7 @@ fn record_layout<'a>(
             1
         } else {
             leaf_cells(ty).ok_or_else(|| format!(
-                "structure field {name}.{field} must be scalar, a runtime handle, a scalar array or a named record"
+                "structure field {name}.{field} must be scalar, a Copy runtime handle or wrapper, a scalar array or a named record"
             ))?
         };
         result.cells += cells;
@@ -325,7 +302,7 @@ impl<'a> Checker<'a> {
     }
 
     fn standard_payload_cells(&self, ty: &Type, depth: usize) -> Result<usize, String> {
-        if payload_type(ty) {
+        if ty.is_copy_atom() {
             return Ok(1);
         }
         match ty {
@@ -353,9 +330,8 @@ impl<'a> Checker<'a> {
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Named(name) => {
-                if let Some(def) = self.enums.get(name.as_str()) {
-                    // Largest payload plus one discriminant cell.
-                    return Ok(1 + def.variants.iter().map(|(_, p)| p.len()).max().unwrap_or(0));
+                if let Some(&cells) = self.enum_cells.get(name.as_str()) {
+                    return Ok(cells);
                 }
                 self.record_layouts
                     .get(name.as_str())
@@ -1250,6 +1226,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         record_templates: BTreeSet::new(),
         enum_templates: BTreeSet::new(),
         enums: BTreeMap::new(),
+        enum_cells: BTreeMap::new(),
         traits: BTreeSet::new(),
         trait_ancestors: BTreeMap::new(),
         trait_impls: BTreeSet::new(),
@@ -1292,6 +1269,9 @@ pub fn check(p: &Program) -> Result<(), String> {
             ));
         }
     }
+    for sig in &p.static_methods {
+        super::associated::check_default_calls(sig, &signatures)?;
+    }
     let lowered: BTreeMap<&str, &Function> = p
         .functions
         .iter()
@@ -1299,6 +1279,7 @@ pub fn check(p: &Program) -> Result<(), String> {
         .map(|f| (f.name.as_str(), f))
         .collect();
     let mut validated = BTreeSet::new();
+    let mut pure_methods = BTreeSet::new();
     for imp in &p.impls {
         let name = imp.trait_name.as_str();
         if !c.traits.contains(name) {
@@ -1336,6 +1317,9 @@ pub fn check(p: &Program) -> Result<(), String> {
                     "static method signature mismatch for {name}::{method}"
                 ));
             }
+            if sig.pure {
+                pure_methods.insert(fun.name.as_str());
+            }
             validated.insert(symbol);
         }
         if let Some(methods) = expected {
@@ -1371,15 +1355,29 @@ pub fn check(p: &Program) -> Result<(), String> {
             ));
         }
         let mut names = BTreeSet::new();
+        let mut cells = 1;
         for (tag, types) in &def.variants {
             name_ok(tag, false)?;
             if !names.insert(tag) {
                 return Err(format!("duplicate enum variant {}::{tag}", def.name));
             }
-            if types.len() > MAX_PAYLOADS || types.iter().any(|ty| !payload_type(ty)) {
-                return Err(format!("unsupported payload in {}::{tag}: expected up to {MAX_PAYLOADS} scalar or Copy runtime values", def.name));
+            let width = (types.len() <= MAX_PAYLOADS)
+                .then(|| {
+                    types.iter().try_fold(1, |cells, ty| {
+                        Some(cells + ty.aggregate_copy_cells(0)?)
+                    })
+                })
+                .flatten()
+                .ok_or_else(|| format!("unsupported payload in {}::{tag}: expected up to {MAX_PAYLOADS} bounded Copy payloads", def.name))?;
+            if width > MAX_ENUM_CELLS {
+                return Err(format!(
+                    "enum {}::{tag} exceeds {MAX_ENUM_CELLS} transitive layout cells",
+                    def.name
+                ));
             }
+            cells = cells.max(width);
         }
+        c.enum_cells.insert(&def.name, cells);
     }
     for s in &p.structs {
         if let Some((template, _)) = super::generic_records::split_application(&s.name) {
@@ -1548,7 +1546,7 @@ pub fn check(p: &Program) -> Result<(), String> {
     }
     let calls = c.calls.into_inner();
     reject_generic_cycles(p, &calls)?;
-    super::effects::check(p, &calls, c.external_effects.into_inner())?;
+    super::effects::check(p, &calls, c.external_effects.into_inner(), &pure_methods)?;
     bound_instances(p, &c.instance_calls.into_inner())
 }
 
@@ -1563,6 +1561,7 @@ mod tests {
             record_templates: BTreeSet::new(),
             enum_templates: BTreeSet::new(),
             enums: BTreeMap::new(),
+            enum_cells: BTreeMap::new(),
             traits: BTreeSet::new(),
             trait_ancestors: BTreeMap::new(),
             trait_impls: BTreeSet::new(),
@@ -1712,6 +1711,7 @@ mod tests {
                         record_templates: BTreeSet::new(),
                         enum_templates: BTreeSet::new(),
                         enums: BTreeMap::new(),
+                        enum_cells: BTreeMap::new(),
                         traits: BTreeSet::new(),
                         trait_ancestors: BTreeMap::new(),
                         trait_impls: BTreeSet::new(),

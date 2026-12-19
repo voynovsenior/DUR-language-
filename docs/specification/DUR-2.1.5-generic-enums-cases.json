@@ -29,6 +29,11 @@
     "DUR-GENUM-BINDINGS": [
       "native-run",
       "check-reject"
+    ],
+    "DUR-GENUM-WRAPPERS": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -69,17 +74,14 @@
       }
     },
     {
-      "id": "genum-nested-payload",
-      "rule": "DUR-GENUM-TEMPLATE",
-      "operation": "check-reject",
+      "id": "genum-nested-payload-template",
+      "rule": "DUR-GENUM-WRAPPERS",
+      "operation": "check-accept",
       "entry": "source",
       "files": {
         "main.dur": "enum Deep<A>{Value(Option<A>)} int main(){return 0;}"
       },
-      "expected": {
-        "stage": "load",
-        "message": "generic enum payload Deep::Value requires up to 8 scalar or declared type parameters"
-      }
+      "expected": null
     },
     {
       "id": "genum-owned-payload",
@@ -91,7 +93,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "generic enum payload Deep::Value requires up to 8 scalar or declared type parameters"
+        "message": "generic enum payload Deep::Value requires up to 8 bounded Copy payloads with declared type parameters"
       }
     },
     {
@@ -510,6 +512,43 @@
       "expected": {
         "stage": "type",
         "message": "main: unknown variable: n"
+      }
+    },
+    {
+      "id": "genum-wrapped-variants-native",
+      "rule": "DUR-GENUM-WRAPPERS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T>{Val(Result<Option<T>,bool>)} int main(){ E<int> e=E<int>::Val(Result<Option<int>,bool>::Ok(Option<int>::Some(42))); match(e){E<int>::Val(v)=>{match(v){Result::Err(ok)=>{return 0;},Result::Ok(s)=>{match(s){Option::None=>{return 0;},Option::Some(x)=>{return x;}}}}}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "genum-copy-runtime-wrapped",
+      "rule": "DUR-GENUM-WRAPPERS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T>{V(Result<Bytes,Option<T>>)} struct Cell<T>{Option<Result<Bytes,T>> snapshot;} int main(){Cell<int> x=Cell<int>{snapshot:Option<Result<Bytes,int>>::Some(Result<Bytes,int>::Ok(bytes_from_hex(\"2a\")))}; match(x.snapshot){Option::None=>{return 0;},Option::Some(s)=>{match(s){Result::Err(n)=>{return n;},Result::Ok(b)=>{E<int> e=E<int>::V(Result<Bytes,Option<int>>::Ok(b));match(e){E<int>::V(v)=>{match(v){Result::Err(f)=>{return 0;},Result::Ok(z)=>{return bytes_get(z,0);}}}}}}}}}"
+      },
+      "expected": null
+    },
+    {
+      "id": "genum-wrapped-reference-not-copy",
+      "rule": "DUR-GENUM-WRAPPERS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum E<T>{V(Result<ref Bytes,T>)} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "generic enum payload E::V requires up to 8 bounded Copy payloads with declared type parameters"
       }
     }
   ]

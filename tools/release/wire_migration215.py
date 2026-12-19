@@ -63,17 +63,42 @@ def verify(previous, candidate):
                 "profile": "dur3-transaction-v1", "slots": ["40", "2"],
             }, "DUR3 cross-build inspect changed")
             out = root / f"committed-{i}.d3s"
-            outcome = parse(call(binary, "run-dur3-v1", contract, initial, out))
+            outcome_receipt = call(binary, "run-dur3-v1", contract, initial, out)
+            outcome = parse(outcome_receipt)
             need(outcome["profile"] == "dur3-transaction-v1" and outcome["outcome"] == "committed"
                  and outcome["value"] == 42 and out.read_bytes() == state(42, 2),
                  "DUR3 cross-build commit changed")
             rolled = root / f"rollback-{i}.d3s"
-            failure = parse(call(binary, "run-dur3-v1", contract, initial, rolled, "--fuel", "1"))
+            rollback_receipt = call(binary, "run-dur3-v1", contract, initial, rolled, "--fuel", "1")
+            failure = parse(rollback_receipt)
             need(failure["profile"] == "dur3-transaction-v1" and failure["outcome"] == "rolled_back"
                  and failure["trap"] == 1 and failure["fuel_used"] == 1 and not rolled.exists()
                  and initial.read_bytes() == state(40, 2), "DUR3 cross-build rollback changed")
+        # Independently form the text and binary goldens. Only the candidate
+        # understands D3T1; the published D3S1 from that import must work in both.
+        text = root / "initial.d3t"
+        text.write_bytes(b"D3T1\n2\n40\n2\n")
+        imported = root / "imported.d3s"
+        need(call(tools[1], "import-dur3-state-text", text, imported) == "OK"
+             and imported.read_bytes() == state(40, 2), "D3T1 import changed canonical D3S1")
+        receipts, failures, outputs = [], [], []
+        for i, binary in enumerate(tools):
+            out = root / f"converted-commit-{i}.d3s"
+            bad = root / f"converted-rollback-{i}.d3s"
+            receipts.append(call(binary, "run-dur3-v1", programs[0][2], imported, out))
+            failures.append(call(binary, "run-dur3-v1", programs[0][2], imported, bad, "--fuel", "1"))
+            need(not bad.exists() and out.read_bytes() == state(42, 2), "D3T1-derived replay changed state")
+            outputs.append(out)
+        need(receipts[0] == receipts[1] and receipts[0] == outcome_receipt
+             and failures[0] == failures[1] and failures[0] == rollback_receipt
+             and imported.read_bytes() == state(40, 2) and text.read_bytes() == b"D3T1\n2\n40\n2\n",
+             "D3T1-derived replay changed commit, rollback, or caller snapshot")
+        exported = root / "from-baseline.d3t"
+        need(call(tools[1], "export-dur3-state-text", outputs[0], exported) == "OK"
+             and exported.read_bytes() == b"D3T1\n2\n42\n2\n", "export of baseline D3S1 changed")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
-            "formats": ["DUR0", "DUR2", "DUR3", "D3S1"], "stable_release_verified": False}
+            "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
+            "candidate_interchange": ["D3T1"], "stable_release_verified": False}
 
 
 def main():

@@ -24,7 +24,7 @@ pub fn describe(tool: CliTool) -> String {
             env!("CARGO_PKG_VERSION"),
             concat!(
                 r#"{"dur0":1,"dur1":1,"dur2_integer":1,"dur3_transaction":1,"#,
-                r#""d3s_state":1,"ledger_transfer":1}"#
+                r#""d3s_state":1,"d3t_state_text":1,"ledger_transfer":1}"#
             ),
         ),
     };

@@ -11,6 +11,7 @@ mod diagnostics;
 mod effects;
 mod emit;
 mod generic_records;
+mod import_graph;
 mod manifest;
 mod module_scope;
 mod ownership;

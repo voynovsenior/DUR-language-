@@ -349,6 +349,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0074-wire-migration-check.md",
                      "docs/specification/DUR-2.1.5-scoped-modules.md",
                      "docs/adr/0072-pinned-native-workspace-artifacts.md",
+                     "docs/adr/0078-locked-package-import-edges.md",
                      "docs/specification/DUR-2.1.5-generic-enums.md",
                      "docs/specification/DUR-2.1.5-scalar-core.md",
                      "docs/specification/DUR-2.1.5-scalar-core.ebnf",

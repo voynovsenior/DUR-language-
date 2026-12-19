@@ -15,7 +15,7 @@ SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
     "dur-next": {"check_json", "package_check_json", "deterministic_native",
                  "c_abi", "c_record_abi", "freestanding_scalar"},
-    "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "ledger_transfer"},
+    "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text", "ledger_transfer"},
 }
 
 

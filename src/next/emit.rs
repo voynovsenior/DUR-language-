@@ -67,6 +67,7 @@ struct Features {
     scalar_ref: bool,
     // Per-function setting, replaced before emitting each body.
     exclusive_return_origin: Option<bool>,
+    return_projection: Vec<String>,
 }
 
 // Generated name cannot overlap with a DUR parameter or a shadowing local.
@@ -97,6 +98,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
             };
             format!("&{}{pointee}", if *exclusive { "mut " } else { "" })
         }
+        Type::RecordRef(name) => format!("&{}", record(name)),
         Type::Float => "f64".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
         Type::Bool => "bool".into(),
@@ -383,12 +385,27 @@ fn stmt(
             }
             out.push_str(";\n");
         }
-        Stmt::AssignOwnerField {
-            root, path, value, ..
+        Stmt::AssignField {
+            root,
+            path,
+            op,
+            value,
+            ..
         } => {
             emit_field_path(out, root, path);
             out.push_str(" = ");
+            let call = assignment_helper(op);
+            if let Some(call) = call {
+                write!(out, "{call}(").unwrap();
+                // The old numeric value is copied before the RHS; no
+                // borrow of the destination crosses RHS evaluation.
+                emit_field_path(out, root, path);
+                out.push_str(", ");
+            }
             expr(out, value, type_params, features);
+            if call.is_some() {
+                out.push(')');
+            }
             out.push_str(";\n");
         }
         Stmt::AssignDeref { name, value, .. } => {
@@ -424,16 +441,24 @@ fn stmt(
         }
         Stmt::Return(value) => {
             if let Some(exclusive) = features.exclusive_return_origin {
-                // In the checked whole-place subset, every returned loan
-                // refers to exactly this parameter's object. Evaluate the
+                // The checker proves the exact input place, including the
+                // path for a projected shared result. Evaluate the
                 // source expression once (including any call, effect or
                 // trap), then end its temporary reborrow before the Rust
                 // return. This avoids forcing a conditional/loop reborrow
                 // to live for the complete input lifetime in Rust.
                 out.push_str("let _ = ");
                 expr(out, value, type_params, features);
-                let access = if exclusive { "" } else { "&*" };
-                writeln!(out, "; return {access}{BORROW_ORIGIN_BINDING};").unwrap();
+                if features.return_projection.is_empty() {
+                    let access = if exclusive { "" } else { "&*" };
+                    writeln!(out, "; return {access}{BORROW_ORIGIN_BINDING};").unwrap();
+                } else {
+                    write!(out, "; return &{BORROW_ORIGIN_BINDING}").unwrap();
+                    for component in &features.return_projection {
+                        write!(out, ".{}", field(component)).unwrap();
+                    }
+                    out.push_str(";\n");
+                }
             } else {
                 out.push_str("return ");
                 expr(out, value, type_params, features);
@@ -855,6 +880,25 @@ pub fn emit(program: &Program) -> Result<String, String> {
         }
         writeln!(out, "}}").unwrap();
     }
+    // A scoped record borrow needs only an inherent shared reborrow
+    // helper; no blanket Rust trait or exclusive access is introduced.
+    let record_loans: BTreeSet<_> = program
+        .functions
+        .iter()
+        .flat_map(|fun| &fun.params)
+        .filter_map(|(ty, _)| match ty {
+            Type::RecordRef(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    for name in record_loans {
+        writeln!(
+            out,
+            "impl {} {{ fn dur_reborrow_shared(&self) -> &Self {{ self }} }}",
+            record(name)
+        )
+        .unwrap();
+    }
     let affine = affine_records(program);
     for def in &program.structs {
         if !affine.contains(def.name.as_str()) {
@@ -978,6 +1022,11 @@ enum {} {{",
         .unwrap();
         features.exclusive_return_origin =
             borrow_origin.and_then(|_| fun.ret.reference().map(|(_, exclusive)| exclusive));
+        features.return_projection = fun
+            .return_borrow_projection()
+            .map_or_else(Vec::new, |path| {
+                path.split('.').map(str::to_owned).collect()
+            });
         function_body(
             &mut out,
             &fun.body,

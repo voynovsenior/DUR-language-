@@ -1,0 +1,46 @@
+name: DUR Linux AArch64 GNU provider cross run
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-aarch64.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "tools/workspace/**"
+      - "examples/separate_provider215/**"
+      - ".github/workflows/2.1.5-provider-aarch64.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  cross-qemu-user:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CARGO_BUILD_JOBS: "2"
+      RUST_TEST_THREADS: "1"
+      DUR_TEST_AARCH64_QEMU: /usr/bin/qemu-aarch64
+      DUR_TEST_AARCH64_SYSROOT: /usr/aarch64-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GNU AArch64 cross tools and QEMU user-mode runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          qemu-aarch64 --version
+          aarch64-linux-gnu-gcc --version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          targets: x86_64-unknown-none,aarch64-unknown-none,aarch64-unknown-linux-gnu
+      - name: Build x86-64 host compiler
+        run: cargo build --locked --release --bin dur-next
+      - name: Cross-link AArch64 DUR binaries and run them under QEMU user-mode
+        env:
+          DUR_TEST_COMPILER: ${{ github.workspace }}/target/release/dur-next
+        run: python3 tools/workspace/test_provider_objects.py ProviderObjects.test_two_aarch64_provider_objects_link_and_execute_via_qemu

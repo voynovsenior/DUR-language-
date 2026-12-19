@@ -19,6 +19,7 @@ pub(crate) struct LoopStmt {
 
 pub(crate) enum LoopKind {
     Local(Local, bool),
+    Temporary(Local),
     Assign(String, ExprId),
     Return(ExprId),
     If {
@@ -46,7 +47,19 @@ impl Parser<'_> {
             let token = self.peek()?.clone();
             let kind = match token.kind {
                 Kind::Symbol(b'{') => LoopKind::Block(self.loop_body(depth + 1)?),
-                Kind::Name(ref name) if name == "int" || name == "int64" || name == "mut" => {
+                Kind::Name(ref name)
+                    if name == "int"
+                        || name == "int64"
+                        || name == "mut"
+                        || (name == "let"
+                            && self.allow_calls
+                            && matches!(self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                                Some(Kind::Name(ty)) if ty == "int" || ty == "int64")) =>
+                {
+                    let temporary = name == "let";
+                    if temporary {
+                        self.take()?;
+                    }
                     let mutable = name == "mut";
                     if mutable {
                         self.word("mut")?;
@@ -59,14 +72,16 @@ impl Parser<'_> {
                     self.sym(b'=')?;
                     let value = self.expr(0, 0)?;
                     self.sym(b';')?;
-                    LoopKind::Local(
-                        Local {
-                            name,
-                            value,
-                            offset: local.offset,
-                        },
-                        mutable,
-                    )
+                    let local = Local {
+                        name,
+                        value,
+                        offset: local.offset,
+                    };
+                    if temporary {
+                        LoopKind::Temporary(local)
+                    } else {
+                        LoopKind::Local(local, mutable)
+                    }
                 }
                 Kind::Name(ref name) if name == "while" || name == "if" => {
                     let is_while = name == "while";

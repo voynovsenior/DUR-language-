@@ -182,7 +182,7 @@ fn visit_calls(
         match stmt {
             Stmt::Let { value, .. }
             | Stmt::Assign { value, .. }
-            | Stmt::AssignOwnerField { value, .. }
+            | Stmt::AssignField { value, .. }
             | Stmt::AssignDeref { value, .. }
             | Stmt::Return(value) => visit_expr_calls(value, visit)?,
             Stmt::AssignIndex { index, value, .. } => {

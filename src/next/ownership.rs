@@ -17,6 +17,9 @@ enum Binding {
 #[derive(Clone, Copy)]
 struct Loan {
     owner: Id,
+    // Preserve the aggregate input footprint separately from exact
+    // returned field provenance; the native signature shares that input.
+    footprint: Id,
     exclusive: bool,
     range: TextRange,
     parent: Option<Id>,
@@ -25,16 +28,17 @@ struct Loan {
     guard: Option<Id>,
 }
 #[derive(Clone, Copy)]
-struct CallOrigin {
+struct CallOrigin<'a> {
     parameter: usize,
     exclusive: bool,
+    projection: Option<&'a str>,
 }
 struct ReturnOrigin<'a> {
     owner: Id,
     name: &'a str,
     exclusive: bool,
 }
-type CallOrigins<'a> = BTreeMap<&'a str, CallOrigin>;
+type CallOrigins<'a> = BTreeMap<&'a str, CallOrigin<'a>>;
 
 enum Event {
     Nop,
@@ -173,6 +177,14 @@ impl<'a> Graph<'a> {
         members.insert(path, id);
         id
     }
+    fn beneath(&mut self, place: Id, suffix: impl Iterator<Item = &'a str>) -> Id {
+        let parent = &self.owners[place];
+        let root = parent.root;
+        let mut path = parent.path.clone();
+        path.extend(suffix);
+        self.projected(root, path)
+    }
+
     fn projected_read(&mut self, mut value: &'a Expr, range: TextRange) -> Result<(), String> {
         let mut path = Vec::new();
         while let Expr::Field(parent, field, _) = value {
@@ -180,14 +192,21 @@ impl<'a> Graph<'a> {
             value = parent;
         }
         if let Expr::Name(name, _) = value {
-            let Binding::Place(base) = self.lookup(name)? else {
-                return Err("DUR-O004: field read lacks its typed record binding".into());
-            };
-            // Only the final place is read; merely passing through an
-            // ancestor must not conflict with a loan of a disjoint sibling.
+            // Reading through a borrowed record uses its loan, while a
+            // direct value projection touches only the final named field.
             path.reverse();
-            let place = self.projected(base, path);
-            self.step_at(Event::Read(place), range)?;
+            match self.lookup(name)? {
+                Binding::Place(base) => {
+                    let place = self.beneath(base, path.into_iter());
+                    self.step_at(Event::Read(place), range)?;
+                }
+                Binding::Ref(parent) => {
+                    let place = self.beneath(self.loans[parent].owner, path.into_iter());
+                    let read = self.issue(place, false, Some(parent), range)?;
+                    self.step(Event::Use(vec![read]))?;
+                }
+                _ => return Err("DUR-O004: field read lacks its typed record binding".into()),
+            }
         } else {
             // Accessing a computed record evaluates its expression once.
             self.expr(value)?;
@@ -207,8 +226,10 @@ impl<'a> Graph<'a> {
         } else {
             parent.and_then(|id| self.loans[id].guard)
         };
+        let footprint = parent.map_or(owner, |id| self.loans[id].footprint);
         self.loans.push(Loan {
             owner,
+            footprint,
             exclusive,
             range,
             parent,
@@ -254,9 +275,13 @@ impl<'a> Graph<'a> {
             // Preserve exclusivity even though the call did not write the
             // wrapper. Shared results still inherit an exclusive guard if
             // their parent carried one through a prior call or reborrow.
+            let mut owner = self.loans[parent].owner;
+            if let Some(projection) = contract.projection {
+                owner = self.beneath(owner, projection.split('.'));
+            }
             return self
                 .issue(
-                    self.loans[parent].owner,
+                    owner,
                     contract.exclusive,
                     Some(parent),
                     self.loans[parent].range,
@@ -307,11 +332,17 @@ impl<'a> Graph<'a> {
                 exclusive,
                 range,
             } => {
-                let Binding::Place(base) = self.lookup(root)? else {
-                    return Err("DUR-O004: projected loan lacks its typed record binding".into());
+                let (base, parent) = match self.lookup(root)? {
+                    Binding::Place(base) => (base, None),
+                    Binding::Ref(id) if !exclusive || self.loans[id].exclusive => {
+                        (self.loans[id].owner, Some(id))
+                    }
+                    _ => {
+                        return Err("DUR-O004: projected loan lacks its typed record binding".into())
+                    }
                 };
-                let place = self.projected(base, path.iter().map(String::as_str).collect());
-                return self.issue(place, *exclusive, None, *range).map(Some);
+                let place = self.beneath(base, path.iter().map(String::as_str));
+                return self.issue(place, *exclusive, parent, *range).map(Some);
             }
             Expr::Deref(name, range) => {
                 self.pointee_access(name, false, *range)?;
@@ -436,18 +467,23 @@ impl<'a> Graph<'a> {
                     Binding::Other => {}
                 }
             }
-            Stmt::AssignOwnerField {
+            Stmt::AssignField {
                 root,
                 path,
                 range,
+                op,
                 value,
             } => {
-                // As with simple assignment, evaluate the RHS before the write.
-                self.expr(value)?;
                 let Binding::Place(base) = self.lookup(root)? else {
                     return Err("DUR-O004: projected write lacks its typed record binding".into());
                 };
                 let place = self.projected(base, path.iter().map(String::as_str).collect());
+                if *op != AssignOp::Set {
+                    self.step_at(Event::Read(place), *range)?;
+                }
+                // Simple assignment can reinitialize an absent owner; it
+                // does not read the previous value.
+                self.expr(value)?;
                 self.step_at(Event::Init(place), *range)?;
             }
             Stmt::AssignDeref { name, value, range } => {
@@ -538,13 +574,18 @@ impl<'a> Graph<'a> {
                     let owner = g.owner(n);
                     Binding::Owner(owner)
                 }
-                _ if t.reference().is_some() => {
-                    let (_, exclusive) = t.reference().expect("borrowed parameter");
+                _ if t.reference().is_some() || matches!(t, Type::RecordRef(_)) => {
+                    let exclusive = t.reference().is_some_and(|(_, exclusive)| exclusive);
                     let owner = g.owner(n);
                     if origin_index == Some(index) {
+                        let projected = if let Some(projection) = f.return_borrow_projection() {
+                            g.beneath(owner, projection.split('.'))
+                        } else {
+                            owner
+                        };
                         g.returned_from = Some(ReturnOrigin {
-                            owner,
-                            name: n,
+                            owner: projected,
+                            name: f.return_borrow.as_deref().unwrap_or(n),
                             exclusive: f.ret.reference().is_some_and(|(_, exclusive)| exclusive),
                         });
                     }
@@ -661,7 +702,8 @@ impl<'a> Graph<'a> {
                     })
                 };
                 let bypasses_exclusive = loan.guard.is_some_and(|guard| !through(guard));
-                if self.owners[loan.owner].overlaps(&self.owners[owner])
+                let footprint = issued.map_or(owner, |id| self.loans[id].footprint);
+                if self.owners[loan.footprint].overlaps(&self.owners[footprint])
                     && (exclusive || bypasses_exclusive)
                     && !through(*id)
                 {
@@ -723,7 +765,10 @@ impl<'a> Graph<'a> {
     }
 }
 fn ownership_type(t: &Type) -> bool {
-    *t == Type::OwnBytes || t.reference().is_some() || t.is_affine_byte_wrapper()
+    *t == Type::OwnBytes
+        || t.reference().is_some()
+        || t.is_affine_byte_wrapper()
+        || matches!(t, Type::RecordRef(_))
 }
 
 fn ownership_expr(expr: &Expr) -> bool {
@@ -752,7 +797,7 @@ fn ownership_expr(expr: &Expr) -> bool {
 fn needed(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
-        Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } | Stmt::AssignOwnerField { .. } => true,
+        Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } | Stmt::AssignField { .. } => true,
         Stmt::Assign { value, .. } | Stmt::Return(value) => ownership_expr(value),
         Stmt::AssignIndex { index, value, .. } => ownership_expr(index) || ownership_expr(value),
         Stmt::If { cond, yes, no } => ownership_expr(cond) || needed(yes) || needed(no),
@@ -796,6 +841,7 @@ pub(super) fn check(p: &Program) -> Result<(), OwnershipFailure> {
                     CallOrigin {
                         parameter,
                         exclusive: f.ret.reference().is_some_and(|(_, exclusive)| exclusive),
+                        projection: f.return_borrow_projection(),
                     },
                 )
             })

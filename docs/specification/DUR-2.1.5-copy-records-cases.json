@@ -1,0 +1,497 @@
+{
+  "schema": "copy-records-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-RECORD-LAYOUT": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-RECORD-NOMINAL": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECORD-LITERAL": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECORD-VALUES": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECORD-PROJECT": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECORD-ADMISSION": [
+      "native-run",
+      "check-accept"
+    ],
+    "DUR-RECORD-BUDGET": [
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "record-layout-resolves-forward-child-declarations",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Outer{Child child;int k;} struct Child{float64 tag;int value;} int main(){Outer box=Outer{k:2,child:Child{value:40,tag:0.25}}; if(box.child.tag==0.25){return box.child.value+box.k;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-layout-eight-levels-admitted",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R1{R2 part;}struct R2{R3 part;}struct R3{R4 part;}struct R4{R5 part;}struct R5{R6 part;}struct R6{R7 part;}struct R7{R8 part;}struct R8{int leaf;}int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "record-layout-nine-levels-rejected",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R1{R2 part;}struct R2{R3 part;}struct R3{R4 part;}struct R4{R5 part;}struct R5{R6 part;}struct R6{R7 part;}struct R7{R8 part;}struct R8{R9 part;}struct R9{int leaf;}int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "structure R9 exceeds 8 record levels"
+      }
+    },
+    {
+      "id": "record-layout-two-hundred-fifty-six-scalars-admitted",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Whole{Wide part0;Wide part1;Wide part2;Wide part3;Wide part4;Wide part5;Wide part6;Wide part7;}struct Wide{int f0;int f1;int f2;int f3;int f4;int f5;int f6;int f7;int f8;int f9;int f10;int f11;int f12;int f13;int f14;int f15;int f16;int f17;int f18;int f19;int f20;int f21;int f22;int f23;int f24;int f25;int f26;int f27;int f28;int f29;int f30;int f31;}int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "record-layout-two-hundred-fifty-seven-scalars-rejected",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Whole{Wide part0;Wide part1;Wide part2;Wide part3;Wide part4;Wide part5;Wide part6;Wide part7;int tail;}struct Wide{int f0;int f1;int f2;int f3;int f4;int f5;int f6;int f7;int f8;int f9;int f10;int f11;int f12;int f13;int f14;int f15;int f16;int f17;int f18;int f19;int f20;int f21;int f22;int f23;int f24;int f25;int f26;int f27;int f28;int f29;int f30;int f31;}int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "structure Whole exceeds 256 transitive scalar cells"
+      }
+    },
+    {
+      "id": "record-layout-thirty-two-fields-admitted",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Wide{int f0;int f1;int f2;int f3;int f4;int f5;int f6;int f7;int f8;int f9;int f10;int f11;int f12;int f13;int f14;int f15;int f16;int f17;int f18;int f19;int f20;int f21;int f22;int f23;int f24;int f25;int f26;int f27;int f28;int f29;int f30;int f31;}int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "record-layout-thirty-three-fields-rejected",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Wide{int f0;int f1;int f2;int f3;int f4;int f5;int f6;int f7;int f8;int f9;int f10;int f11;int f12;int f13;int f14;int f15;int f16;int f17;int f18;int f19;int f20;int f21;int f22;int f23;int f24;int f25;int f26;int f27;int f28;int f29;int f30;int f31;int f32;}int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "structure Wide exceeds 32 fields"
+      }
+    },
+    {
+      "id": "record-layout-mutual-containment-rejected",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct L{R child;} struct R{L inverse;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "cyclic record containment through L"
+      }
+    },
+    {
+      "id": "record-layout-undeclared-child-rejected",
+      "rule": "DUR-RECORD-LAYOUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct L{Absent child;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "structure field L.child requires a declared record type: Absent"
+      }
+    },
+    {
+      "id": "record-nominal-module-identity-preserved",
+      "rule": "DUR-RECORD-NOMINAL",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=copy_records\nversion=1.0.0\nentry=main.dur\n",
+        "left.dur": "module left; pub struct Thing{int n;} pub Thing make(){return Thing{n:19};}",
+        "right.dur": "module right; pub struct Thing{int n;} pub Thing make(){return Thing{n:23};}",
+        "main.dur": "module app scoped; import left; import right; int main(){left.Thing l=left.make();right.Thing r=right.make();return l.n+r.n;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-nominal-same-shaped-imports-not-convertible",
+      "rule": "DUR-RECORD-NOMINAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "left.dur": "module left; pub struct Thing{int n;} pub Thing make(){return Thing{n:42};}",
+        "right.dur": "module right; pub struct Thing{int n;}",
+        "main.dur": "module app scoped; import left; import right; int main(){right.Thing q=left.make();return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer q: expected Named(\"__dur_module_7269676874_5468696e67\"), found Named(\"__dur_module_6c656674_5468696e67\")"
+      }
+    },
+    {
+      "id": "record-nominal-generic-record-type-arguments-not-convertible",
+      "rule": "DUR-RECORD-NOMINAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R<T>{int n;T payload;} int main(){R<bool> b=R<bool>{n:42,payload:true};R<int> i=b;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer i: expected Named(\"@record:int:R\"), found Named(\"@record:bool:R\")"
+      }
+    },
+    {
+      "id": "record-nominal-int64-alias-same-concrete-instance",
+      "rule": "DUR-RECORD-NOMINAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R<T>{T payload;} int main(){R<int64> n=R<int>{payload:42};return n.payload;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-nominal-no-structural-equality",
+      "rule": "DUR-RECORD-NOMINAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct A{int a;} int main(){A x=A{a:1};A y=A{a:1};if(x==y){return 1;}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: equality is only supported for scalar values"
+      }
+    },
+    {
+      "id": "record-literal-fields-order-independent-for-layout",
+      "rule": "DUR-RECORD-LITERAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int a;bool b;float64 c;} int main(){R x=R{c:5e-324,a:42,b:true};if(x.b && x.c==5e-324){return x.a;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-literal-missing-field",
+      "rule": "DUR-RECORD-LITERAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int a;bool b;float64 c;} int main(){R x=R{b:true,a:0};return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: missing field R.c"
+      }
+    },
+    {
+      "id": "record-literal-duplicate-field",
+      "rule": "DUR-RECORD-LITERAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int a;bool b;float64 c;} int main(){R x=R{a:1,a:2,b:false,c:0.0};return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate field R.a"
+      }
+    },
+    {
+      "id": "record-literal-unknown-field",
+      "rule": "DUR-RECORD-LITERAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int a;bool b;float64 c;} int main(){R x=R{a:1,b:false,c:0.0,extra:1};return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown field R.extra"
+      }
+    },
+    {
+      "id": "record-literal-wrong-field-type",
+      "rule": "DUR-RECORD-LITERAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int a;bool b;float64 c;} int main(){R x=R{a:false,b:false,c:0.0};return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer R.a: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "record-literal-inner-order-before-outer-later-trap",
+      "rule": "DUR-RECORD-LITERAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Big{int first;Small second;} struct Small{int first;int last;} int main(){Big b=Big{second:Small{last:1/0,first:9223372036854775807+1},first:9223372036854775807+1};return b.first;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "record-literal-outer-order-before-nested-operand",
+      "rule": "DUR-RECORD-LITERAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Big{Small first;int last;} struct Small{int v;} int main(){Big b=Big{last:9223372036854775807+1,first:Small{v:1/0}};return b.last;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "record-values-ast-to-ir-through-nominal-abi",
+      "rule": "DUR-RECORD-VALUES",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Outer{Child child;int k;} struct Child{float64 tag;int value;} \nOuter make(int number) {\n    ref int copy = ref number;\n    return Outer{k:2,child:Child{tag:0.25,value:*copy}};\n}\nint calc(Outer box) {\n    return box.child.value+box.k;\n}\nint main() {\n    Outer initial=make(40);\n    mut Outer next=initial;\n    next=Outer{k:3,child:initial.child};\n    return calc(initial)+calc(next)-43;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-values-exact-whole-copy-and-assignment",
+      "rule": "DUR-RECORD-VALUES",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Outer{Child child;int k;} struct Child{float64 tag;int value;} int main(){Outer initial=Outer{child:Child{value:20,tag:0.25},k:0};mut Outer x=initial;x=Outer{k:2,child:initial.child};return x.k+x.child.value+initial.child.value;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-values-immutable-binding-cannot-be-replaced",
+      "rule": "DUR-RECORD-VALUES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int n;} int main(){R v=R{n:1};v=R{n:2};return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: v"
+      }
+    },
+    {
+      "id": "record-values-distinct-record-return-rejected",
+      "rule": "DUR-RECORD-VALUES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct A{int n;} struct B{int n;} A wrap(){return B{n:0};} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "wrap: type mismatch in return: expected Named(\"A\"), found Named(\"B\")"
+      }
+    },
+    {
+      "id": "record-values-distinct-record-argument-rejected",
+      "rule": "DUR-RECORD-VALUES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct A{int n;} struct B{int n;} int take(A x){return x.n;} int main(){return take(B{n:42});}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in take argument x: expected Named(\"A\"), found Named(\"B\")"
+      }
+    },
+    {
+      "id": "record-values-distinct-record-whole-assignment-rejected",
+      "rule": "DUR-RECORD-VALUES",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct A{int n;} struct B{int n;} int main(){mut A x=A{n:1};x=B{n:1};return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in assignment to x: expected Named(\"A\"), found Named(\"B\")"
+      }
+    },
+    {
+      "id": "record-projection-retains-exact-child-from-call",
+      "rule": "DUR-RECORD-PROJECT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Outer{Child child;int k;} struct Child{float64 tag;int value;} \nOuter supply(){return Outer{k:2,child:Child{tag:0.25,value:40}};}\nint use_child(Child item,bool take){if(take && item.tag==0.25){return item.value;}return 0;}\nint main(){return use_child(supply().child,true||1/0==0)+supply().k;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-projection-cannot-name-missing-field",
+      "rule": "DUR-RECORD-PROJECT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Outer{Child child;int k;} struct Child{float64 tag;int value;} int main(){Outer x=Outer{child:Child{tag:0.25,value:40},k:0};return x.child.other;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown field Child.other"
+      }
+    },
+    {
+      "id": "record-projection-cannot-continue-through-scalar",
+      "rule": "DUR-RECORD-PROJECT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Outer{Child child;int k;} struct Child{float64 tag;int value;} int main(){Outer x=Outer{child:Child{tag:0.25,value:40},k:0};return x.child.value.what;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: field what requires a structure"
+      }
+    },
+    {
+      "id": "record-projection-child-not-same-as-another-nominal",
+      "rule": "DUR-RECORD-PROJECT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct A{int v;} struct B{int v;} struct Container{A inside;} int take(B item){return item.v;} int main(){Container q=Container{inside:A{v:42}};return take(q.inside);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in take argument item: expected Named(\"B\"), found Named(\"A\")"
+      }
+    },
+    {
+      "id": "record-ordinary-native-fallback-still-checks-supported-nonrecord-field-layout",
+      "rule": "DUR-RECORD-ADMISSION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct A{bool[1] ready;int v;} int main(){A a=A{ready:[true],v:42};if(a.ready[0]){return a.v;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-ordinary-native-source-accepts-record-signature",
+      "rule": "DUR-RECORD-ADMISSION",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int n;} R f(R x){return x;} int main(){return f(R{n:42}).n;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "record-transitive-aggregate-exact-boundary-program",
+      "rule": "DUR-RECORD-BUDGET",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int f0;int f1;int f2;int f3;int f4;int f5;int f6;int f7;int f8;int f9;int f10;int f11;int f12;int f13;int f14;int f15;int f16;int f17;int f18;int f19;int f20;int f21;int f22;int f23;int f24;int f25;int f26;int f27;int f28;int f29;int f30;int f31;} struct Out{Leaf child;} int assemble(Out b,Leaf other){return b.child.f0+b.child.f0+b.child.f0+b.child.f0+b.child.f0+b.child.f0+b.child.f0;} int main(){return assemble(Out{child:Leaf{f0:1,f1:1,f2:1,f3:1,f4:1,f5:1,f6:1,f7:1,f8:1,f9:1,f10:1,f11:1,f12:1,f13:1,f14:1,f15:1,f16:1,f17:1,f18:1,f19:1,f20:1,f21:1,f22:1,f23:1,f24:1,f25:1,f26:1,f27:1,f28:1,f29:1,f30:1,f31:1}},Leaf{f0:1,f1:1,f2:1,f3:1,f4:1,f5:1,f6:1,f7:1,f8:1,f9:1,f10:1,f11:1,f12:1,f13:1,f14:1,f15:1,f16:1,f17:1,f18:1,f19:1,f20:1,f21:1,f22:1,f23:1,f24:1,f25:1,f26:1,f27:1,f28:1,f29:1,f30:1,f31:1});}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "7\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "record-transitive-aggregate-over-boundary-remains-a-valid-program",
+      "rule": "DUR-RECORD-BUDGET",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Leaf{int f0;int f1;int f2;int f3;int f4;int f5;int f6;int f7;int f8;int f9;int f10;int f11;int f12;int f13;int f14;int f15;int f16;int f17;int f18;int f19;int f20;int f21;int f22;int f23;int f24;int f25;int f26;int f27;int f28;int f29;int f30;int f31;} struct Out{Leaf child;} int assemble(Out b,Leaf other){return b.child.f0+b.child.f0+b.child.f0+b.child.f0+b.child.f0+b.child.f0+b.child.f0+b.child.f0;} int main(){return assemble(Out{child:Leaf{f0:1,f1:1,f2:1,f3:1,f4:1,f5:1,f6:1,f7:1,f8:1,f9:1,f10:1,f11:1,f12:1,f13:1,f14:1,f15:1,f16:1,f17:1,f18:1,f19:1,f20:1,f21:1,f22:1,f23:1,f24:1,f25:1,f26:1,f27:1,f28:1,f29:1,f30:1,f31:1}},Leaf{f0:1,f1:1,f2:1,f3:1,f4:1,f5:1,f6:1,f7:1,f8:1,f9:1,f10:1,f11:1,f12:1,f13:1,f14:1,f15:1,f16:1,f17:1,f18:1,f19:1,f20:1,f21:1,f22:1,f23:1,f24:1,f25:1,f26:1,f27:1,f28:1,f29:1,f30:1,f31:1});}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "8\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

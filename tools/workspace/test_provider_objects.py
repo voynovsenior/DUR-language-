@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -155,6 +156,76 @@ class ProviderObjects(unittest.TestCase):
         self.run_tool("link-dur-many", consumer, absent, *bindings["math"], *wrong,
                       error="provider artifact pin mismatch")
         self.assertFalse(absent.exists())
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_AARCH64_QEMU") and os.environ.get("DUR_TEST_AARCH64_SYSROOT"),
+                         "set QEMU and GNU sysroot to exercise the Linux AArch64 cross-runtime")
+    def test_two_aarch64_provider_objects_link_and_execute_via_qemu(self):
+        target = ("--target", "linux-aarch64-gnu")
+        qemu = os.environ["DUR_TEST_AARCH64_QEMU"]
+        sysroot = os.environ["DUR_TEST_AARCH64_SYSROOT"]
+        linker = os.environ.get("DUR_TEST_AARCH64_LINKER", "aarch64-linux-gnu-gcc")
+        nm = os.environ.get("DUR_TEST_AARCH64_NM", "aarch64-linux-gnu-nm")
+        tools = (*target, "--linker", linker, "--nm", nm)
+        entries = {}
+        for module in ("math", "scale"):
+            provider = self.root / (module + ".dur")
+            data = (EXAMPLE / (module + ".dur")).read_bytes()
+            if module == "scale":
+                data = data.replace(b"value * 2", b"200 / value")
+            provider.write_bytes(data)
+            expected = EXAMPLE / (module + ".duri")
+            archive = self.root / (module + "-arm.zip")
+            pin = self.run_tool("build", provider, expected, "calc", archive, *target)
+            provider.unlink()
+            entries[module] = ("--provider", expected, "calc", archive, pin)
+            with ZipFile(archive) as bundle:
+                self.assertEqual(json.loads(bundle.read("receipt.json"))["target"], "linux-aarch64-gnu")
+                blob = bundle.read("module.o")
+                self.assertEqual(struct.unpack_from("<HH", blob, 16), (1, 183))
+                if module == "math":
+                    (self.root / "math-arm.o").write_bytes(blob)
+        source = self.root / "main.dur"
+        source.write_bytes(b"module app scoped; import lib.math; import lib.scale; "
+                           b"pure int main(){if(lib.scale.backup(false)){"
+                           b"return lib.math.answer(21,true)+lib.scale.answer(10,true);}return 0;}")
+        binary = self.root / "cross-dur"
+        proof = json.loads(self.run_tool("link-dur-many", source, binary, *entries["math"], *entries["scale"], *tools))
+        self.assertEqual(proof["target"], "linux-aarch64-gnu")
+        self.assertEqual(proof["binary_pin"], "sha256:" + hashlib.sha256(binary.read_bytes()).hexdigest())
+        self.assertEqual(struct.unpack_from("<H", binary.read_bytes(), 18)[0], 183)
+        self.assertEqual([row["module"] for row in proof["providers"]], ["lib.math", "lib.scale"])
+        exports = {symbol for row in proof["providers"] for symbol in row["exports"]}
+        self.assertEqual(len(exports), 3)
+        final_symbols = subprocess.check_output([nm, "-g", "--defined-only", "--format=posix", binary],
+                                                text=True, timeout=30)
+        self.assertEqual(exports, {row.split()[0] for row in final_symbols.splitlines()
+                                   if row.startswith("dur_provider_v1_")})
+        self.assertEqual(subprocess.check_output([qemu, "-L", sysroot, binary], timeout=30), b"42\n")
+        source.write_bytes(source.read_bytes().replace(b"answer(10,true)", b"answer(0,true)"))
+        trap = self.root / "cross-trap"
+        self.run_tool("link-dur-many", source, trap, *entries["math"], *entries["scale"], *tools)
+        trapped = subprocess.run([qemu, "-L", sysroot, trap], capture_output=True, timeout=30)
+        self.assertEqual(trapped.returncode, 1)
+        self.assertEqual(trapped.stdout, b"")
+        self.assertIn(b"provider trap: arithmetic", trapped.stderr)
+
+        arm_object = self.root / "math-arm.o"
+        wrong_machine = subprocess.run([self.compiler, "verify-interface-object", "--target",
+                                        "linux-x86_64-gnu", self.interface, "calc", arm_object],
+                                       capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(wrong_machine.returncode, 0)
+        self.assertIn("requested target", wrong_machine.stderr)
+        wrong_contract = subprocess.run([self.compiler, "verify-interface-object", *target,
+                                         EXAMPLE / "scale.duri", "calc", arm_object],
+                                        capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(wrong_contract.returncode, 0)
+        self.assertIn("unexpected symbol", wrong_contract.stderr)
+        amd = self.root / "math-amd.zip"
+        amd_pin = self.run_tool("build", EXAMPLE / "math.dur", self.interface, "calc", amd)
+        bad = self.root / "must-not-link"
+        self.run_tool("link-dur-many", source, bad, "--provider", self.interface, "calc", amd, amd_pin,
+                      *entries["scale"], *tools, error="provider receipt does not match target")
+        self.assertFalse(bad.exists())
 
     def test_wrong_interface_object_and_artifact_cannot_be_substituted(self):
         provider = self.root / "other.dur"

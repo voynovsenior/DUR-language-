@@ -108,6 +108,7 @@ impl Profile<'_> {
                     ..
                 }
                 | Stmt::Return(value) => self.expression(value)?,
+                Stmt::AssignField { value, .. } if self.native => self.expression(value)?,
                 Stmt::AssignIndex { index, value, .. } if self.native => {
                     self.expression(index)?;
                     self.expression(value)?;

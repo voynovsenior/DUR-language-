@@ -331,6 +331,9 @@ impl Resolver<'_> {
                 };
                 *name = self.nominal_name(name, label, Kind::is_type, exposed)?;
             }
+            Type::RecordRef(name) => {
+                *name = self.nominal_name(name, "record", |kind| kind == Kind::Struct, exposed)?;
+            }
             Type::Param(name) if !self.type_params.contains(name) => {
                 return Err(format!("unknown type parameter '{name}'"));
             }
@@ -446,7 +449,7 @@ impl Resolver<'_> {
                 }
                 Stmt::Assign { value, .. }
                 | Stmt::AssignDeref { value, .. }
-                | Stmt::AssignOwnerField { value, .. }
+                | Stmt::AssignField { value, .. }
                 | Stmt::Return(value) => {
                     self.expression(value)?;
                 }

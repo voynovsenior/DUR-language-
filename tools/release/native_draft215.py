@@ -19,6 +19,7 @@ TRANCHES = {
     "standard-sums": r"DUR-SUM-[A-Z]+",
     "scalar-arrays": r"DUR-ARRAY-[A-Z]+",
     "trait-receivers": r"DUR-RECEIVER-[A-Z]+",
+    "copy-records": r"DUR-RECORD-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime"}

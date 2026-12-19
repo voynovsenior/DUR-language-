@@ -83,6 +83,7 @@ struct RecordLayout {
     depth: usize,
     cells: usize,
     owns_bytes: bool,
+    scalar_loan: bool,
 }
 
 fn record_layout<'a>(
@@ -110,6 +111,7 @@ fn record_layout<'a>(
         depth: 1,
         cells: 0,
         owns_bytes: false,
+        scalar_loan: true,
     };
     for (ty, field) in &def.fields {
         let cells = if let Type::Named(child) = ty {
@@ -120,6 +122,7 @@ fn record_layout<'a>(
             }
             let child = record_layout(records, memo, active, child)?;
             result.owns_bytes |= child.owns_bytes;
+            result.scalar_loan &= child.scalar_loan;
             result.depth = result.depth.max(1 + child.depth);
             if result.depth > MAX_RECORD_DEPTH {
                 return Err(depth_error());
@@ -127,8 +130,10 @@ fn record_layout<'a>(
             child.cells
         } else if let Some(layout) = ty.closed_value_layout(0) {
             result.owns_bytes |= layout.owns_bytes;
+            result.scalar_loan &= ScalarPlace::from_type(ty).is_some();
             layout.cells
         } else {
+            result.scalar_loan = false;
             scalar_array_cells(ty).ok_or_else(|| format!(
                 "structure field {name}.{field} must be scalar, a supported runtime handle or wrapper, a scalar array or a named record"
             ))?
@@ -182,7 +187,8 @@ impl Argument {
             | Type::OwnBytes
             | Type::RefBytes
             | Type::MutRefBytes
-            | Type::ScalarRef(..) => return None,
+            | Type::ScalarRef(..)
+            | Type::RecordRef(_) => return None,
         })
     }
 }
@@ -353,6 +359,10 @@ impl<'a> Checker<'a> {
         match t {
             Type::Option(_) | Type::Result(..) => Ok(self.standard_payload_layout(t, 0)?.cells),
             Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => Ok(1),
+            Type::RecordRef(name) => {
+                self.check_record_loan_type(name)?;
+                Ok(1)
+            }
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Named(name) => {
@@ -473,8 +483,30 @@ impl<'a> Checker<'a> {
         ))
     }
 
+    fn check_record_loan_type(&self, name: &str) -> Result<(), String> {
+        if self
+            .record_layouts
+            .get(name)
+            .is_some_and(|layout| layout.scalar_loan)
+            && super::generic_records::split_application(name).is_none()
+        {
+            Ok(())
+        } else {
+            Err(format!("shared record loan {name} requires a declared non-generic record of int/bool leaves"))
+        }
+    }
+
     fn borrow_type(&self, name: &str, exclusive: bool) -> Result<Type, String> {
         let binding = self.lookup(name)?;
+        if let Type::Named(record) | Type::RecordRef(record) = &binding.ty {
+            if self.structs.contains_key(record.as_str()) {
+                if exclusive {
+                    return Err("only shared record loans are supported".into());
+                }
+                self.check_record_loan_type(record)?;
+                return Ok(Type::RecordRef(record.clone()));
+            }
+        }
         let target = if let Some((target, parent_exclusive)) = binding.ty.reference() {
             if exclusive && !parent_exclusive {
                 return Err(match target {
@@ -504,7 +536,7 @@ impl<'a> Checker<'a> {
     }
 
     fn field_type(&self, ty: &Type, field: &str) -> Result<&'a Type, String> {
-        let Type::Named(name) = ty else {
+        let (Type::Named(name) | Type::RecordRef(name)) = ty else {
             return Err(format!("field {field} requires a structure"));
         };
         self.structs
@@ -711,6 +743,11 @@ impl<'a> Checker<'a> {
                         )
                     })?)
                 };
+                if *exclusive && matches!(b.ty, Type::RecordRef(_)) {
+                    return Err(
+                        "cannot borrow a field mutably through a shared record parameter".into(),
+                    );
+                }
                 if *exclusive && !b.mutable {
                     return Err(format!(
                         "mutable field borrow requires a mutable record: {root}"
@@ -1044,6 +1081,9 @@ impl<'a> Checker<'a> {
                     name,
                     value,
                 } => {
+                    if matches!(ty, Type::RecordRef(_)) {
+                        return Err("shared record references are scoped parameters, not local binding types".into());
+                    }
                     let ty = self.local_type(ty)?;
                     require(&self.expr(value)?, &ty, &format!("initializer {name}"))?;
                     self.define(name, &ty, *mutable)?;
@@ -1070,18 +1110,33 @@ impl<'a> Checker<'a> {
                     )?;
                     false
                 }
-                Stmt::AssignOwnerField {
-                    root, path, value, ..
+                Stmt::AssignField {
+                    root,
+                    path,
+                    op,
+                    value,
+                    ..
                 } => {
                     let var = self.lookup(root)?;
-                    if !var.mutable {
+                    if !var.mutable || !matches!(var.ty, Type::Named(_)) {
                         return Err(format!(
                             "field assignment requires a mutable record: {root}"
                         ));
                     }
                     let ty = self.field_path_type(&var.ty, path)?;
-                    if !self.explicit_only(ty) {
-                        require(ty, &Type::OwnBytes, "field assignment target")?;
+                    if self.affine_record(&var.ty) {
+                        if *op != AssignOp::Set {
+                            return Err("compound field assignment requires a Copy record".into());
+                        }
+                        if !self.explicit_only(ty) {
+                            require(ty, &Type::OwnBytes, "field assignment target")?;
+                        }
+                    } else if *op != AssignOp::Set {
+                        require_numeric(ty, "compound field assignment")?;
+                    } else if !scalar(ty) && !matches!(ty, Type::Named(_)) {
+                        return Err(
+                            "field assignment target must be a scalar or Copy record".into()
+                        );
                     }
                     require(&self.expr(value)?, ty, "field assignment value")?;
                     false
@@ -1645,6 +1700,28 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err(format!("associated bound allows at most {MAX_ASSOC_EQUALITIES} scalar equalities"));
                 }
             }
+            if matches!(f.ret, Type::RecordRef(_)) {
+                return Err("a shared record reference cannot be returned as a whole value".into());
+            }
+            if let Some(path) = f.return_borrow_projection() {
+                let Some((Referent::Scalar(scalar), false)) = f.ret.reference() else {
+                    return Err("a projected lifetime origin requires a shared int or bool result".into());
+                };
+                let Some(index) = f.return_borrow_parameter() else {
+                    return Err("a projected lifetime origin must name a borrowed record parameter".into());
+                };
+                let input = &f.params[index].0;
+                let Type::RecordRef(record) = input else {
+                    return Err("a projected lifetime origin must name a borrowed record parameter".into());
+                };
+                c.check_record_loan_type(record)?;
+                let components = path.split('.').map(str::to_owned).collect::<Vec<_>>();
+                if components.len() > MAX_RECORD_DEPTH {
+                    return Err("return origin path exceeds the 8-field limit".into());
+                }
+                let leaf = c.field_path_type(input, &components)?;
+                require(leaf, &scalar.value_type(), "projected return origin field")?;
+            } else {
             match (f.ret.reference(), &f.return_borrow) {
                 (Some((referent, exclusive)), Some(origin)) => {
                     let origin_type = f
@@ -1680,6 +1757,7 @@ pub fn check(p: &Program) -> Result<(), String> {
                     return Err("'from PARAMETER' requires a 'ref Bytes' or 'mut ref Bytes' result, or a scalar reference result".into());
                 }
                 (None, None) => {}
+            }
             }
             let ret = c.local_type(&f.ret)?;
             c.frame_cells = 0;

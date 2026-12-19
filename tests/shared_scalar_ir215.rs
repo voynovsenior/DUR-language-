@@ -748,3 +748,185 @@ fn nested_renderer_bound_counts_transitive_leaf_and_projected_cells() {
         assert!(rust_body(&rust, "dur_fn_6d61696e").contains("enum DurBlock"));
     }
 }
+
+#[test]
+fn nested_record_writes_match_ast_across_profiles_and_preserve_copy_isolation() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let reference = dir.0.join("ref.dur");
+    let program = r#"
+        struct Inner { int n; bool ready; float64 fraction; }
+        struct Outer { Inner part; int sibling; }
+        int rhs(bool ok, int n) { if (ok) { return n; } return 0; }
+        int main() {
+            mut Outer r = Outer { part:Inner {n:20, ready:false, fraction:0.25}, sibling:2 };
+            Outer saved = r;
+            r.part.n += rhs(true || 1 / 0 == 0, r.part.n);
+            r.part.ready = true;
+            r.part.fraction *= 2.0;
+            r.part = Inner { n:r.part.n, ready:r.part.ready, fraction:r.part.fraction };
+            if (r.part.ready && r.part.fraction == 0.5 && saved.part.n == 20
+                && !saved.part.ready && saved.part.fraction == 0.25) {
+                return r.part.n + r.sibling;
+            }
+            return 0;
+        }
+    "#;
+    fs::write(&main, program).unwrap();
+    fs::write(
+        &reference,
+        format!(
+            "struct Guard {{bool[1] ok;}} {}",
+            program.replace(
+                "if (r.part.ready",
+                "if ((Guard {ok:[true]}).ok[0] && r.part.ready"
+            )
+        ),
+    )
+    .unwrap();
+    let ir = cli("emit-rust", None, &main);
+    assert!(ir.status.success(), "{ir:?}");
+    let rust = String::from_utf8(ir.stdout).unwrap();
+    let body = rust_body(&rust, "dur_fn_6d61696e");
+    assert!(body.contains("enum DurBlock"));
+    assert!(body.contains("((), i64, bool)"));
+    assert!(body.contains(".dur_field_70617274.dur_field_6e ="));
+    let ast = cli("emit-rust", None, &reference);
+    assert!(ast.status.success(), "{ast:?}");
+    assert!(
+        !rust_body(&String::from_utf8(ast.stdout).unwrap(), "dur_fn_6d61696e")
+            .contains("enum DurBlock")
+    );
+    assert_eq!(
+        cli("check-deterministic", None, &main).status.code(),
+        Some(1)
+    );
+    for profile in ["debug", "speed", "size"] {
+        let actual = cli("run", Some(profile), &main);
+        let prior = cli("run", Some(profile), &reference);
+        assert!(actual.status.success(), "{actual:?}");
+        assert_eq!(actual.status, prior.status, "{prior:?}");
+        assert_eq!(actual.stdout, b"42\n");
+        assert_eq!(actual.stdout, prior.stdout);
+        assert_eq!(actual.stderr, prior.stderr);
+        assert!(actual.stderr.is_empty());
+    }
+}
+
+#[test]
+fn projected_copy_writes_keep_trap_order_fuel_and_source_rejections() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let reference = dir.0.join("ref.dur");
+    let declarations = "struct Leaf{int n;} struct Outer{Leaf leaf;}";
+    for (mutation, header) in [
+        (
+            "r.leaf.n += 1 / 0;",
+            "DUR: arithmetic trap: division by zero",
+        ),
+        ("r.leaf.n += 1;", "DUR: arithmetic trap: addition overflow"),
+        (
+            "r.leaf.n *= 2;",
+            "DUR: arithmetic trap: multiplication overflow",
+        ),
+    ] {
+        let tail = format!(
+            "mut Outer r=Outer{{leaf:Leaf{{n:9223372036854775807}}}}; {mutation} return r.leaf.n;"
+        );
+        fs::write(&main, format!("{declarations} int main(){{{tail}}}")).unwrap();
+        fs::write(&reference, format!(
+            "{declarations} struct Guard{{bool[1] ok;}} int main(){{if ((Guard{{ok:[true]}}).ok[0]) {{{tail}}} return 0;}}"
+        )).unwrap();
+        let ir = cli("run", Some("speed"), &main);
+        let ast = cli("run", Some("speed"), &reference);
+        assert_eq!(ir.status.code(), Some(1), "{ir:?}");
+        assert_eq!(ir.status, ast.status, "{ast:?}");
+        assert!(ir.stdout.is_empty() && ast.stdout.is_empty());
+        assert_eq!(ir.stderr, ast.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&ir.stderr).lines().next(),
+            Some(header)
+        );
+    }
+    for (tail, status) in [("{return r.leaf.n;}", 0), ("{{return r.leaf.n;}}", 1)] {
+        let program = format!("{declarations} int main(){{mut Outer r=Outer{{leaf:Leaf{{n:0}}}}; while (r.leaf.n < 499997) {{r.leaf.n += 1;}} {tail}}}");
+        fs::write(&main, &program).unwrap();
+        fs::write(
+            &reference,
+            format!(
+                "struct Guard{{bool[1] ok;}} {}",
+                program.replace(
+                    "r.leaf.n < 499997",
+                    "(Guard{ok:[true]}).ok[0] && r.leaf.n < 499997"
+                )
+            ),
+        )
+        .unwrap();
+        let ir = cli("run", Some("speed"), &main);
+        let ast = cli("run", Some("speed"), &reference);
+        assert_eq!(ir.status.code(), Some(status), "{ir:?}");
+        assert_eq!(ir.status, ast.status, "{ast:?}");
+        assert_eq!(ir.stdout, ast.stdout);
+        assert_eq!(ir.stderr, ast.stderr);
+        if status == 0 {
+            assert_eq!(ir.stdout, b"499997\n");
+        } else {
+            assert!(ir.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&ir.stderr).lines().next(),
+                Some("DUR: execution limit: statement and loop budget exhausted")
+            );
+        }
+    }
+
+    for (declarations, body, error) in [
+        (declarations, "Outer v=Outer{leaf:Leaf{n:0}}; v.leaf.n=42; return v.leaf.n;", "field assignment requires a mutable record"),
+        (declarations, "mut Outer v=Outer{leaf:Leaf{n:0}}; v.leaf.bad=42; return 0;", "unknown field"),
+        (declarations, "mut Outer v=Outer{leaf:Leaf{n:0}}; ref int loan=ref v.leaf.n; v.leaf.n+=42; return *loan;", "conflict"),
+        ("struct A{int n;} struct B{int n;} struct C{A a;}", "mut C c=C{a:A{n:0}}; c.a=B{n:42}; return 0;", "field assignment value"),
+        ("struct B{bool on;}", "mut B b=B{on:false}; b.on+=true; return 0;", "compound field assignment"),
+        ("struct A{int[1] values;}", "mut A a=A{values:[0]}; a.values=[42]; return 0;", "field assignment target"),
+    ] {
+        fs::write(&main, format!("{declarations} int main(){{{body}}}")).unwrap();
+        for op in ["check", "emit-rust"] {
+            let error_out = cli(op, None, &main);
+            assert_eq!(error_out.status.code(), Some(1), "{op}: {error_out:?}");
+            assert!(error_out.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&error_out.stderr).contains(error), "{op}: {error_out:?} missing {error}");
+        }
+    }
+}
+
+#[test]
+fn compound_copy_write_captures_before_a_reborrowed_rhs_mutates_the_destination() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    fs::write(
+        &main,
+        r#"
+        struct Leaf { int n; }
+        struct Outer { Leaf leaf; }
+        int change(mut ref int value) { *value = 100; return 22; }
+        int main() {
+            mut Outer original = Outer { leaf:Leaf { n:20 } };
+            Outer saved = original;
+            original.leaf.n += change(mut ref original.leaf.n);
+            if (saved.leaf.n == 20) { return original.leaf.n; }
+            return 0;
+        }
+    "#,
+    )
+    .unwrap();
+    // Borrowed calls are intentionally emitted via checked AST rather than
+    // this IR; reading old after the call would incorrectly produce 122.
+    let emitted = cli("emit-rust", None, &main);
+    assert!(emitted.status.success(), "{emitted:?}");
+    assert!(!rust_body(
+        &String::from_utf8(emitted.stdout).unwrap(),
+        "dur_fn_6d61696e"
+    )
+    .contains("enum DurBlock"));
+    let result = cli("run", Some("speed"), &main);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"42\n");
+}

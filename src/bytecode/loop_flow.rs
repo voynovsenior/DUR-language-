@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const MAGIC: &[u8; 4] = b"DUR2";
 pub(super) const MAX_SLOTS: usize = 256;
+const MAX_TRANSACTION_LOCALS: usize = 64;
 const MAX_VERIFY_WORK: usize = 20_000_000;
 const BITS: usize = u64::BITS as usize;
 const BRANCH: u8 = 4;
@@ -112,9 +113,9 @@ fn ordinal(code: &[u8], pos: &mut usize) -> Result<usize, Error> {
 }
 
 #[derive(Clone, Copy)]
-struct Binding {
-    slot: Slot,
-    mutable: bool,
+enum Binding {
+    Slot { slot: Slot, mutable: bool },
+    Temporary(Register),
 }
 
 struct LoopHead {
@@ -138,6 +139,7 @@ struct Lower<'a> {
     loops: Vec<LoopHead>,
     slots: usize,
     allow_local_slots: bool,
+    temporaries: usize,
 }
 
 impl<'a> Lower<'a> {
@@ -173,23 +175,23 @@ impl<'a> Lower<'a> {
             .ok_or(Error::new(0, "invalid expression root"))?;
         for node in span {
             let at = node.offset;
-            if let Expr::Call(name, operands) = &node.expr {
-                let value = self.helper_call(name, operands, at)?;
-                self.regs.push(value);
-                continue;
-            }
-            let step = match &node.expr {
-                Expr::Call(..) => unreachable!("helper calls lowered above"),
-                Expr::Int(n) => Step::Value(Operation::Int(*n)),
-                Expr::Name(name) => Step::Load(self.name(name, at)?.slot),
-                Expr::Neg(value) => Step::Value(Operation::Negate(self.reg(*value, at)?)),
-                Expr::Binary(operator, lhs, rhs) => Step::Value(Operation::Binary(
+            let reg = match &node.expr {
+                Expr::Call(name, operands) => self.helper_call(name, operands, at)?,
+                Expr::Int(n) => self.add(Step::Value(Operation::Int(*n)), at)?,
+                Expr::Name(name) => match self.name(name, at)? {
+                    Binding::Slot { slot, .. } => self.add(Step::Load(slot), at)?,
+                    Binding::Temporary(value) => value,
+                },
+                Expr::Neg(value) => {
+                    self.add(Step::Value(Operation::Negate(self.reg(*value, at)?)), at)?
+                }
+                Expr::Binary(operator, lhs, rhs) => self.arithmetic(
                     Binary::decode(*operator).ok_or(Error::new(at, "unknown opcode"))?,
                     self.reg(*lhs, at)?,
                     self.reg(*rhs, at)?,
-                )),
+                    at,
+                )?,
             };
-            let reg = self.add(step, at)?;
             self.regs.push(reg);
         }
         self.reg(root, 0)
@@ -434,7 +436,7 @@ impl<'a> Lower<'a> {
                 self.slots += 1;
                 scope.insert(
                     &local.name,
-                    Binding {
+                    Binding::Slot {
                         slot,
                         mutable: *mutable,
                     },
@@ -442,13 +444,40 @@ impl<'a> Lower<'a> {
                 self.add(Step::Store(slot, value), at)?;
                 true
             }
-            LoopKind::Assign(name, root) => {
-                let bind = self.name(name, at)?;
-                if !bind.mutable {
-                    return Err(Error::new(at, "assignment to immutable local"));
+            LoopKind::Temporary(local) => {
+                if self.allow_local_slots {
+                    return Err(Error::new(at, "let locals require transaction source"));
                 }
+                if self.temporaries >= MAX_TRANSACTION_LOCALS {
+                    return Err(Error::new(at, "transaction local declaration limit"));
+                }
+                let scope = self.scopes.last().expect("local scope");
+                if RESERVED.split_whitespace().any(|name| name == local.name)
+                    || self.helpers.iter().any(|helper| helper.name == local.name)
+                    || scope.contains_key(local.name.as_str())
+                {
+                    return Err(Error::new(local.offset, "reserved or duplicate name"));
+                }
+                // Evaluate before introducing the binding; aliases retain
+                // the existing dominating value register.
+                let reg = self.expr(local.value)?;
+                self.scopes
+                    .last_mut()
+                    .expect("local scope")
+                    .insert(&local.name, Binding::Temporary(reg));
+                self.temporaries += 1;
+                true
+            }
+            LoopKind::Assign(name, root) => {
+                let Binding::Slot {
+                    slot,
+                    mutable: true,
+                } = self.name(name, at)?
+                else {
+                    return Err(Error::new(at, "assignment to immutable local"));
+                };
                 let value = self.expr(*root)?;
-                self.add(Step::Store(bind.slot, value), at)?;
+                self.add(Step::Store(slot, value), at)?;
                 true
             }
             LoopKind::Return(root) => {
@@ -545,6 +574,7 @@ fn encode_profile(
         loops: Vec::new(),
         slots: 0,
         allow_local_slots: state_parameters.is_none(),
+        temporaries: 0,
     };
     if let Some(params) = state_parameters {
         let mut bindings = BTreeMap::new();
@@ -560,7 +590,7 @@ fn encode_profile(
             }
             bindings.insert(
                 param.name.as_str(),
-                Binding {
+                Binding::Slot {
                     slot: Slot(index),
                     mutable: param.mutable,
                 },

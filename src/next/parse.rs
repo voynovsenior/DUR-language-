@@ -450,8 +450,10 @@ impl<'a> Parser<'a> {
             Referent::Scalar(ScalarPlace::Int)
         } else if self.accept(Token::Name("bool")) {
             Referent::Scalar(ScalarPlace::Bool)
+        } else if exclusive {
+            return Err(self.fail("exclusive references require Bytes, int or bool"));
         } else {
-            return Err(self.fail("expected Bytes, int or bool after ref"));
+            return Ok(Type::RecordRef(self.scoped_name()?));
         };
         Ok(Type::reference_to(target, exclusive))
     }
@@ -550,18 +552,18 @@ impl<'a> Parser<'a> {
         self.sym("<")?;
         let mut args = Vec::new();
         loop {
-            let at = self.take();
-            let arg = match at.token {
-                Token::Name("int" | "int64") => "int",
-                Token::Name("bool") => "bool",
-                Token::Name("float64") => "float64",
-                _ => {
-                    return Err(error(
-                        at.byte,
-                        "generic type arguments must be int, bool or float64",
-                    ))
+            let byte = self.cursor().byte;
+            let arg = if self.peek() == Token::Sym("<") {
+                scalar_tag(&self.projected_type()?)
+            } else {
+                match self.take().token {
+                    Token::Name("int" | "int64") => Some("int"),
+                    Token::Name("bool") => Some("bool"),
+                    Token::Name("float64") => Some("float64"),
+                    _ => None,
                 }
-            };
+            }
+            .ok_or_else(|| error(byte, "generic type arguments must be int, bool or float64"))?;
             args.push(arg);
             if self.accept(Token::Sym(">")) {
                 return Ok(generic_records::application(name, &args.join(",")));
@@ -875,7 +877,14 @@ impl<'a> Parser<'a> {
                 }
                 self.sym(")")?;
                 let return_borrow = if self.accept(Token::Name("from")) {
-                    Some(self.name()?)
+                    let mut origin = self.name()?;
+                    for part in
+                        self.ownership_path("return origin path exceeds the 8-field limit")?
+                    {
+                        origin.push('.');
+                        origin.push_str(&part);
+                    }
+                    Some(origin)
                 } else {
                     None
                 };
@@ -1094,7 +1103,7 @@ impl<'a> Parser<'a> {
         Ok(Stmt::If { cond, yes, no })
     }
 
-    fn looks_like_owned_field_assignment(&self) -> bool {
+    fn looks_like_field_assignment(&self) -> bool {
         if !matches!(self.peek(), Token::Name(name) if !reserved(name)) {
             return false;
         }
@@ -1112,7 +1121,7 @@ impl<'a> Parser<'a> {
             && self
                 .tokens
                 .get(next)
-                .is_some_and(|t| t.token == Token::Sym("="))
+                .is_some_and(|t| assignment(t.token).is_some())
     }
 
     fn ownership_path(&mut self, error: &str) -> Result<Vec<String>, String> {
@@ -1170,18 +1179,21 @@ impl<'a> Parser<'a> {
             _ => {}
         }
 
-        if self.looks_like_owned_field_assignment() {
+        if self.looks_like_field_assignment() {
             let start = self.cursor().byte;
             let root = self.name()?;
             let path = self.ownership_path("record assignment path exceeds the 8-field limit")?;
             let range = self.range_since(start);
-            self.sym("=")?;
+            let operator = self.take();
+            let op = assignment(operator.token)
+                .ok_or_else(|| error(operator.byte, "expected assignment operator"))?;
             let value = self.expr(1, 0)?.expr;
             self.sym(";")?;
-            return Ok(Stmt::AssignOwnerField {
+            return Ok(Stmt::AssignField {
                 root,
                 path,
                 range,
+                op,
                 value,
             });
         }
@@ -1391,14 +1403,18 @@ impl<'a> Parser<'a> {
         Measured::new(Expr::Array(items), depth, byte)
     }
 
-    // At an expression name, '<' starts a typed record literal or enum constructor only if
-    // followed by a scalar type keyword (not an expression operand).
+    // At an expression name, '<' starts a nominal application only if
+    // followed by a scalar keyword or the start of a qualified projection.
+    // Neither token can start an operand of the infix comparison.
     fn starts_nominal_application_at(&self, pos: usize) -> bool {
         self.tokens
             .get(pos)
             .is_some_and(|s| s.token == Token::Sym("<"))
             && self.tokens.get(pos + 1).is_some_and(|s| {
-                matches!(s.token, Token::Name("int" | "int64" | "bool" | "float64"))
+                matches!(
+                    s.token,
+                    Token::Name("int" | "int64" | "bool" | "float64") | Token::Sym("<")
+                )
             })
     }
 
@@ -1742,7 +1758,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                 substitute_calls(value, concrete, tag);
             }
             Stmt::Assign { value, .. }
-            | Stmt::AssignOwnerField { value, .. }
+            | Stmt::AssignField { value, .. }
             | Stmt::AssignDeref { value, .. }
             | Stmt::Return(value) => substitute_calls(value, concrete, tag),
             Stmt::AssignIndex { index, value, .. } => {

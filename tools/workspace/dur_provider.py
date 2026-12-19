@@ -17,7 +17,10 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from dur_workspace import (MAX_NATIVE, ZIP_TIMESTAMP, canonical, check_pin, create_bundle,
                            keys, object_pairs, pin_bytes, read, require, zip_attr)
 
-TARGET = "linux-x86_64-gnu"
+TARGETS = {
+    "linux-x86_64-gnu": ("x86_64", 62, "x86_64-unknown-linux-gnu"),
+    "linux-aarch64-gnu": ("aarch64", 183, "aarch64-unknown-linux-gnu"),
+}
 LIMITS = {"module.duri": 24 * 1024, "module.h": 64 * 1024,
           "module.o": 8 * 1024 * 1024, "receipt.json": 4096}
 MAX_ARCHIVE = sum(LIMITS.values()) + 4096
@@ -40,8 +43,8 @@ def command(args, work, expected=None):
     return value.stdout
 
 
-def receipt(namespace, compiler_pin, source_pin, payloads):
-    return canonical(dict(format="dur-provider-object-v1", target=TARGET, namespace=namespace,
+def receipt(target, namespace, compiler_pin, source_pin, payloads):
+    return canonical(dict(format="dur-provider-object-v1", target=target, namespace=namespace,
                           compiler_pin=compiler_pin, source_pin=source_pin,
                           files={name: pin_bytes(data) for name, data in payloads.items()}))
 
@@ -57,15 +60,16 @@ def build(args):
         compiler.chmod(0o700)
         (work / "provider.dur").write_bytes(source)
         (work / "expected.duri").write_bytes(contract)
-        command([compiler, "build-interface-object", "provider.dur", "expected.duri", args.namespace, "compiled"], work)
+        command([compiler, "build-interface-object", "--target", args.target,
+                 "provider.dur", "expected.duri", args.namespace, "compiled"], work)
         files = {name: read(work / "compiled" / name, limit)
                  for name, limit in LIMITS.items() if name != "receipt.json"}
     require(files["module.duri"] == contract, "compiled provider contract differs from expected")
-    files["receipt.json"] = receipt(args.namespace, pin_bytes(compiler_data), pin_bytes(source), files)
+    files["receipt.json"] = receipt(args.target, args.namespace, pin_bytes(compiler_data), pin_bytes(source), files)
     return create_bundle(args.output, files, with_pin=True)
 
 
-def verified_members(path, pin, expected, namespace):
+def verified_members(path, pin, expected, target, namespace):
     check_pin(pin, "provider artifact")
     raw = read(path, MAX_ARCHIVE)
     require(pin_bytes(raw) == pin, "provider artifact pin mismatch")
@@ -94,7 +98,7 @@ def verified_members(path, pin, expected, namespace):
     keys(obj, "format target namespace compiler_pin source_pin files", "provider receipt")
     check_pin(obj["compiler_pin"], "provider compiler")
     check_pin(obj["source_pin"], "provider source")
-    require(stamp == receipt(namespace, obj["compiler_pin"], obj["source_pin"], files),
+    require(stamp == receipt(target, namespace, obj["compiler_pin"], obj["source_pin"], files),
             "provider receipt does not match target, namespace or member bytes")
     return files
 
@@ -107,12 +111,14 @@ def rust_driver():
     return Path(rustc).absolute()
 
 
-def compile_dur(driver, work, objects, symbols=()):
-    common = [driver, "--edition=2021", "--target", "x86_64-unknown-linux-gnu",
+def compile_dur(driver, work, target, linker, objects, symbols=()):
+    common = [driver, "--edition=2021", "--target", TARGETS[target][2],
               "-C", "panic=abort", "-C", "overflow-checks=yes", "-C", "opt-level=2"]
     command([*common, "--crate-name", "dur_provider_bridge", "--crate-type", "rlib",
              "lowered/bridge.rs", "-o", "libdur_provider_bridge.rlib"], work)
     link_args = [arg for path in objects for arg in ("-C", "link-arg=" + path)]
+    if linker is not None:
+        link_args.extend(("-C", "linker=" + os.fspath(linker)))
     if symbols:
         link_args.extend(arg for symbol in symbols
                          for arg in ("-C", "link-arg=-Wl,--undefined=" + symbol))
@@ -121,13 +127,27 @@ def compile_dur(driver, work, objects, symbols=()):
              *link_args, "-C", "link-arg=-Wl,-z,noexecstack", "-o", "program"], work)
 
 
-def publish_program(work, output):
+def publish_program(work, output, target):
     program = work / "program"
-    require(program.is_file() and 0 < program.stat().st_size <= MAX_NATIVE, "missing or oversized linker result")
+    require(program.is_file() and 64 <= program.stat().st_size <= MAX_NATIVE, "missing or oversized linker result")
+    with program.open("rb") as file:
+        header = file.read(64)
+    require(len(header) == 64 and header.startswith(b"\x7fELF\x02\x01\x01")
+            and struct.unpack_from("<HH", header, 16) in ((2, TARGETS[target][1]), (3, TARGETS[target][1])),
+            "linked ELF machine does not match the requested provider target")
     try:
         os.link(program, output)
     except FileExistsError as err:
         raise ValueError("link destination already exists") from err
+
+
+def linker_for(args):
+    arch = TARGETS[args.target][0]
+    if args.linker:
+        return executable(args.linker)
+    if arch != platform.machine():
+        return executable(arch + "-linux-gnu-gcc")
+    return None
 
 
 def link(args):
@@ -135,26 +155,28 @@ def link(args):
     # Resolve trusted tools before changing cwd to the private build directory.
     compiler = executable(args.compiler)
     dur = args.action == "link-dur"
-    driver = rust_driver() if dur else executable("cc")
+    linker = linker_for(args)
+    driver = rust_driver() if dur else linker or executable("cc")
     expected = read(args.expected, LIMITS["module.duri"])
     consumer = args.consumer.absolute() if dur else read(args.consumer, MAX_SOURCE)
-    files = verified_members(args.artifact, args.artifact_pin, expected, args.namespace)
+    files = verified_members(args.artifact, args.artifact_pin, expected, args.target, args.namespace)
     # Stage beside the output to allow same-filesystem no-clobber publication.
     with tempfile.TemporaryDirectory(prefix=".dur-link-provider-", dir=args.output.parent) as directory:
         work = Path(directory).resolve(strict=True)
         for name, data in files.items():
             (work / name).write_bytes(data)
-        command([compiler, "verify-interface-object", "module.duri", args.namespace, "module.o"],
+        command([compiler, "verify-interface-object", "--target", args.target,
+                 "module.duri", args.namespace, "module.o"],
                 work, b"OK (provider object verified)\n")
         if dur:
             command([compiler, "emit-provider-consumer", consumer, "module.duri", args.namespace, "lowered"], work)
-            compile_dur(driver, work, ["module.o"])
+            compile_dur(driver, work, args.target, linker, ["module.o"])
         else:
             (work / "consumer.c").write_bytes(consumer)
             command([driver, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIE", "-c",
                      "consumer.c", "-o", "consumer.o"], work)
             command([driver, "-pie", "-Wl,-z,noexecstack", "consumer.o", "module.o", "-o", "program"], work)
-        publish_program(work, args.output)
+        publish_program(work, args.output, args.target)
     return "linked"
 
 
@@ -200,14 +222,17 @@ def confirm_symbols(nm, work, expected):
 def link_many(args):
     require(not os.path.lexists(args.output), "link destination already exists")
     require(2 <= len(args.provider) <= MAX_PROVIDERS, "provide 2..=16 separately pinned providers")
-    compiler, driver, nm = executable(args.compiler), rust_driver(), executable("nm")
+    compiler, driver = executable(args.compiler), rust_driver()
+    arch = TARGETS[args.target][0]
+    linker = linker_for(args)
+    nm = executable(args.nm or ("nm" if arch == platform.machine() else arch + "-linux-gnu-nm"))
     with tempfile.TemporaryDirectory(prefix=".dur-link-providers-", dir=args.output.parent) as directory:
         work = Path(directory).resolve(strict=True)
         providers, paths = {}, {}
         total = 0
         for index, (expected, namespace, artifact, artifact_pin) in enumerate(args.provider):
             contract = read(Path(expected), LIMITS["module.duri"])
-            files = verified_members(Path(artifact), artifact_pin, contract, namespace)
+            files = verified_members(Path(artifact), artifact_pin, contract, args.target, namespace)
             total += len(files["module.o"])
             require(total <= MAX_LINK_OBJECT_BYTES, "combined provider object bytes exceed 64 MiB")
             relative = Path(f"provider-{index:02}")
@@ -216,7 +241,8 @@ def link_many(args):
             for name, data in files.items():
                 (stage / name).write_bytes(data)
             interface, obj = (relative / name for name in ("module.duri", "module.o"))
-            command([compiler, "verify-interface-object", interface, namespace, obj],
+            command([compiler, "verify-interface-object", "--target", args.target,
+                     interface, namespace, obj],
                     work, b"OK (provider object verified)\n")
             # The native verifier above parsed the exact staged contract;
             # use its canonical module line only to key this link receipt.
@@ -229,12 +255,12 @@ def link_many(args):
         descriptors = [item for name in ordered for item in (paths[name][0], providers[name]["namespace"])]
         command([compiler, "emit-provider-consumer-set", args.consumer.absolute(), "lowered", *descriptors], work)
         exports, symbols = inventory(work / "lowered" / "provider-exports.tsv", providers)
-        compile_dur(driver, work, [paths[module][1] for module in ordered], symbols)
+        compile_dur(driver, work, args.target, linker, [paths[module][1] for module in ordered], symbols)
         confirm_symbols(nm, work, symbols)
         binary_pin = pin_bytes(read(work / "program", MAX_NATIVE))
-        proof = canonical(dict(format="dur-multi-provider-link-v1", target=TARGET, binary_pin=binary_pin,
+        proof = canonical(dict(format="dur-multi-provider-link-v1", target=args.target, binary_pin=binary_pin,
                                providers=[dict(providers[name], exports=exports[name]) for name in ordered]))
-        publish_program(work, args.output)
+        publish_program(work, args.output, args.target)
     return proof.decode("ascii").rstrip("\n")
 
 
@@ -247,6 +273,7 @@ def main(argv=None):
     producer.add_argument("namespace")
     producer.add_argument("output", type=Path)
     producer.add_argument("--compiler", default="dur-next")
+    producer.add_argument("--target", choices=TARGETS)
     for action in ("link", "link-dur"):
         consumer = sub.add_parser(action)
         consumer.add_argument("expected", type=Path)
@@ -256,15 +283,22 @@ def main(argv=None):
         consumer.add_argument("output", type=Path)
         consumer.add_argument("--artifact-pin", required=True)
         consumer.add_argument("--compiler", default="dur-next")
+        consumer.add_argument("--target", choices=TARGETS)
+        consumer.add_argument("--linker")
     many = sub.add_parser("link-dur-many")
     many.add_argument("consumer", type=Path)
     many.add_argument("output", type=Path)
     many.add_argument("--provider", action="append", nargs=4, required=True,
                       metavar=("EXPECTED", "NAMESPACE", "ARTIFACT", "PIN"))
     many.add_argument("--compiler", default="dur-next")
+    many.add_argument("--target", choices=TARGETS)
+    many.add_argument("--linker")
+    many.add_argument("--nm")
     args = parser.parse_args(argv)
-    require(sys.platform == "linux" and platform.machine() == "x86_64",
-            "provider objects currently require Linux x86-64 GNU")
+    arch = platform.machine()
+    require(sys.platform == "linux" and arch in ("x86_64", "aarch64"),
+            "provider objects require a Linux x86-64 or AArch64 GNU host")
+    args.target = args.target or "linux-" + arch + "-gnu"
     action = {"build": build, "link": link, "link-dur": link, "link-dur-many": link_many}[args.action]
     print(action(args))
 

@@ -5,7 +5,7 @@ use crate::next::c_abi;
 use std::fmt::Write as _;
 
 const PREAMBLE: &str = r#"#![deny(unsafe_code)]
-#![cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#![cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"), target_env = "gnu", target_endian = "little"))]
 #[allow(unsafe_code)]
 mod boundary {
     #[repr(C)]

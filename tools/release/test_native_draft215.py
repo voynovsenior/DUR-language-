@@ -67,6 +67,16 @@ class NativeTranches(unittest.TestCase):
             self.assertIn("check-reject", ops)
             self.assertTrue({"check-accept", "native-run"}.intersection(ops))
 
+    def test_copy_records_cover_native_and_package_observations(self):
+        key = "copy-records"
+        doc, definition = read(key)
+        rows = d.tranche(key, doc, definition)["cases"]
+        self.assertEqual({x["entry"] for x in rows}, {"source", "package"})
+        self.assertTrue(any(x["operation"] == "native-run" and x["entry"] == "package" for x in rows))
+        exits = {x["expected"]["exit"] for x in rows if x["operation"] == "native-run"}
+        self.assertEqual(exits, {0, 1})
+        self.assertTrue(any(x["operation"] == "check-reject" and x["rule"] == "DUR-RECORD-NOMINAL" for x in rows))
+
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")
         with self.assertRaises(ValueError):

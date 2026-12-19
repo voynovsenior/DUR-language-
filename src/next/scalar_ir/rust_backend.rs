@@ -55,6 +55,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
         Ty::Int => "i64".into(),
         Ty::Bool => "bool".into(),
         Ty::CheckedIndex(_) => "usize".into(),
+        Ty::CapturedField(_) => "()".into(),
         Ty::Float => "f64".into(),
         Ty::Record(id) => records.layouts[id].symbol.as_str().into(),
         Ty::Array(atom, len) => format!("[{}; {len}]", ty(Ty::from_atom(atom), records)).into(),
@@ -65,7 +66,9 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
         Ty::Bool => "false".into(),
-        Ty::CheckedIndex(_) => unreachable!("checked offsets are never local slots"),
+        Ty::CheckedIndex(_) | Ty::CapturedField(_) => {
+            unreachable!("checked lvalues are never local slots")
+        }
         Ty::Float => "0.0f64".into(),
         Ty::Array(atom, len) => {
             format!("[{}; {len}]", default_value(Ty::from_atom(atom), records)).into()
@@ -99,10 +102,11 @@ pub(super) fn emit_function(
     let sig = &signatures[id];
     let name = &names[id];
     let VerifiedFunction {
-        graph: Graph { blocks, locals },
+        graph,
         block_stacks,
         ..
     } = function;
+    let Graph { blocks, locals, .. } = graph;
     write!(out, "fn {name}(").unwrap();
     for (slot, &kind) in sig.params.iter().enumerate() {
         write!(out, "dur_slot_{slot}: {}, ", ty(kind, records)).unwrap();
@@ -247,6 +251,19 @@ pub(super) fn emit_function(
                     )
                     .unwrap();
                 }
+                Op::CaptureField(place) => {
+                    let path = write_path(graph, records, place);
+                    stack.push("()".into());
+                    push(out, &mut stack, i, format_args!("{path}"));
+                }
+                Op::WriteField { place, compound } => {
+                    let value = pop(&mut stack);
+                    if compound {
+                        let _ = pop(&mut stack);
+                    }
+                    let path = write_path(graph, records, place);
+                    writeln!(out, "                {path} = {value};").unwrap();
+                }
                 Op::Call(function) => {
                     let count = signatures[function].params.len();
                     let args = stack.split_off(stack.len() - count).join(", ");
@@ -278,6 +295,15 @@ pub(super) fn emit_function(
         out.push_str("            }\n");
     }
     out.push_str("        }\n    }\n}\n\n");
+}
+
+fn write_path(graph: &Graph, records: &RecordTable<'_>, place: Id) -> String {
+    let place = &graph.record_writes.places[place];
+    let mut path = format!("dur_slot_{}", place.local);
+    for &field in &place.fields {
+        write!(path, ".{}", records.field_symbols[field]).unwrap();
+    }
+    path
 }
 
 fn pop(stack: &mut Vec<String>) -> String {

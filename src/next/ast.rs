@@ -32,6 +32,7 @@ pub enum Type {
     RefBytes,
     MutRefBytes,
     ScalarRef(ScalarPlace, bool),
+    RecordRef(String),
     Param(String),
     Bool,
     Bytes,
@@ -234,8 +235,16 @@ pub const MAX_ASSOC_EQUALITIES: usize = 8;
 
 impl Function {
     pub fn return_borrow_parameter(&self) -> Option<usize> {
-        let origin = self.return_borrow.as_ref()?;
-        self.params.iter().position(|(_, name)| name == origin)
+        let origin = self.return_borrow.as_deref()?;
+        let root = origin.split_once('.').map_or(origin, |(root, _)| root);
+        self.params.iter().position(|(_, name)| name == root)
+    }
+
+    pub fn return_borrow_projection(&self) -> Option<&str> {
+        self.return_borrow
+            .as_deref()?
+            .split_once('.')
+            .map(|(_, path)| path)
     }
 }
 #[derive(Debug, Clone)]
@@ -256,10 +265,11 @@ pub enum Stmt {
         op: AssignOp,
         value: Expr,
     },
-    AssignOwnerField {
+    AssignField {
         root: String,
         path: Vec<String>,
         range: TextRange,
+        op: AssignOp,
         value: Expr,
     },
     AssignDeref {

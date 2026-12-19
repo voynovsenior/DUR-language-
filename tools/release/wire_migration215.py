@@ -244,10 +244,51 @@ def verify(previous, candidate):
                      "fuel exhaustion after inlined-helper write published state")
                 receipts.append((success, failure))
             need(receipts[0] == receipts[1], "baseline and candidate inlined-helper replay disagree")
+        # Register-only locals preserve old wire and state arity. Independently
+        # model the local value, final state and exact meter across both VMs.
+        local_source = root / "locals.dur"
+        local_source.write_text(
+            "pure int double(int n) { return n+n; } "
+            "int main(mut int balance, int delta) { let int amount=double(delta); "
+            "balance=balance+amount; return amount+amount; }", encoding="utf-8")
+        local_wire = root / "locals.durb"
+        need(call(tools[1], "build-transaction", local_source, local_wire) == ""
+             and local_wire.read_bytes()[:8] == b"DUR3\x02\0\0\0",
+             "ephemeral local source changed the snapshot arity or VM wire")
+        for index, (balance, delta) in enumerate(((20, 1), (-11, 3), (0, -9))):
+            initial = root / f"locals-{index}.d3s"
+            input_bytes = state(balance, delta)
+            initial.write_bytes(input_bytes)
+            receipts = []
+            for vm_index, vm in enumerate(tools):
+                after = root / f"locals-{index}-{vm_index}.d3s"
+                no_output = root / f"locals-fuel-{index}-{vm_index}.d3s"
+                success = call(vm, "run-dur3-v1", local_wire, initial, after)
+                failure = call(vm, "run-dur3-v1", local_wire, initial, no_output, "--fuel", "5")
+                amount = 2 * delta
+                need(parse(success) == {"profile": "dur3-transaction-v1", "outcome": "committed",
+                                        "value": amount * 2, "fuel_used": 7}
+                     and after.read_bytes() == state(balance + amount, delta),
+                     "ephemeral local differs from the independent meter/state oracle")
+                need(parse(failure) == {"profile": "dur3-transaction-v1", "outcome": "rolled_back",
+                                        "trap": 1, "pc": 5, "offset": 45, "fuel_used": 5}
+                     and not no_output.exists() and initial.read_bytes() == input_bytes,
+                     "rollback after an ephemeral-local write exposed state")
+                receipts.append((success, failure))
+            need(receipts[0] == receipts[1], "baseline and candidate ephemeral-local replay disagree")
+
+        contextual = root / "old-let-identifier.dur"
+        contextual.write_text("int main(mut int let){ let=let+1; return let; }", encoding="utf-8")
+        prior_bytes = []
+        for vm_index, vm in enumerate(tools):
+            old = root / f"old-let-identifier-{vm_index}.durb"
+            need(call(vm, "build-transaction", contextual, old) == "", "old contextual identifier rejected")
+            prior_bytes.append(old.read_bytes())
+        need(prior_bytes[0] == prior_bytes[1], "old contextual identifier changed wire bytes")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
             "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
-            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "stable_release_verified": False}
+            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "dur3_local_cases": 3, "stable_release_verified": False}
 
 
 def main():

@@ -9,18 +9,60 @@ use std::{
     process::Command,
 };
 
-const MACHINE: u16 = 62;
 const MAX_OBJECT: usize = 8 * 1024 * 1024;
 
-fn host() -> Result<(), Box<dyn Error>> {
+#[derive(Clone, Copy)]
+enum Target {
+    X64,
+    Arm64,
+}
+impl Target {
+    fn parse(name: &OsStr) -> Result<Self, Box<dyn Error>> {
+        match name.to_str() {
+            Some("linux-x86_64-gnu") => Ok(Self::X64),
+            Some("linux-aarch64-gnu") => Ok(Self::Arm64),
+            _ => Err("expected linux-x86_64-gnu or linux-aarch64-gnu provider target".into()),
+        }
+    }
+
+    fn machine(self) -> u16 {
+        match self {
+            Self::X64 => 62,
+            Self::Arm64 => 183,
+        }
+    }
+
+    fn freestanding(self) -> &'static str {
+        match self {
+            Self::X64 => "x86_64-unknown-none",
+            Self::Arm64 => "aarch64-unknown-none",
+        }
+    }
+}
+
+fn host() -> Result<Target, Box<dyn Error>> {
     if cfg!(all(
         target_os = "linux",
-        target_arch = "x86_64",
-        target_env = "gnu"
+        target_env = "gnu",
+        target_arch = "x86_64"
     )) {
-        Ok(())
+        Ok(Target::X64)
+    } else if cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_arch = "aarch64"
+    )) {
+        Ok(Target::Arm64)
     } else {
-        Err("provider objects currently require Linux x86-64 GNU".into())
+        Err("provider objects require a Linux x86-64 or AArch64 GNU host".into())
+    }
+}
+
+fn select(args: &[OsString]) -> Result<(Target, &[OsString]), Box<dyn Error>> {
+    let native = host()?;
+    match args {
+        [flag, target, rest @ ..] if flag == "--target" => Ok((Target::parse(target)?, rest)),
+        _ => Ok((native, args)),
     }
 }
 
@@ -28,7 +70,7 @@ fn namespace(raw: &OsStr) -> Result<&str, Box<dyn Error>> {
     Ok(raw.to_str().ok_or("provider namespace must be ASCII")?)
 }
 
-fn object(path: &Path, symbols: &[String]) -> Result<Vec<u8>, Box<dyn Error>> {
+fn object(path: &Path, target: Target, symbols: &[String]) -> Result<Vec<u8>, Box<dyn Error>> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.len() > MAX_OBJECT as u64 {
         return Err("expected bounded regular provider object".into());
@@ -37,23 +79,23 @@ fn object(path: &Path, symbols: &[String]) -> Result<Vec<u8>, Box<dyn Error>> {
     fs::File::open(path)?
         .take(MAX_OBJECT as u64 + 1)
         .read_to_end(&mut bytes)?;
-    super::freestanding214::validate(&bytes, MACHINE, symbols)?;
+    super::freestanding214::validate(&bytes, target.machine(), symbols)?;
     Ok(bytes)
 }
 
 pub(super) fn verify(args: &[OsString]) -> Result<(), Box<dyn Error>> {
-    host()?;
+    let (target, args) = select(args)?;
     let [expected, ns, path] = args else {
         return Err(super::USAGE.into());
     };
     let symbols = durc::next::expected_provider_symbols(Path::new(expected), namespace(ns)?)?;
-    object(Path::new(path), &symbols)?;
+    object(Path::new(path), target, &symbols)?;
     println!("OK (provider object verified)");
     Ok(())
 }
 
 pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
-    host()?;
+    let (target, args) = select(args)?;
     let [provider, expected, ns, output] = args else {
         return Err(super::USAGE.into());
     };
@@ -65,21 +107,23 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         durc::next::emit_provider_object(Path::new(provider), Path::new(expected), namespace(ns)?)?;
     let stage = super::Stage::new(&env::temp_dir())?;
     fs::write(stage.0.join("library.rs"), code.rust)?;
-    let result = Command::new("rustc")
+    let mut compiler = Command::new("rustc");
+    if matches!(target, Target::X64) {
+        compiler.args(["-C", "no-redzone=yes"]);
+    }
+    let result = compiler
         .current_dir(&stage.0)
         .args([
             "--edition=2021",
             "--crate-type=lib",
             "--emit=obj",
             "--target",
-            "x86_64-unknown-none",
+            target.freestanding(),
             "--color=never",
             "--crate-name",
             &code.stem,
             "-C",
             "panic=abort",
-            "-C",
-            "no-redzone=yes",
             "-C",
             "relocation-model=pic",
             "-C",
@@ -95,13 +139,14 @@ pub(super) fn build(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         .map_err(|why| format!("could not start host rustc: {why}"))?;
     if !result.status.success() {
         return Err(format!(
-            "provider object rustc failed ({}) for x86_64-unknown-none: {}",
+            "provider object rustc failed ({}) for {}: {}",
             result.status,
+            target.freestanding(),
             String::from_utf8_lossy(&result.stderr).trim_end()
         )
         .into());
     }
-    let bytes = object(&stage.0.join("module.o"), &symbols)?;
+    let bytes = object(&stage.0.join("module.o"), target, &symbols)?;
     fs::create_dir(output)?;
     for (name, data) in [
         ("module.duri", contract.as_bytes()),

@@ -404,6 +404,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0090-separate-linux-provider-objects.md",
                      "docs/adr/0095-dur-provider-native-consumers.md",
                      "docs/adr/0100-pinned-multi-provider-dur-linking.md",
+                     "docs/adr/0105-aarch64-gnu-provider-linking.md",
                      "tools/workspace/dur_provider.py",
                      "examples/separate_provider215/math.dur",
                      "examples/separate_provider215/main.dur",

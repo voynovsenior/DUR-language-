@@ -5,7 +5,7 @@ use super::ast::{
     AssignOp, Binary, Expr, Function, Program, Stmt, StructDef, Type, Unary, MAX_RECORD_CELLS,
     MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
 };
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod provider_bridge;
 mod rust_backend;
@@ -21,7 +21,8 @@ enum Ty {
     Float,
     Array(Atom, usize),
     Record(Id),
-    CheckedIndex(Id), // Internal operand for exactly one array local.
+    CheckedIndex(Id),  // Internal operand for exactly one array local.
+    CapturedField(Id), // Internal operand for exactly one compound projected write.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,7 +178,9 @@ impl Ty {
             Self::Int => Some(Atom::Int),
             Self::Bool => Some(Atom::Bool),
             Self::Float => Some(Atom::Float),
-            Self::Array(..) | Self::Record(_) | Self::CheckedIndex(_) => None,
+            Self::Array(..) | Self::Record(_) | Self::CheckedIndex(_) | Self::CapturedField(_) => {
+                None
+            }
         }
     }
 
@@ -201,6 +204,9 @@ impl Ty {
         match self {
             Self::CheckedIndex(_) => {
                 Err("checked IR offset cannot appear in a slot or signature".into())
+            }
+            Self::CapturedField(_) => {
+                Err("captured IR field cannot appear in a slot or signature".into())
             }
             Self::Float if mode == Mode::Deterministic => Err(format!(
                 "Float {context} are not allowed in deterministic IR"
@@ -241,6 +247,8 @@ enum Op {
     CheckIndex(Id),
     ReadIndexed(Id),
     WriteIndexed(Id),
+    CaptureField(Id),
+    WriteField { place: Id, compound: bool },
     Call(Id),
 }
 #[derive(Clone, Copy, Debug)]
@@ -258,6 +266,18 @@ struct Block {
 struct Graph {
     blocks: Vec<Block>,
     locals: Vec<Ty>,
+    record_writes: RecordWrites,
+}
+
+#[derive(Default)]
+struct RecordWrites {
+    places: Vec<RecordPlace>,
+    writable: BTreeSet<Id>,
+}
+
+struct RecordPlace {
+    local: Id,
+    fields: Box<[Id]>,
 }
 struct Signature {
     params: Vec<Ty>,
@@ -555,6 +575,7 @@ fn lower(
     let mut b = Builder {
         ids,
         g: Graph {
+            record_writes: RecordWrites::default(),
             blocks: Vec::new(),
             locals: Vec::new(),
         },
@@ -617,10 +638,17 @@ impl Builder<'_> {
             self.g.blocks[i].ops.push(Op::Tick); // Every executed source statement.
             match s {
                 Stmt::Let {
-                    ty, name, value, ..
+                    mutable,
+                    ty,
+                    name,
+                    value,
                 } => {
                     i = self.expr(i, value)?;
-                    let slot = self.define(name, scalar(ty, self.mode, self.records)?)?;
+                    let kind = scalar(ty, self.mode, self.records)?;
+                    let slot = self.define(name, kind)?;
+                    if *mutable && matches!(kind, Ty::Record(_)) {
+                        self.g.record_writes.writable.insert(slot);
+                    }
                     self.g.blocks[i].ops.push(Op::Write(slot));
                 }
                 Stmt::Assign {
@@ -636,6 +664,42 @@ impl Builder<'_> {
                         self.g.blocks[i].ops.push(Op::Binary(bin))
                     }
                     self.g.blocks[i].ops.push(Op::Write(slot));
+                }
+                Stmt::AssignField {
+                    root,
+                    path,
+                    op,
+                    value,
+                    ..
+                } => {
+                    let local = self.lookup(root)?;
+                    let fields = path
+                        .iter()
+                        .map(|name| {
+                            self.records
+                                .field_ids
+                                .get(name.as_str())
+                                .copied()
+                                .ok_or("unknown IR projected write field")
+                        })
+                        .collect::<Result<Box<[_]>, _>>()?;
+                    let place = self.g.record_writes.places.len();
+                    self.g
+                        .record_writes
+                        .places
+                        .push(RecordPlace { local, fields });
+                    let bin = compound_op(*op);
+                    if bin.is_some() {
+                        self.g.blocks[i].ops.push(Op::CaptureField(place));
+                    }
+                    i = self.expr(i, value)?;
+                    if let Some(bin) = bin {
+                        self.g.blocks[i].ops.push(Op::Binary(bin));
+                    }
+                    self.g.blocks[i].ops.push(Op::WriteField {
+                        place,
+                        compound: bin.is_some(),
+                    });
                 }
                 Stmt::AssignIndex {
                     name,
@@ -874,6 +938,54 @@ fn mutable_array_element(g: &Graph, init: &[u64], sig: &Signature, mode: Mode, i
     Ok(Ty::from_atom(atom))
 }
 
+fn write_field_type(
+    graph: &Graph,
+    init: &[u64],
+    signature: &Signature,
+    records: &RecordTable<'_>,
+    mode: Mode,
+    place: Id,
+    budget: &mut VerifyBudget,
+) -> VerifyResult<Ty> {
+    if mode == Mode::Deterministic {
+        return Err("record writes are not allowed in deterministic IR".into());
+    }
+    let place = graph
+        .record_writes
+        .places
+        .get(place)
+        .ok_or("unknown IR record write place")?;
+    let id = place.local;
+    let Some(mut_ty @ Ty::Record(_)) = graph.locals.get(id).copied() else {
+        return Err("IR record write requires a record local".into());
+    };
+    if id < signature.params.len() || !graph.record_writes.writable.contains(&id) {
+        return Err("IR record write requires a mutable local, not a parameter".into());
+    }
+    if (init[id / 64] & (1u64 << (id % 64))) == 0 {
+        return Err("IR record write to an uninitialized local".into());
+    }
+    if !(1..=MAX_RECORD_DEPTH).contains(&place.fields.len()) {
+        return Err("invalid IR record write path length".into());
+    }
+    budget.charge(place.fields.len())?;
+    let mut ty = mut_ty;
+    for &field in &place.fields {
+        let Ty::Record(layout) = ty else {
+            return Err("IR projected write traverses a non-record field".into());
+        };
+        let layout = records.get(layout)?;
+        budget.charge(layout.fields.len())?;
+        ty = layout
+            .fields
+            .iter()
+            .find(|&&(id, _)| id == field)
+            .ok_or("IR projected write field is not in the nominal layout")?
+            .1;
+    }
+    Ok(ty)
+}
+
 fn verify(
     g: &Graph,
     sig: &Signature,
@@ -924,8 +1036,14 @@ fn verify(
                 Op::Tick => {
                     // A checked offset is the bottom operand of its indexed
                     // assignment; it never survives to another statement.
-                    if matches!(stack.first(), Some(Ty::CheckedIndex(_))) {
-                        return Err("checked IR offset crosses a statement boundary".into());
+                    match stack.first() {
+                        Some(Ty::CheckedIndex(_)) => {
+                            return Err("checked IR offset crosses a statement boundary".into());
+                        }
+                        Some(Ty::CapturedField(_)) => {
+                            return Err("captured IR field crosses a statement boundary".into());
+                        }
+                        _ => {}
                     }
                 }
                 Op::Int(_) => stack.push(Ty::Int),
@@ -947,8 +1065,16 @@ fn verify(
                     stack.push(ty);
                 }
                 Op::Write(id) => {
-                    if matches!(stack.first(), Some(Ty::CheckedIndex(_))) {
-                        return Err("IR local write escapes live indexed assignment".into());
+                    match stack.first() {
+                        Some(Ty::CheckedIndex(_)) => {
+                            return Err("IR local write escapes live indexed assignment".into());
+                        }
+                        Some(Ty::CapturedField(_)) => {
+                            return Err(
+                                "IR local write escapes live compound field assignment".into()
+                            );
+                        }
+                        _ => {}
                     }
                     if id < sig.params.len() {
                         return Err("cannot write parameter slot".into());
@@ -1078,6 +1204,27 @@ fn verify(
                         return Err("indexed mutation left extra IR operands".into());
                     }
                 }
+                Op::CaptureField(place) => {
+                    let ty = write_field_type(g, &init, sig, records, mode, place, budget)?;
+                    if !ty.numeric() || !stack.is_empty() {
+                        return Err(
+                            "IR field capture requires a numeric field and empty operand stack"
+                                .into(),
+                        );
+                    }
+                    stack.push(Ty::CapturedField(place));
+                    stack.push(ty);
+                }
+                Op::WriteField { place, compound } => {
+                    let ty = write_field_type(g, &init, sig, records, mode, place, budget)?;
+                    pop(&mut stack, ty)?;
+                    if compound {
+                        pop(&mut stack, Ty::CapturedField(place))?;
+                    }
+                    if !stack.is_empty() {
+                        return Err("IR field write left extra operands".into());
+                    }
+                }
                 Op::Call(id) => {
                     let f = sigs.get(id).ok_or("unknown callee")?;
                     budget.charge(f.params.len())?;
@@ -1205,6 +1352,7 @@ mod tests {
         };
         verify(
             &Graph {
+                record_writes: RecordWrites::default(),
                 blocks,
                 locals: vec![Ty::Int],
             },
@@ -1241,6 +1389,7 @@ mod tests {
         let verify_one = |mode, locals, ret, ops, sigs: &[Signature]| {
             verify(
                 &Graph {
+                    record_writes: RecordWrites::default(),
                     locals,
                     blocks: vec![block(ops, Exit::Return)],
                 },
@@ -1336,6 +1485,7 @@ mod tests {
         let run = |mode, locals, ret, ops, sigs: &[Signature]| {
             verify(
                 &Graph {
+                    record_writes: RecordWrites::default(),
                     locals,
                     blocks: vec![block(ops, Exit::Return)],
                 },
@@ -1440,6 +1590,7 @@ mod tests {
         let check = |body: &[Op]| {
             verify(
                 &Graph {
+                    record_writes: RecordWrites::default(),
                     locals: vec![array, array],
                     blocks: vec![block([init.as_slice(), body].concat(), Exit::Return)],
                 },
@@ -1486,6 +1637,7 @@ mod tests {
             assert!(error.contains(reason), "{error:?} lacked {reason:?}");
         }
         let forged = Graph {
+            record_writes: RecordWrites::default(),
             locals: vec![array],
             blocks: vec![block(
                 vec![Int(0), CheckIndex(0), Int(1), WriteIndexed(0), Int(42)],
@@ -1528,6 +1680,7 @@ mod tests {
             assert!(error.contains(reason), "{error:?} lacked {reason:?}");
         }
         let wrong_join = Graph {
+            record_writes: RecordWrites::default(),
             locals: vec![array, array],
             blocks: vec![
                 block(
@@ -1566,6 +1719,7 @@ mod tests {
         let run = |mode, ret, ops: Vec<Op>, sigs: &[Signature]| {
             verify(
                 &Graph {
+                    record_writes: RecordWrites::default(),
                     locals: vec![],
                     blocks: vec![block(ops, Exit::Return)],
                 },
@@ -1635,6 +1789,7 @@ mod tests {
             .unwrap_err()
             .contains("record constructors"));
         let branch = Graph {
+            record_writes: RecordWrites::default(),
             locals: vec![],
             blocks: vec![
                 block(vec![Bool(true)], Exit::If(1, 2)),
@@ -1691,6 +1846,7 @@ mod tests {
         let n = records.field_ids["n"];
         let test = |id| {
             let graph = Graph {
+                record_writes: RecordWrites::default(),
                 locals: vec![],
                 blocks: vec![block(
                     vec![
@@ -1736,6 +1892,7 @@ mod tests {
         // Path 2 -> 4 then weakens initialization and forces a second visit.
         let locals = vec![Ty::Record(wrap), Ty::Int];
         let graph = Graph {
+            record_writes: RecordWrites::default(),
             locals,
             blocks: vec![
                 block(vec![Op::Bool(false)], Exit::If(1, 2)),
@@ -1761,6 +1918,140 @@ mod tests {
         )
         .unwrap();
         assert_eq!(verified.projected_cells, 1);
+    }
+
+    #[test]
+    fn projected_write_checks_nominal_path_mutability_initialization_and_matching_capture() {
+        let p = super::super::parse::parse(
+            "struct A { int n; } struct B { int absent; } struct Wrap { A child; } int main(){return 0;}"
+        ).unwrap();
+        let records = RecordTable::from_program(&p);
+        let wrap = records.ids["Wrap"];
+        let a = records.ids["A"];
+        let child = records.field_ids["child"];
+        let n = records.field_ids["n"];
+        let absent = records.field_ids["absent"];
+        let init = [
+            Op::Int(41),
+            Op::MakeRecord(a, Box::new([0])),
+            Op::MakeRecord(wrap, Box::new([0])),
+            Op::Write(0),
+        ];
+        let test = |writable, signature, ops: &[Op]| {
+            let places = vec![
+                RecordPlace {
+                    local: 0,
+                    fields: Box::new([child, n]),
+                },
+                RecordPlace {
+                    local: 0,
+                    fields: Box::new([child, n]),
+                },
+                RecordPlace {
+                    local: 0,
+                    fields: Box::new([child, absent]),
+                },
+                RecordPlace {
+                    local: 0,
+                    fields: Box::new([child, n, absent]),
+                },
+            ];
+            let graph = Graph {
+                record_writes: RecordWrites { places, writable },
+                locals: vec![Ty::Record(wrap)],
+                blocks: vec![block(ops.to_vec(), Exit::Return)],
+            };
+            verify(
+                &graph,
+                &signature,
+                &[],
+                &records,
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+        };
+        let local = || Signature {
+            params: vec![],
+            ret: Ty::Int,
+        };
+        let fields = |ops: &[Op]| [init.as_slice(), ops].concat();
+        let write = |place, compound| Op::WriteField { place, compound };
+        let update = [
+            Op::CaptureField(0),
+            Op::Int(1),
+            Op::Binary(Binary::Add),
+            write(0, true),
+            Op::Int(42),
+        ];
+        assert!(test(BTreeSet::from([0]), local(), &fields(&update)).is_ok());
+        let errors = [
+            (
+                true,
+                local(),
+                fields(&[Op::CaptureField(0), write(1, true)]),
+                "expected CapturedField(1)",
+            ),
+            (
+                true,
+                local(),
+                fields(&[Op::Int(1), write(0, true)]),
+                "expected CapturedField(0)",
+            ),
+            (
+                true,
+                local(),
+                fields(&[Op::Int(1), write(2, false)]),
+                "not in the nominal layout",
+            ),
+            (
+                true,
+                local(),
+                fields(&[Op::Int(1), write(3, false)]),
+                "non-record field",
+            ),
+            (
+                true,
+                local(),
+                fields(&[Op::Bool(true), write(0, false)]),
+                "expected Int",
+            ),
+            (
+                true,
+                local(),
+                fields(&[Op::CaptureField(0), Op::Tick]),
+                "crosses a statement boundary",
+            ),
+            (
+                false,
+                local(),
+                fields(&[Op::Int(1), write(0, false)]),
+                "requires a mutable local",
+            ),
+            (
+                true,
+                local(),
+                vec![Op::Int(1), write(0, false)],
+                "uninitialized local",
+            ),
+            (
+                true,
+                Signature {
+                    params: vec![Ty::Record(wrap)],
+                    ret: Ty::Int,
+                },
+                vec![Op::Int(1), write(0, false)],
+                "requires a mutable local",
+            ),
+        ];
+        for (writable, signature, ops, reason) in errors {
+            let set = if writable {
+                BTreeSet::from([0])
+            } else {
+                BTreeSet::new()
+            };
+            let error = test(set, signature, &ops).unwrap_err().diagnostic();
+            assert!(error.contains(reason), "{error:?} lacked {reason:?}");
+        }
     }
 
     #[test]
@@ -1848,6 +2139,7 @@ mod tests {
             (vec![Op::Int(1), Op::Write(127), Op::Read(127)], false),
         ] {
             let g = Graph {
+                record_writes: RecordWrites::default(),
                 locals: vec![Ty::Int; 128],
                 blocks: vec![block(reads, Exit::Return)],
             };
@@ -1873,6 +2165,7 @@ mod tests {
             ret: Ty::Int,
         };
         let graph = Graph {
+            record_writes: RecordWrites::default(),
             locals: vec![Ty::Int],
             blocks: vec![block(
                 vec![Op::Int(7), Op::Write(0), Op::Read(0)],

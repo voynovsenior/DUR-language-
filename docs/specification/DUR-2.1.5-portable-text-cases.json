@@ -27,6 +27,11 @@
     "DUR-TEXT-PARSE": [
       "host-runtime",
       "check-reject"
+    ],
+    "DUR-TEXT-VALIDATE": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -296,6 +301,43 @@
       "expected": {
         "stage": "type",
         "message": "main: type mismatch in try_decimal_text_to_int argument 1: expected Text, found Int"
+      }
+    },
+    {
+      "id": "text-validate-pure-bytes",
+      "rule": "DUR-TEXT-VALIDATE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool ok(Bytes data){return bytes_is_utf8(data);} pure int main(){ if(ok(bytes_from_hex(\"6100\"))){return 42;}return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "text-validate-rejects-text",
+      "rule": "DUR-TEXT-VALIDATE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){if(bytes_is_utf8(\"x\")){return 1;}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in bytes_is_utf8 argument 1: expected Bytes, found Text"
+      }
+    },
+    {
+      "id": "text-validate-entire-byte-value",
+      "rule": "DUR-TEXT-VALIDATE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool ok(string hex){return bytes_is_utf8(bytes_from_hex(hex));}\npure int main(){\n if(!ok(\"\") || !ok(\"6100efbbbff48fbfbf\")){return -1;}\n if(ok(\"6180\") || ok(\"c080\") || ok(\"eda080\") || ok(\"61f09f92\") || ok(\"f4908080\")){return -2;}\n Bytes b=bytes_from_hex(\"6100c3a9\");\n if(bytes_is_utf8(b)){return 39 + text_scalar_count(bytes_to_utf8(b));}\n return 0;\n}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
       }
     }
   ]

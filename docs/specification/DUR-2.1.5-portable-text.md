@@ -40,6 +40,15 @@ result; evaluation stops at the failure. Neither conversion normalizes
 text. `text_eq(string, string) -> bool` compares exact text, so composed
 and decomposed spellings need not compare equal.
 
+### `DUR-TEXT-VALIDATE`
+
+[ADR 0127](../adr/0127-utf8-byte-validation.md) defines
+`bytes_is_utf8(Bytes) -> bool`: check the entire original payload in a
+single pass, without replacing bytes, allocating an arena handle, or trapping
+on malformed text. A valid input may be empty or contain NUL, BOM, or
+noncharacters; a surrogate, an incomplete sequence, an overlong sequence,
+or a value above U+10FFFF fails. A `string` argument is a type error.
+
 ### `DUR-TEXT-FORMAT`
 
 `int_to_decimal_text(int) -> string` takes one signed 64-bit integer and

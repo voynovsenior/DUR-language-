@@ -114,6 +114,7 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "bytes_from_hex" => (None, "dur_host::bytes_from_hex", &[Text], Bytes),
         "bytes_to_hex" => (None, "dur_host::bytes_to_hex", &[Bytes], Text),
         "bytes_from_utf8" => (None, "dur_host::bytes_from_utf8", &[Text], Bytes),
+        "bytes_is_utf8" => (None, "dur_host::bytes_is_utf8", &[Bytes], Bool),
         "bytes_to_utf8" => (None, "dur_host::bytes_to_utf8", &[Bytes], Text),
         "int_to_decimal_text" => (None, "dur_host::int_to_decimal_text", &[Int], Text),
         "try_decimal_text_to_int" => (

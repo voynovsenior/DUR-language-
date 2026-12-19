@@ -196,6 +196,10 @@ pub fn bytes_from_utf8(text: Text) -> Bytes {
     make_bytes(with_text(text, |value| value.as_bytes().to_vec()))
 }
 
+pub fn bytes_is_utf8(value: Bytes) -> bool {
+    with_bytes(value, |data| std::str::from_utf8(data).is_ok())
+}
+
 pub fn bytes_to_utf8(value: Bytes) -> Text {
     let text =
         String::from_utf8(read_bytes(value)).unwrap_or_else(|_| trap("bytes are not valid UTF-8"));

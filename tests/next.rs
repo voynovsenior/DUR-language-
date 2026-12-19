@@ -211,3 +211,47 @@ fn runtime_types_and_calls_check_and_project_export_does_not_replace() {
         assert!(durc::next::check(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn cli_validates_complete_utf8_byte_values_without_trapping() {
+    let dir = Fixture::new();
+    let src = dir.src(
+        r#"
+        pure bool valid(string hex) { return bytes_is_utf8(bytes_from_hex(hex)); }
+        pure int main() {
+            if (!valid("") || !valid("007fc280dfbfe0a080ed9fbfee8080efbfbf")) { return -1; }
+            if (!valid("efbbbff0908080f48fbfbf00")) { return -2; }
+            if (valid("80") || valid("c080") || valid("e08080") || valid("f0808080")) { return -3; }
+            if (valid("c2") || valid("e282") || valid("61f09f92") || valid("e228a1")) { return -4; }
+            if (valid("eda080") || valid("edbfbf") || valid("f4908080") || valid("ff")) { return -5; }
+            if (valid("610080") || valid("c2a280")) { return -6; }
+            Bytes data = bytes_from_hex("6100c3a9");
+            if (bytes_is_utf8(data)) { return 39 + text_scalar_count(bytes_to_utf8(data)); }
+            return -7;
+        }"#,
+    );
+    expect_ok(cli().arg("check").arg(&src).output().unwrap(), "OK");
+    expect_ok(cli().arg("run").arg(&src).output().unwrap(), "42");
+}
+
+#[test]
+fn cli_rejects_bad_utf8_predicate_calls() {
+    let dir = Fixture::new();
+    for (call, diagnostic) in [
+        (
+            "bytes_is_utf8()",
+            "wrong number of arguments for bytes_is_utf8: expected 1, found 0",
+        ),
+        (
+            "bytes_is_utf8(\"x\")",
+            "type mismatch in bytes_is_utf8 argument 1: expected Bytes, found Text",
+        ),
+    ] {
+        let src = dir.src(&format!(
+            "int main() {{ if ({call}) {{ return 1; }} return 0; }}"
+        ));
+        let out = cli().arg("check-json").arg(src).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8(out.stdout).unwrap().contains(diagnostic));
+    }
+}

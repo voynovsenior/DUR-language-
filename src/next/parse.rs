@@ -13,6 +13,7 @@ enum Token<'a> {
     Int(i64),
     IntMinMagnitude,
     Float(f64),
+    Char(char),
     Text(&'a str),
     Sym(&'a str),
     Eof,
@@ -57,6 +58,7 @@ fn reserved(name: &str) -> bool {
         name,
         "int"
             | "array_get"
+            | "char_code_point"
             | "int64"
             | "bool"
             | "Bytes"
@@ -128,13 +130,19 @@ fn reserved(name: &str) -> bool {
 
 // 'at' points to the byte after the backslash. 'base' is zero when
 // validating the source and the opening quote + 1 when decoding its slice.
-fn text_escape(bytes: &[u8], at: usize, base: usize) -> Result<(char, usize), String> {
+fn quoted_escape(
+    bytes: &[u8],
+    at: usize,
+    base: usize,
+    delimiter: u8,
+) -> Result<(char, usize), String> {
     let escaped = match bytes.get(at) {
         Some(b'n') => '\n',
         Some(b'r') => '\r',
         Some(b't') => '\t',
         Some(b'0') => '\0',
         Some(b'"') => '"',
+        Some(b'\'') if delimiter == b'\'' => '\'',
         Some(b'\\') => '\\',
         Some(b'u') => {
             if bytes.get(at + 1) != Some(&b'{') {
@@ -169,7 +177,16 @@ fn text_escape(bytes: &[u8], at: usize, base: usize) -> Result<(char, usize), St
                 .ok_or_else(|| error(base + start, "Unicode escape is not a scalar value"))?;
             return Ok((scalar, end + 1));
         }
-        _ => return Err(error(base + at, "unsupported string escape")),
+        _ => {
+            return Err(error(
+                base + at,
+                if delimiter == b'"' {
+                    "unsupported string escape"
+                } else {
+                    "unsupported character escape"
+                },
+            ))
+        }
     };
     Ok((escaped, at + 1))
 }
@@ -181,12 +198,36 @@ fn text_literal(raw: &str, base: usize) -> Result<String, String> {
     while let Some(relative) = bytes[copied..].iter().position(|&b| b == b'\\') {
         let slash = copied + relative;
         out.push_str(&raw[copied..slash]);
-        let (scalar, next) = text_escape(bytes, slash + 1, base)?;
+        let (scalar, next) = quoted_escape(bytes, slash + 1, base, b'"')?;
         out.push(scalar);
         copied = next;
     }
     out.push_str(&raw[copied..]);
     Ok(out)
+}
+
+fn character(source: &str, start: usize) -> Result<(char, usize), String> {
+    let payload = start + 1;
+    let bytes = source.as_bytes();
+    let (scalar, end) = match bytes.get(payload) {
+        Some(b'\\') => quoted_escape(bytes, payload + 1, 0, b'\'')?,
+        Some(b'\'') | None => return Err(error(payload, "character literal needs one scalar")),
+        Some(0..=31 | 127) => return Err(error(payload, "unescaped control in character")),
+        Some(_) => {
+            let scalar = source[payload..]
+                .chars()
+                .next()
+                .ok_or_else(|| error(payload, "character literal needs one scalar"))?;
+            (scalar, payload + scalar.len_utf8())
+        }
+    };
+    if bytes.get(end) != Some(&b'\'') {
+        return Err(error(
+            end,
+            "expected closing quote after one Unicode scalar",
+        ));
+    }
+    Ok((scalar, end + 1))
 }
 
 fn integer_digit(byte: u8, radix: u64) -> Option<u64> {
@@ -381,6 +422,10 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
             let (token, end) = number(source, start)?;
             pos = end;
             token
+        } else if head == b'\'' {
+            let (scalar, end) = character(source, start)?;
+            pos = end;
+            Token::Char(scalar)
         } else if head == b'"' {
             pos += 1;
             let payload = pos;
@@ -388,7 +433,7 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
                 match bytes.get(pos).copied() {
                     Some(b'"') => break,
                     Some(b'\\') => {
-                        let (_, next) = text_escape(bytes, pos + 1, 0)?;
+                        let (_, next) = quoted_escape(bytes, pos + 1, 0, b'"')?;
                         pos = next;
                     }
                     Some(0..=31 | 127) => return Err(error(pos, "unescaped control in string")),
@@ -691,6 +736,8 @@ impl<'a> Parser<'a> {
             Type::Float
         } else if self.accept(Token::Name("bool")) {
             Type::Bool
+        } else if self.accept(Token::Name("char")) {
+            Type::Char
         } else if self.accept(Token::Name("IntVec")) {
             Type::IntVec
         } else if self.accept(Token::Name("Bytes")) {
@@ -1661,6 +1708,7 @@ impl<'a> Parser<'a> {
                 return Err(error(start.byte, "integer literal out of int64 range"));
             }
             Token::Float(value) => Measured::leaf(Expr::Float(value)),
+            Token::Char(value) => Measured::leaf(Expr::Char(value)),
             Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte + 1)?)),
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
             Token::Name("false") => Measured::leaf(Expr::Bool(false)),
@@ -1683,6 +1731,16 @@ impl<'a> Parser<'a> {
             Token::Name("mut") => {
                 self.expect(Token::Name("ref"), "'ref' after 'mut' in expression")?;
                 Measured::leaf(self.borrow_operand(start.byte, true)?)
+            }
+            Token::Name("char_code_point") => {
+                self.sym("(")?;
+                let item = self.expr(1, recursion + 1)?;
+                self.sym(")")?;
+                Measured::new(
+                    Expr::CodePoint(Box::new(item.expr)),
+                    item.depth + 1,
+                    start.byte,
+                )?
             }
             Token::Name("array_get") => {
                 self.sym("(")?;
@@ -2245,7 +2303,10 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
                 substitute_calls(arg, concrete, tag);
             }
         }
-        Expr::Unary(_, inner) | Expr::Try(inner) | Expr::Field(inner, _, _) => {
+        Expr::Unary(_, inner)
+        | Expr::CodePoint(inner)
+        | Expr::Try(inner)
+        | Expr::Field(inner, _, _) => {
             substitute_calls(inner, concrete, tag);
         }
         Expr::Binary(_, left, right) | Expr::Index(left, right) | Expr::ArrayGet(left, right) => {
@@ -2271,6 +2332,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         Expr::Int(_)
         | Expr::Float(_)
         | Expr::Bool(_)
+        | Expr::Char(_)
         | Expr::Text(_)
         | Expr::Name(..)
         | Expr::Move(..)

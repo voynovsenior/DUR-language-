@@ -8,7 +8,7 @@ one-dimensional arrays, not general aggregates or an ABI.
 ### `DUR-ARRAY-SHAPE`
 
 An array has exactly 1–64 elements of one scalar type: int (including its
-int64 spelling), bool or float64. Its type preserves both item type and
+int64 spelling), bool, float64 or char. Its type preserves both item type and
 width. Zero-length, oversized, mixed-type and non-scalar arrays do not
 qualify. Arrays do not have implicit element conversions or scalar equality.
 
@@ -51,7 +51,7 @@ operand's evaluation or trap.
 
 ### `DUR-ARRAY-GET`
 
-`array_get(array, index)` accepts a fixed `int`, `bool` or `float64`
+`array_get(array, index)` accepts a fixed `int`, `bool`, `float64` or `char`
 array and an `int` index. It returns `Some(item)` for a valid
 element position and `None` if the index is negative or at least the width.
 The operands evaluate once, array before index, including when invalid

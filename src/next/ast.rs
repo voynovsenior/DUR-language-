@@ -37,6 +37,7 @@ pub enum Type {
     RecordRef(String, bool),
     Param(String),
     Bool,
+    Char,
     Bytes,
     Text,
     Json,
@@ -96,6 +97,7 @@ impl Type {
             Self::Int
                 | Self::Float
                 | Self::Bool
+                | Self::Char
                 | Self::Bytes
                 | Self::Text
                 | Self::Json
@@ -335,6 +337,7 @@ pub enum Expr {
     Int(i64),
     Float(f64),
     Bool(bool),
+    Char(char),
     Text(String),
     Name(String, TextRange),
     Move(String, TextRange),
@@ -353,6 +356,7 @@ pub enum Expr {
     },
     Deref(String, TextRange),
     Unary(Unary, Box<Expr>),
+    CodePoint(Box<Expr>),
     Try(Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),

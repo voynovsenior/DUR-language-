@@ -126,7 +126,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: arrays need 1..=64 int, float64 or bool elements"
+        "message": "main: arrays need 1..=64 int, float64, bool or char elements"
       }
     },
     {
@@ -152,7 +152,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: array elements must be int, float64 or bool"
+        "message": "main: array elements must be int, float64, bool or char"
       }
     },
     {
@@ -218,7 +218,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: array elements must be int, float64 or bool"
+        "message": "main: array elements must be int, float64, bool or char"
       }
     },
     {

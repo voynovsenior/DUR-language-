@@ -63,6 +63,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
     match t {
         Ty::Int => "i64".into(),
         Ty::Bool => "bool".into(),
+        Ty::Char => "char".into(),
         Ty::CheckedIndex(..) => "usize".into(),
         Ty::CapturedField(_) => "()".into(),
         Ty::Float => "f64".into(),
@@ -86,6 +87,7 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
     match t {
         Ty::Int => "0i64".into(),
         Ty::Bool => "false".into(),
+        Ty::Char => r#"'\0'"#.into(),
         Ty::CheckedIndex(..) | Ty::CapturedField(_) => {
             unreachable!("checked lvalues are never local slots")
         }
@@ -181,6 +183,16 @@ pub(super) fn emit_function(
                 Op::Int(i64::MIN) => push(out, &mut stack, i, format_args!("i64::MIN")),
                 Op::Int(n) => push(out, &mut stack, i, format_args!("{n}i64")),
                 Op::Bool(b) => push(out, &mut stack, i, format_args!("{b}")),
+                Op::Char(c) => push(out, &mut stack, i, format_args!("{c:?}")),
+                Op::CodePoint => {
+                    let value = pop(&mut stack);
+                    push(
+                        out,
+                        &mut stack,
+                        i,
+                        format_args!("i64::from(u32::from({value}))"),
+                    );
+                }
                 Op::Float(bits) => push(
                     out,
                     &mut stack,

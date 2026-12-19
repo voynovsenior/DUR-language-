@@ -222,7 +222,10 @@ fn visit_expr_calls(
                 visit_expr_calls(arg, visit)?;
             }
         }
-        Expr::Unary(_, value) | Expr::Try(value) | Expr::Field(value, _, _) => {
+        Expr::Unary(_, value)
+        | Expr::CodePoint(value)
+        | Expr::Try(value)
+        | Expr::Field(value, _, _) => {
             visit_expr_calls(value, visit)?;
         }
         Expr::Binary(_, left, right) | Expr::Index(left, right) | Expr::ArrayGet(left, right) => {
@@ -242,6 +245,7 @@ fn visit_expr_calls(
         Expr::Int(_)
         | Expr::Float(_)
         | Expr::Bool(_)
+        | Expr::Char(_)
         | Expr::Text(_)
         | Expr::Name(..)
         | Expr::Move(..)
@@ -466,9 +470,10 @@ impl<'a> Projections<'a> {
 
     fn expr(&self, expr: &mut Expr) -> Result<(), String> {
         match expr {
-            Expr::Unary(_, child) | Expr::Try(child) | Expr::Field(child, _, _) => {
-                self.expr(child)?
-            }
+            Expr::Unary(_, child)
+            | Expr::CodePoint(child)
+            | Expr::Try(child)
+            | Expr::Field(child, _, _) => self.expr(child)?,
             Expr::Index(left, right)
             | Expr::ArrayGet(left, right)
             | Expr::Binary(_, left, right) => {
@@ -516,6 +521,7 @@ impl<'a> Projections<'a> {
             Expr::Int(_)
             | Expr::Float(_)
             | Expr::Bool(_)
+            | Expr::Char(_)
             | Expr::Text(_)
             | Expr::Name(..)
             | Expr::Move(..)

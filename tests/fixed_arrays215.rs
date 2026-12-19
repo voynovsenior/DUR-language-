@@ -347,3 +347,55 @@ fn recoverable_array_lookup_uses_verified_options_and_preserves_operand_order() 
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"42\n");
 }
+
+#[test]
+fn character_scalars_remain_distinct_and_round_trip_through_verified_sums() {
+    let dir = Fixture::new();
+    dir.put(
+        "chars.dur",
+        r#"
+          char choose(bool flag){if(flag){return '🙂';}return '\u{10ffff}';}
+          int main(){
+             auto input=[choose(true),'\u{E9}','\0','\'', '\"', '\\'];
+             if (input[0] != '\u{1f642}' || input[2] != '\u{0}' ||
+                 input[3] != '\u{27}' || input[4] != '\u{22}' || input[5] != '\u{5c}'){return -1;}
+             if (char_code_point(choose(false)) != 1114111){return -2;}
+             match(array_get(input,1)){Option::Some(x)=>{return char_code_point(x)-191;},
+                                       Option::None=>{return -3;}}
+          }
+    "#,
+    );
+    let rendered = dir.rust("chars.dur");
+    assert!(projects(&rendered, "choose"));
+    assert!(projects(&rendered, "main"));
+    for profile in ["debug", "speed", "size"] {
+        let out = dir.cli(&["run", "--profile", profile, "chars.dur"], false);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    assert_eq!(
+        dir.cli(&["check-deterministic", "chars.dur"], true)
+            .status
+            .code(),
+        Some(1)
+    );
+
+    for (fragment, reason) in [
+        ("''", "character literal needs one scalar"),
+        ("'ab'", "expected closing quote after one Unicode scalar"),
+        ("'é'", "expected closing quote after one Unicode scalar"),
+        (r"'\u{d800}'", "Unicode escape is not a scalar value"),
+        (r"'\u{110000}'", "Unicode escape is not a scalar value"),
+    ] {
+        dir.put(
+            "bad.dur",
+            &format!("int main(){{return char_code_point({fragment});}}"),
+        );
+        let out = dir.cli(&["check-json", "bad.dur"], true);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(reason),
+            "{out:?}"
+        );
+    }
+}

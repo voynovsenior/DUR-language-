@@ -64,10 +64,11 @@ impl Profile<'_> {
     fn scalar(&self, value: &Type, context: &str) -> Result<(), String> {
         let admitted = match value {
             Type::Int | Type::Bool => true,
-            Type::Float => self.native,
+            Type::Float | Type::Char => self.native,
             Type::Named(name) => self.native && (self.record)(name),
             Type::Array(item, len) if self.native => {
-                (1..=64).contains(len) && matches!(**item, Type::Int | Type::Bool | Type::Float)
+                (1..=64).contains(len)
+                    && matches!(**item, Type::Int | Type::Bool | Type::Float | Type::Char)
             }
             kind if self.native => super::scalar_ir::admits_scalar_sum(kind),
             _ => false,
@@ -147,7 +148,8 @@ impl Profile<'_> {
     fn expression(&self, expression: &Expr) -> Result<(), String> {
         match expression {
             Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
-            Expr::Float(_) if self.native => Ok(()),
+            Expr::Float(_) | Expr::Char(_) if self.native => Ok(()),
+            Expr::CodePoint(value) if self.native => self.expression(value),
             Expr::Array(items) if self.native => {
                 for item in items {
                     self.expression(item)?;

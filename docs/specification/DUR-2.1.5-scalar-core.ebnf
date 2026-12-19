@@ -7,7 +7,7 @@ function      = scalar-type, function-name, "(", [ parameters ], ")", block ;
 function-name = "main" | identifier ;
 parameters    = parameter, { ",", parameter } ;
 parameter     = scalar-type, identifier ;
-scalar-type   = "int" | "int64" | "bool" ;
+scalar-type   = "int" | "int64" | "bool" | "char" ;
 
 block         = "{", { statement }, "}" ;
 statement     = declaration | constant | assignment | return | conditional | while | range-for | loop
@@ -36,7 +36,8 @@ shift         = sum, { ("<<" | ">>"), sum } ;
 sum           = product, { ("+" | "-"), product } ;
 product       = prefix, { ("*" | "/" | "%"), prefix } ;
 prefix        = ("!" | "~" | "-"), prefix | "-", min-magnitude | primary ;
-primary       = ordinary-integer | "true" | "false"
+primary       = ordinary-integer | character-literal | "true" | "false"
+              | "char_code_point", "(", expression, ")"
               | identifier | call | "(", expression, ")" ;
 call          = function-name, "(", [ arguments ], ")" ;
 arguments     = expression, { ",", expression } ;

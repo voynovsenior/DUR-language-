@@ -67,6 +67,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-SCALAR-CHARACTER": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -1471,6 +1476,121 @@
       "expected": {
         "stage": "type",
         "message": "main: unknown variable: n"
+      }
+    },
+    {
+      "id": "character-auto-and-equality",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){auto c='\\u{e9}';if(c=='é'){return 42;}return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "character-round-trips-scalar-limits",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){char c='🙂';if(c!='\\u{1f642}' || char_code_point('\\0')!=0 || char_code_point('\\u{10ffff}')!=1114111){return -1;}return char_code_point('\\u{2a}');}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "character-empty",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){return char_code_point('');}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 44: character literal needs one scalar"
+      }
+    },
+    {
+      "id": "character-two-scalars",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){return char_code_point('ab');}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 45: expected closing quote after one Unicode scalar"
+      }
+    },
+    {
+      "id": "character-combining-second-scalar",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){return char_code_point('é');}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 45: expected closing quote after one Unicode scalar"
+      }
+    },
+    {
+      "id": "character-surrogate",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){return char_code_point('\\u{d800}');}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 47: Unicode escape is not a scalar value"
+      }
+    },
+    {
+      "id": "character-above-range",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* π */ int main(){return char_code_point('\\u{110000}');}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 47: Unicode escape is not a scalar value"
+      }
+    },
+    {
+      "id": "character-codepoint-needs-char",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return char_code_point(42);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in char_code_point: expected Char, found Int"
+      }
+    },
+    {
+      "id": "character-not-implicitly-an-integer",
+      "rule": "DUR-SCALAR-CHARACTER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return 'a';}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in return: expected Int, found Char"
       }
     }
   ]

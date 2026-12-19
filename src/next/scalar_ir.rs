@@ -18,6 +18,7 @@ type Loops = Option<(Id, Id)>; // (break, continue)
 enum Ty {
     Int,
     Bool,
+    Char,
     Float,
     Array(Atom, usize),
     Record(Id),
@@ -30,6 +31,7 @@ enum Ty {
 enum Atom {
     Int,
     Bool,
+    Char,
     Float,
 }
 
@@ -259,6 +261,7 @@ impl Atom {
         match kind {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
+            Type::Char => Some(Self::Char),
             Type::Float => Some(Self::Float),
             _ => None,
         }
@@ -270,6 +273,7 @@ impl Ty {
         match kind {
             Type::Int => Some(Self::Int),
             Type::Bool => Some(Self::Bool),
+            Type::Char if mode == Mode::Native => Some(Self::Char),
             Type::Float if mode == Mode::Native => Some(Self::Float),
             Type::Named(name) if mode == Mode::Native => {
                 Some(Self::Record(*records.ids.get(name.as_str())?))
@@ -286,6 +290,7 @@ impl Ty {
         match self {
             Self::Int => Some(Atom::Int),
             Self::Bool => Some(Atom::Bool),
+            Self::Char => Some(Atom::Char),
             Self::Float => Some(Atom::Float),
             _ => None,
         }
@@ -295,6 +300,7 @@ impl Ty {
         match atom {
             Atom::Int => Self::Int,
             Atom::Bool => Self::Bool,
+            Atom::Char => Self::Char,
             Atom::Float => Self::Float,
         }
     }
@@ -318,6 +324,9 @@ impl Ty {
             }
             Self::Sum(_) if mode == Mode::Deterministic => Err(format!(
                 "tagged sum {context} are not allowed in deterministic IR"
+            )),
+            Self::Char if mode == Mode::Deterministic => Err(format!(
+                "Char {context} are not allowed in deterministic IR"
             )),
             Self::Float if mode == Mode::Deterministic => Err(format!(
                 "Float {context} are not allowed in deterministic IR"
@@ -346,6 +355,8 @@ enum Op {
     Tick,
     Int(i64),
     Bool(bool),
+    Char(char),
+    CodePoint,
     Float(u64), // Exact IEEE binary64 bits, verified finite before emission.
     Read(Id),
     Write(Id),
@@ -953,6 +964,7 @@ impl Builder<'_> {
             Expr::StdVariant(kind, ..) => scalar(kind, self.mode, self.records),
             Expr::Int(_) => Ok(Ty::Int),
             Expr::Bool(_) => Ok(Ty::Bool),
+            Expr::Char(_) => Ok(Ty::Char),
             Expr::Float(_) => Ok(Ty::Float),
             Expr::Array(items) => {
                 let first = items.first().ok_or("IR array literal cannot be empty")?;
@@ -1056,6 +1068,11 @@ impl Builder<'_> {
         let op = match e {
             Expr::Int(value) => Op::Int(*value),
             Expr::Bool(value) => Op::Bool(*value),
+            Expr::Char(c) => Op::Char(*c),
+            Expr::CodePoint(child) => {
+                i = self.expr(i, child)?;
+                Op::CodePoint
+            }
             Expr::Float(value) => Op::Float(value.to_bits()),
             Expr::Name(n, _) => Op::Read(self.lookup(n)?),
             Expr::Array(items) => {
@@ -1371,6 +1388,15 @@ fn verify(
                 }
                 Op::Int(_) => stack.push(Ty::Int),
                 Op::Bool(_) => stack.push(Ty::Bool),
+                Op::Char(_) => {
+                    Ty::Char.check_mode(mode, "constants", records)?;
+                    stack.push(Ty::Char);
+                }
+                Op::CodePoint => {
+                    Ty::Char.check_mode(mode, "conversions", records)?;
+                    pop(&mut stack, Ty::Char)?;
+                    stack.push(Ty::Int);
+                }
                 Op::Float(bits) => {
                     if mode == Mode::Deterministic {
                         return Err("Float constants are not allowed in deterministic IR".into());

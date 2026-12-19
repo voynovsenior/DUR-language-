@@ -360,7 +360,7 @@ impl<'a> Graph<'a> {
             Expr::StdVariant(_, _, args) => self.args(args)?,
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
             Expr::Field(_, _, range) => self.projected_read(e, *range)?,
-            Expr::Unary(_, a) => {
+            Expr::Unary(_, a) | Expr::CodePoint(a) => {
                 self.expr(a)?;
             }
             Expr::Try(operand) => {
@@ -389,7 +389,7 @@ impl<'a> Graph<'a> {
                     self.expr(b)?;
                 }
             }
-            Expr::Int(_) | Expr::Bool(_) | Expr::Text(_) | Expr::Float(_) => {}
+            Expr::Int(_) | Expr::Bool(_) | Expr::Char(_) | Expr::Text(_) | Expr::Float(_) => {}
         };
         Ok(None)
     }
@@ -823,9 +823,10 @@ fn ownership_expr(expr: &Expr) -> bool {
         | Expr::Move(..)
         | Expr::MoveField { .. }
         | Expr::Deref(..) => true,
-        Expr::Unary(_, value) | Expr::Field(value, _, _) | Expr::Try(value) => {
-            ownership_expr(value)
-        }
+        Expr::Unary(_, value)
+        | Expr::CodePoint(value)
+        | Expr::Field(value, _, _)
+        | Expr::Try(value) => ownership_expr(value),
         Expr::Binary(_, first, second)
         | Expr::Index(first, second)
         | Expr::ArrayGet(first, second) => ownership_expr(first) || ownership_expr(second),

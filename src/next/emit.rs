@@ -107,6 +107,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::Float => "f64".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
         Type::Bool => "bool".into(),
+        Type::Char => "char".into(),
         Type::Bytes => "dur_host::Bytes".into(),
         Type::Text => "dur_host::Text".into(),
         Type::Json => "dur_host::Json".into(),
@@ -146,6 +147,12 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         }
         Expr::Float(_) => out.push_str("dur_trap(\"non-finite float literal\")"),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
+        Expr::Char(scalar) => write!(out, "{scalar:?}").unwrap(),
+        Expr::CodePoint(item) => {
+            out.push_str("i64::from(u32::from(");
+            expr(out, item, type_params, features);
+            out.push_str("))");
+        }
         Expr::Text(s) => write!(out, "dur_host::text_literal({s:?})").unwrap(),
         Expr::Name(name, _) => out.push_str(&local(name)),
         Expr::Move(name, _) => {

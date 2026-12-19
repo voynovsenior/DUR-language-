@@ -407,6 +407,7 @@ impl Resolver<'_> {
             | Type::MutRefBytes
             | Type::ScalarRef(..)
             | Type::Bool
+            | Type::Char
             | Type::Bytes
             | Type::Text
             | Type::Json => {}
@@ -549,6 +550,7 @@ impl Resolver<'_> {
             Expr::Int(_)
             | Expr::Float(_)
             | Expr::Bool(_)
+            | Expr::Char(_)
             | Expr::Text(_)
             | Expr::Name(..)
             | Expr::Move(..)
@@ -557,9 +559,10 @@ impl Resolver<'_> {
             | Expr::BorrowMut(..)
             | Expr::BorrowField { .. }
             | Expr::Deref(..) => {}
-            Expr::Unary(_, operand) | Expr::Try(operand) | Expr::Field(operand, _, _) => {
-                self.expression(operand)?
-            }
+            Expr::Unary(_, operand)
+            | Expr::CodePoint(operand)
+            | Expr::Try(operand)
+            | Expr::Field(operand, _, _) => self.expression(operand)?,
             Expr::Binary(_, lhs, rhs) | Expr::Index(lhs, rhs) | Expr::ArrayGet(lhs, rhs) => {
                 self.expression(lhs)?;
                 self.expression(rhs)?;

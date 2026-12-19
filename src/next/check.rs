@@ -2,7 +2,7 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main array_get Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main array_get char_code_point Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -52,7 +52,7 @@ fn numeric(t: &Type) -> bool {
 }
 
 fn scalar(t: &Type) -> bool {
-    numeric(t) || *t == Type::Bool
+    numeric(t) || matches!(t, Type::Bool | Type::Char)
 }
 
 fn require_numeric(t: &Type, at: &str) -> Result<(), String> {
@@ -182,6 +182,7 @@ impl Argument {
             Type::BytesResult => Self::BytesResult,
             Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
             Type::Auto(_)
+            | Type::Char
             | Type::Array(..)
             | Type::Option(_)
             | Type::Result(..)
@@ -376,7 +377,7 @@ impl<'a> Checker<'a> {
                     .map(|layout| layout.cells)
                     .ok_or_else(|| format!("unknown type: {name}"))
             }
-            _ => Err("arrays need 1..=64 int, float64 or bool elements".into()),
+            _ => Err("arrays need 1..=64 int, float64, bool or char elements".into()),
         }
     }
 
@@ -709,6 +710,7 @@ impl<'a> Checker<'a> {
             Expr::Float(value) if value.is_finite() => Type::Float,
             Expr::Float(_) => return Err("float64 literal must be finite".into()),
             Expr::Bool(_) => Type::Bool,
+            Expr::Char(_) => Type::Char,
             Expr::Text(_) => Type::Text,
             Expr::Name(n, _) => {
                 let b = self.lookup(n)?;
@@ -796,7 +798,7 @@ impl<'a> Checker<'a> {
                 }
                 let first = self.expr(&values[0])?;
                 if !scalar(&first) {
-                    return Err("array elements must be int, float64 or bool".into());
+                    return Err("array elements must be int, float64, bool or char".into());
                 }
                 for v in &values[1..] {
                     require(&self.expr(v)?, &first, "array element")?;
@@ -815,10 +817,16 @@ impl<'a> Checker<'a> {
                     return Err("array_get requires a fixed scalar array".into());
                 };
                 if !scalar(&item) {
-                    return Err("array_get requires int, float64 or bool array elements".into());
+                    return Err(
+                        "array_get requires int, float64, bool or char array elements".into(),
+                    );
                 }
                 require(&self.expr(index)?, &Type::Int, "array_get index")?;
                 Type::Option(item)
+            }
+            Expr::CodePoint(item) => {
+                require(&self.expr(item)?, &Type::Char, "char_code_point")?;
+                Type::Int
             }
             Expr::Try(operand) => {
                 let found = self.expr(operand)?;

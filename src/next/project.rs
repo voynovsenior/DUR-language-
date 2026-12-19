@@ -2,7 +2,7 @@
 //! a trusted, stable directory; portable std path checks are not an OS sandbox.
 use super::{ast::Program, import_graph::ImportGraph, module_scope, parse};
 use module_scope::{MAX_PATH_COMPONENT, MAX_PATH_PARTS};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -112,7 +112,7 @@ impl<'a> Header<'a> {
                     return Err(format!(
                         "byte {}: expected '.' or ';' in module header",
                         self.pos
-                    ))
+                    ));
                 }
             }
         }
@@ -207,7 +207,110 @@ pub(super) fn redirect(m: &fs::Metadata) -> bool {
     }
 }
 
-struct Project {
+/// Reuses only unlinked syntax whose source body is byte-for-byte unchanged.
+#[derive(Default)]
+pub(super) struct ParseCache {
+    root: Option<PathBuf>,
+    entries: BTreeMap<PathBuf, ParsedBody>,
+    used: BTreeSet<PathBuf>,
+    bytes: usize,
+    stats: CheckCacheStats,
+}
+
+struct ParsedBody {
+    scoped: bool,
+    text: String,
+    program: Program,
+    exports: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CheckCacheStats {
+    pub hits: usize,
+    pub misses: usize,
+    pub retained_files: usize,
+    pub retained_source_bytes: usize,
+}
+
+fn parse_body(src: &str, scoped: bool) -> Result<(Program, BTreeSet<String>), String> {
+    if scoped {
+        parse::parse_unlinked_scoped(src)
+    } else {
+        parse::parse_unlinked(src).map(|p| (p, BTreeSet::new()))
+    }
+}
+
+impl ParseCache {
+    fn begin(&mut self, root: &Path) {
+        if self.root.as_deref() != Some(root) {
+            self.entries.clear();
+            self.bytes = 0;
+            self.root = Some(root.to_owned());
+        }
+    }
+
+    fn remove(&mut self, file: &Path) {
+        if let Some(old) = self.entries.remove(file) {
+            self.bytes -= old.text.len();
+        }
+    }
+
+    fn finish(&mut self) {
+        self.entries.retain(|file, entry| {
+            let keep = self.used.contains(file);
+            if !keep {
+                self.bytes -= entry.text.len();
+            }
+            keep
+        });
+        self.stats.retained_files = self.entries.len();
+        self.stats.retained_source_bytes = self.bytes;
+        self.used.clear();
+    }
+
+    fn parse(
+        &mut self,
+        file: &Path,
+        text: String,
+        scoped: bool,
+    ) -> Result<(Program, BTreeSet<String>), String> {
+        self.used.insert(file.to_owned());
+        if let Some(entry) = self.entries.get(file) {
+            if entry.scoped == scoped && entry.text == text {
+                self.stats.hits += 1;
+                return Ok((entry.program.clone(), entry.exports.clone()));
+            }
+        }
+        self.stats.misses += 1;
+        self.remove(file);
+        let (program, exports) = parse_body(&text, scoped)?;
+        while self.entries.len() >= MAX_FILES || self.bytes + text.len() > PROJECT_BYTES {
+            let Some(stale) = self
+                .entries
+                .keys()
+                .find(|f| !self.used.contains(*f))
+                .cloned()
+            else {
+                return Ok((program, exports));
+            };
+            self.remove(&stale);
+        }
+        self.bytes += text.len();
+        self.entries.insert(
+            file.to_owned(),
+            ParsedBody {
+                scoped,
+                text,
+                program: program.clone(),
+                exports: exports.clone(),
+            },
+        );
+        Ok((program, exports))
+    }
+}
+
+struct Project<'a> {
+    cache: Option<&'a mut ParseCache>,
     root: PathBuf,
     graph: Option<ImportGraph>,
     interface_mode: bool,
@@ -221,7 +324,7 @@ struct Project {
     units: Vec<module_scope::Unit>,
     program: Program,
 }
-impl Project {
+impl Project<'_> {
     fn resolve(&self, rel: &Path) -> Result<PathBuf, String> {
         let mut path = self.root.clone();
         let mut parts = rel.components().peekable();
@@ -346,10 +449,10 @@ impl Project {
         } else {
             None
         };
-        let (mut program, exports) = if self.scoped {
-            parse::parse_unlinked_scoped(&parsed.body)
-        } else {
-            parse::parse_unlinked(&parsed.body).map(|p| (p, Default::default()))
+        let body = parsed.body;
+        let (mut program, exports) = match self.cache.as_deref_mut() {
+            Some(cache) => cache.parse(rel, body, self.scoped),
+            None => parse_body(&body, self.scoped),
         }
         .map_err(|e| format!("{here}: {e}"))?;
         let source_file: std::sync::Arc<str> = rel
@@ -413,24 +516,35 @@ impl Project {
 /// Parse each source at its original offsets and link declarations, in import
 /// order, before invoking the existing whole-program semantic checker.
 pub(super) fn load(entry: &Path) -> Result<Program, String> {
-    load_project(entry, None, BTreeMap::new())
+    load_project(entry, None, BTreeMap::new(), None)
 }
 
 pub(super) fn load_with_interfaces(
     entry: &Path,
     sources: BTreeMap<String, String>,
 ) -> Result<Program, String> {
-    load_project(entry, None, sources)
+    load_project(entry, None, sources, None)
 }
 
 pub(super) fn load_for_c_abi(entry: &Path, command: &'static str) -> Result<Program, String> {
-    load_project(entry, Some(command), BTreeMap::new())
+    load_project(entry, Some(command), BTreeMap::new(), None)
+}
+
+pub(super) fn load_cached(
+    entry: &Path,
+    cache: &mut ParseCache,
+) -> (Result<Program, String>, CheckCacheStats) {
+    cache.stats = CheckCacheStats::default();
+    let result = load_project(entry, None, BTreeMap::new(), Some(cache));
+    cache.finish();
+    (result, cache.stats)
 }
 
 fn load_project(
     entry: &Path,
     c_abi: Option<&'static str>,
     interface_sources: BTreeMap<String, String>,
+    mut cache: Option<&mut ParseCache>,
 ) -> Result<Program, String> {
     let name = entry
         .file_name()
@@ -442,7 +556,11 @@ fn load_project(
     let root = parent
         .canonicalize()
         .map_err(|e| format!("{}: {e}", parent.display()))?;
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.begin(&root);
+    }
     let mut project = Project {
+        cache,
         graph: ImportGraph::load(&root)?,
         interface_mode: !interface_sources.is_empty(),
         interface_sources,
@@ -577,10 +695,11 @@ mod tests {
         f.put("dependency.dur", "module different;");
         assert!(f.project().unwrap_err().contains("does not match import"));
         f.put("dependency.dur", b"\xff");
-        assert!(f
-            .project()
-            .unwrap_err()
-            .contains("dependency.dur: byte 0: invalid UTF-8"));
+        assert!(
+            f.project()
+                .unwrap_err()
+                .contains("dependency.dur: byte 0: invalid UTF-8")
+        );
     }
     #[test]
     fn diagnostics_keep_original_byte_offsets_after_unicode_header() {
@@ -599,9 +718,11 @@ mod tests {
         f.put("main.dur", "import other; int main() { return 0; }");
         f.put("other.dur", "int main() { return 1; }");
         let p = f.project().unwrap();
-        assert!(super::super::check::check(&p)
-            .unwrap_err()
-            .contains("duplicate"));
+        assert!(
+            super::super::check::check(&p)
+                .unwrap_err()
+                .contains("duplicate")
+        );
     }
     #[test]
     fn bounds_bytes_files_imports_and_depth_even_when_a_suffix_is_cached() {
@@ -654,8 +775,10 @@ mod tests {
         symlink(&other.0, f.0.join("away")).unwrap();
         f.put("main.dur", "import away.target;");
         assert!(f.project().unwrap_err().contains("symlinks"));
-        assert!(load(&f.0.join("outside.dur"))
-            .unwrap_err()
-            .contains("symlinks"));
+        assert!(
+            load(&f.0.join("outside.dur"))
+                .unwrap_err()
+                .contains("symlinks")
+        );
     }
 }

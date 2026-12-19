@@ -90,6 +90,28 @@ fn check_file_with_stage(entry: &Path) -> Result<(), Failure> {
     check_program(&mut program)
 }
 
+/// Per-request work in a long-lived syntax-cache session.
+pub use project::CheckCacheStats;
+
+/// Toolchain-free local checking with an in-memory cache of unlinked syntax.
+/// Files, manifests, module visibility and semantic checks are still read or
+/// recomputed for each request. Nothing is written to the project or cache disk.
+#[derive(Default)]
+pub struct CheckSession {
+    syntax: project::ParseCache,
+}
+
+impl CheckSession {
+    /// Return the ordinary check-json report and cache counters for this request.
+    pub fn check_json(&mut self, entry: &Path) -> ((String, bool), CheckCacheStats) {
+        let (program, stats) = project::load_cached(entry, &mut self.syntax);
+        let result = program
+            .map_err(|message| Stage::Load.failure(message))
+            .and_then(|mut program| check_program(&mut program));
+        (diagnostics::check_report(result), stats)
+    }
+}
+
 /// Emit safe Rust for a fully resolved local project.
 pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
     let mut program = project::load(entry)?;

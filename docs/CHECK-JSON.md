@@ -35,3 +35,20 @@ added fields.
 
 For tool version discovery without loading a project, use
 [`dur-next --protocol-json`](adr/0056-cli-protocol-discovery.md).
+
+## Repeated checks in a local development session
+
+`dur-next check-session FILE.dur` accepts a succession of `check` lines on
+standard input. Each yields a flushed line containing the ordinary checker
+report and per-request reuse counts:
+
+```json
+{"schema":1,"cache":{"hits":1,"misses":0,"files":1,"source_bytes":22},"report":{"ok":true,"diagnostic":null}}
+```
+
+Compiler diagnostics do not stop the session. Send EOF when finished.
+Exit status at EOF describes the session transport, not the last diagnostic.
+This opt-in 2.1.5 development interface does not change `check-json`.
+It saves parsing for unchanged files, not checking or linking. Use only a
+project under the caller's control as with ordinary local checking. See
+[ADR 0148](adr/0148-local-check-syntax-session.md).

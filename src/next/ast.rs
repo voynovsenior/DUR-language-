@@ -191,7 +191,7 @@ impl Type {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Program {
     pub traits: Vec<String>,
     pub trait_parents: Vec<(String, String)>,
@@ -202,21 +202,21 @@ pub struct Program {
     pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct TraitImpl {
     pub trait_name: String,
     pub ty: Type,
     pub methods: Vec<String>,
     pub associated_types: Vec<(String, Type)>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct StructDef {
     pub name: String,
     pub type_params: Vec<String>,
     pub(super) has_concrete_projections: bool,
     pub fields: Vec<(Type, String)>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct EnumDef {
     pub name: String,
     pub type_params: Vec<String>,
@@ -239,7 +239,7 @@ pub struct MatchArm {
     pub body: Vec<Stmt>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Function {
     pub pure: bool,
     pub name: String,
@@ -254,7 +254,7 @@ pub struct Function {
     pub source_file: Option<Arc<str>>,
     pub body: Vec<Stmt>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct BoundEquality {
     pub parameter: String,
     pub trait_name: String,
@@ -443,14 +443,14 @@ impl AssignOp {
 }
 
 /// An associated type belongs to a trait, not to the ambient type namespace.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct AssociatedType {
     pub trait_name: String,
     pub name: String,
 }
 
 /// Trait-local signature types disappear when a concrete impl is resolved.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum StaticType {
     Concrete(Type),
     SelfType,
@@ -459,7 +459,7 @@ pub enum StaticType {
 }
 
 /// Scalar method interfaces. Implementations lower to ordinary functions.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct StaticSignature {
     pub pure: bool,
     pub trait_name: String,

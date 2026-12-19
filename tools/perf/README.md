@@ -204,3 +204,18 @@ measured development binaries, and the digest manifest in a separate
 attempt-scoped artifact. This comparison catches changes relative to the
 previous commit and does not replace the independently reviewed fixed-runner
 baseline: GitHub-hosted observations cannot approve a threshold or a release.
+
+### Paired local check-session measurement
+
+After building the development compiler, run:
+
+```sh
+python3 tools/perf/check_session215.py --compiler target/release/dur-next --modules 24 --samples 20
+```
+
+The same scratch fixture and edit revisions go through fresh `check-json`
+and an in-process syntax cache, without a Rust toolchain on either measured
+PATH. The harness requires identical diagnostics, including a stale
+signature rejection, and checks reuse counters before reporting timings.
+This local comparison includes fresh-process startup and excludes the
+one-time session startup; it is not a release regression threshold.

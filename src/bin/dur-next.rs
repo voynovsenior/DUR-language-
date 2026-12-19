@@ -19,7 +19,7 @@ use std::{
     error::Error,
     ffi::{OsStr, OsString},
     fs::{self, DirBuilder},
-    io::{self, Write},
+    io::{self, BufRead, Read, Write},
     path::{Path, PathBuf},
     process::{self, Command},
     time::{SystemTime, UNIX_EPOCH},
@@ -27,7 +27,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -135,6 +135,40 @@ fn cargo_command(stage: &Stage, verb: &str, target: &Path) -> Command {
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTFLAGS");
     command
+}
+
+fn check_session(
+    entry: &Path,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<(), Box<dyn Error>> {
+    const MAX_REQUEST_BYTES: u64 = 16;
+    const MAX_REQUESTS: usize = 4096;
+    let mut session = durc::next::CheckSession::default();
+    let mut line = Vec::new();
+    for index in 0..=MAX_REQUESTS {
+        line.clear();
+        let count = Read::by_ref(input)
+            .take(MAX_REQUEST_BYTES)
+            .read_until(b'\n', &mut line)?;
+        if count == 0 {
+            return Ok(());
+        }
+        if index == MAX_REQUESTS {
+            return Err("check-session: request limit (4096)".into());
+        }
+        if !matches!(line.as_slice(), b"check\n" | b"check\r\n") {
+            return Err("check-session: expected one check line".into());
+        }
+        let ((report, _passed), stats) = session.check_json(entry);
+        writeln!(
+            output,
+            "{{\"schema\":1,\"cache\":{{\"hits\":{},\"misses\":{},\"files\":{},\"source_bytes\":{}}},\"report\":{report}}}",
+            stats.hits, stats.misses, stats.retained_files, stats.retained_source_bytes,
+        )?;
+        output.flush()?;
+    }
+    unreachable!("request limit exits loop")
 }
 
 fn check_entry(path: &Path) -> Result<(), String> {
@@ -514,6 +548,13 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             if !good {
                 process::exit(1);
             }
+        }
+        [cmd, file] if cmd == "check-session" => {
+            check_session(
+                Path::new(file),
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+            )?;
         }
         [cmd, file] if cmd == "emit-rust" => {
             io::stdout().write_all(durc::next::emit_rust_file(Path::new(file))?.as_bytes())?;

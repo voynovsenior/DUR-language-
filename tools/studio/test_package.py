@@ -55,5 +55,26 @@ class Packaging(unittest.TestCase):
         self.assertEqual(package.app_and_resources(base, True)[0], base / 'DUR Studio.exe')
 
 
+    @unittest.skipIf(os.name == "nt", "Windows does not require symlinks in packaged Electron")
+    def test_signing_order_is_inside_out_and_retains_framework_symlink(self):
+        bundle = self.root / "DUR Studio.app"
+        framework = bundle / "Contents/Frameworks/Electron Framework.framework"
+        version = framework / "Versions/A"
+        version.mkdir(parents=True)
+        (framework / "Versions/Current").symlink_to("A", target_is_directory=True)
+        lib = version / "libffmpeg.dylib"
+        lib.touch()
+        (framework / "libffmpeg.dylib").symlink_to("Versions/Current/libffmpeg.dylib")
+        helper = bundle / "Contents/Frameworks/Electron Helper.app"
+        binary_dir = helper / "Contents/MacOS"
+        binary_dir.mkdir(parents=True)
+        helper_main = binary_dir / "Electron Helper"
+        helper_main.touch()
+        compiler = bundle / "Contents/Resources/compiler/dur"
+        ordered = list(package.mac_signing_order(bundle, compiler))
+        self.assertEqual(ordered, [compiler, lib, version, helper, bundle])
+
+
+
 if __name__ == '__main__':
     unittest.main()

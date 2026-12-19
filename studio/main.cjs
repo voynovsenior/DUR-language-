@@ -2,11 +2,13 @@
 const { app, BrowserWindow, dialog, ipcMain, session, Menu } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { validateText, execute, indexProject, load } = require('./core.cjs');
-const page = pathToFileURL(path.join(__dirname, 'index.html')).href;
+const indexPath = path.join(__dirname, 'index.html');
+const smoke = process.argv.includes('--dur-studio-smoke');
+let page, canonicalIndex;
 const distributed = app.isPackaged || path.resolve(__dirname) === path.resolve(process.resourcesPath,'app');
 const bin = (!distributed && process.env.DUR_COMPILER_PATH) ||
   path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur.exe' : 'dur');
@@ -26,8 +28,20 @@ function discarded() {
 }
 function handle(name, handler) {
   ipcMain.handle('dur:' + name, async (event,...args) => {
-    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-        event.senderFrame.url !== page) throw Error('Недопустимый источник.');
+    const frame = event.senderFrame;
+    if (!win || event.sender !== win.webContents || !frame || frame !== win.webContents.mainFrame)
+      throw Error('Недопустимый источник.');
+    const sentUrl = frame.url;
+    if (sentUrl !== page) {
+      // Windows can expose the same local file using DOS short/long paths or
+      // different URL escaping. Resolve the file identity, not a string alias.
+      if (process.platform !== 'win32') throw Error('Недопустимый источник.');
+      const url = new URL(sentUrl);
+      if (url.protocol !== 'file:' || url.host || url.search || url.hash ||
+          await fs.realpath(fileURLToPath(url)).catch(() => null) !== canonicalIndex ||
+          frame !== win.webContents.mainFrame || frame.url !== sentUrl)
+        throw Error('Недопустимый источник.');
+    }
     return handler(...args);
   });
 }
@@ -92,7 +106,33 @@ handle('execute', async (mode, content) => {
   if(busy)throw Error('Компилятор уже запущен.');
   busy=true;try{return await execute(bin,mode,content);}finally{busy=false;}
 });
+async function writeSmokeResult(value) {
+  const marker = process.env.DUR_STUDIO_SMOKE_RESULT;
+  if (!marker) return;
+  const root = await fs.realpath(os.tmpdir()), parent = await fs.realpath(path.dirname(marker));
+  const rel = path.relative(root, parent), filename = path.basename(marker);
+  if (!path.isAbsolute(marker) || rel === '..' || rel.startsWith('..' + path.sep) ||
+      path.isAbsolute(rel) || !/^[a-zA-Z0-9._-]+$/.test(filename) || filename === '.' || filename === '..')
+    throw Error('Smoke result must be inside system temp.');
+  await fs.writeFile(path.join(parent, filename), value, { flag: 'wx' });
+}
+let phase = 'ready';
+const notes = [];
+const note = msg => { if (smoke && notes.length < 20) notes.push(String(msg).slice(0, 1000)); };
+async function startupFailure(error) {
+  console.error(error);
+  if (smoke) {
+    const message = 'DUR Studio smoke failed [' + phase + ']: ' + String(error?.stack || error);
+    try { await writeSmokeResult([message, ...notes].join('\n').slice(0, 12000)); }
+    catch (markerError) { console.error('Cannot write smoke marker:', markerError); }
+  }
+  app.exit(1);
+}
 app.whenReady().then(async()=>{
+  phase = 'resolve local editor path';
+  canonicalIndex = await fs.realpath(indexPath);
+  page = pathToFileURL(canonicalIndex).href;
+  phase = 'initialize Electron window';
   session.defaultSession.setPermissionRequestHandler((_w,_p,done)=>done(false));
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_d,done)=>done({cancel:true}));
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{role:'appMenu'},{role:'editMenu'},{role:'windowMenu'}]) : null);
@@ -102,9 +142,16 @@ app.whenReady().then(async()=>{
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',e=>e.preventDefault());
   win.on('close',e=>{if(dirty && !discarded()) e.preventDefault();});
-  await win.loadFile(path.join(__dirname,'index.html'));
-  if(process.argv.includes('--dur-studio-smoke')){
-    try{
+  if (smoke) {
+    win.webContents.on('preload-error', (_event, file, error) => note('Preload failed: '+file+': '+error));
+    win.webContents.on('render-process-gone', (_event, details) => note('Renderer stopped: '+JSON.stringify(details)));
+    win.webContents.on('console-message', (_event, details) => note('Renderer: '+(details?.message || details)));
+    note('Packaged: '+distributed+'; compiler: '+bin+'; page: '+page);
+  }
+  phase = 'load editor';
+  await win.loadFile(canonicalIndex);
+  if(smoke){
+      phase = 'click Run and verify compiler output';
       // Exercise the same Run button, renderer IPC, build and VM as a user would.
       const out=await win.webContents.executeJavaScript(`(async()=>{
         const editor=document.querySelector('#source'), run=document.querySelector('#run');
@@ -118,15 +165,9 @@ app.whenReady().then(async()=>{
         if(run.disabled||output!=='42'||document.querySelector('#task').textContent!=='ГОТОВО')
           throw Error('Run test failed: '+document.querySelector('#console').textContent);
         return output;})()`);
-      const resultFile=process.env.DUR_STUDIO_SMOKE_RESULT;
-      if(resultFile){
-        const root=await fs.realpath(os.tmpdir()), parent=await fs.realpath(path.dirname(resultFile));
-        const rel=path.relative(root,parent);
-        if(rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel)) throw Error('Smoke result must be inside system temp.');
-        await fs.writeFile(path.join(parent,path.basename(resultFile)),'ok',{flag:'wx'});
-      }
+      phase = 'write success marker';
+      await writeSmokeResult('ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
-    }catch(error){console.error(error);app.exit(1);}
   }else win.show();
-}).catch(e=>{console.error(e);app.exit(1);});
+}).catch(startupFailure);
 app.on('window-all-closed',()=>app.quit());

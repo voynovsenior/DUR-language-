@@ -97,7 +97,7 @@ def docs_and_example(folder, win):
         f"DUR Studio {VERSION}\n\n"
         f"Распакуйте ZIP полностью, затем откройте {app}. "
         "Не переносите EXE отдельно от папок поставки.\n"
-        "Откройте example/hello.dur и нажмите «Запустить»: результат — 42. "
+        "Откройте example/hello.dur и нажмите Run: результат — 42. "
         "Редактор работает без интернета. Встроенный dur компилирует поддерживаемое "
         "подмножество DUR в байт-код. Отдельная установка Rust или Node.js не нужна.\n\n"
         "Это экспериментальная сборка. Она не подписана сертификатом разработчика; "
@@ -125,6 +125,54 @@ def mac_bundle(runtime_zip, stage, tmp):
     with info.open("wb") as f:
         plistlib.dump(plist, f)
     return bundle
+
+
+
+def mac_signing_order(bundle, embedded):
+    """Select code objects, not symlinks or nested apps' main executables."""
+    def inside_out(root):
+        if not root.is_dir():
+            return
+        for child in sorted(root.iterdir()):
+            if child.is_symlink():
+                continue
+            if child.is_dir():
+                if child.suffix == ".framework":
+                    versions = child / "Versions"
+                    if versions.is_dir():
+                        current = versions / "Current"
+                        if (not current.is_symlink() or
+                                current.resolve().parent != versions.resolve() or
+                                not current.is_dir()):
+                            raise ValueError(f"Broken framework Current symlink: {current}")
+                        for version in sorted(versions.iterdir()):
+                            if version.is_dir() and not version.is_symlink():
+                                yield from inside_out(version)
+                                yield version
+                    else:
+                        yield from inside_out(child)
+                        yield child
+                else:
+                    yield from inside_out(child)
+                    if child.suffix in (".app", ".xpc", ".appex", ".bundle"):
+                        yield child
+            elif (child.suffix in (".dylib", ".so", ".node")
+                  or child.name == "chrome_crashpad_handler"):
+                yield child
+
+    yield embedded
+    yield from inside_out(bundle / "Contents" / "Frameworks")
+    yield bundle
+
+
+def mac_sign(bundle, embedded):
+    # Apple TN2206: sign nested code inside-out, including framework versions.
+    # Only use --deep for verification, never for signing. Re-seal the shipped
+    # Electron framework and helpers as well as DUR after changing the bundle.
+    for target in mac_signing_order(bundle, embedded):
+        print(f"Signing {target.name} ({target.relative_to(bundle)})", flush=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", str(target)], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(bundle)], check=True)
 
 
 def normal_windows_extract(archive, dest):
@@ -160,10 +208,18 @@ def compiler_smoke(compiler, temp):
     print("Bundled compiler: check + build + run => 42", flush=True)
 
 
+def read_smoke_log(file):
+    if not file.is_file():
+        return ""
+    with file.open("rb") as details:
+        details.seek(max(0, file.stat().st_size - 32768))
+        return details.read(32768).decode("utf-8", errors="replace")
+
+
 def smoke_zip(artifact, win):
     # Exercise the *extracted ZIP*, not files left over from the build.
     with tempfile.TemporaryDirectory(prefix="dur-ide-smoke-", ignore_cleanup_errors=True) as raw:
-        temp = Path(raw)
+        temp = Path(raw).resolve()
         if win:
             normal_windows_extract(artifact, temp)
         else:
@@ -177,15 +233,26 @@ def smoke_zip(artifact, win):
             subprocess.run(["codesign", "--verify", "--deep", "--strict", str(folder / f"{DISPLAY}.app")], check=True)
         compiler_smoke(compiler, temp)
         marker = temp / "ui.result"
+        logfile = temp / "electron.log"
         env = os.environ.copy()
         env.pop("DUR_COMPILER_PATH", None)
         env.pop("ELECTRON_RUN_AS_NODE", None)
         env["DUR_STUDIO_SMOKE_RESULT"] = str(marker)
+        env["ELECTRON_ENABLE_LOGGING"] = "1"
+        env["ELECTRON_LOG_FILE"] = str(logfile)
         # Will start the normal BrowserWindow. The app smoke presses Run on the starter
         # and verifies the visible console output before writing 'ok' and exiting.
-        subprocess.run([str(binary), f"--user-data-dir={temp / 'profile'}", "--dur-studio-smoke"],
-                       cwd=folder, env=env, check=True, timeout=120)
-        if not marker.is_file() or marker.read_text(encoding="utf-8").strip() != "ok":
+        argv = [str(binary), f"--user-data-dir={temp / 'profile'}",
+                "--enable-logging=file", f"--log-file={logfile}", "--dur-studio-smoke"]
+        try:
+            result = subprocess.run(argv, cwd=folder, env=env, timeout=120)
+            failure = f"exit code {result.returncode}" if result.returncode else ""
+        except subprocess.TimeoutExpired:
+            failure = "window test exceeded 120 seconds"
+        note = read_smoke_log(marker).strip()
+        if failure or note != "ok":
+            print(f"UI smoke status: {failure or 'unconfirmed'}; marker: {note or '(none)'}", flush=True)
+            print(f"Electron log (tail): {read_smoke_log(logfile) or '(none)'}", flush=True)
             raise RuntimeError("The packaged IDE did not confirm the end-to-end UI test.")
         print("Extracted desktop app: renderer Run => 42", flush=True)
 
@@ -217,9 +284,7 @@ def build(variant, out_dir):
         else:
             # Ad-hoc signing preserves integrity after replacing the upstream
             # application resources. This is *not* Developer ID or notarization.
-            subprocess.run(["codesign", "--force", "--sign", "-", str(embedded)], check=True)
-            subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True)
-            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(bundle)], check=True)
+            mac_sign(bundle, embedded)
             subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(stage), str(artifact)], check=True)
     smoke_zip(artifact, win)
     print(f"{artifact.name} {artifact.stat().st_size} bytes SHA-256 {sha256(artifact)}", flush=True)

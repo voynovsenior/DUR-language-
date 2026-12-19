@@ -1,0 +1,9 @@
+int main() {
+    mut int remaining = 21;
+    mut int total = 0;
+    while (remaining) {
+        total = total + 2;
+        remaining = remaining - 1;
+    }
+    return total;
+}

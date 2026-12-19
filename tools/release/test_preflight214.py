@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import tempfile
 import stat
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from zipfile import ZipFile, ZipInfo
@@ -118,6 +120,50 @@ class Preflight(unittest.TestCase):
                                      "assets": self.asset_refs})
         return SimpleNamespace(repo=self.repo, bundle=path, expected_bundle_sha256=manifest["sha256"],
                                commit=self.commit, tree=self.tree)
+
+    def propose(self, evidence):
+        return subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).with_name("prepare214.py")),
+             "--repo", str(self.repo), "--commit", self.commit, "--tree", self.tree,
+             "--evidence-dir", str(evidence)],
+            capture_output=True, check=False, timeout=30,
+        )
+
+    def test_proposal_bytes_are_repeatable_but_are_not_protected_approval(self):
+        args = self.args()
+        first = self.propose(self.bundle)
+        second = self.propose(self.bundle)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(first.stdout, second.stdout)
+        event = json.loads(first.stderr)
+        self.assertFalse(event["publish_allowed"])
+        self.assertTrue(event["protected_approval_required"])
+        self.assertEqual(event["proposal_sha256"], p.digest(first.stdout))
+        args.bundle.write_bytes(first.stdout)
+        with self.assertRaisesRegex(Invalid, "independently reviewed digest"):
+            p.verify(args)
+
+    def test_proposal_fails_closed_for_dev_evidence_and_creates_no_stdout(self):
+        self.spec["compiler_version"] = p.CLI_VERSION + "-dev"
+        self.args()
+        result = self.propose(self.bundle)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse(result.stdout)
+        self.assertFalse(json.loads(result.stderr)["publish_allowed"])
+
+    def test_proposal_checks_exact_tracked_gates_before_reading_input(self):
+        self.gates[0].update(status="blocked", evidence=[])
+        self.write(self.repo / p.GATES, {"schema_version": 1, "target": p.VERSION, "gates": self.gates})
+        p.git(self.repo, "add", ".")
+        p.git(self.repo, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+              "commit", "-qm", "blocked policy fixture")
+        self.commit = p.git(self.repo, "rev-parse", "HEAD").decode().strip()
+        self.tree = p.git(self.repo, "rev-parse", "HEAD^{tree}").decode().strip()
+        result = self.propose(self.root / "not-present")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(result.stdout)
+        self.assertEqual(json.loads(result.stderr)["blocked"], [self.gates[0]["id"]])
 
     def test_exact_fully_reviewed_fixture_only_opens_manual_review(self):
         result = p.verify(self.args())

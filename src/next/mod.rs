@@ -79,7 +79,21 @@ pub fn emit_rust_file(entry: &Path) -> Result<String, String> {
 
 /// Generate the restricted C ABI v1 static-library source and header.
 pub fn emit_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
-    let mut program = project::load_for_c_abi(entry)?;
+    c_abi::emit(&abi_program(entry, "build-c")?, namespace)
+}
+
+/// Lower the bounded scalar subset to a freestanding no_std C-ABI object source.
+/// Also returns the exact function symbols the object must expose. The native
+/// CLI selects and checks the target after compiling the generated source.
+pub fn emit_freestanding_file(
+    entry: &Path,
+    namespace: &str,
+) -> Result<(CAbi, Vec<String>), String> {
+    c_abi::emit_freestanding(&abi_program(entry, "build-freestanding")?, namespace)
+}
+
+fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, String> {
+    let mut program = project::load_for_c_abi(entry, command)?;
     if !program.functions.iter().any(|f| f.name == "main") {
         // The ordinary front end currently requires an entry, but a C library
         // does not. This checker-only entry is not callable or exported.
@@ -94,7 +108,7 @@ pub fn emit_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
         });
     }
     check_program(&program).map_err(|failure| failure.message)?;
-    c_abi::emit(&program, namespace)
+    Ok(program)
 }
 
 /// Render the DUR front-end diagnostic, including checked byte loans.

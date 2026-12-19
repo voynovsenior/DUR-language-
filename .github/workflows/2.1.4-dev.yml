@@ -56,10 +56,14 @@ jobs:
         run: ${{ matrix.python }} -m unittest discover -s tools/next -p test_package214.py
       - name: Fetch pinned runtime dependencies
         run: cargo fetch --manifest-path runtime/host/Cargo.toml --locked
+      - name: Install x86-64 freestanding target core
+        if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-none
       - name: Compiler tests
         run: cargo test --locked --offline --all-targets
         env:
           CARGO_NET_OFFLINE: 'true'
+          DUR_REQUIRE_FREESTANDING: ${{ runner.os == 'Linux' && '1' || '0' }}
       - name: Host library tests
         run: cargo test --manifest-path runtime/host/Cargo.toml --locked --offline --all-targets
       - name: Build native CLI
@@ -82,7 +86,7 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
       - name: Verify reconstructed C ABI and portable VM from real clients
         if: runner.os == 'Linux'
-        run: python3 tools/release/platform214.py --compiler target/release/dur-next --vm target/release/dur --deterministic-compiler target/release/dur-next
+        run: python3 tools/release/platform214.py --compiler target/release/dur-next --vm target/release/dur --deterministic-compiler target/release/dur-next --freestanding-compiler target/release/dur-next
       - name: Test release C artifacts and linker response files on native macOS
         if: runner.os == 'macOS'
         run: python3 tools/release/platform214.py --compiler target/release/dur-next

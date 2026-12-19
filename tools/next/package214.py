@@ -20,7 +20,8 @@ REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
-EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur", "examples/byte-loop-return214.dur",
+PORTABLE_LOOP = "examples/portable_loop.dur"
+EXAMPLES = [OWN, REBORROW, ENUMS, LEGACY_SCALAR, PORTABLE_FLOW, PORTABLE_LOOP, "examples/text_scalars.dur", "examples/inference_int.dur", "examples/static214.dur", "examples/scoped_traits/main.dur", "examples/scoped_traits/lib/rank.dur", "examples/byte-loop-return214.dur",
             *(f"{PROJECT}/{p}" for p in ("dur.project", "main.dur", "lib/format.dur"))]
 GUIDE = "docs/DUR-2.1.4-READINESS-RU.md"
 GAPS_PROJECT = "examples/gaps214"
@@ -33,6 +34,8 @@ SCALAR_BORROWS = "examples/scalar-borrows214"
 SCALAR_BORROW_FILES = [f"{SCALAR_BORROWS}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/value.dur")]
 DETERMINISTIC_LEDGER = "examples/deterministic-ledger214"
 LEDGER_FILES = [f"{DETERMINISTIC_LEDGER}/{name}" for name in ("README.md", "dur.project", "main.dur", "lib/balances.dur")]
+FREESTANDING = "examples/freestanding214"
+FREESTANDING_FILES = [f"{FREESTANDING}/{name}" for name in ("README.md", "math.dur", "linux_probe.c", "linux_start.S")]
 WORKSPACE = "examples/workspace214"
 WORKSPACE_TOOL = "tools/workspace/dur_workspace.py"
 WORKSPACE_FILES = [WORKSPACE_TOOL, "docs/adr/0009-local-workspace-lock.md",
@@ -128,6 +131,10 @@ def test_extracted(folder, executable, work, vm_name=None):
         check([vm, "build-flow", folder / PORTABLE_FLOW, flow], work, sans, "")
         check([vm, "verify", flow], work, sans, "OK")
         check([vm, "run", flow], work, sans, "40")
+        loop = work / "metered-loop.durb"
+        check([vm, "build-loop", folder / PORTABLE_LOOP, loop], work, sans, "")
+        check([vm, "verify", loop], work, sans, "OK")
+        check([vm, "run", loop], work, sans, "42")
 
 
 def package(variant, binary, vm_binary=None):
@@ -138,7 +145,7 @@ def package(variant, binary, vm_binary=None):
                "README-RU.md": ROOT / "tools/next/README-214-ZIP-RU.md", GUIDE: ROOT / GUIDE,
                "docs/stability-gates-2.1.4.json": ROOT / "docs/stability-gates-2.1.4.json",
                "tools/perf/README.md": ROOT / "tools/perf/README.md",
-               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + LEDGER_FILES + [
+               **{name: ROOT / name for name in EXAMPLES + WORKSPACE_FILES + GAPS_FILES + PROPAGATION_FILES + BORROWED_BUFFER_FILES + SCALAR_BORROW_FILES + LEDGER_FILES + FREESTANDING_FILES + [
                    "docs/adr/0010-scalar-static-trait-methods.md",
                    "docs/adr/0011-native-byte-loans.md", "docs/adr/0012-native-build-profiles.md",
                    "docs/adr/0013-scalar-trait-defaults.md",
@@ -156,7 +163,10 @@ def package(variant, binary, vm_binary=None):
                    "docs/adr/0026-scoped-traits.md",
                    "docs/adr/0027-named-scalar-borrows.md",
                    "docs/adr/0028-whole-place-borrow-return-lowering.md",
+                   "docs/adr/0029-freestanding-scalar-object.md",
+                   "docs/adr/0030-dur2-metered-loops.md",
                    "docs/adr/0031-checked-deterministic-native-build.md",
+                   "docs/DUR-2.1.4-CRITICAL-RU.md",
                    "docs/evidence/DUR-2.1.4-dev-input-limits.md",
                    "docs/specification/DUR0-legacy-bytecode.md", "docs/CHECK-JSON.md",
                    "docs/DUR-2.1.4-STABLE-PREFLIGHT.md",

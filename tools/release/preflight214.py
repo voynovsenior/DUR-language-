@@ -256,27 +256,25 @@ def check_review(doc, identity, gates, refs, assets):
          "review did not cover exact evidence for every tracked gate")
 
 
-def verify(args):
-    need(sha(args.commit, 40) and sha(args.tree, 40), "use exact 40-character commit and tree IDs")
-    need(sha(args.expected_bundle_sha256, 64), "expected independent reviewed SHA-256")
-    need(git(args.repo, "rev-parse", "--verify", args.commit + "^{commit}").decode().strip() == args.commit,
+def candidate_inputs(repo, commit, tree):
+    need(sha(commit, 40) and sha(tree, 40), "use exact 40-character commit and tree IDs")
+    need(git(repo, "rev-parse", "--verify", commit + "^{commit}").decode().strip() == commit,
          "candidate is not the exact commit")
-    need(git(args.repo, "rev-parse", "--verify", args.commit + "^{tree}").decode().strip() == args.tree,
+    need(git(repo, "rev-parse", "--verify", commit + "^{tree}").decode().strip() == tree,
          "candidate source tree mismatch")
-    gates = tracked_gates(args.repo, args.commit)
+    gates = tracked_gates(repo, commit)
     blocked = [g["id"] for g in gates if g["status"] != "verified"]
     if blocked:
-        return {"eligible_for_manual_review": False, "publish_allowed": False, "commit": args.commit, "tree": args.tree,
-                "blocked": blocked}
-    normative = blob(args.repo, args.commit, NORMATIVE)
-    identity = {"repository": REPO, "version": VERSION, "commit": args.commit, "tree": args.tree,
+        return blocked, gates, None, None
+    normative = blob(repo, commit, NORMATIVE)
+    identity = {"repository": REPO, "version": VERSION, "commit": commit, "tree": tree,
                 "normative_sha256": digest(normative)}
-    raw = read(args.bundle, MAX_JSON)
-    need(digest(raw) == args.expected_bundle_sha256, "bundle does not match the independently reviewed digest")
-    doc = parse(raw)
+    return [], gates, identity, normative
+
+
+def verify_contents(root, doc, identity, gates, normative):
     fields(doc, ("schema", "candidate", "reports", "assets"), "candidate bundle")
     need(doc["schema"] == 1 and doc["candidate"] == identity, "candidate bundle identity mismatch")
-    root = args.bundle.parent.resolve(strict=True)
     fields(doc["reports"], REPORTS, "report references")
     fields(doc["assets"], HOSTS, "candidate assets")
     reports = {k: parse(load_ref(root, v, MAX_JSON)) for k, v in doc["reports"].items()}
@@ -288,9 +286,20 @@ def verify(args):
     check_native(reports["native"], identity, assets)
     check_reproducibility(reports["reproducibility"], identity, assets)
     check_review(reports["review"], identity, gates, doc["reports"], assets)
+    return assets
+
+
+def verify(args):
+    need(sha(args.expected_bundle_sha256, 64), "expected independent reviewed SHA-256")
+    blocked, gates, identity, normative = candidate_inputs(args.repo, args.commit, args.tree)
+    if blocked:
+        return {"eligible_for_manual_review": False, "publish_allowed": False, "commit": args.commit, "tree": args.tree,
+                "blocked": blocked}
+    raw = read(args.bundle, MAX_JSON)
+    need(digest(raw) == args.expected_bundle_sha256, "bundle does not match the independently reviewed digest")
+    assets = verify_contents(args.bundle.parent.resolve(strict=True), parse(raw), identity, gates, normative)
     return {"eligible_for_manual_review": True, "commit": args.commit, "tree": args.tree,
             "assets": {k: a["sha256"] for k, a in assets.items()}, "publish_allowed": False}
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

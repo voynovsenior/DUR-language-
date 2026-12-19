@@ -202,3 +202,38 @@ fn deterministic_native_build_and_package_replay_agree_across_profiles() {
         assert_eq!(output.stdout, size.stdout);
     }
 }
+
+#[test]
+fn deterministic_native_overflow_and_fuel_are_controlled_failures() {
+    let dir = TempDir::create();
+    let overflow = dir.0.join("overflow.dur");
+    let endless = dir.0.join("endless.dur");
+    fs::write(&overflow, "int main() { return 9223372036854775807 + 1; }").unwrap();
+    fs::write(&endless, "int main() { while (true) {} return 0; }").unwrap();
+    for (path, profiles, expected) in [
+        (
+            &overflow,
+            &["debug", "speed", "size"][..],
+            "addition overflow",
+        ),
+        (
+            &endless,
+            &["speed"][..],
+            "statement and loop budget exhausted",
+        ),
+    ] {
+        for profile in profiles {
+            let result = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+                .args(["run-deterministic", "--profile", profile])
+                .arg(path)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1), "{path:?}: {result:?}");
+            assert!(result.stdout.is_empty(), "{result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(expected),
+                "{profile}: {result:?}"
+            );
+        }
+    }
+}

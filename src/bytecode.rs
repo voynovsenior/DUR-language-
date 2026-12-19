@@ -1,4 +1,4 @@
-//! Bounded portable integer bytecode: DUR0 arithmetic and opt-in DUR1 control flow.
+//! Portable integer bytecode: DUR0 arithmetic, DUR1 forward flow, DUR2 metered loops.
 //! Decoding and structural verification finish before any instruction executes.
 
 use crate::{ast::Expr, diagnostic::Error};
@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 
 mod flow;
 pub use flow::build_flow;
+mod loop_flow;
+pub use loop_flow::build_loop;
 
 const MAGIC: &[u8; 4] = b"DUR0";
 pub const MAX_BYTECODE_BYTES: usize = 100_000;
 pub const MAX_INSTRUCTIONS: usize = 10_000;
+pub const MAX_EXECUTION_FUEL: usize = loop_flow::MAX_FUEL;
 
 #[derive(Clone, Copy, Debug)]
 struct Register(usize);
@@ -166,6 +169,7 @@ impl Operation {
 enum VerifiedCode {
     Legacy(Vec<Instruction>),
     Flow(Vec<flow::Instruction>),
+    Loop(loop_flow::Program),
 }
 
 /// A fully checked bytecode program. The private instructions cannot be
@@ -180,6 +184,7 @@ impl VerifiedProgram {
         match &self.code {
             VerifiedCode::Legacy(code) => code.len(),
             VerifiedCode::Flow(code) => code.len(),
+            VerifiedCode::Loop(code) => code.len(),
         }
     }
 
@@ -193,6 +198,7 @@ impl VerifiedProgram {
     pub fn execute_with_fuel(&self, fuel: usize) -> Result<i64, Error> {
         match &self.code {
             VerifiedCode::Flow(code) => flow::execute(code, fuel),
+            VerifiedCode::Loop(code) => loop_flow::execute(code, fuel),
             VerifiedCode::Legacy(code) => {
                 let mut values = Vec::with_capacity(code.len());
                 for (pc, Instruction { offset, operation }) in code.iter().enumerate() {
@@ -259,6 +265,11 @@ fn read<const N: usize>(code: &[u8], pos: &mut usize) -> Result<[u8; N], Error> 
 /// Decode and verify the entire input before it may be executed. An
 /// arithmetic error is not structural; programs that trap are verifiable.
 pub fn verify(code: &[u8]) -> Result<VerifiedProgram, Error> {
+    if code.len() <= MAX_BYTECODE_BYTES && code.starts_with(loop_flow::MAGIC) {
+        return Ok(VerifiedProgram {
+            code: VerifiedCode::Loop(loop_flow::verify(code)?),
+        });
+    }
     if code.len() <= MAX_BYTECODE_BYTES && code.starts_with(flow::MAGIC) {
         return Ok(VerifiedProgram {
             code: VerifiedCode::Flow(flow::verify(code)?),

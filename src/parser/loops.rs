@@ -1,0 +1,147 @@
+use super::{Error, ExprId, Kind, Local, Node, Parser, Token};
+
+pub(crate) struct LoopProgram {
+    pub nodes: Vec<Node>,
+    pub body: Vec<LoopStmt>,
+}
+
+pub(crate) struct LoopStmt {
+    pub offset: usize,
+    pub kind: LoopKind,
+}
+
+pub(crate) enum LoopKind {
+    Local(Local, bool),
+    Assign(String, ExprId),
+    Return(ExprId),
+    If {
+        condition: ExprId,
+        yes: Vec<LoopStmt>,
+        no: Vec<LoopStmt>,
+    },
+    While {
+        condition: ExprId,
+        body: Vec<LoopStmt>,
+    },
+    Block(Vec<LoopStmt>),
+    Break,
+    Continue,
+}
+
+impl Parser<'_> {
+    fn loop_body(&mut self, depth: u8) -> Result<Vec<LoopStmt>, Error> {
+        if depth >= 64 {
+            return Err(Error::new(self.peek()?.offset, "loop block nesting limit"));
+        }
+        self.sym(b'{')?;
+        let mut body = Vec::new();
+        while self.peek()?.kind != Kind::Symbol(b'}') {
+            let token = self.peek()?.clone();
+            let kind = match token.kind {
+                Kind::Symbol(b'{') => LoopKind::Block(self.loop_body(depth + 1)?),
+                Kind::Name(ref name) if name == "int" || name == "int64" || name == "mut" => {
+                    let mutable = name == "mut";
+                    if mutable {
+                        self.word("mut")?;
+                    }
+                    self.ty()?;
+                    let local = self.take()?;
+                    let Kind::Name(name) = local.kind else {
+                        return Err(Error::new(local.offset, "expected local name"));
+                    };
+                    self.sym(b'=')?;
+                    let value = self.expr(0, 0)?;
+                    self.sym(b';')?;
+                    LoopKind::Local(
+                        Local {
+                            name,
+                            value,
+                            offset: local.offset,
+                        },
+                        mutable,
+                    )
+                }
+                Kind::Name(ref name) if name == "while" || name == "if" => {
+                    let is_while = name == "while";
+                    self.take()?;
+                    self.sym(b'(')?;
+                    let condition = self.expr(0, 0)?;
+                    self.sym(b')')?;
+                    let branch = self.loop_body(depth + 1)?;
+                    if is_while {
+                        LoopKind::While {
+                            condition,
+                            body: branch,
+                        }
+                    } else {
+                        let no = if matches!(&self.peek()?.kind, Kind::Name(name) if name == "else")
+                        {
+                            self.take()?;
+                            self.loop_body(depth + 1)?
+                        } else {
+                            Vec::new()
+                        };
+                        LoopKind::If {
+                            condition,
+                            yes: branch,
+                            no,
+                        }
+                    }
+                }
+                Kind::Name(ref name) if name == "return" => {
+                    self.take()?;
+                    let value = self.expr(0, 0)?;
+                    self.sym(b';')?;
+                    LoopKind::Return(value)
+                }
+                Kind::Name(ref name) if name == "break" || name == "continue" => {
+                    self.take()?;
+                    self.sym(b';')?;
+                    if name == "break" {
+                        LoopKind::Break
+                    } else {
+                        LoopKind::Continue
+                    }
+                }
+                Kind::Name(name) => {
+                    self.take()?;
+                    self.sym(b'=')?;
+                    let value = self.expr(0, 0)?;
+                    self.sym(b';')?;
+                    LoopKind::Assign(name, value)
+                }
+                _ => return Err(Error::new(token.offset, "expected portable loop statement")),
+            };
+            body.push(LoopStmt {
+                offset: token.offset,
+                kind,
+            });
+        }
+        self.sym(b'}')?;
+        Ok(body)
+    }
+}
+
+pub(crate) fn parse_loop(tokens: &[Token]) -> Result<LoopProgram, Error> {
+    if tokens.len() > 10001 {
+        return Err(Error::new(0, "token limit"));
+    }
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        nodes: Vec::new(),
+    };
+    p.ty()?;
+    p.word("main")?;
+    p.sym(b'(')?;
+    p.sym(b')')?;
+    let body = p.loop_body(0)?;
+    p.expect(Kind::Eof)?;
+    if p.pos != tokens.len() {
+        return Err(Error::new(0, "trailing tokens"));
+    }
+    Ok(LoopProgram {
+        nodes: p.nodes,
+        body,
+    })
+}

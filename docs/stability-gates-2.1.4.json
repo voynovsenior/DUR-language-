@@ -35,7 +35,7 @@
     {
       "id": "language.effects-profiles",
       "status": "blocked",
-      "reason": "An opt-in int/bool whole-project allowlist statically rejects host calls and floats, but does not establish a general effect system, capabilities in the type system or the complete deterministic profile.",
+      "reason": "An opt-in int/bool whole-project allowlist rejects host calls and floats and also gates native build of the exact checked program. General effects, capabilities and consensus-grade deterministic behavior remain unverified.",
       "evidence": []
     },
     {
@@ -47,13 +47,13 @@
     {
       "id": "compiler.native-abi",
       "status": "blocked",
-      "reason": "Versioned scalar C exports support designated native Linux and macOS hosts. The full native ABI, cross-target interoperation, general data layout and complex types remain unverified.",
+      "reason": "Versioned scalar C exports support designated Linux and macOS hosts; x86_64-unknown-none scalar objects link into a no-CRT Linux harness. Bare-metal boot, general data layout and complex ABI behavior remain unverified.",
       "evidence": []
     },
     {
       "id": "compiler.deterministic-vm",
       "status": "blocked",
-      "reason": "DUR0 and forward-only integer DUR1 bytecode have bounded validation and execution. This does not establish a complete deterministic DUR VM with general control flow, checked host effects and transactional state.",
+      "reason": "DUR0, forward-only DUR1 and metered integer DUR2 have bounded validation and execution. A frozen cross-architecture gas/trap contract, checked host effects and transactional state remain unverified.",
       "evidence": []
     },
     {
@@ -101,7 +101,7 @@
     {
       "id": "ecosystem.reference-projects",
       "status": "blocked",
-      "reason": "No released toolchain yet proves the proposed service, deterministic ledger, inference, game and bare-metal profiles with independently reproducible reference projects.",
+      "reason": "A scalar replay example and a no-CRT Linux harness do not establish independently reproducible ledger transaction replay with rollback or a booted bare-metal kernel.",
       "evidence": []
     }
   ]

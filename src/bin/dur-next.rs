@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 #[path = "support/c_abi214.rs"]
 mod c_abi214;
+#[path = "support/freestanding214.rs"]
+mod freestanding214;
 #[path = "support/profile214.rs"]
 mod profile214;
 use profile214::Profile;
@@ -18,7 +20,7 @@ use std::{
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
 const VERSION: &str = "DUR Next 2.1.4-dev";
-const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target x86_64-unknown-none FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -378,6 +380,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         }
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
         [cmd, rest @ ..] if cmd == "build-c" => build_c(rest)?,
+        [cmd, rest @ ..] if cmd == "build-freestanding" => freestanding214::build(rest)?,
         [cmd, rest @ ..] if is_native_op(cmd) => native_command(cmd, rest, false)?,
         _ => return Err(USAGE.into()),
     }

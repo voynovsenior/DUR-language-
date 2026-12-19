@@ -200,7 +200,7 @@ struct Project {
     files: usize,
     bytes: usize,
     scoped: bool,
-    c_abi: bool,
+    c_abi: Option<&'static str>,
     units: Vec<module_scope::Unit>,
     program: Program,
 }
@@ -285,8 +285,10 @@ impl Project {
         let entry = expected.is_none();
         if entry {
             self.scoped = parsed.scoped;
-            if self.scoped && self.c_abi {
-                return Err(format!("{here}: build-c does not support scoped modules"));
+            if self.scoped {
+                if let Some(command) = self.c_abi {
+                    return Err(format!("{here}: {command} does not support scoped modules"));
+                }
             }
         } else if parsed.scoped {
             return Err(format!(
@@ -353,14 +355,14 @@ impl Project {
 /// Parse each source at its original offsets and link declarations, in import
 /// order, before invoking the existing whole-program semantic checker.
 pub(super) fn load(entry: &Path) -> Result<Program, String> {
-    load_project(entry, false)
+    load_project(entry, None)
 }
 
-pub(super) fn load_for_c_abi(entry: &Path) -> Result<Program, String> {
-    load_project(entry, true)
+pub(super) fn load_for_c_abi(entry: &Path, command: &'static str) -> Result<Program, String> {
+    load_project(entry, Some(command))
 }
 
-fn load_project(entry: &Path, c_abi: bool) -> Result<Program, String> {
+fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, String> {
     let name = entry
         .file_name()
         .ok_or_else(|| format!("{}: expected source filename", entry.display()))?;

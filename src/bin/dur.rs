@@ -28,13 +28,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             bytecode::build_flow(std::str::from_utf8(&read(input, 65_536)?)?)?;
             println!("OK");
         }
-        [cmd, input, output] if cmd == "build" || cmd == "build-flow" => {
+        [cmd, input] if cmd == "check-loop" => {
+            bytecode::build_loop(std::str::from_utf8(&read(input, 65_536)?)?)?;
+            println!("OK");
+        }
+        [cmd, input, output] if matches!(cmd.as_str(), "build" | "build-flow" | "build-loop") => {
             let input = read(input, 65_536)?;
             let source = std::str::from_utf8(&input)?;
-            let bytes = if cmd == "build-flow" {
-                bytecode::build_flow(source)?
-            } else {
-                bytecode::build(source)?
+            let bytes = match cmd.as_str() {
+                "build-loop" => bytecode::build_loop(source)?,
+                "build-flow" => bytecode::build_flow(source)?,
+                _ => bytecode::build(source)?,
             };
             fs::OpenOptions::new()
                 .write(true)
@@ -49,9 +53,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, input] if cmd == "run" => {
             println!("{}", bytecode::execute(&read(input, MAX_BYTECODE_BYTES)?)?);
         }
+        [cmd, input, flag, bound] if cmd == "run" && flag == "--fuel" => {
+            if bound.is_empty() || !bound.bytes().all(|c| c.is_ascii_digit()) {
+                return Err("fuel must be a nonnegative decimal integer".into());
+            }
+            let fuel = bound.parse::<usize>().map_err(|_| "execution fuel limit")?;
+            if fuel > bytecode::MAX_EXECUTION_FUEL {
+                return Err("execution fuel limit".into());
+            }
+            let program = bytecode::verify(&read(input, MAX_BYTECODE_BYTES)?)?;
+            println!("{}", program.execute_with_fuel(fuel)?);
+        }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb | dur --version"
+                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur --version"
                     .into(),
             )
         }

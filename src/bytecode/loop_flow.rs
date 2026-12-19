@@ -1,0 +1,506 @@
+//! DUR2 portable integer control flow, including metered backward edges.
+use super::{read, Binary, Error, Operation, Register, MAX_BYTECODE_BYTES, MAX_INSTRUCTIONS};
+use crate::{
+    ast::{Expr, ExprId, Node},
+    check::RESERVED,
+    lexer,
+    parser::{self, LoopKind, LoopStmt},
+};
+use std::collections::{BTreeMap, VecDeque};
+
+pub(super) const MAGIC: &[u8; 4] = b"DUR2";
+pub(super) const MAX_FUEL: usize = 1_000_000;
+const MAX_SLOTS: usize = 256;
+const MAX_VERIFY_WORK: usize = 20_000_000;
+const BITS: usize = u64::BITS as usize;
+const BRANCH: u8 = 4;
+const JUMP: u8 = 5;
+const RETURN: u8 = 6;
+const LOAD_LOCAL: u8 = 7;
+const STORE_LOCAL: u8 = 8;
+
+#[derive(Clone, Copy, Debug)]
+struct Slot(usize);
+
+impl Slot {
+    fn decode(code: &[u8], pos: &mut usize, slots: usize) -> Result<Self, Error> {
+        let start = *pos;
+        let n = ordinal(code, pos)?;
+        if n >= slots {
+            return Err(Error::new(start, "invalid local slot"));
+        }
+        Ok(Self(n))
+    }
+    fn encode(self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&(self.0 as u32).to_le_bytes());
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Value(Operation),
+    IfZero(Register, usize),
+    Jump(usize),
+    Return(Register),
+    Load(Slot),
+    Store(Slot, Register),
+}
+
+impl Step {
+    fn encode(self, out: &mut Vec<u8>) {
+        match self {
+            Self::Value(value) => value.encode(out),
+            Self::IfZero(reg, target) => {
+                out.push(BRANCH);
+                reg.encode(out);
+                Register(target).encode(out);
+            }
+            Self::Jump(target) => {
+                out.push(JUMP);
+                Register(target).encode(out);
+            }
+            Self::Return(reg) => {
+                out.push(RETURN);
+                reg.encode(out);
+            }
+            Self::Load(slot) => {
+                out.push(LOAD_LOCAL);
+                slot.encode(out);
+            }
+            Self::Store(slot, reg) => {
+                out.push(STORE_LOCAL);
+                slot.encode(out);
+                reg.encode(out);
+            }
+        }
+    }
+
+    fn successors(self, pc: usize) -> [Option<usize>; 2] {
+        match self {
+            Self::Jump(to) => [Some(to), None],
+            Self::IfZero(_, to) if to != pc + 1 => [Some(pc + 1), Some(to)],
+            Self::Return(_) => [None, None],
+            Self::Value(_) | Self::IfZero(..) | Self::Load(_) | Self::Store(..) => {
+                [Some(pc + 1), None]
+            }
+        }
+    }
+
+    fn writes(self, pc: usize, count: usize) -> Option<usize> {
+        match self {
+            Self::Value(_) | Self::Load(_) => Some(pc),
+            Self::Store(slot, _) => Some(count + slot.0),
+            _ => None,
+        }
+    }
+
+    fn register_reads(self) -> [Option<Register>; 2] {
+        match self {
+            Self::Value(value) => value.operands(),
+            Self::IfZero(reg, _) | Self::Store(_, reg) | Self::Return(reg) => [Some(reg), None],
+            _ => [None, None],
+        }
+    }
+}
+
+fn ordinal(code: &[u8], pos: &mut usize) -> Result<usize, Error> {
+    let start = *pos;
+    usize::try_from(u32::from_le_bytes(read(code, pos)?))
+        .map_err(|_| Error::new(start, "invalid ordinal"))
+}
+
+#[derive(Clone, Copy)]
+struct Binding {
+    slot: Slot,
+    mutable: bool,
+}
+
+struct LoopHead {
+    condition: usize,
+    breaks: Vec<usize>,
+}
+
+struct Lower<'a> {
+    nodes: &'a [Node],
+    regs: Vec<Register>,
+    steps: Vec<Step>,
+    scopes: Vec<BTreeMap<&'a str, Binding>>,
+    loops: Vec<LoopHead>,
+    slots: usize,
+}
+
+impl<'a> Lower<'a> {
+    fn add(&mut self, step: Step, offset: usize) -> Result<Register, Error> {
+        if self.steps.len() >= MAX_INSTRUCTIONS {
+            return Err(Error::new(offset, "instruction limit"));
+        }
+        let pc = Register(self.steps.len());
+        self.steps.push(step);
+        Ok(pc)
+    }
+
+    fn name(&self, name: &str, offset: usize) -> Result<Binding, Error> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+            .ok_or(Error::new(offset, "unknown variable"))
+    }
+
+    fn reg(&self, at: ExprId, offset: usize) -> Result<Register, Error> {
+        self.regs
+            .get(at)
+            .copied()
+            .ok_or(Error::new(offset, "invalid expression operand"))
+    }
+
+    fn expr(&mut self, root: ExprId) -> Result<Register, Error> {
+        let span = self
+            .nodes
+            .get(self.regs.len()..=root)
+            .filter(|nodes| !nodes.is_empty())
+            .ok_or(Error::new(0, "invalid expression root"))?;
+        for node in span {
+            let at = node.offset;
+            let step = match &node.expr {
+                Expr::Int(n) => Step::Value(Operation::Int(*n)),
+                Expr::Name(name) => Step::Load(self.name(name, at)?.slot),
+                Expr::Neg(value) => Step::Value(Operation::Negate(self.reg(*value, at)?)),
+                Expr::Binary(operator, lhs, rhs) => Step::Value(Operation::Binary(
+                    Binary::decode(*operator).ok_or(Error::new(at, "unknown opcode"))?,
+                    self.reg(*lhs, at)?,
+                    self.reg(*rhs, at)?,
+                )),
+            };
+            let reg = self.add(step, at)?;
+            self.regs.push(reg);
+        }
+        self.reg(root, 0)
+    }
+
+    // True means subsequent source could be reached by falling through.
+    fn block(&mut self, body: &'a [LoopStmt]) -> Result<bool, Error> {
+        self.scopes.push(BTreeMap::new());
+        let mut falls = true;
+        for statement in body {
+            if !falls {
+                return Err(Error::new(statement.offset, "unreachable source statement"));
+            }
+            falls = self.statement(statement)?;
+        }
+        self.scopes.pop();
+        Ok(falls)
+    }
+
+    fn statement(&mut self, statement: &'a LoopStmt) -> Result<bool, Error> {
+        let at = statement.offset;
+        Ok(match &statement.kind {
+            LoopKind::Local(local, mutable) => {
+                let value = self.expr(local.value)?;
+                let scope = self.scopes.last_mut().expect("local scope");
+                if RESERVED.split_whitespace().any(|name| name == local.name)
+                    || scope.contains_key(local.name.as_str())
+                {
+                    return Err(Error::new(local.offset, "reserved or duplicate name"));
+                }
+                if self.slots >= MAX_SLOTS {
+                    return Err(Error::new(local.offset, "local slot limit"));
+                }
+                let slot = Slot(self.slots);
+                self.slots += 1;
+                scope.insert(
+                    &local.name,
+                    Binding {
+                        slot,
+                        mutable: *mutable,
+                    },
+                );
+                self.add(Step::Store(slot, value), at)?;
+                true
+            }
+            LoopKind::Assign(name, root) => {
+                let bind = self.name(name, at)?;
+                if !bind.mutable {
+                    return Err(Error::new(at, "assignment to immutable local"));
+                }
+                let value = self.expr(*root)?;
+                self.add(Step::Store(bind.slot, value), at)?;
+                true
+            }
+            LoopKind::Return(root) => {
+                let value = self.expr(*root)?;
+                self.add(Step::Return(value), at)?;
+                false
+            }
+            LoopKind::If { condition, yes, no } => {
+                let reg = self.expr(*condition)?;
+                let if_zero = self.add(Step::IfZero(reg, 0), at)?;
+                let yes_falls = self.block(yes)?;
+                let over_else = if yes_falls && !no.is_empty() {
+                    Some(self.add(Step::Jump(0), at)?)
+                } else {
+                    None
+                };
+                self.steps[if_zero.0] = Step::IfZero(reg, self.steps.len());
+                let no_falls = self.block(no)?;
+                if let Some(jump) = over_else {
+                    self.steps[jump.0] = Step::Jump(self.steps.len());
+                }
+                yes_falls || no_falls
+            }
+            LoopKind::While { condition, body } => {
+                let head = self.steps.len();
+                let reg = self.expr(*condition)?;
+                let if_zero = self.add(Step::IfZero(reg, 0), at)?;
+                self.loops.push(LoopHead {
+                    condition: head,
+                    breaks: Vec::new(),
+                });
+                if self.block(body)? {
+                    self.add(Step::Jump(head), at)?;
+                }
+                let exit = self.steps.len();
+                self.steps[if_zero.0] = Step::IfZero(reg, exit);
+                for jump in self.loops.pop().expect("while frame").breaks {
+                    self.steps[jump] = Step::Jump(exit);
+                }
+                true
+            }
+            LoopKind::Block(body) => self.block(body)?,
+            LoopKind::Break => {
+                if self.loops.is_empty() {
+                    return Err(Error::new(at, "break outside loop"));
+                }
+                let jump = self.add(Step::Jump(0), at)?;
+                self.loops
+                    .last_mut()
+                    .expect("active loop")
+                    .breaks
+                    .push(jump.0);
+                false
+            }
+            LoopKind::Continue => {
+                let target = self
+                    .loops
+                    .last()
+                    .ok_or(Error::new(at, "continue outside loop"))?;
+                self.add(Step::Jump(target.condition), at)?;
+                false
+            }
+        })
+    }
+}
+
+/// Compile the explicitly selected DUR2 loop source profile and validate its
+/// output with the same verifier used for externally supplied artifacts.
+pub fn build_loop(source: &str) -> Result<Vec<u8>, Error> {
+    let program = parser::parse_loop(&lexer::lex(source)?)?;
+    let mut lower = Lower {
+        nodes: &program.nodes,
+        regs: Vec::new(),
+        steps: Vec::new(),
+        scopes: Vec::new(),
+        loops: Vec::new(),
+        slots: 0,
+    };
+    if lower.block(&program.body)? {
+        return Err(Error::new(0, "not all paths provably return"));
+    }
+    let mut out = MAGIC.to_vec();
+    out.extend_from_slice(&(lower.slots as u32).to_le_bytes());
+    for step in lower.steps {
+        step.encode(&mut out);
+    }
+    out.push(0);
+    if out.len() > MAX_BYTECODE_BYTES {
+        return Err(Error::new(0, "invalid bytecode header or size"));
+    }
+    verify(&out)?;
+    Ok(out)
+}
+
+#[derive(Debug)]
+struct Instruction {
+    offset: usize,
+    step: Step,
+}
+
+#[derive(Debug)]
+pub(super) struct Program {
+    instructions: Vec<Instruction>,
+    slots: usize,
+}
+
+impl Program {
+    pub(super) fn len(&self) -> usize {
+        self.instructions.len()
+    }
+}
+
+pub(super) fn verify(code: &[u8]) -> Result<Program, Error> {
+    let mut pos = MAGIC.len();
+    let slots = ordinal(code, &mut pos)?;
+    if slots > MAX_SLOTS {
+        return Err(Error::new(MAGIC.len(), "local slot limit"));
+    }
+    let mut instructions = Vec::new();
+    loop {
+        let offset = pos;
+        let [opcode] = read(code, &mut pos)?;
+        if opcode == 0 {
+            if pos != code.len() {
+                return Err(Error::new(pos, "trailing bytecode"));
+            }
+            break;
+        }
+        let pc = instructions.len();
+        if pc >= MAX_INSTRUCTIONS {
+            return Err(Error::new(offset, "instruction limit"));
+        }
+        let step = match opcode {
+            BRANCH => Step::IfZero(
+                Register::decode(code, &mut pos, pc)?,
+                ordinal(code, &mut pos)?,
+            ),
+            JUMP => Step::Jump(ordinal(code, &mut pos)?),
+            RETURN => Step::Return(Register::decode(code, &mut pos, pc)?),
+            LOAD_LOCAL => Step::Load(Slot::decode(code, &mut pos, slots)?),
+            STORE_LOCAL => Step::Store(
+                Slot::decode(code, &mut pos, slots)?,
+                Register::decode(code, &mut pos, pc)?,
+            ),
+            op => Step::Value(Operation::decode(op, code, &mut pos, pc, offset)?),
+        };
+        instructions.push(Instruction { offset, step });
+    }
+    let program = Program {
+        instructions,
+        slots,
+    };
+    verify_graph(&program)?;
+    Ok(program)
+}
+
+fn intersect(slot: &mut Option<Vec<u64>>, live: &[u64]) -> bool {
+    if let Some(incoming) = slot {
+        let mut changed = false;
+        for (lhs, rhs) in incoming.iter_mut().zip(live) {
+            let next = *lhs & *rhs;
+            changed |= next != *lhs;
+            *lhs = next;
+        }
+        changed
+    } else {
+        *slot = Some(live.to_vec());
+        true
+    }
+}
+
+fn verify_graph(program: &Program) -> Result<(), Error> {
+    let count = program.len();
+    if count == 0 {
+        return Err(Error::new(MAGIC.len() + 4, "empty program"));
+    }
+    for (pc, Instruction { offset, step }) in program.instructions.iter().enumerate() {
+        let valid_target = match *step {
+            Step::Jump(target) | Step::IfZero(_, target) => target < count,
+            _ => true,
+        };
+        if !valid_target {
+            return Err(Error::new(*offset, "invalid jump target"));
+        }
+        if step
+            .successors(pc)
+            .into_iter()
+            .flatten()
+            .any(|next| next >= count)
+        {
+            return Err(Error::new(*offset, "control flow falls off end"));
+        }
+    }
+
+    let words = (count + program.slots).div_ceil(BITS);
+    let mut incoming = vec![None; count];
+    // This state includes the first (implicit) entry edge. A backedge can
+    // never make a location defined before the first instruction.
+    incoming[0] = Some(vec![0; words]);
+    let mut work = VecDeque::from([0]);
+    let mut queued = vec![false; count];
+    queued[0] = true;
+    let mut budget = MAX_VERIFY_WORK;
+    while let Some(pc) = work.pop_front() {
+        queued[pc] = false;
+        let Instruction { offset, step } = program.instructions[pc];
+        // Bound cloning, successor scanning, and each intersection. No
+        // host-dependent timing or iteration order affects acceptance.
+        budget = budget.checked_sub(2 + words * 3).ok_or(Error::new(
+            offset,
+            "control-flow verification budget exceeded",
+        ))?;
+        let mut live = incoming[pc].as_ref().expect("queued state exists").clone();
+        if let Some(write) = step.writes(pc, count) {
+            live[write / BITS] |= 1_u64 << (write % BITS);
+        }
+        for next in step.successors(pc).into_iter().flatten() {
+            if intersect(&mut incoming[next], &live) && !queued[next] {
+                queued[next] = true;
+                work.push_back(next);
+            }
+        }
+    }
+    for (pc, Instruction { offset, step }) in program.instructions.iter().enumerate() {
+        let live = incoming[pc]
+            .as_ref()
+            .ok_or(Error::new(*offset, "unreachable instruction"))?;
+        let initialized = |id: usize| live[id / BITS] & (1_u64 << (id % BITS)) != 0;
+        for Register(reg) in step.register_reads().into_iter().flatten() {
+            if !initialized(reg) {
+                return Err(Error::new(*offset, "register not initialized on all paths"));
+            }
+        }
+        if let Step::Load(slot) = step {
+            if !initialized(count + slot.0) {
+                return Err(Error::new(*offset, "local not initialized on all paths"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn execute(program: &Program, mut fuel: usize) -> Result<i64, Error> {
+    if fuel > MAX_FUEL {
+        return Err(Error::new(0, "execution fuel limit"));
+    }
+    let mut values = vec![0; program.len()];
+    let mut locals = vec![0; program.slots];
+    let mut pc = 0;
+    while let Some(Instruction { offset, step }) = program.instructions.get(pc) {
+        fuel = fuel
+            .checked_sub(1)
+            .ok_or(Error::new(*offset, "fuel exhausted"))?;
+        match *step {
+            Step::Value(value) => {
+                values[pc] = value.evaluate(&values, *offset)?;
+                pc += 1;
+            }
+            Step::Load(slot) => {
+                values[pc] = locals[slot.0];
+                pc += 1;
+            }
+            Step::Store(slot, reg) => {
+                locals[slot.0] = reg.load(&values);
+                pc += 1;
+            }
+            Step::IfZero(reg, target) => {
+                pc = if reg.load(&values) == 0 {
+                    target
+                } else {
+                    pc + 1
+                };
+            }
+            Step::Jump(target) => pc = target,
+            Step::Return(reg) => return Ok(reg.load(&values)),
+        }
+    }
+    Err(Error::new(0, "control flow falls off end"))
+}

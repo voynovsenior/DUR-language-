@@ -122,6 +122,21 @@ fn safe_c_name(name: &str) -> bool {
 }
 
 pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
+    emit_for(program, namespace, false).map(|(abi, _)| abi)
+}
+
+pub(super) fn emit_freestanding(
+    program: &Program,
+    namespace: &str,
+) -> Result<(CAbi, Vec<String>), String> {
+    emit_for(program, namespace, true)
+}
+
+fn emit_for(
+    program: &Program,
+    namespace: &str,
+    freestanding: bool,
+) -> Result<(CAbi, Vec<String>), String> {
     let n = namespace.as_bytes();
     if !(1..=24).contains(&n.len())
         || !n[0].is_ascii_lowercase()
@@ -190,11 +205,34 @@ pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
         depth(i, &calls, &mut marks)?;
     }
 
-    let stem = format!("dur_abi_v1_{namespace}");
+    let prefix = if freestanding {
+        "dur_freestanding_v1"
+    } else {
+        "dur_abi_v1"
+    };
+    let stem = format!("{prefix}_{namespace}");
     let upper = stem.to_ascii_uppercase();
-    let mut rust = RUNTIME.to_string();
+    let mut rust = String::new();
+    if freestanding {
+        rust.push_str("#![no_std]\n");
+    }
+    rust.push_str(RUNTIME);
+    rust.push_str(if freestanding {
+        FREESTANDING_BOUNDARY
+    } else {
+        HOSTED_BOUNDARY
+    });
     let mut header = format!("#ifndef {upper}_H\n#define {upper}_H\n#include <stdint.h>\n");
-    header.push_str(HEADER);
+    if freestanding {
+        header.push_str(
+            &HEADER
+                .replace("DUR_ABI_V1", "DUR_FREESTANDING_V1")
+                .replace("dur_abi_v1", "dur_freestanding_v1"),
+        );
+    } else {
+        header.push_str(HEADER);
+    }
+    let mut exports = Vec::new();
     for f in functions {
         write!(rust, "fn {}(", encoded("dur_impl_", &f.name)).unwrap();
         for (t, p) in &f.params {
@@ -217,7 +255,7 @@ pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
             "#[allow(unsafe_code)]\n#[unsafe(no_mangle)]\npub extern \"C\" fn {symbol}("
         )
         .unwrap();
-        write!(header, "dur_abi_v1_result {symbol}(").unwrap();
+        write!(header, "{prefix}_result {symbol}(").unwrap();
         if f.params.is_empty() {
             header.push_str("void");
         }
@@ -257,9 +295,10 @@ pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
             rust.push_str("        Ok(value)\n");
         }
         rust.push_str("    })\n}\n");
+        exports.push(symbol);
     }
     header.push_str("#ifdef __cplusplus\n}\n#endif\n#endif\n");
-    Ok(CAbi { rust, header, stem })
+    Ok((CAbi { rust, header, stem }, exports))
 }
 
 fn encoded(prefix: &str, name: &str) -> String {
@@ -454,7 +493,9 @@ fn dur_tick(fuel: &mut u64) -> Result<(), i64> {
     *fuel = fuel.checked_sub(1).ok_or(DUR_FUEL)?;
     Ok(())
 }
-fn dur_boundary(f: impl FnOnce() -> Result<i64, i64> + std::panic::UnwindSafe) -> DurResult {
+"#;
+
+const HOSTED_BOUNDARY: &str = r#"fn dur_boundary(f: impl FnOnce() -> Result<i64, i64> + std::panic::UnwindSafe) -> DurResult {
     match std::panic::catch_unwind(f) {
         Ok(Ok(value)) => DurResult { value, status: 0 },
         Ok(Err(status)) => DurResult { value: 0, status },
@@ -464,6 +505,14 @@ fn dur_boundary(f: impl FnOnce() -> Result<i64, i64> + std::panic::UnwindSafe) -
             std::mem::forget(payload);
             DurResult { value: 0, status: DUR_INTERNAL }
         }
+    }
+}
+"#;
+
+const FREESTANDING_BOUNDARY: &str = r#"fn dur_boundary(f: impl FnOnce() -> Result<i64, i64>) -> DurResult {
+    match f() {
+        Ok(value) => DurResult { value, status: 0 },
+        Err(status) => DurResult { value: 0, status },
     }
 }
 "#;

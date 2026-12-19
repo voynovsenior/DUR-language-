@@ -38,4 +38,6 @@ jobs:
           where cl.exe || exit /b 1
           where link.exe || exit /b 1
           rustc -vV || exit /b 1
-          cargo test --locked --offline --release --test c_abi -- --include-ignored --nocapture
+          cargo test --locked --offline --release --test c_abi --test direct_c11215 -- --include-ignored --nocapture || exit /b 1
+          cargo build --locked --offline --release --bin dur-next || exit /b 1
+          python -B tools/release/scalar_oracle215.py --compiler target/release/dur-next.exe --wrapping --cases 256 --direct-c11

@@ -27,7 +27,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | fmt [--check] FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | fmt [--check] FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | emit-direct-c11 FILE.dur | build-direct-c11 FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -452,6 +452,35 @@ fn build_direct(source: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
     publish_executable(&executable, output)
 }
 
+fn build_direct_c11(source: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
+    existing_output_check(output)?;
+    let generated = durc::next::emit_direct_c11_file(source)?;
+    let stage = Stage::new(&env::temp_dir())?;
+    let input = stage.0.join("program.c");
+    let executable = stage.0.join(format!("program{}", env::consts::EXE_SUFFIX));
+    fs::write(&input, generated)?;
+    let mut command;
+    if cfg!(windows) {
+        command = Command::new("cl.exe");
+        let mut executable_flag = OsString::from("/Fe");
+        executable_flag.push(&executable);
+        let mut object_flag = OsString::from("/Fo");
+        object_flag.push(stage.0.join("program.obj"));
+        command.args(["/nologo", "/TC", "/std:c11", "/O2"])
+            .arg(executable_flag).arg(object_flag).arg(&input);
+    } else {
+        command = Command::new("cc");
+        command.args(["-std=c11", "-O2"]).arg(&input).arg("-o").arg(&executable);
+    }
+    let built = command.current_dir(&stage.0).env("LC_ALL", "C").output()
+        .map_err(|why| format!("could not start the system C11 driver: {why}"))?;
+    if !built.status.success() {
+        return Err(format!("system C11 driver failed ({}): {}{}", built.status,
+            String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr)).into());
+    }
+    publish_executable(&executable, output)
+}
+
 fn build_c(args: &[OsString], records: bool) -> Result<(), Box<dyn Error>> {
     let (profile, rest) = Profile::select(args)?;
     let [source, namespace, output] = rest else {
@@ -661,6 +690,13 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         }
         [cmd, file] if cmd == "emit-asm-x86_64-linux" => {
             let code = durc::next::emit_direct_x86_64_linux_file(Path::new(file))?;
+            io::stdout().write_all(code.as_bytes())?;
+        }
+        [cmd, file, output] if cmd == "build-direct-c11" => {
+            build_direct_c11(Path::new(file), Path::new(output))?;
+        }
+        [cmd, file] if cmd == "emit-direct-c11" => {
+            let code = durc::next::emit_direct_c11_file(Path::new(file))?;
             io::stdout().write_all(code.as_bytes())?;
         }
         [cmd, file] if cmd == "emit-rust" => {

@@ -143,7 +143,7 @@ def confirm_path(compiler, path, label, root, env, fallback, cases):
             raise ValueError(f"{label} selected the wrong backend for {source_name}")
 
 
-def run(compiler, cases, root, env, direct=False):
+def run(compiler, cases, root, env, direct=False, direct_c11=False):
     verified, fallback = root / "verified.dur", root / "fallback.dur"
     verified.write_text(source(cases, False), encoding="utf-8")
     fallback.write_text(source(cases, True), encoding="utf-8")
@@ -167,14 +167,20 @@ def run(compiler, cases, root, env, direct=False):
             raise ValueError(f"{label}: mismatch {witness!r}; status={result.returncode} "
                              f"stdout={result.stdout[:300]!r} stderr={result.stderr[:800]!r}")
         paths.append(label)
+    direct_modes = []
     if direct:
-        executable = root / "direct-elf"
-        compiled = invoke(compiler, ["build-direct", verified, executable], root, env)
+        direct_modes.append(("direct-x86_64-linux", "build-direct"))
+    if direct_c11:
+        direct_modes.append(("direct-c11", "build-direct-c11"))
+    for label, command in direct_modes:
+        executable = root / (label + (".exe" if os.name == "nt" else ""))
+        compiled = invoke(compiler, [command, verified, executable], root, env)
         if compiled.returncode or compiled.stderr or not executable.is_file():
-            raise ValueError(f"could not build verified direct assembly: {compiled.stderr[:800]}")
-        with executable.open("rb") as binary:
-            if binary.read(4) != b"\x7fELF":
-                raise ValueError("the direct backend did not produce an ELF program")
+            raise ValueError(f"{label} failed to build: {compiled.stderr[:800]}")
+        if command == "build-direct":
+            with executable.open("rb") as binary:
+                if binary.read(4) != b"\x7fELF":
+                    raise ValueError("the direct backend did not produce an ELF program")
         output = invoke(executable, [], root, env)
         if output.returncode or output.stderr or output.stdout != expected:
             diverged = None
@@ -184,10 +190,10 @@ def run(compiler, cases, root, env, direct=False):
                     diverged = cases[index - 1]
             except ValueError:
                 pass
-            raise ValueError(f"direct-x86_64-linux: mismatch {diverged!r}; "
+            raise ValueError(f"{label}: mismatch {diverged!r}; "
                              f"status={output.returncode} stdout={output.stdout[:300]!r} "
                              f"stderr={output.stderr[:800]!r}")
-        paths.append("direct-x86_64-linux")
+        paths.append(label)
     return paths
 
 
@@ -199,6 +205,8 @@ def main():
     parser.add_argument("--wrapping", action="store_true")
     parser.add_argument("--direct", action="store_true",
                         help="also verify direct native GNU/Linux x86-64 lowering")
+    parser.add_argument("--direct-c11", action="store_true",
+                        help="also verify direct native lowering via a system C11 compiler")
     args = parser.parse_args()
     if not (0 <= args.seed < 2 ** 32 and 32 <= args.cases <= 256):
         parser.error("seed must be uint32; cases must be 32..256")
@@ -216,7 +224,7 @@ def main():
                     or version.stdout.strip() != "DUR Next 2.1.5-dev"):
                 raise ValueError("unexpected compiler version")
             cases = vectors(args.seed, args.cases, args.wrapping)
-            paths = run(compiler, cases, root, env, args.direct)
+            paths = run(compiler, cases, root, env, args.direct, args.direct_c11)
         state.update(passed=True, paths=paths, observations=len(paths) * len(cases),
                      operations=sorted({case.op for case in cases}))
     except (OSError, ValueError, subprocess.SubprocessError) as err:

@@ -78,7 +78,7 @@ jobs:
       - name: Build native CLI
         run: cargo build --locked --offline --release --bin dur-next --bin dur
       - name: Compare scalar execution against a separate integer model
-        run: ${{ matrix.python }} -B tools/release/scalar_oracle215.py --compiler ${{ matrix.binary }} --wrapping --cases 256 ${{ runner.os == 'Linux' && '--direct' || '' }}
+        run: ${{ matrix.python }} -B tools/release/scalar_oracle215.py --compiler ${{ matrix.binary }} --wrapping --cases 256 ${{ runner.os == 'Linux' && '--direct --direct-c11' || (runner.os == 'macOS' && '--direct-c11' || '') }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Compare typed inventory reference with its independent model

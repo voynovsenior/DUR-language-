@@ -79,6 +79,12 @@ pub fn emit_direct_x86_64_linux_file(entry: &Path) -> Result<String, String> {
     check_deterministic_program(&mut program)?.emit_direct_x86_64_linux()
 }
 
+/// Emit the bounded verified integer subset as standalone portable C11.
+pub fn emit_direct_c11_file(entry: &Path) -> Result<String, String> {
+    let mut program = project::load(entry)?;
+    check_deterministic_program(&mut program)?.emit_direct_c11()
+}
+
 fn check_deterministic_program(
     program: &mut ast::Program,
 ) -> Result<scalar_ir::VerifiedProgram, String> {

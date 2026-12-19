@@ -5,13 +5,13 @@
     {
       "id": "language.spec-conformance",
       "status": "blocked",
-      "reason": "Executable draft inventories cover named parts of the language, not the complete stable profile. A frozen full specification and complete conformance inventory have not been independently verified.",
+      "reason": "Typed const, inferred locals, Unicode scalars, signed and unsigned 64-bit arithmetic, checked casts, procedures and bounded collections have executable development fixtures. General typed literal contexts, other widths, full patterns, concurrency and the complete reviewed rule/case inventory remain incomplete.",
       "evidence": []
     },
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Named whole-place loan contracts and bounded scalar field loans are checked. Local record subtree moves, nested affine Option and Result, and by-value affine record calls now have bounded checked implementations. General projection lifetimes and destruction semantics remain unverified.",
+      "reason": "Local record subtree moves, nested affine Option and Result, and by-value affine record calls are checked in bounded profiles. Explicit drop has exactly-once development witnesses. General projection lifetimes, deterministic destruction across all owning types and structured concurrency remain unverified.",
       "evidence": []
     },
     {
@@ -29,25 +29,25 @@
     {
       "id": "language.modules-visibility-packages",
       "status": "blocked",
-      "reason": "Scoped visibility, locked workspace import edges and independent scalar signatures have executable checks. One pinned pure scalar provider can be linked natively from a separate DUR consumer on GNU/Linux x86-64. General module linkage and portable package compatibility remain unverified.",
+      "reason": "Scoped visibility, locked workspace import edges and independent scalar signatures have executable checks. Selected source-isolated scalar providers run on Linux, Mac and Windows development targets. General portable linkage, package compatibility and a complete resolver are not established.",
       "evidence": []
     },
     {
       "id": "language.effects-profiles",
       "status": "blocked",
-      "reason": "Transitive pure checks and a restricted deterministic native profile reject unsupported host calls and types. General capability effects, complete profile rules and a production consensus model remain unverified.",
+      "reason": "Transitive effect checking now includes acquisition and use of an opaque read-only storage authority. General capability effects, complete profile rules, revocation and a production consensus model remain unverified.",
       "evidence": []
     },
     {
       "id": "compiler.verified-ir",
       "status": "blocked",
-      "reason": "Verified IR handles the deterministic scalar profile and selected ordinary functions including finite floats, one-dimensional scalar array reads and writes, and flat scalar Copy records. Other ordinary functions can still use the checked AST; whole-profile equivalence and differential verification are incomplete.",
+      "reason": "Verified integer and Boolean control flow has independent Python arithmetic observations and Rust, checked-AST, x86-64 assembly and C11 developer paths. Bounded aggregates and regular native fallback still cover different slices. Whole-profile equivalence and exact stable acceptance remain incomplete.",
       "evidence": []
     },
     {
       "id": "compiler.native-abi",
       "status": "blocked",
-      "reason": "Bounded C interfaces, freestanding objects and QEMU probes give development evidence on selected platforms; pinned scalar provider linkage is explicitly GNU/Linux x86-64 only. General layout, complete target interoperability and real hardware support remain unverified.",
+      "reason": "Selected native C interfaces, freestanding objects, QEMU witnesses and an independent GNU/Linux x86-64 scalar ELF path have development evidence. Direct C11 is a bounded scalar build path, not general data ABI support. Complete target interoperability and real hardware support remain unverified.",
       "evidence": []
     },
     {
@@ -59,13 +59,13 @@
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Bounded bytes, UTF-8 scalar operations, selected collections, codecs and host calls are useful slices, not a fully specified or independently verified cross-platform library.",
+      "reason": "Immutable vectors for five concrete scalar types, opaque storage reads, bounded bytes and UTF-8/decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
       "evidence": []
     },
     {
       "id": "tooling.compatibility",
       "status": "blocked",
-      "reason": "Versioned CLI and developer-to-developer migration have executable checks, including old and new wire readers and toolchain-free diagnostics. The complete stable compatibility policy and exact clean-install matrix remain unverified.",
+      "reason": "Toolchain-free diagnostics, local syntax reuse, layout-only formatting, batch execution and developer wire migration are checked in development. Complete IDE/debug/tooling contracts and exact stable clean-install compatibility remain unverified.",
       "evidence": []
     },
     {
@@ -95,13 +95,13 @@
     {
       "id": "compiler.performance-regression",
       "status": "blocked",
-      "reason": "Paired exact development builds measure scoped edit p95 and other reference workloads without approving thresholds. Independently reviewed fixed-runner budgets and complete incremental performance evidence remain absent.",
+      "reason": "The local check session reuses immutable syntax and reports identical fresh diagnostics for edited inputs. Paired development workloads observe timings without approving thresholds. Full incremental semantic/codegen performance and independently reviewed dedicated-runner budgets remain absent.",
       "evidence": []
     },
     {
       "id": "ecosystem.reference-projects",
       "status": "blocked",
-      "reason": "Development reference workloads cover a scoped workspace, a source-isolated scalar provider, bounded ledger replay and minimal QEMU boot witnesses. They do not prove the full required application or platform set.",
+      "reason": "Development examples include an inventory reference with typed read authority and immutable vectors, source-isolated scalar providers, bounded ledger replay and minimal QEMU boot witnesses. The full required application, production consensus, operating system and physical platform evidence remains outstanding.",
       "evidence": []
     }
   ]

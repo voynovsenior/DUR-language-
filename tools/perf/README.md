@@ -219,3 +219,17 @@ PATH. The harness requires identical diagnostics, including a stale
 signature rejection, and checks reuse counters before reporting timings.
 This local comparison includes fresh-process startup and excludes the
 one-time session startup; it is not a release regression threshold.
+
+### Direct scalar native backends
+
+```sh
+python3 tools/perf/direct_backends215.py --compiler target/release/dur-next --samples 20 --cases 192 --direct
+```
+
+Omit `--direct` away from GNU/Linux x86-64. The benchmark builds and runs
+the exact same arithmetic oracle program, interleaves backends, discards one
+warmup pass, and compares outputs before reporting each sample. It measures
+elapsed build time, process-inclusive execution time and bytes of the output
+file. This is a fixed local workload with different host compiler drivers and
+optimization strategies; it is not an approved release regression budget or
+a prediction about entire projects.

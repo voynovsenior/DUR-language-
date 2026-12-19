@@ -26,6 +26,7 @@ pub enum Type {
     /// Source-only local placeholder; erased after normal type checking.
     Auto(usize),
     Void,
+    Never,
     CastError,
     Int,
     Float,

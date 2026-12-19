@@ -82,6 +82,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-SCALAR-NEVER": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -1755,6 +1760,70 @@
       "expected": {
         "stage": "load",
         "message": "main.dur: byte 23: cast target must be int, float64, char or bool"
+      }
+    },
+    {
+      "id": "never-procedure-call-satisfies-no-fallthrough",
+      "rule": "DUR-SCALAR-NEVER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "never halt(){loop{}} int main(){halt();}"
+      },
+      "expected": null
+    },
+    {
+      "id": "never-call-is-metered",
+      "rule": "DUR-SCALAR-NEVER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "never halt(){loop{}} int main(){halt();}"
+      },
+      "expected": {
+        "exit": 1,
+        "stderr": "DUR: execution limit: statement and loop budget exhausted\n",
+        "stdout": ""
+      }
+    },
+    {
+      "id": "never-not-entered-through-inactive-branch",
+      "rule": "DUR-SCALAR-NEVER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "never halt(){loop{}} int main(){if(false){halt();}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
+      }
+    },
+    {
+      "id": "never-no-return",
+      "rule": "DUR-SCALAR-NEVER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "never halt(){return;}int main(){return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "halt: never procedure cannot use return"
+      }
+    },
+    {
+      "id": "never-no-fallthrough",
+      "rule": "DUR-SCALAR-NEVER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "never halt(){}int main(){return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "halt: not all paths provably return (a while loop alone does not count)"
       }
     }
   ]

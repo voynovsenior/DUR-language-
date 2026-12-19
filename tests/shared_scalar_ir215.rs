@@ -1610,3 +1610,55 @@ fn verified_checked_casts_produce_exact_results_and_propagate_errors() {
         );
     }
 }
+
+#[test]
+fn never_calls_have_verified_terminators_and_preserve_budget_traps() {
+    let dir = Temp::new();
+    let src = dir.0.join("never.dur");
+    let halt = "never halt(int input){loop{if(input==2){int trap=1/0;}}}";
+    for (body, expected, reason) in [
+        ("if(false){halt(0);}return 42;", Some("42"), ""),
+        ("halt(2);", None, "division by zero"),
+        ("halt(0);", None, "statement and loop budget exhausted"),
+    ] {
+        fs::write(&src, format!("{halt} int main(){{{body}}}")).unwrap();
+        let generated = cli("emit-rust", None, &src);
+        assert!(generated.status.success(), "{generated:?}");
+        let rendered = String::from_utf8_lossy(&generated.stdout);
+        assert!(rust_body(&rendered, "dur_fn_6d61696e").contains("enum DurBlock"));
+        let run = cli("run", Some("speed"), &src);
+        if let Some(value) = expected {
+            assert!(run.status.success(), "{run:?}");
+            assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), value);
+        } else {
+            assert_eq!(run.status.code(), Some(1), "{run:?}");
+            assert!(run.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&run.stderr).contains(reason),
+                "{run:?}"
+            );
+        }
+    }
+    for (source, reason) in [
+        (
+            "never f(){return;} int main(){return 42;}",
+            "never procedure cannot use return",
+        ),
+        (
+            "never f(){} int main(){return 42;}",
+            "not all paths provably return",
+        ),
+        (
+            "never f(){loop{}} int main(){auto local=f();return 0;}",
+            "never cannot occupy",
+        ),
+    ] {
+        fs::write(&src, source).unwrap();
+        let result = cli("check-json", None, &src);
+        assert_eq!(result.status.code(), Some(1), "{source}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains(reason),
+            "{result:?}"
+        );
+    }
+}

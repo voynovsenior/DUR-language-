@@ -3,7 +3,7 @@
    The byte lexer and static constraints are defined in the accompanying text. *)
 
 unit          = function, { function }, end-of-input ;
-function      = (scalar-type | "void"), function-name, "(", [ parameters ], ")", block ;
+function      = (scalar-type | "void" | "never"), function-name, "(", [ parameters ], ")", block ;
 function-name = "main" | identifier ;
 parameters    = parameter, { ",", parameter } ;
 parameter     = scalar-type, identifier ;

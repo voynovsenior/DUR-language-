@@ -109,6 +109,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::Bool => "bool".into(),
         Type::Char => "char".into(),
         Type::Void => "()".into(),
+        Type::Never => "!".into(),
         Type::CastError => "DurCastError".into(),
         Type::Bytes => "dur_host::Bytes".into(),
         Type::Text => "dur_host::Text".into(),

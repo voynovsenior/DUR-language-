@@ -743,6 +743,8 @@ impl<'a> Parser<'a> {
             Type::CastError
         } else if self.accept(Token::Name("void")) {
             Type::Void
+        } else if self.accept(Token::Name("never")) {
+            Type::Never
         } else if self.accept(Token::Name("char")) {
             Type::Char
         } else if self.accept(Token::Name("IntVec")) {

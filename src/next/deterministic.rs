@@ -65,7 +65,7 @@ impl Profile<'_> {
         let admitted = match value {
             Type::Int | Type::Bool => true,
             Type::Float | Type::Char | Type::CastError => self.native,
-            Type::Void => self.native && context == "return type",
+            Type::Void | Type::Never => self.native && context == "return type",
             Type::Named(name) => self.native && (self.record)(name),
             Type::Array(item, len) if self.native => {
                 (1..=64).contains(len)

@@ -183,6 +183,7 @@ impl Argument {
             Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
             Type::Auto(_)
             | Type::Void
+            | Type::Never
             | Type::CastError
             | Type::Char
             | Type::Array(..)
@@ -315,8 +316,8 @@ impl<'a> Checker<'a> {
     }
 
     fn return_type(&self, ty: &Type) -> Result<Type, String> {
-        if *ty == Type::Void {
-            Ok(Type::Void)
+        if matches!(ty, Type::Void | Type::Never) {
+            Ok(ty.clone())
         } else {
             self.local_type(ty)
         }
@@ -379,6 +380,7 @@ impl<'a> Checker<'a> {
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
             Type::Void => Err("void cannot occupy a local binding or parameter".into()),
+            Type::Never => Err("never cannot occupy a local binding or parameter".into()),
             Type::Named(name) => {
                 if let Some(&cells) = self.enum_cells.get(name.as_str()) {
                     return Ok(cells);
@@ -1310,10 +1312,18 @@ impl<'a> Checker<'a> {
                     false
                 }
                 Stmt::CallStatement(call) => {
-                    require(&self.expr(call)?, &Type::Void, "standalone procedure call")?;
-                    false
+                    let result = self.expr(call)?;
+                    if result == Type::Never {
+                        true
+                    } else {
+                        require(&result, &Type::Void, "standalone procedure call")?;
+                        false
+                    }
                 }
                 Stmt::Return(exp) => {
+                    if *returns == Type::Never {
+                        return Err("never procedure cannot use return".into());
+                    }
                     if *returns == Type::Void && !matches!(exp, Expr::Unit) {
                         return Err("void procedure must return without a value".into());
                     }

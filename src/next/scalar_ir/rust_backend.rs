@@ -66,6 +66,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
         Ty::Bool => "bool".into(),
         Ty::Char => "char".into(),
         Ty::Void => "()".into(),
+        Ty::Never => "!".into(),
         Ty::CastError => "DurCastError".into(),
         Ty::CheckedIndex(..) => "usize".into(),
         Ty::CapturedField(_) => "()".into(),
@@ -91,6 +92,7 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
         Ty::Int => "0i64".into(),
         Ty::Bool => "false".into(),
         Ty::Void => "()".into(),
+        Ty::Never => unreachable!("never cannot be a verified operand slot"),
         Ty::CastError => "DurCastError::OutOfRange".into(),
         Ty::Char => r#"'\0'"#.into(),
         Ty::CheckedIndex(..) | Ty::CapturedField(_) => {
@@ -357,6 +359,11 @@ pub(super) fn emit_function(
         }
         match block.exit {
             Exit::End => unreachable!("verified terminator"),
+            Exit::NeverCall(id) => {
+                let count = signatures[id].params.len();
+                let args = stack.split_off(stack.len() - count).join(", ");
+                writeln!(out, "                {}({args});", names[id]).unwrap();
+            }
             Exit::Return => {
                 let value = pop(&mut stack);
                 writeln!(out, "                return {value};").unwrap();

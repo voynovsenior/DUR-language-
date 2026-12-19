@@ -17,6 +17,7 @@ type Loops = Option<(Id, Id)>; // (break, continue)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ty {
     Void,
+    Never,
     CastError,
     Int,
     Bool,
@@ -294,6 +295,7 @@ impl Ty {
             Type::Char if mode == Mode::Native => Some(Self::Char),
             Type::CastError if mode == Mode::Native => Some(Self::CastError),
             Type::Void if mode == Mode::Native => Some(Self::Void),
+            Type::Never if mode == Mode::Native => Some(Self::Never),
             Type::Float if mode == Mode::Native => Some(Self::Float),
             Type::Named(name) if mode == Mode::Native => {
                 Some(Self::Record(*records.ids.get(name.as_str())?))
@@ -347,6 +349,9 @@ impl Ty {
             }
             Self::Sum(_) if mode == Mode::Deterministic => Err(format!(
                 "tagged sum {context} are not allowed in deterministic IR"
+            )),
+            Self::Never if mode == Mode::Deterministic => Err(format!(
+                "never {context} are not allowed in deterministic IR"
             )),
             Self::Void if mode == Mode::Deterministic => Err(format!(
                 "void {context} are not allowed in deterministic IR"
@@ -416,6 +421,7 @@ enum Exit {
     If(Id, Id),
     Match(SumShape, [Id; 2]),
     Try(SumShape, Id), // Success edge; failure returns its residual from the function.
+    NeverCall(Id),     // Checked call with no continuation or result value.
     Return,
 }
 #[derive(Debug)]
@@ -909,6 +915,18 @@ impl Builder<'_> {
                         .push(Op::WriteIndexed(place, bin.is_some()));
                 }
                 Stmt::CallStatement(call) => {
+                    if let Expr::Call(name, args) = call {
+                        if let Some(&callee) = self.ids.get(name.as_str()) {
+                            if self.signatures[callee].ret == Ty::Never {
+                                for arg in args {
+                                    i = self.expr(i, arg)?;
+                                }
+                                self.g.blocks[i].exit = Exit::NeverCall(callee);
+                                at = None;
+                                continue;
+                            }
+                        }
+                    }
                     i = self.expr(i, call)?;
                     self.g.blocks[i].ops.push(Op::DiscardUnit);
                 }
@@ -1396,6 +1414,9 @@ fn verify(
     // scalar slot types costs at most 64 checks per word.
     sig.ret.check_mode(mode, "types", records)?;
     for &ty in &g.locals {
+        if ty == Ty::Never {
+            return Err("never cannot be an IR slot type".into());
+        }
         ty.check_mode(mode, "types", records)?;
     }
     if !g.locals.starts_with(&sig.params) {
@@ -1677,6 +1698,9 @@ fn verify(
                 }
                 Op::Call(id) => {
                     let f = sigs.get(id).ok_or("unknown callee")?;
+                    if f.ret == Ty::Never {
+                        return Err("never call must be a terminating IR edge".into());
+                    }
                     budget.charge(f.params.len())?;
                     f.ret.check_mode(mode, "calls", records)?;
                     for &t in f.params.iter().rev() {
@@ -1689,7 +1713,26 @@ fn verify(
         }
         let targets = match block.exit {
             Exit::End => return Err("control reaches function end without a value".into()),
+            Exit::NeverCall(id) => {
+                let function = sigs.get(id).ok_or("unknown never callee")?;
+                if function.ret != Ty::Never {
+                    return Err("terminating IR call must return never".into());
+                }
+                function.ret.check_mode(mode, "calls", records)?;
+                budget.charge(function.params.len())?;
+                for &arg in function.params.iter().rev() {
+                    arg.check_mode(mode, "calls", records)?;
+                    pop(&mut stack, arg)?;
+                }
+                if !stack.is_empty() {
+                    return Err("unexpected operands at terminating IR call".into());
+                }
+                [None, None]
+            }
             Exit::Return => {
+                if sig.ret == Ty::Never {
+                    return Err("never function cannot have an IR return edge".into());
+                }
                 pop(&mut stack, sig.ret)?;
                 if !stack.is_empty() {
                     return Err("extra values at return".into());
@@ -1784,7 +1827,7 @@ fn verify_metering(g: &Graph) -> R<()> {
     let targets = |id: Id| match g.blocks[id].exit {
         Exit::Jump(j) | Exit::Try(_, j) => [Some(j), None],
         Exit::If(t, f) | Exit::Match(_, [t, f]) => [Some(t), Some(f)],
-        Exit::End | Exit::Return => [None, None],
+        Exit::End | Exit::Return | Exit::NeverCall(_) => [None, None],
     };
     let mut degree = vec![0usize; g.blocks.len()];
     let mut remaining = 0;

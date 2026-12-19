@@ -1759,7 +1759,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "main.dur: byte 23: cast target must be int, uint64, float64, char or bool, or a supported narrow integer"
+        "message": "main.dur: byte 23: cast target must be int, uint64, float64, char or bool, or a supported narrow integer or float32"
       }
     },
     {
@@ -2126,6 +2126,61 @@
       "expected": {
         "stage": "load",
         "message": "main.dur: byte 20: integer literal out of uint32 range"
+      }
+    },
+    {
+      "id": "float32-direct-literal-rounding",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "float32 v(){return 1.0000000596046448;} int main(){match(cast<float64>(v())){Result::Ok(w)=>{if(w==1.00000011920928955078125){return 42;}return 0;},Result::Err(e)=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "float32-explicit-narrowing-is-exact",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(cast<float32>(16777217)){Result::Ok(v)=>{return 0;},Result::Err(e)=>{if(e==CastError::OutOfRange){return 42;}return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "float32-overflow-traps",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 a=3.4028234663852886e38;float32 b=2.0;match(cast<int>(a*b)){Result::Ok(x)=>{return x;},Result::Err(e)=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: multiplication overflow\n"
+      }
+    },
+    {
+      "id": "float32-nonfinite-literal",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 x=4.0e38;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 21: float32 literal must be finite"
       }
     }
   ]

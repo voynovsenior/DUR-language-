@@ -28,6 +28,7 @@ enum Ty {
     Bool,
     Char,
     Float,
+    Float32,
     Array(Atom, usize),
     Record(Id),
     Sum(SumShape),
@@ -44,6 +45,7 @@ enum Atom {
     Bool,
     Char,
     Float,
+    Float32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +278,7 @@ impl Atom {
             Self::Narrow(kind) => Type::Narrow(kind),
             Self::Bool => Type::Bool,
             Self::Float => Type::Float,
+            Self::Float32 => Type::Float32,
             Self::Char => Type::Char,
         }
     }
@@ -293,6 +296,7 @@ impl Atom {
             Type::Char => Some(Self::Char),
             Type::CastError => Some(Self::CastError),
             Type::Float => Some(Self::Float),
+            Type::Float32 => Some(Self::Float32),
             _ => None,
         }
     }
@@ -310,6 +314,7 @@ impl Ty {
             Type::Void if mode == Mode::Native => Some(Self::Void),
             Type::Never if mode == Mode::Native => Some(Self::Never),
             Type::Float if mode == Mode::Native => Some(Self::Float),
+            Type::Float32 if mode == Mode::Native => Some(Self::Float32),
             Type::Named(name) if mode == Mode::Native => {
                 Some(Self::Record(*records.ids.get(name.as_str())?))
             }
@@ -331,6 +336,7 @@ impl Ty {
             Self::Char => Some(Atom::Char),
             Self::CastError => Some(Atom::CastError),
             Self::Float => Some(Atom::Float),
+            Self::Float32 => Some(Atom::Float32),
             _ => None,
         }
     }
@@ -344,6 +350,7 @@ impl Ty {
             Atom::Char => Self::Char,
             Atom::CastError => Self::CastError,
             Atom::Float => Self::Float,
+            Atom::Float32 => Self::Float32,
         }
     }
 
@@ -385,6 +392,9 @@ impl Ty {
             Self::Char if mode == Mode::Deterministic => Err(format!(
                 "Char {context} are not allowed in deterministic IR"
             )),
+            Self::Float32 if mode == Mode::Deterministic => Err(format!(
+                "Float32 {context} are not allowed in deterministic IR"
+            )),
             Self::Float if mode == Mode::Deterministic => Err(format!(
                 "Float {context} are not allowed in deterministic IR"
             )),
@@ -404,7 +414,7 @@ impl Ty {
     }
 
     fn numeric(self) -> bool {
-        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Float)
+        matches!(self, Self::Int | Self::UInt | Self::Narrow(_) | Self::Float | Self::Float32)
     }
 }
 
@@ -422,6 +432,7 @@ enum Op {
     Cast(Atom),
     CastError,
     Float(u64), // Exact IEEE binary64 bits, verified finite before emission.
+    Float32(u32), // Exact IEEE binary32 bits.
     Read(Id),
     Write(Id),
     Unary(Unary),
@@ -1073,6 +1084,7 @@ impl Builder<'_> {
                 Ok(Ty::Sum(SumShape::Result(target, Atom::CastError)))
             }
             Expr::Float(_) => Ok(Ty::Float),
+            Expr::Float32(_) => Ok(Ty::Float32),
             Expr::Array(items) => {
                 let first = items.first().ok_or("IR array literal cannot be empty")?;
                 let atom = self
@@ -1189,6 +1201,7 @@ impl Builder<'_> {
                 Op::CodePoint
             }
             Expr::Float(value) => Op::Float(value.to_bits()),
+            Expr::Float32(value) => Op::Float32(value.to_bits()),
             Expr::Name(n, _) => Op::Read(self.lookup(n)?),
             Expr::Array(items) => {
                 for item in items {
@@ -1564,6 +1577,13 @@ fn verify(
                     Ty::Char.check_mode(mode, "conversions", records)?;
                     pop(&mut stack, Ty::Char)?;
                     stack.push(Ty::Int);
+                }
+                Op::Float32(bits) => {
+                    Ty::Float32.check_mode(mode, "literals", records)?;
+                    if !f32::from_bits(bits).is_finite() {
+                        return Err("Float32 literal must be finite in IR".into());
+                    }
+                    stack.push(Ty::Float32);
                 }
                 Op::Float(bits) => {
                     if mode == Mode::Deterministic {

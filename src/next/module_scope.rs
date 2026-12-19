@@ -399,6 +399,7 @@ impl Resolver<'_> {
             Type::Param(_)
             | Type::Int
             | Type::Float
+            | Type::Float32
             | Type::IntVec
             | Type::Vector(_)
             | Type::IntResult
@@ -557,6 +558,7 @@ impl Resolver<'_> {
             | Expr::Float(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+            | Expr::Float32(_)
             | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::Narrow(..)

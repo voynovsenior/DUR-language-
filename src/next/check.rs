@@ -48,7 +48,7 @@ struct Checker<'a> {
 }
 
 fn numeric(t: &Type) -> bool {
-    t.integer() || *t == Type::Float
+    t.integer() || matches!(t, Type::Float | Type::Float32)
 }
 
 fn scalar(t: &Type) -> bool {
@@ -208,6 +208,7 @@ impl Argument {
             | Type::StorageReadCap
             | Type::Vector(_)
             | Type::Narrow(_)
+            | Type::Float32
             | Type::Array(..)
             | Type::Option(_)
             | Type::Result(..)
@@ -746,6 +747,8 @@ impl<'a> Checker<'a> {
             Expr::UInt(_) => Type::UInt,
             Expr::Narrow(kind, value) if kind.admits(*value) => Type::Narrow(*kind),
             Expr::Narrow(..) => return Err("narrow integer literal is out of range".into()),
+            Expr::Float32(value) if value.is_finite() => Type::Float32,
+            Expr::Float32(_) => return Err("float32 literal must be finite".into()),
             Expr::Float(value) if value.is_finite() => Type::Float,
             Expr::Float(_) => return Err("float64 literal must be finite".into()),
             Expr::Bool(_) => Type::Bool,

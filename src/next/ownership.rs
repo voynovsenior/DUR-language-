@@ -393,6 +393,7 @@ impl<'a> Graph<'a> {
             | Expr::Int(_)
             | Expr::Bool(_)
             | Expr::Char(_)
+            | Expr::Float32(_)
             | Expr::VectorNew(_)
             | Expr::UInt(_)
             | Expr::Narrow(..)

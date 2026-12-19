@@ -33,6 +33,7 @@ pub enum Type {
     UInt,
     Narrow(NarrowInt),
     Float,
+    Float32,
     IntVec,
     Vector(VectorElement),
     IntResult,
@@ -208,9 +209,10 @@ impl Type {
         }
         matches!(
             (self, source),
-            (Self::Int, Self::Int | Self::UInt | Self::Float | Self::Char | Self::Bool)
+            (Self::Int, Self::Int | Self::UInt | Self::Float | Self::Float32 | Self::Char | Self::Bool)
                 | (Self::UInt, Self::UInt | Self::Int)
-                | (Self::Float, Self::Int | Self::Float)
+                | (Self::Float, Self::Int | Self::Float | Self::Float32)
+                | (Self::Float32, Self::Int | Self::Float | Self::Float32)
                 | (Self::Char, Self::Int | Self::Char)
                 | (Self::Bool, Self::Int | Self::Bool)
         )
@@ -230,6 +232,7 @@ impl Type {
                 | Self::UInt
                 | Self::Narrow(_)
                 | Self::Float
+                | Self::Float32
                 | Self::Bool
                 | Self::Char
                 | Self::CastError
@@ -480,6 +483,7 @@ pub enum Expr {
     UInt(u64),
     Narrow(NarrowInt, i64),
     Float(f64),
+    Float32(f32),
     Bool(bool),
     Char(char),
     Text(String),

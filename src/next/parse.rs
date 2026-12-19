@@ -14,7 +14,7 @@ enum Token<'a> {
     IntMinMagnitude,
     UIntMagnitude(u64),
     IntegerTooLarge,
-    Float(f64),
+    Float(f64, &'a str),
     Char(char),
     Text(&'a str),
     Sym(&'a str),
@@ -381,7 +381,7 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
         if !value.is_finite() {
             return Err(error(start, "float64 literal is out of finite range"));
         }
-        Token::Float(value)
+        Token::Float(value, &source[start..end])
     } else {
         integer_token(&bytes[digits..end], start, radix)?
     };
@@ -534,7 +534,7 @@ struct Parser<'a> {
     scoped_exports: Option<BTreeSet<String>>,
     constant_scopes: Vec<BTreeMap<String, Option<constant::Value>>>,
     track_constants: bool,
-    integer_return: Option<(ContextInteger, bool)>,
+    numeric_return: Option<(ContextNumeric, bool)>,
     // The result type precedes bounds in the surface grammar. A preliminary
     // syntax scan is discarded before creating any ordinary Function AST.
     scan_result_type: bool,
@@ -570,19 +570,21 @@ impl Measured {
 }
 
 #[derive(Clone, Copy)]
-enum ContextInteger {
+enum ContextNumeric {
     UInt,
     Narrow(NarrowInt),
+    Float32,
 }
 
-fn integer_context(kind: &Type) -> Option<(ContextInteger, bool)> {
+fn numeric_context(kind: &Type) -> Option<(ContextNumeric, bool)> {
     let (kind, array) = match kind {
         Type::Array(item, _) => (item.as_ref(), true),
         kind => (kind, false),
     };
     Some((match kind {
-        Type::UInt => ContextInteger::UInt,
-        Type::Narrow(kind) => ContextInteger::Narrow(*kind),
+        Type::UInt => ContextNumeric::UInt,
+        Type::Narrow(kind) => ContextNumeric::Narrow(*kind),
+        Type::Float32 => ContextNumeric::Float32,
         _ => return None,
     }, array))
 }
@@ -592,9 +594,9 @@ impl<'a> Parser<'a> {
         self.tokens.get(at).map_or(Token::Eof, |token| token.token)
     }
 
-    fn contextual_integer_literal(
+    fn contextual_numeric_literal(
         &mut self,
-        kind: ContextInteger,
+        kind: ContextNumeric,
         endings: &[Token<'a>],
     ) -> Result<Option<Measured>, String> {
         let start = self.pos;
@@ -603,15 +605,8 @@ impl<'a> Parser<'a> {
             self.guard_depth(literal - start + 1, "expression")?;
             literal += 1;
         }
-        let negative = matches!(kind, ContextInteger::Narrow(_)) && self.token_at(literal) == Token::Sym("-");
+        let negative = matches!(kind, ContextNumeric::Narrow(_) | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
         let digits = literal + usize::from(negative);
-        let magnitude = match self.token_at(digits) {
-            Token::Int(value) => Some(value as u64),
-            Token::IntMinMagnitude => Some(i64::MIN.unsigned_abs()),
-            Token::UIntMagnitude(value) => Some(value),
-            Token::IntegerTooLarge => None,
-            _ => return Ok(None),
-        };
         let mut end = digits + 1;
         for _ in start..literal {
             if self.token_at(end) != Token::Sym(")") {
@@ -622,10 +617,29 @@ impl<'a> Parser<'a> {
         if !endings.contains(&self.token_at(end)) {
             return Ok(None);
         }
+        if matches!(kind, ContextNumeric::Float32) {
+            let Token::Float(_, raw) = self.token_at(digits) else {
+                return Ok(None);
+            };
+            // Parse the source decimal directly to f32; casting an already
+            // rounded f64 would double-round some halfway literals.
+            let value = raw.parse::<f32>().ok().filter(|v| v.is_finite())
+                .ok_or_else(|| error(self.tokens[digits].byte, "float32 literal must be finite"))?;
+            self.pos = end;
+            return Ok(Some(Measured::leaf(Expr::Float32(if negative { -value } else { value }))));
+        }
+        let magnitude = match self.token_at(digits) {
+            Token::Int(value) => Some(value as u64),
+            Token::IntMinMagnitude => Some(i64::MIN.unsigned_abs()),
+            Token::UIntMagnitude(value) => Some(value),
+            Token::IntegerTooLarge => None,
+            _ => return Ok(None),
+        };
         let fail = |name| error(self.tokens[digits].byte, format!("integer literal out of {name} range"));
         let expr = match kind {
-            ContextInteger::UInt => Expr::UInt(magnitude.ok_or_else(|| fail("uint64"))?),
-            ContextInteger::Narrow(tag) => {
+            ContextNumeric::UInt => Expr::UInt(magnitude.ok_or_else(|| fail("uint64"))?),
+            ContextNumeric::Float32 => unreachable!("float32 handled before integer literals"),
+            ContextNumeric::Narrow(tag) => {
                 let value = magnitude
                     .and_then(|amount| i64::try_from(amount).ok())
                     .map(|amount| if negative { -amount } else { amount })
@@ -658,10 +672,10 @@ impl<'a> Parser<'a> {
         false
     }
 
-    fn contextual_value(&mut self, integer: Option<(ContextInteger, bool)>) -> Result<Expr, String> {
+    fn contextual_value(&mut self, integer: Option<(ContextNumeric, bool)>) -> Result<Expr, String> {
         match integer {
             Some((kind, false)) => {
-                if let Some(value) = self.contextual_integer_literal(kind, &[Token::Sym(";")])? {
+                if let Some(value) = self.contextual_numeric_literal(kind, &[Token::Sym(";")])? {
                     return Ok(value.expr);
                 }
             }
@@ -902,6 +916,8 @@ impl<'a> Parser<'a> {
         } else if let Some(kind) = narrow {
             self.take();
             Type::Narrow(kind)
+        } else if self.accept(Token::Name("float32")) {
+            Type::Float32
         } else if self.accept(Token::Name("float64")) {
             Type::Float
         } else if self.accept(Token::Name("bool")) {
@@ -1344,9 +1360,9 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
-                self.integer_return = integer_context(&ret);
+                self.numeric_return = numeric_context(&ret);
                 let body = self.block(0)?;
-                self.integer_return = None;
+                self.numeric_return = None;
                 let bound_equalities = std::mem::take(&mut self.projection_equalities);
                 self.allows_concrete_projection = false;
                 functions.push(Function {
@@ -1767,7 +1783,7 @@ impl<'a> Parser<'a> {
                 if self.accept(Token::Sym(";")) {
                     return Ok(Stmt::Return(Expr::Unit));
                 }
-                let expr = self.contextual_value(self.integer_return)?;
+                let expr = self.contextual_value(self.numeric_return)?;
                 self.sym(";")?;
                 return Ok(Stmt::Return(expr));
             }
@@ -1878,7 +1894,7 @@ impl<'a> Parser<'a> {
             return Ok(Stmt::UninitOwner { name });
         }
         self.sym("=")?;
-        let value = self.contextual_value(integer_context(&ty))?;
+        let value = self.contextual_value(numeric_context(&ty))?;
         self.sym(";")?;
         self.bind_in_constant_scope(&name, None);
         Ok(Stmt::Let {
@@ -1924,7 +1940,7 @@ impl<'a> Parser<'a> {
             Token::IntMinMagnitude | Token::UIntMagnitude(_) | Token::IntegerTooLarge => {
                 return Err(error(start.byte, "integer literal out of int64 range"));
             }
-            Token::Float(value) => Measured::leaf(Expr::Float(value)),
+            Token::Float(value, _) => Measured::leaf(Expr::Float(value)),
             Token::Char(value) => Measured::leaf(Expr::Char(value)),
             Token::Text(raw) => Measured::leaf(Expr::Text(text_literal(raw, start.byte + 1)?)),
             Token::Name("true") => Measured::leaf(Expr::Bool(true)),
@@ -1964,6 +1980,7 @@ impl<'a> Parser<'a> {
                         token: Token::Name("float64"),
                         ..
                     } => Type::Float,
+                    Spanned { token: Token::Name("float32"), .. } => Type::Float32,
                     Spanned {
                         token: Token::Name("char"),
                         ..
@@ -1980,7 +1997,7 @@ impl<'a> Parser<'a> {
                     other => {
                         return Err(error(
                             other.byte,
-                            "cast target must be int, uint64, float64, char or bool, or a supported narrow integer",
+                            "cast target must be int, uint64, float64, char or bool, or a supported narrow integer or float32",
                         ))
                     }
                 };
@@ -2120,7 +2137,7 @@ impl<'a> Parser<'a> {
         Ok(left)
     }
 
-    fn array_literal(&mut self, byte: usize, recursion: usize, integer: Option<ContextInteger>) -> Result<Measured, String> {
+    fn array_literal(&mut self, byte: usize, recursion: usize, integer: Option<ContextNumeric>) -> Result<Measured, String> {
         let mut items = Vec::new();
         let mut depth = 1;
         if self.peek() == Token::Sym("]") {
@@ -2131,7 +2148,7 @@ impl<'a> Parser<'a> {
                 return Err(self.fail("array literal length exceeds 64"));
             }
             let literal = if let Some(kind) = integer {
-                self.contextual_integer_literal(kind, &[Token::Sym(","), Token::Sym("]")])?
+                self.contextual_numeric_literal(kind, &[Token::Sym(","), Token::Sym("]")])?
             } else {
                 None
             };
@@ -2450,7 +2467,7 @@ pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
         scoped_exports: None,
         constant_scopes: Vec::new(),
         track_constants: source.contains("const"),
-        integer_return: None,
+        numeric_return: None,
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
@@ -2472,7 +2489,7 @@ pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<S
         scoped_exports: Some(BTreeSet::new()),
         constant_scopes: Vec::new(),
         track_constants: source.contains("const"),
-        integer_return: None,
+        numeric_return: None,
         scan_result_type: false,
         saw_result_projection: false,
         projection_equalities: Vec::new(),
@@ -2643,6 +2660,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         | Expr::Float(_)
         | Expr::Bool(_)
         | Expr::Char(_)
+        | Expr::Float32(_)
         | Expr::VectorNew(_)
         | Expr::UInt(_)
         | Expr::Narrow(..)
@@ -2961,7 +2979,7 @@ mod tests {
             ("1.7976931348623157e308", f64::MAX.to_bits()),
         ] {
             assert!(
-                matches!(lex(src).unwrap()[0].token, Token::Float(v) if v.to_bits() == bits),
+                matches!(lex(src).unwrap()[0].token, Token::Float(v, _) if v.to_bits() == bits),
                 "{src}"
             );
         }

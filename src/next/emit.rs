@@ -107,6 +107,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
             format!("&{}{}", if *exclusive { "mut " } else { "" }, record(name))
         }
         Type::Float => "f64".into(),
+        Type::Float32 => "f32".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
         Type::Vector(kind) => format!("dur_host::collections::ScalarVec<{}>", kind.rust_type()),
         Type::Bool => "bool".into(),
@@ -151,6 +152,10 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
         // and subnormals, and never permits a non-finite value into DUR.
         Expr::UInt(value) => write!(out, "{value}u64").unwrap(),
         Expr::Narrow(kind, value) => write!(out, "{value}{}", kind.rust_type()).unwrap(),
+        Expr::Float32(value) if value.is_finite() => {
+            write!(out, "f32::from_bits(0x{:08x}u32)", value.to_bits()).unwrap();
+        }
+        Expr::Float32(_) => out.push_str("dur_trap(\"non-finite float32 literal\")"),
         Expr::Float(value) if value.is_finite() => {
             write!(out, "f64::from_bits(0x{:016x}u64)", value.to_bits()).unwrap()
         }
@@ -807,6 +812,17 @@ impl DurNumber for f64 {
     fn rem(self, b: Self) -> Option<Self> { dur_finite(self % b) }
 }
 
+fn dur_finite32(value: f32) -> Option<f32> { value.is_finite().then_some(value) }
+impl DurNumber for f32 {
+    fn is_zero(self) -> bool { self == 0.0 }
+    fn neg(self) -> Option<Self> { dur_finite32(-self) }
+    fn add(self, b: Self) -> Option<Self> { dur_finite32(self + b) }
+    fn sub(self, b: Self) -> Option<Self> { dur_finite32(self - b) }
+    fn mul(self, b: Self) -> Option<Self> { dur_finite32(self * b) }
+    fn div(self, b: Self) -> Option<Self> { dur_finite32(self / b) }
+    fn rem(self, b: Self) -> Option<Self> { dur_finite32(self % b) }
+}
+
 fn dur_neg<T: DurNumber>(a: T) -> T { a.neg().unwrap_or_else(|| dur_trap("negation overflow")) }
 fn dur_add<T: DurNumber>(a: T, b: T) -> T { a.add(b).unwrap_or_else(|| dur_trap("addition overflow")) }
 fn dur_sub<T: DurNumber>(a: T, b: T) -> T { a.sub(b).unwrap_or_else(|| dur_trap("subtraction overflow")) }
@@ -908,6 +924,24 @@ impl DurCast<bool> for bool { fn dur_cast(self) -> Result<bool, DurCastError> { 
 impl DurCast<char> for char { fn dur_cast(self) -> Result<char, DurCastError> { Ok(self) } }
 impl DurCast<f64> for f64 { fn dur_cast(self) -> Result<f64, DurCastError> {
     self.is_finite().then_some(self).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<f32> for f32 { fn dur_cast(self) -> Result<f32, DurCastError> {
+    self.is_finite().then_some(self).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<f64> for f32 { fn dur_cast(self) -> Result<f64, DurCastError> {
+    self.is_finite().then_some(f64::from(self)).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<f32> for f64 { fn dur_cast(self) -> Result<f32, DurCastError> {
+    let candidate = self as f32;
+    (candidate.is_finite() && f64::from(candidate).to_bits() == self.to_bits())
+        .then_some(candidate).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<f32> for i64 { fn dur_cast(self) -> Result<f32, DurCastError> {
+    let candidate = self as f32;
+    (candidate as i128 == i128::from(self)).then_some(candidate).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<i64> for f32 { fn dur_cast(self) -> Result<i64, DurCastError> {
+    <f64 as DurCast<i64>>::dur_cast(f64::from(self))
 } }
 impl DurCast<i64> for f64 { fn dur_cast(self) -> Result<i64, DurCastError> {
     const TWO63: f64 = 9_223_372_036_854_775_808.0;

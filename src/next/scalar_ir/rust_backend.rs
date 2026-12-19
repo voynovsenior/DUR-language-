@@ -73,6 +73,7 @@ fn ty<'a>(t: Ty, records: &'a RecordTable<'_>) -> Cow<'a, str> {
         Ty::CheckedIndex(..) => "usize".into(),
         Ty::CapturedField(_) => "()".into(),
         Ty::Float => "f64".into(),
+        Ty::Float32 => "f32".into(),
         Ty::Record(id) => records.layouts[id].symbol.as_str().into(),
         Ty::Sum(SumShape::Option(atom)) => format!(
             "::std::option::Option<{}>",
@@ -103,6 +104,7 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
             unreachable!("checked lvalues are never local slots")
         }
         Ty::Float => "0.0f64".into(),
+        Ty::Float32 => "0.0f32".into(),
         Ty::Sum(SumShape::Option(_)) => "::std::option::Option::None".into(),
         Ty::Sum(SumShape::Result(ok, _)) => format!(
             "::std::result::Result::Ok({})",
@@ -227,6 +229,9 @@ pub(super) fn emit_function(
                 ),
                 Op::UInt(value) => push(out, &mut stack, i, format_args!("{value}u64")),
                 Op::Narrow(kind, value) => push(out, &mut stack, i, format_args!("{value}{}", kind.rust_type())),
+                Op::Float32(bits) => push(
+                    out, &mut stack, i, format_args!("f32::from_bits(0x{bits:08x}u32)"),
+                ),
                 Op::Read(slot) => push(out, &mut stack, i, format_args!("dur_slot_{slot}")),
                 Op::Write(slot) => {
                     let value = pop(&mut stack);

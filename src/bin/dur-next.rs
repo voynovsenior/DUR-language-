@@ -221,7 +221,13 @@ fn execute(
     let executable = compile(&stage, &generated, profile)?;
     let status = Command::new(executable).status()?;
     if !status.success() {
-        return Err(format!("program failed ({status})").into());
+        // ExitStatus::Display says "exit code" on Windows and "exit
+        // status" elsewhere. Use one CLI spelling for numeric exits;
+        // keep the host description for abnormal termination by signal.
+        let result = status
+            .code()
+            .map_or_else(|| status.to_string(), |code| format!("exit status: {code}"));
+        return Err(format!("program failed ({result})").into());
     }
     Ok(())
 }

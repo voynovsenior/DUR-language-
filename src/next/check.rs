@@ -395,7 +395,9 @@ impl<'a> Checker<'a> {
     }
 
     fn define(&mut self, n: &'a str, ty: &Type, mutable: bool) -> Result<(), String> {
-        name_ok(n, false)?;
+        if super::parse::range_slot_role(n).is_none() {
+            name_ok(n, false)?;
+        }
         if self.record_name(n)
             || self.enum_name(n)
             || self.traits.contains(n)
@@ -1135,7 +1137,9 @@ impl<'a> Checker<'a> {
                         return Err("record reference bindings cannot be mutable".into());
                     }
                     let ty = self.local_type(ty)?;
-                    require(&self.expr(value)?, &ty, &format!("initializer {name}"))?;
+                    let at = super::parse::range_slot_role(name)
+                        .map_or_else(|| format!("initializer {name}"), str::to_owned);
+                    require(&self.expr(value)?, &ty, &at)?;
                     self.define(name, &ty, *mutable)?;
                     false
                 }

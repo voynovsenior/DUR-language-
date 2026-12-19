@@ -47,6 +47,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-SCALAR-RANGE": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -1105,6 +1110,109 @@
       "expected": {
         "stage": "type",
         "message": "main: type mismatch in binary operator right operand: expected Int, found Float"
+      }
+    },
+    {
+      "id": "range-admission-no-whitespace",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(int i in 0x0..0x2){}return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "range-exclusive-nested-controls",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int sum=0; for(int i in 0..4){for(int j in 0..4){if(j==0){continue;} if(j==3){break;} sum+=i+j;}} return sum+18;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "range-equal-and-descending-empty-and-max-boundary",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int sum=41;for(int a in 2..2){sum=0;} for(int b in 42..1){sum=0;} for(int64 c in 9223372036854775806..9223372036854775807){sum+=1;}return sum;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "range-index-is-immutable",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(int i in 0..2){i=1;}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: i"
+      }
+    },
+    {
+      "id": "range-index-stays-inside-loop",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(int i in 0..2){}return i;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: i"
+      }
+    },
+    {
+      "id": "range-start-must-be-int",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(int i in true..2){}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in for range start: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "range-end-must-be-int",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(int i in 0..true){}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in for range end: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "range-binding-duplicate",
+      "rule": "DUR-SCALAR-RANGE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(int i in 0..2){int i=0;}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate local or parameter: i"
       }
     }
   ]

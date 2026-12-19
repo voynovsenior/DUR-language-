@@ -10,7 +10,7 @@ parameter     = scalar-type, identifier ;
 scalar-type   = "int" | "int64" | "bool" ;
 
 block         = "{", { statement }, "}" ;
-statement     = declaration | assignment | return | conditional | while
+statement     = declaration | assignment | return | conditional | while | range-for
               | "break", ";" | "continue", ";" | block ;
 declaration   = [ "mut" ], scalar-type, identifier, "=", expression, ";" ;
 assignment    = identifier, assign-op, expression, ";" ;
@@ -19,6 +19,8 @@ return        = "return", expression, ";" ;
 conditional   = "if", "(", expression, ")", block,
                 [ "else", (block | conditional) ] ;
 while         = "while", "(", expression, ")", block ;
+range-for     = "for", "(", ("int" | "int64"), identifier, "in",
+                expression, "..", expression, ")", block ;
 
 expression    = disjunction ;
 disjunction   = conjunction, { "||", conjunction } ;

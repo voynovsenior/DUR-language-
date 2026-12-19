@@ -29,6 +29,21 @@ fn error(byte: usize, context: impl std::fmt::Display) -> String {
     format!("byte {byte}: {context}")
 }
 
+// These are manufactured only while lowering a parsed range loop; '@'
+// cannot appear in a source identifier. The role keeps diagnostics
+// user-facing rather than exposing the temporary's spelling.
+pub(super) fn range_slot_role(name: &str) -> Option<&'static str> {
+    let (offset, role) = name.strip_prefix("@range:")?.split_once(':')?;
+    if offset.is_empty() || !offset.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match role {
+        "start" => Some("for range start"),
+        "end" => Some("for range end"),
+        _ => None,
+    }
+}
+
 fn start_name(byte: u8) -> bool {
     byte.is_ascii_alphabetic() || byte == b'_'
 }
@@ -260,12 +275,12 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
                 format!("expected digit in base-{radix} integer literal"),
             ));
         }
-        if bytes.get(end) == Some(&b'.') {
+        if bytes.get(end) == Some(&b'.') && bytes.get(end + 1) != Some(&b'.') {
             return Err(error(end, "prefixed float literals are not supported"));
         }
         return Ok((integer_token(&bytes[digits..end], start, radix)?, end));
     }
-    let fraction = bytes.get(end) == Some(&b'.');
+    let fraction = bytes.get(end) == Some(&b'.') && bytes.get(end + 1) != Some(&b'.');
     let exponent_starts_here = matches!(bytes.get(end), Some(b'e' | b'E'));
     if let Some(at) = first_separator.filter(|_| fraction || exponent_starts_here) {
         return Err(error(
@@ -390,7 +405,8 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
             if matches!(
                 pair,
                 Some(
-                    b"=="
+                    b".."
+                        | b"=="
                         | b"!="
                         | b"<="
                         | b">="
@@ -1336,6 +1352,62 @@ impl<'a> Parser<'a> {
         Ok(path)
     }
 
+    fn range_for(&mut self, depth: usize, at: usize) -> Result<Stmt, String> {
+        self.sym("(")?;
+        if !matches!(self.peek(), Token::Name("int" | "int64")) {
+            return Err(self.fail("for range binding must be int or int64"));
+        }
+        self.take();
+        let name = self.name()?;
+        self.expect(Token::Name("in"), "'in' after for range binding")?;
+        let initial = self.expr(1, 0)?.expr;
+        self.sym("..")?;
+        let bound = self.expr(1, 0)?.expr;
+        self.sym(")")?;
+        let span = self.range_since(at);
+        let mut source = self.block(depth + 1)?;
+        let index = format!("@range:{at}:start");
+        let end = format!("@range:{at}:end");
+
+        // Bounds are evaluated before the loop binding exists. Advancing
+        // the private cursor before the source body makes 'continue' use
+        // the next value. The guard proves the cursor is below i64::MAX.
+        let mut body = Vec::with_capacity(source.len() + 2);
+        body.push(Stmt::Let {
+            mutable: false,
+            ty: Type::Int,
+            name,
+            value: Expr::Name(index.clone(), span),
+        });
+        body.push(Stmt::Assign {
+            name: index.clone(),
+            range: span,
+            op: AssignOp::Add,
+            value: Expr::Int(1),
+        });
+        body.append(&mut source);
+        let cond = Expr::Binary(
+            Binary::Lt,
+            Box::new(Expr::Name(index.clone(), span)),
+            Box::new(Expr::Name(end.clone(), span)),
+        );
+        Ok(Stmt::Block(vec![
+            Stmt::Let {
+                mutable: true,
+                ty: Type::Int,
+                name: index,
+                value: initial,
+            },
+            Stmt::Let {
+                mutable: false,
+                ty: Type::Int,
+                name: end,
+                value: bound,
+            },
+            Stmt::While { cond, body },
+        ]))
+    }
+
     fn statement(&mut self, depth: usize) -> Result<Stmt, String> {
         match self.peek() {
             Token::Sym("{") => return Ok(Stmt::Block(self.block(depth + 1)?)),
@@ -1355,6 +1427,10 @@ impl<'a> Parser<'a> {
                 let value = self.expr(1, 0)?.expr;
                 self.sym(";")?;
                 return Ok(Stmt::AssignDeref { name, range, value });
+            }
+            Token::Name("for") => {
+                let at = self.take().byte;
+                return self.range_for(depth, at);
             }
             Token::Name("while") => {
                 self.take();

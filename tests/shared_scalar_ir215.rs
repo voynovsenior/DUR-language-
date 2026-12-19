@@ -1361,3 +1361,47 @@ fn integer_bits_and_shifts_match_verified_and_checked_ast_paths() {
         }
     }
 }
+
+#[test]
+fn integer_range_is_native_and_matches_the_documented_desugaring_fuel() {
+    let dir = Temp::new();
+    let source = dir.0.join("range.dur");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/range_loops.dur");
+    let witnessed = cli("run", Some("speed"), &example);
+    assert!(witnessed.status.success(), "{witnessed:?}");
+    assert_eq!(witnessed.stdout, b"42\n");
+
+    fs::write(
+        &source,
+        "int main(){mut int sum=0; for(int i in -1..4){if(i==2){continue;} sum+=i;}return sum+39;}",
+    )
+    .unwrap();
+    let det = cli("run-deterministic", Some("speed"), &source);
+    assert!(det.status.success(), "{det:?}");
+    assert_eq!(det.stdout, b"42\n");
+
+    let expanded = dir.0.join("expanded.dur");
+    // Function entry costs one tick as well: 3*n+7 reaches the budget.
+    for (n, success) in [(333_331, true), (333_332, false)] {
+        fs::write(
+            &source,
+            format!("int main(){{for(int i in 0..{n}){{}} return 42;}}"),
+        )
+        .unwrap();
+        fs::write(&expanded, format!("int main(){{{{mut int current=0; int end={n}; while(current<end){{int i=current;current+=1;}}}} return 42;}}")).unwrap();
+        for profile in ["debug", "speed"] {
+            let for_loop = cli("run", Some(profile), &source);
+            let while_loop = cli("run", Some(profile), &expanded);
+            assert_eq!(for_loop.status.success(), success, "{n}: {for_loop:?}");
+            assert_eq!(for_loop.status, while_loop.status);
+            assert_eq!(for_loop.stdout, while_loop.stdout);
+            assert_eq!(for_loop.stderr, while_loop.stderr);
+            if success {
+                assert_eq!(for_loop.stdout, b"42\n");
+            } else {
+                assert!(String::from_utf8_lossy(&for_loop.stderr)
+                    .contains("statement and loop budget exhausted"));
+            }
+        }
+    }
+}

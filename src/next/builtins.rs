@@ -110,6 +110,18 @@ pub fn resolve(name: &str) -> Option<Builtin> {
             &[BytesResult, Bytes],
             Bytes,
         ),
+        "storage_read_cap" => (
+            Some("storage authority acquisition (storage_read_cap)"),
+            "dur_host::cap_io::storage_read_cap",
+            &[],
+            Type::Option(Box::new(Type::StorageReadCap)),
+        ),
+        "storage_read_with" => (
+            Some("storage read (storage_read_with)"),
+            "dur_host::cap_io::storage_read_with",
+            &[Type::StorageReadCap, Text],
+            BytesResult,
+        ),
         "try_store_read" => (
             Some("storage read (try_store_read)"),
             "dur_host::cap_io::try_store_read",

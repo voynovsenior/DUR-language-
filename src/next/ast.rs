@@ -28,6 +28,7 @@ pub enum Type {
     Void,
     Never,
     CastError,
+    StorageReadCap,
     Int,
     UInt,
     Float,
@@ -174,6 +175,7 @@ impl Type {
                 | Self::Bool
                 | Self::Char
                 | Self::CastError
+                | Self::StorageReadCap
                 | Self::Bytes
                 | Self::Text
                 | Self::Json

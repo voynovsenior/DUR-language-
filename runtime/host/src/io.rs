@@ -178,8 +178,7 @@ fn open_regular(dir: &Dir, name: &str) -> std::io::Result<Option<File>> {
     Ok(Some(file))
 }
 
-fn open_key(text: Text) -> Result<Option<File>, IoFailure> {
-    let dir = store()?;
+fn open_key_in(dir: &Dir, text: Text) -> Result<Option<File>, IoFailure> {
     open_regular(dir, &key(text)?).map_err(|e| match e.kind() {
         ErrorKind::InvalidData => failure(DENIED, "storage key is not a regular file"),
         _ => fs_error(e, "could not open storage key", NOT_FOUND),
@@ -188,12 +187,17 @@ fn open_key(text: Text) -> Result<Option<File>, IoFailure> {
 
 pub fn store_exists(text: Text) -> bool {
     legacy(claim(&STORAGE_LEFT, "storage call limit (256)"));
-    legacy(open_key(text)).is_some()
+    legacy(store().and_then(|dir| open_key_in(dir, text))).is_some()
 }
 
 fn read_storage(text: Text) -> Result<Vec<u8>, IoFailure> {
     claim(&STORAGE_LEFT, "storage call limit (256)")?;
-    let file = open_key(text)?.ok_or_else(|| failure(NOT_FOUND, "storage key not found"))?;
+    read_storage_in(store()?, text)
+}
+
+fn read_storage_in(dir: &Dir, text: Text) -> Result<Vec<u8>, IoFailure> {
+    let file =
+        open_key_in(dir, text)?.ok_or_else(|| failure(NOT_FOUND, "storage key not found"))?;
     let meta = file
         .metadata()
         .map_err(|e| fs_error(e, "could not inspect storage file", NOT_FOUND))?;
@@ -217,6 +221,28 @@ pub fn store_read(text: Text) -> Bytes {
 
 pub fn try_store_read(text: Text) -> BytesResult {
     recover_bytes(read_storage(text))
+}
+
+/// Opaque read-only authority branded by the host. A program cannot choose
+/// the directory, construct a token, or use one for a storage write.
+#[derive(Clone, Copy)]
+pub struct StorageReadCap {
+    directory: &'static Dir,
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+pub fn storage_read_cap() -> Option<StorageReadCap> {
+    store().ok().map(|directory| StorageReadCap {
+        directory,
+        _thread: std::marker::PhantomData,
+    })
+}
+
+pub fn storage_read_with(capability: StorageReadCap, text: Text) -> BytesResult {
+    recover_bytes(
+        claim(&STORAGE_LEFT, "storage call limit (256)")
+            .and_then(|()| read_storage_in(capability.directory, text)),
+    )
 }
 
 pub fn store_write_new(text: Text, bytes: Bytes) -> bool {

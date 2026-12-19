@@ -69,6 +69,7 @@ fn reserved(name: &str) -> bool {
             | "char_code_point"
             | "cast"
             | "CastError"
+            | "StorageReadCap"
             | "int64"
             | "bool"
             | "Bytes"
@@ -852,6 +853,8 @@ impl<'a> Parser<'a> {
             Type::Float
         } else if self.accept(Token::Name("bool")) {
             Type::Bool
+        } else if self.accept(Token::Name("StorageReadCap")) {
+            Type::StorageReadCap
         } else if self.accept(Token::Name("CastError")) {
             Type::CastError
         } else if self.accept(Token::Name("void")) {

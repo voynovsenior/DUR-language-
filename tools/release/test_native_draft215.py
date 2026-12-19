@@ -55,6 +55,18 @@ class NativeTranches(unittest.TestCase):
         exits = {x["expected"]["exit"] for x in rows if x["operation"] == "native-run"}
         self.assertEqual(exits, {0, 1})
 
+    def test_receiver_rules_cover_both_entries_and_exact_ownership_rejection(self):
+        key = "trait-receivers"
+        doc, definition = read(key)
+        rows = d.tranche(key, doc, definition)["cases"]
+        self.assertEqual({x["entry"] for x in rows}, {"source", "package"})
+        self.assertTrue(any(x["operation"] == "native-run" and x["entry"] == "package" for x in rows))
+        self.assertTrue(any(x["operation"] == "check-reject" and x["expected"]["stage"] == "ownership"
+                            for x in rows))
+        for ops in doc["rules"].values():
+            self.assertIn("check-reject", ops)
+            self.assertTrue({"check-accept", "native-run"}.intersection(ops))
+
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")
         with self.assertRaises(ValueError):

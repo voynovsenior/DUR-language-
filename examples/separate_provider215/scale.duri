@@ -1,0 +1,4 @@
+DUR-PURE-SCALAR-INTERFACE-1
+lib.scale
+int answer int bool
+bool backup bool

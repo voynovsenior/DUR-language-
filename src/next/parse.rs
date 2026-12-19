@@ -304,6 +304,11 @@ struct Parser<'a> {
     pos: usize,
     in_default: bool,
     scoped_exports: Option<BTreeSet<String>>,
+    // The result type precedes bounds in the surface grammar. A preliminary
+    // syntax scan is discarded before creating any ordinary Function AST.
+    scan_result_type: bool,
+    saw_result_projection: bool,
+    projection_equalities: Vec<BoundEquality>,
 }
 
 #[derive(Default)]
@@ -451,8 +456,44 @@ impl<'a> Parser<'a> {
         Ok(Type::reference_to(target, exclusive))
     }
 
+    fn projected_type(&mut self) -> Result<Type, String> {
+        let at = self.take().byte; // '<'
+        let parameter = self.name()?;
+        self.expect(Token::Name("as"), "'as' in associated type projection")?;
+        let owner = self.scoped_name()?;
+        self.sym(">")?;
+        self.sym(":")?;
+        self.sym(":")?;
+        let member = self.name()?;
+        if self.scan_result_type {
+            // Syntax only: the placeholder and its enclosing type will be
+            // replaced by a reparse with the real bounds before returning.
+            self.saw_result_projection = true;
+            return Ok(Type::Int);
+        }
+        let mut proofs = self.projection_equalities.iter().filter(|eq| {
+            eq.parameter == parameter && eq.trait_name == owner && eq.member == member
+        });
+        let Some(proof) = proofs.next() else {
+            return Err(error(at, format!(
+                "associated projection <{parameter} as {owner}>::{member} requires an explicit equality bound"
+            )));
+        };
+        if proofs.next().is_some() {
+            return Err(error(
+                at,
+                format!(
+                "duplicate associated equality for projection <{parameter} as {owner}>::{member}"
+            ),
+            ));
+        }
+        Ok(proof.ty.clone())
+    }
+
     fn ty_at(&mut self, depth: usize) -> Result<Type, String> {
-        let element = if let Token::Name(name @ ("Option" | "Result")) = self.peek() {
+        let element = if self.peek() == Token::Sym("<") {
+            self.projected_type()?
+        } else if let Token::Name(name @ ("Option" | "Result")) = self.peek() {
             self.take();
             self.standard_type(name, depth)?
         } else if self.accept(Token::Name("own")) {
@@ -798,7 +839,11 @@ impl<'a> Parser<'a> {
                 });
             } else {
                 let pure = self.accept(Token::Name("pure"));
+                let result_start = self.pos;
+                self.scan_result_type = true;
+                self.saw_result_projection = false;
                 let ret = self.ty()?;
+                self.scan_result_type = false;
                 let name = self.name()?;
                 if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
                     exports.insert(name.clone());
@@ -808,6 +853,16 @@ impl<'a> Parser<'a> {
                     bounds: type_bounds,
                     equalities: bound_equalities,
                 } = self.type_params()?;
+                self.projection_equalities = bound_equalities;
+                let ret = if self.saw_result_projection {
+                    let after_bounds = self.pos;
+                    self.pos = result_start;
+                    let normalized = self.ty()?;
+                    self.pos = after_bounds;
+                    normalized
+                } else {
+                    ret
+                };
                 self.sym("(")?;
                 let mut params = Vec::new();
                 if self.peek() != Token::Sym(")") {
@@ -825,6 +880,7 @@ impl<'a> Parser<'a> {
                     None
                 };
                 let body = self.block(0)?;
+                let bound_equalities = std::mem::take(&mut self.projection_equalities);
                 functions.push(Function {
                     pure,
                     name,
@@ -1574,6 +1630,9 @@ pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
         pos: 0,
         in_default: false,
         scoped_exports: None,
+        scan_result_type: false,
+        saw_result_projection: false,
+        projection_equalities: Vec::new(),
     }
     .program()
 }
@@ -1588,6 +1647,9 @@ pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<S
         pos: 0,
         in_default: false,
         scoped_exports: Some(BTreeSet::new()),
+        scan_result_type: false,
+        saw_result_projection: false,
+        projection_equalities: Vec::new(),
     };
     let program = parser.program()?;
     Ok((program, parser.scoped_exports.unwrap_or_default()))

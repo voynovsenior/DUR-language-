@@ -1,5 +1,6 @@
 """Real Linux provider object, ABI verification and separate C linkage acceptance."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -106,6 +107,54 @@ class ProviderObjects(unittest.TestCase):
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(failed.stdout, b"")
         self.assertIn(b"provider trap: arithmetic", failed.stderr)
+
+    @unittest.skipUnless(shutil.which("nm"), "requires GNU nm final ELF verification")
+    def test_two_dur_provider_objects_keep_disjoint_symbols_and_attest_final_link(self):
+        bindings = {}
+        for module in ("scale", "math"):
+            source = self.root / (module + ".dur")
+            source.write_bytes((EXAMPLE / (module + ".dur")).read_bytes())
+            expected = EXAMPLE / (module + ".duri")
+            artifact = self.root / (module + ".zip")
+            pin = self.run_tool("build", source, expected, "calc", artifact)
+            source.unlink()
+            bindings[module] = ("--provider", expected, "calc", artifact, pin)
+
+        consumer = self.root / "main.dur"
+        consumer.write_bytes((EXAMPLE / "main-many.dur").read_bytes())
+        self.assertFalse((self.root / "lib").exists())
+        binary = self.root / "linked consumer"
+        result = self.run_tool("link-dur-many", consumer, binary, *bindings["scale"], *bindings["math"])
+        proof = json.loads(result)
+        self.assertEqual(proof["format"], "dur-multi-provider-link-v1")
+        self.assertEqual(proof["target"], "linux-x86_64-gnu")
+        self.assertEqual(proof["binary_pin"], "sha256:" + hashlib.sha256(binary.read_bytes()).hexdigest())
+        self.assertEqual(subprocess.check_output([binary], timeout=30), b"42\n")
+        self.assertEqual([row["module"] for row in proof["providers"]], ["lib.math", "lib.scale"])
+        names = set()
+        for row in proof["providers"]:
+            module = row["module"].split(".")[1]
+            _, expected, namespace, artifact, pin = bindings[module]
+            self.assertEqual(row["artifact_pin"], pin)
+            self.assertEqual(row["namespace"], namespace)
+            self.assertEqual(row["contract_pin"], "sha256:" + hashlib.sha256(expected.read_bytes()).hexdigest())
+            with ZipFile(artifact) as package:
+                self.assertEqual(row["object_pin"],
+                                 "sha256:" + hashlib.sha256(package.read("module.o")).hexdigest())
+            self.assertEqual(len(row["exports"]), 1 if module == "math" else 2)  # retains unused backup()
+            self.assertTrue(names.isdisjoint(row["exports"]))
+            names.update(row["exports"])
+        exported = subprocess.check_output(["nm", "-g", "--defined-only", "--format=posix", binary], text=True)
+        self.assertEqual(names, {row.split()[0] for row in exported.splitlines()
+                                 if row.startswith("dur_provider_v1_")})
+        absent = self.root / "not-linked"
+        self.run_tool("link-dur-many", consumer, absent, *bindings["math"], *bindings["math"],
+                      error="duplicate provider module binding")
+        self.assertFalse(absent.exists())
+        wrong = (*bindings["scale"][:-1], bindings["math"][-1])
+        self.run_tool("link-dur-many", consumer, absent, *bindings["math"], *wrong,
+                      error="provider artifact pin mismatch")
+        self.assertFalse(absent.exists())
 
     def test_wrong_interface_object_and_artifact_cannot_be_substituted(self):
         provider = self.root / "other.dur"

@@ -1,6 +1,6 @@
 pub type ExprId = usize;
 #[derive(Debug)]
-pub enum Expr { Int(i64), Name(String), Neg(ExprId), Binary(u8, ExprId, ExprId) }
+pub enum Expr { Int(i64), Name(String), Neg(ExprId), Binary(u8, ExprId, ExprId), Call(String, Vec<ExprId>) }
 #[derive(Debug)]
 pub struct Node { pub expr: Expr, pub offset: usize }
 #[derive(Debug)]

@@ -598,14 +598,14 @@ fn flat_record_ir_preserves_nominal_values_calls_and_field_order() {
 }
 
 #[test]
-fn flat_record_projection_cap_and_nested_record_fallback_are_local() {
+fn flat_record_projection_cap_and_non_scalar_record_fallback_are_local() {
     let dir = Temp::new();
     let main = dir.0.join("main.dur");
     let fields = (0..32).map(|i| format!("int f{i};")).collect::<String>();
     for reads in [15, 16] {
         let expression = "v.f0+".repeat(reads - 1) + "v.f0";
         fs::write(&main, format!(
-            "struct Wide{{ {fields} }} struct Nested{{ Wide inner; }} int sum(Wide v){{return {expression};}} int nested(Nested v){{return v.inner.f0;}} int main(){{return 42;}}"
+            "struct Wide{{ {fields} }} struct Nested{{ Wide inner; bool[1] unsupported; }} int sum(Wide v){{return {expression};}} int nested(Nested v){{return v.inner.f0;}} int main(){{return 42;}}"
         )).unwrap();
         let generated = cli("emit-rust", None, &main);
         assert!(generated.status.success(), "{generated:?}");
@@ -615,6 +615,136 @@ fn flat_record_projection_cap_and_nested_record_fallback_are_local() {
             reads == 15
         );
         assert!(!rust_body(&rust, "dur_fn_6e6573746564").contains("enum DurBlock"));
+        assert!(rust_body(&rust, "dur_fn_6d61696e").contains("enum DurBlock"));
+    }
+}
+
+#[test]
+fn nested_record_ir_and_ast_keep_nominal_calls_projection_and_inner_field_order() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let hybrid = dir.0.join("hybrid.dur");
+    let reference = dir.0.join("ref.dur");
+    let source = r#"
+        struct Outer { Middle part; int extra; }
+        struct Middle { Leaf leaf; bool enabled; }
+        struct Leaf { int n; float64 fraction; }
+        Outer make(int n) {
+            return Outer { extra: 2, part: Middle { enabled: true, leaf: Leaf { fraction:0.25, n:n } } };
+        }
+        int read(Middle m, bool check, int other) {
+            if (check && m.enabled && m.leaf.fraction == 0.25) { return m.leaf.n + other; }
+            return 0;
+        }
+        int main() {
+            Outer original = make(40);
+            mut Outer copy = original;
+            copy = Outer { extra: copy.extra, part: copy.part };
+            return read(copy.part, true || 1 / 0 == 0, copy.extra);
+        }
+    "#;
+    fs::write(&main, source).unwrap();
+    let mixed = format!(
+        "struct Guard {{ bool[1] ok; }} {}",
+        source.replace(
+            "return Outer { extra: 2, part: Middle { enabled: true, leaf: Leaf { fraction:0.25, n:n } } };",
+            "if ((Guard {ok:[true]}).ok[0]) { return Outer { extra:2, part:Middle {enabled:true,leaf:Leaf{fraction:0.25,n:n}} }; } return Outer {extra:0,part:Middle{enabled:false,leaf:Leaf{fraction:0.0,n:0}}};"
+        )
+    );
+    fs::write(&hybrid, &mixed).unwrap();
+    fs::write(&reference, mixed
+        .replace("if (check &&", "if ((Guard {ok:[true]}).ok[0] && check &&")
+        .replace(
+            "return read(copy.part, true || 1 / 0 == 0, copy.extra);",
+            "if ((Guard {ok:[true]}).ok[0]) { return read(copy.part, true || 1 / 0 == 0, copy.extra); } return 0;"
+        )
+    ).unwrap();
+    for (file, in_ir) in [
+        (&main, [true, true, true]),
+        (&hybrid, [false, true, true]),
+        (&reference, [false, false, false]),
+    ] {
+        let emitted = cli("emit-rust", None, file);
+        assert!(emitted.status.success(), "{emitted:?}");
+        let rust = String::from_utf8(emitted.stdout).unwrap();
+        for (symbol, selected) in ["dur_fn_6d616b65", "dur_fn_72656164", "dur_fn_6d61696e"]
+            .into_iter()
+            .zip(in_ir)
+        {
+            assert_eq!(
+                rust_body(&rust, symbol).contains("enum DurBlock"),
+                selected,
+                "{symbol}"
+            );
+        }
+        if in_ir[2] {
+            assert!(rust_body(&rust, "dur_fn_6d61696e").contains("(dur_ty_4d6964646c65, bool)"));
+        }
+    }
+    let deterministic = cli("emit-rust-deterministic", None, &main);
+    assert_eq!(deterministic.status.code(), Some(1));
+    assert!(deterministic.stdout.is_empty());
+
+    for profile in ["debug", "speed", "size"] {
+        let actual = cli("run", Some(profile), &main);
+        assert!(actual.status.success(), "{actual:?}");
+        assert_eq!(actual.stdout, b"42\n");
+        assert!(actual.stderr.is_empty());
+        for file in [&hybrid, &reference] {
+            let result = cli("run", Some(profile), file);
+            assert_eq!(actual.status, result.status, "{result:?}");
+            assert_eq!(actual.stdout, result.stdout);
+            assert_eq!(actual.stderr, result.stderr);
+        }
+    }
+    for (fields, header) in [
+        (
+            "second: 1 / 0, first: 9223372036854775807 + 1",
+            "DUR: arithmetic trap: division by zero",
+        ),
+        (
+            "first: 9223372036854775807 + 1, second: 1 / 0",
+            "DUR: arithmetic trap: addition overflow",
+        ),
+    ] {
+        let declarations = "struct Top { Part inner; } struct Part { int first; int second; }";
+        let tail = format!("Top t = Top {{inner: Part {{{fields}}}}}; return t.inner.first;");
+        fs::write(&main, format!("{declarations} int main(){{{tail}}}")).unwrap();
+        fs::write(&reference, format!(
+            "{declarations} struct Guard{{bool[1] ok;}} int main(){{if ((Guard{{ok:[true]}}).ok[0]) {{{tail}}} return 0;}}"
+        )).unwrap();
+        let actual = cli("run", Some("speed"), &main);
+        let legacy = cli("run", Some("speed"), &reference);
+        assert_eq!(actual.status.code(), Some(1), "{actual:?}");
+        assert_eq!(actual.status, legacy.status, "{legacy:?}");
+        assert!(actual.stdout.is_empty() && legacy.stdout.is_empty());
+        assert_eq!(actual.stderr, legacy.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&actual.stderr).lines().next(),
+            Some(header)
+        );
+    }
+}
+
+#[test]
+fn nested_renderer_bound_counts_transitive_leaf_and_projected_cells() {
+    let dir = Temp::new();
+    let main = dir.0.join("main.dur");
+    let fields = (0..32).map(|i| format!("int f{i};")).collect::<String>();
+    for reads in [7, 8] {
+        let expression = "v.child.f0+".repeat(reads - 1) + "v.child.f0";
+        fs::write(&main, format!(
+            "struct Outer{{Inner child;}} struct Inner{{{fields}}} int sum(Outer v, Inner extra){{return {expression};}} int main(){{return 42;}}"
+        )).unwrap();
+        let generated = cli("emit-rust", None, &main);
+        assert!(generated.status.success(), "{generated:?}");
+        let rust = String::from_utf8(generated.stdout).unwrap();
+        // 64 cells in parameters, another 32 for each load and each
+        // projection. Seven uses reach 512 exactly; eight falls back.
+        assert_eq!(
+            rust_body(&rust, "dur_fn_73756d").contains("enum DurBlock"),
+            reads == 7
+        );
         assert!(rust_body(&rust, "dur_fn_6d61696e").contains("enum DurBlock"));
     }
 }

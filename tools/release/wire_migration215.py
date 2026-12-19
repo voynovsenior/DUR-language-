@@ -200,10 +200,42 @@ def verify(previous, candidate):
                          "skipped short-circuit operand trapped or consumed fuel")
                 need(initial.read_bytes() == input_bytes, "short-circuit mutated caller input")
             need(observed[0] == observed[1], "baseline and candidate short-circuit replay disagree")
+        # Pure scalar helpers must inline into the old VM rather than
+        # growing the state schema or inventing a function-call opcode.
+        helper_source = root / "helpers.dur"
+        helper_source.write_text(
+            "pure int double(int n) { return n+n; } "
+            "pure int bias() { return 3; } "
+            "int main(mut int balance, int delta) { balance = balance + double(delta); "
+            "return double(balance) + bias(); }", encoding="utf-8")
+        helper_wire = root / "helpers.durb"
+        need(call(tools[1], "build-transaction", helper_source, helper_wire) == ""
+             and helper_wire.read_bytes()[:8] == b"DUR3\x02\0\0\0",
+             "helper source added slots or changed the portable magic")
+        for index, (balance, delta) in enumerate(((20, 1), (-11, 3), (0, -9))):
+            initial = root / f"helpers-{index}.d3s"
+            input_bytes = state(balance, delta)
+            initial.write_bytes(input_bytes)
+            receipts = []
+            for vm_index, vm in enumerate(tools):
+                after = root / f"helpers-{index}-{vm_index}.d3s"
+                no_output = root / f"helpers-fuel-{index}-{vm_index}.d3s"
+                success = call(vm, "run-dur3-v1", helper_wire, initial, after)
+                failure = call(vm, "run-dur3-v1", helper_wire, initial, no_output, "--fuel", "5")
+                end = balance + 2 * delta
+                need(parse(success) == {"profile": "dur3-transaction-v1", "outcome": "committed",
+                                        "value": 2 * end + 3, "fuel_used": 10}
+                     and after.read_bytes() == state(end, delta), "inlined helper differs from independent oracle")
+                need(parse(failure) == {"profile": "dur3-transaction-v1", "outcome": "rolled_back",
+                                        "trap": 1, "pc": 5, "offset": 45, "fuel_used": 5}
+                     and not no_output.exists() and initial.read_bytes() == input_bytes,
+                     "fuel exhaustion after inlined-helper write published state")
+                receipts.append((success, failure))
+            need(receipts[0] == receipts[1], "baseline and candidate inlined-helper replay disagree")
     return {"schema": 1, "suites": suites, "directions": ["previous-to-candidate", "candidate-to-previous"],
             "formats": ["DUR0", "DUR2", "DUR3", "D3S1"],
             "candidate_interchange": ["D3T1", "D3B1"], "dur3_relation_cases": len(compare_inputs),
-            "dur3_logic_cases": 2, "stable_release_verified": False}
+            "dur3_logic_cases": 2, "dur3_helper_cases": 3, "stable_release_verified": False}
 
 
 def main():

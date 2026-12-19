@@ -209,7 +209,7 @@ fn tools_free_loan_lifetime_and_subtree_rejections_and_build_fail_closed() {
         ),
         (
             "",
-            "Option<Packet> o=Option<Packet>::None;return 0;",
+            "Option<Packet[2]> o=Option<Packet[2]>::None;return 0;",
             "invalid Option/Result payload",
         ),
         (

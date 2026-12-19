@@ -303,23 +303,42 @@ impl<'a> Checker<'a> {
         Ok(resolved)
     }
 
-    fn standard_payload_cells(&self, ty: &Type, depth: usize) -> Result<usize, String> {
-        if ty.is_copy_atom() {
-            return Ok(1);
+    fn standard_payload_layout(
+        &self,
+        ty: &Type,
+        depth: usize,
+    ) -> Result<ClosedValueLayout, String> {
+        if let Some(layout) = ty.closed_value_layout(depth) {
+            return Ok(layout);
         }
-        match ty {
+        let (cells, owns_bytes) = match ty {
             Type::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
-                Ok(1 + self.standard_payload_cells(item, depth + 1)?)
+                let item = self.standard_payload_layout(item, depth + 1)?;
+                (1 + item.cells, item.owns_bytes)
             }
-            Type::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => Ok(1 + self
-                .standard_payload_cells(ok, depth + 1)?
-                .max(self.standard_payload_cells(err, depth + 1)?)),
-            Type::Named(name) if self.enums.contains_key(name.as_str()) => self.cells(ty),
-            Type::Param(name) if self.current.is_some_and(|f| f.type_params.contains(name)) => Ok(1),
-            _ => Err(format!(
-                "invalid Option/Result payload: {ty:?} is not a supported Copy type or in-scope type parameter"
+            Type::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => {
+                let ok = self.standard_payload_layout(ok, depth + 1)?;
+                let err = self.standard_payload_layout(err, depth + 1)?;
+                (1 + ok.cells.max(err.cells), ok.owns_bytes || err.owns_bytes)
+            }
+            Type::Named(name) if self.enums.contains_key(name.as_str()) => (self.cells(ty)?, false),
+            Type::Named(name) if self.record_layouts.contains_key(name.as_str()) => {
+                let record = self.record_layouts[name.as_str()];
+                (record.cells, record.owns_bytes)
+            }
+            Type::Param(name) if self.current.is_some_and(|f| f.type_params.contains(name)) => (1, false),
+            _ => return Err(format!(
+                "invalid Option/Result payload: {ty:?} is not a supported payload type or in-scope type parameter"
             )),
-        }
+        };
+        Ok(ClosedValueLayout { cells, owns_bytes })
+    }
+
+    fn affine_wrapper(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Option(_) | Type::Result(..))
+            && self
+                .standard_payload_layout(ty, 0)
+                .is_ok_and(|layout| layout.owns_bytes)
     }
 
     fn cells(&self, t: &Type) -> Result<usize, String> {
@@ -329,10 +348,10 @@ impl<'a> Checker<'a> {
         if let Some(size) = scalar_array_cells(t) {
             return Ok(size);
         }
-        // Never admit an owner in this fallback for legacy standalone
-        // Copy sums with nominal enums or in-scope type parameters.
+        // The extra nominal leaves below are only admitted in standalone
+        // sums, not in the closed shape used for record fields or enums.
         match t {
-            Type::Option(_) | Type::Result(..) => self.standard_payload_cells(t, 0),
+            Type::Option(_) | Type::Result(..) => Ok(self.standard_payload_layout(t, 0)?.cells),
             Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => Ok(1),
             Type::Param(n) if self.current.is_some_and(|f| f.type_params.contains(n)) => Ok(1),
             Type::Param(n) => Err(format!("unbound type parameter: {n}")),
@@ -523,7 +542,7 @@ impl<'a> Checker<'a> {
     }
 
     fn explicit_only(&self, ty: &Type) -> bool {
-        *ty == Type::OwnBytes || ty.is_affine_byte_wrapper() || self.affine_record(ty)
+        *ty == Type::OwnBytes || self.affine_wrapper(ty) || self.affine_record(ty)
     }
 
     fn record_literal(&self, name: &str, entries: &[(String, Expr)]) -> Result<Type, String> {
@@ -651,7 +670,7 @@ impl<'a> Checker<'a> {
                         "record {n} with owned Bytes requires an explicit move"
                     ));
                 }
-                if b.ty.is_affine_byte_wrapper() {
+                if self.affine_wrapper(&b.ty) {
                     return Err(format!(
                         "affine Option/Result binding {n} requires an explicit move"
                     ));
@@ -925,7 +944,7 @@ impl<'a> Checker<'a> {
                         "affine record field {field} requires an explicit move"
                     ));
                 }
-                if result.is_affine_byte_wrapper() {
+                if self.affine_wrapper(result) {
                     return Err(format!(
                         "affine Option/Result field {field} requires an explicit move"
                     ));

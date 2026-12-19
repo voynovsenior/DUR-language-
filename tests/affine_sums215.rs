@@ -262,7 +262,7 @@ fn nested_sums_use_prefix_state_and_keep_affine_type_boundaries() {
             "unsupported payload",
         ),
         (
-            "enum Ordinary{Tag(int)} int f(Option<Result<own Bytes,Ordinary>> x){return 0;}",
+            "int f(Option<Result<own Bytes,int[2]>> x){return 0;}",
             "invalid Option/Result payload",
         ),
         (

@@ -8,7 +8,8 @@ env:
   RUSTUP_TOOLCHAIN: "1.100.1"
 concurrency:
   group: dur-next-2.1.5-readiness-${{ github.ref }}
-  cancel-in-progress: true
+  # Let the running four-host attempt finish; GitHub replaces older pending runs.
+  cancel-in-progress: false
 
 jobs:
   development:
@@ -133,6 +134,11 @@ jobs:
       - name: Exercise standalone scalar interfaces and source isolation
         if: runner.os == 'Linux'
         run: python3 -B tools/release/module_interfaces215.py --compiler target/release/dur-next
+      - name: Exercise borrowed scalar trait dispatch and associated equalities
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/native_draft215.py --tranche trait-receivers --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Verify the named ownership specification cases
         if: runner.os == 'Linux'
         run: python3 -B tools/release/named_ownership215.py --compiler target/release/dur-next

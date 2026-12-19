@@ -60,6 +60,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-OWN-NOMINAL-SUMS": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -844,6 +849,56 @@
       "expected": {
         "stage": "ownership",
         "message": "main: DUR-O001: use after move of 'p.left'"
+      }
+    },
+    {
+      "id": "nominal-record-option-propagation-native",
+      "rule": "DUR-OWN-NOMINAL-SUMS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet{own Bytes payload; int tag;}\nPacket make(){return Packet{payload:own_bytes(bytes_from_hex(\"2a\")),tag:0};}\nint read(Packet p){return bytes_get(borrow_bytes(ref p.payload),0)+p.tag;}\nOption<Packet> pass(Option<Packet> x){Packet p=(move x)?;return Option<Packet>::Some(move p);}\nint main(){Option<Packet> x=Option<Packet>::Some(make());match(pass(move x)){Option::Some(p)=>{return read(move p);},Option::None=>{return 0;}}}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "nominal-record-error-alternative-is-affine",
+      "rule": "DUR-OWN-NOMINAL-SUMS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet{own Bytes payload; int tag;}\nPacket make(){return Packet{payload:own_bytes(bytes_from_hex(\"2a\")),tag:0};}\nint read(Packet p){return bytes_get(borrow_bytes(ref p.payload),0)+p.tag;}\nResult<int,Packet> pass(Result<int,Packet> x){int n=(move x)?;return Result<int,Packet>::Ok(n);}\nint main(){Result<int,Packet> x=Result<int,Packet>::Err(make());match(pass(move x)){Result::Ok(n)=>{return n;},Result::Err(p)=>{return read(move p);}}}\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "nominal-empty-tag-cannot-reuse-name",
+      "rule": "DUR-OWN-NOMINAL-SUMS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet{own Bytes payload; int tag;}\nPacket make(){return Packet{payload:own_bytes(bytes_from_hex(\"2a\")),tag:0};}\nint read(Packet p){return bytes_get(borrow_bytes(ref p.payload),0)+p.tag;}\nint main(){Option<Packet> x=Option<Packet>::None;match(move x){Option::Some(p)=>{},Option::None=>{}}Option<Packet> duplicated=move x;return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O001: use after move of 'x'"
+      }
+    },
+    {
+      "id": "nominal-sum-payload-reference-nonescape",
+      "rule": "DUR-OWN-NOMINAL-SUMS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Packet{own Bytes payload; int tag;}\nPacket make(){return Packet{payload:own_bytes(bytes_from_hex(\"2a\")),tag:0};}\nint read(Packet p){return bytes_get(borrow_bytes(ref p.payload),0)+p.tag;}\nref Bytes bad(ref Bytes caller,Option<Packet> x) from caller {match(move x){Option::Some(p)=>{return ref p.payload;},Option::None=>{return caller;}}}\nint main(){return 0;}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "bad: DUR-O005: returned reference does not originate from borrowed parameter 'caller' with the declared loan kind"
       }
     }
   ],

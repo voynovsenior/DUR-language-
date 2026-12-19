@@ -131,6 +131,7 @@ struct BranchEdges {
 
 struct Lower<'a> {
     nodes: &'a [Node],
+    helpers: &'a [parser::PureHelper],
     regs: Vec<Register>,
     steps: Vec<Step>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
@@ -172,7 +173,13 @@ impl<'a> Lower<'a> {
             .ok_or(Error::new(0, "invalid expression root"))?;
         for node in span {
             let at = node.offset;
+            if let Expr::Call(name, operands) = &node.expr {
+                let value = self.helper_call(name, operands, at)?;
+                self.regs.push(value);
+                continue;
+            }
             let step = match &node.expr {
+                Expr::Call(..) => unreachable!("helper calls lowered above"),
                 Expr::Int(n) => Step::Value(Operation::Int(*n)),
                 Expr::Name(name) => Step::Load(self.name(name, at)?.slot),
                 Expr::Neg(value) => Step::Value(Operation::Negate(self.reg(*value, at)?)),
@@ -186,6 +193,57 @@ impl<'a> Lower<'a> {
             self.regs.push(reg);
         }
         self.reg(root, 0)
+    }
+
+    fn helper_call(
+        &mut self,
+        name: &str,
+        operands: &[ExprId],
+        at: usize,
+    ) -> Result<Register, Error> {
+        let helpers = self.helpers;
+        let helper = helpers
+            .iter()
+            .find(|h| h.name == name)
+            .ok_or(Error::new(at, "unknown transaction helper"))?;
+        if operands.len() != helper.params.len() {
+            return Err(Error::new(at, "wrong transaction helper argument count"));
+        }
+        // Argument AST nodes have already provided one register each, in
+        // source order. The helper has no scope or reference to state.
+        let args = operands
+            .iter()
+            .map(|operand| self.reg(*operand, at))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut regs = Vec::with_capacity(helper.nodes.len());
+        for node in &helper.nodes {
+            let at = node.offset;
+            let value = match &node.expr {
+                Expr::Name(name) => {
+                    let index = helper
+                        .params
+                        .iter()
+                        .position(|p| p == name)
+                        .ok_or(Error::new(at, "unknown helper parameter"))?;
+                    args[index]
+                }
+                Expr::Call(..) => {
+                    return Err(Error::new(at, "pure helper bodies cannot call functions"))
+                }
+                Expr::Int(value) => self.add(Step::Value(Operation::Int(*value)), at)?,
+                Expr::Neg(value) => self.add(Step::Value(Operation::Negate(regs[*value])), at)?,
+                Expr::Binary(operator, lhs, rhs) => self.arithmetic(
+                    Binary::decode(*operator).ok_or(Error::new(at, "unknown opcode"))?,
+                    regs[*lhs],
+                    regs[*rhs],
+                    at,
+                )?,
+            };
+            regs.push(value);
+        }
+        regs.last()
+            .copied()
+            .ok_or(Error::new(at, "empty helper body"))
     }
 
     fn resolve_edges(&mut self, edges: Vec<Register>) {
@@ -463,22 +521,24 @@ impl<'a> Lower<'a> {
 /// output with the same verifier used for externally supplied artifacts.
 pub fn build_loop(source: &str) -> Result<Vec<u8>, Error> {
     let program = parser::parse_loop(&lexer::lex(source)?)?;
-    encode_profile(&program, None)
+    encode_profile(&program, None, &[])
 }
 
 /// Compile source for the caller-seeded DUR3 transaction ABI. Parameters
 /// name slots in order; scratch expressions only use virtual registers.
 pub fn build_transaction(source: &str) -> Result<Vec<u8>, Error> {
-    let (params, program) = parser::parse_transaction(&lexer::lex_transaction(source)?)?;
-    encode_profile(&program, Some(&params))
+    let (helpers, params, program) = parser::parse_transaction(&lexer::lex_transaction(source)?)?;
+    encode_profile(&program, Some(&params), &helpers)
 }
 
 fn encode_profile(
     program: &parser::LoopProgram,
     state_parameters: Option<&[parser::StateParameter]>,
+    helpers: &[parser::PureHelper],
 ) -> Result<Vec<u8>, Error> {
     let mut lower = Lower {
         nodes: &program.nodes,
+        helpers,
         regs: Vec::new(),
         steps: Vec::new(),
         scopes: Vec::new(),
@@ -492,7 +552,8 @@ fn encode_profile(
             if index >= MAX_SLOTS {
                 return Err(Error::new(param.offset, "transaction state slot limit"));
             }
-            if RESERVED.split_whitespace().any(|name| name == param.name)
+            if helpers.iter().any(|helper| helper.name == param.name)
+                || RESERVED.split_whitespace().any(|name| name == param.name)
                 || bindings.contains_key(param.name.as_str())
             {
                 return Err(Error::new(param.offset, "reserved or duplicate name"));

@@ -1,5 +1,5 @@
 use crate::{ast::*, diagnostic::Error, lexer::{Kind, Token}};
-struct Parser<'a> { tokens: &'a [Token], pos: usize, nodes: Vec<Node> }
+struct Parser<'a> { tokens: &'a [Token], pos: usize, nodes: Vec<Node>, allow_calls: bool }
 impl Parser<'_> {
     fn peek(&self) -> Result<&Token, Error> {
         self.tokens.get(self.pos).ok_or(Error::new(0, "unexpected EOF"))
@@ -27,6 +27,22 @@ impl Parser<'_> {
         let mut lhs = match t.kind {
             Kind::Int(n) => self.node(Expr::Int(n), t.offset),
             Kind::IntMinMagnitude => return Err(Error::new(t.offset, "integer range")),
+            Kind::Name(name) if self.allow_calls && self.peek()?.kind == Kind::Symbol(b'(') => {
+                self.sym(b'(')?;
+                let mut args = Vec::new();
+                if self.peek()?.kind != Kind::Symbol(b')') {
+                    loop {
+                        if args.len() >= helpers::MAX_HELPER_PARAMS {
+                            return Err(Error::new(self.peek()?.offset, "transaction helper argument limit"));
+                        }
+                        args.push(self.expr(0, depth + 1)?);
+                        if self.peek()?.kind != Kind::Symbol(b',') { break; }
+                        self.take()?;
+                    }
+                }
+                self.sym(b')')?;
+                self.node(Expr::Call(name, args), t.offset)
+            }
             Kind::Name(n) => self.node(Expr::Name(n), t.offset),
             Kind::Symbol(b'-') if self.peek()?.kind == Kind::IntMinMagnitude => {
                 if depth + 1 >= 64 { return Err(Error::new(self.peek()?.offset, "nesting limit")); }
@@ -55,7 +71,7 @@ impl Parser<'_> {
 }
 fn prefix(tokens: &[Token]) -> Result<(Parser<'_>, Vec<Local>), Error> {
     if tokens.len() > 10001 { return Err(Error::new(0, "token limit")); }
-    let mut p = Parser { tokens, pos: 0, nodes: Vec::new() };
+    let mut p = Parser { tokens, pos: 0, nodes: Vec::new(), allow_calls: false };
     p.ty()?; p.word("main")?; p.sym(b'(')?; p.sym(b')')?; p.sym(b'{')?;
     let mut locals = Vec::new();
     while matches!(&p.peek()?.kind, Kind::Name(n) if n == "int" || n == "int64") {
@@ -138,5 +154,7 @@ pub(crate) fn parse_flow(tokens: &[Token]) -> Result<FlowProgram, Error> {
 }
 
 mod condition;
+mod helpers;
+pub(crate) use helpers::PureHelper;
 mod loops;
 pub(crate) use loops::{parse_loop, parse_transaction, LoopCondition, LoopKind, LoopProgram, LoopStmt, StateParameter};

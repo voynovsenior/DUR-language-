@@ -90,6 +90,12 @@ impl<'a> Lower<'a> {
             .ok_or(Error::new(0, "invalid expression root"))?;
         for node in span {
             let code = match &node.expr {
+                Expr::Call(..) => {
+                    return Err(Error::new(
+                        node.offset,
+                        "helper calls require transaction source",
+                    ))
+                }
                 Expr::Int(value) => Operation::Int(*value),
                 Expr::Name(name) => Operation::Copy(
                     *self

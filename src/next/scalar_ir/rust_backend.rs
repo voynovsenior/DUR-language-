@@ -73,12 +73,12 @@ fn default_value(t: Ty, records: &RecordTable<'_>) -> Cow<'static, str> {
         Ty::Record(id) => {
             let layout = &records.layouts[id];
             let mut value = format!("{} {{ ", layout.symbol);
-            for &(field, atom) in &layout.fields {
+            for &(field, kind) in &layout.fields {
                 write!(
                     value,
                     "{}: {}, ",
                     records.field_symbols[field],
-                    default_value(Ty::from_atom(atom), records)
+                    default_value(kind, records)
                 )
                 .unwrap();
             }
@@ -101,6 +101,7 @@ pub(super) fn emit_function(
     let VerifiedFunction {
         graph: Graph { blocks, locals },
         block_stacks,
+        ..
     } = function;
     write!(out, "fn {name}(").unwrap();
     for (slot, &kind) in sig.params.iter().enumerate() {

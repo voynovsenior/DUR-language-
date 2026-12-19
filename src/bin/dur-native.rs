@@ -11,6 +11,7 @@ fn run()->Result<(),Box<dyn std::error::Error>>{
  let mut names=std::collections::BTreeMap::new();
  for (i,n) in p.nodes.iter().enumerate(){
  let expr=match &n.expr{
+ Expr::Call(..)=>return Err("helper calls require transaction source".into()),
  Expr::Int(v)=>format!("{v}i64"),
  Expr::Name(s)=>format!("v{}",names.get(s).ok_or("unknown name")?),
  Expr::Neg(a)=>format!("v{a}.checked_neg().expect(\"DUR arithmetic trap\")"),

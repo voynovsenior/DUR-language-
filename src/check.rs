@@ -8,6 +8,7 @@ pub fn check(p: &Program) -> Result<(), Error> {
         if root < cursor || root >= p.nodes.len() { return Err(Error::new(0, "invalid expression root")); }
         for (i, n) in p.nodes.iter().enumerate().take(root+1).skip(cursor) {
             match &n.expr {
+                Expr::Call(..) => return Err(Error::new(n.offset, "helper calls require transaction source")),
                 Expr::Name(s) if !names.contains(s.as_str()) => return Err(Error::new(n.offset, "unknown variable")),
                 Expr::Neg(x) if *x < cursor || *x >= i => return Err(Error::new(n.offset, "invalid operand")),
                 Expr::Binary(op, a, b) if !b"+-*/%".contains(op) || *a < cursor || *b < cursor || *a >= i || *b >= i => return Err(Error::new(n.offset, "invalid operands")),

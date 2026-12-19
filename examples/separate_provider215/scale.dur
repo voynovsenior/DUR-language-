@@ -1,0 +1,10 @@
+module lib.scale;
+
+pub pure int answer(int value, bool enabled) {
+    if (enabled) { return value * 2; }
+    return 0;
+}
+
+pub pure bool backup(bool value) {
+    return !value;
+}

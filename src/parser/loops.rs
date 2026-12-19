@@ -129,19 +129,23 @@ impl Parser<'_> {
     }
 }
 
-fn main_header(tokens: &[Token]) -> Result<Parser<'_>, Error> {
+fn loop_parser(tokens: &[Token]) -> Result<Parser<'_>, Error> {
     if tokens.len() > 10001 {
         return Err(Error::new(0, "token limit"));
     }
-    let mut p = Parser {
+    Ok(Parser {
         tokens,
         pos: 0,
         nodes: Vec::new(),
-    };
+        allow_calls: false,
+    })
+}
+
+fn main_header(p: &mut Parser<'_>) -> Result<(), Error> {
     p.ty()?;
     p.word("main")?;
     p.sym(b'(')?;
-    Ok(p)
+    Ok(())
 }
 
 fn finish_loop(mut p: Parser<'_>) -> Result<LoopProgram, Error> {
@@ -158,13 +162,17 @@ fn finish_loop(mut p: Parser<'_>) -> Result<LoopProgram, Error> {
 }
 
 pub(crate) fn parse_loop(tokens: &[Token]) -> Result<LoopProgram, Error> {
-    finish_loop(main_header(tokens)?)
+    let mut p = loop_parser(tokens)?;
+    main_header(&mut p)?;
+    finish_loop(p)
 }
 
 pub(crate) fn parse_transaction(
     tokens: &[Token],
-) -> Result<(Vec<StateParameter>, LoopProgram), Error> {
-    let mut p = main_header(tokens)?;
+) -> Result<(Vec<super::PureHelper>, Vec<StateParameter>, LoopProgram), Error> {
+    let mut p = loop_parser(tokens)?;
+    let helpers = p.pure_helpers()?;
+    main_header(&mut p)?;
     let mut params = Vec::new();
     if p.peek()?.kind != Kind::Symbol(b')') {
         loop {
@@ -188,5 +196,6 @@ pub(crate) fn parse_transaction(
             p.take()?;
         }
     }
-    Ok((params, finish_loop(p)?))
+    p.allow_calls = true;
+    Ok((helpers, params, finish_loop(p)?))
 }

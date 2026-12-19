@@ -161,21 +161,18 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: invalid Option/Result payload: RefBytes is not a supported Copy type or in-scope type parameter"
+        "message": "main: invalid Option/Result payload: RefBytes is not a supported payload type or in-scope type parameter"
       }
     },
     {
-      "id": "sum-record-leaf-in-standalone-option",
+      "id": "sum-copy-record-leaf-in-standalone-option",
       "rule": "DUR-SUM-PAYLOAD",
-      "operation": "check-reject",
+      "operation": "check-accept",
       "entry": "source",
       "files": {
-        "main.dur": "struct R{int x;} int main(){Option<R> x=Option<R>::None;return 0;}"
+        "main.dur": "struct R{int x;} int main(){Option<R> v=Option<R>::Some(R{x:42});Option<R> copy=v;match(copy){Option::Some(x)=>{return x.x;},Option::None=>{return 0;}}}"
       },
-      "expected": {
-        "stage": "type",
-        "message": "main: invalid Option/Result payload: Named(\"R\") is not a supported Copy type or in-scope type parameter"
-      }
+      "expected": null
     },
     {
       "id": "sum-enum-leaf-inside-aggregate-wrapper",
@@ -622,16 +619,26 @@
       }
     },
     {
-      "id": "sum-nominal-mixed-with-owner-rejected",
+      "id": "sum-copy-enum-mixed-with-owner-allowed",
+      "rule": "DUR-SUM-AFFINE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum N{Tag(int)} int test(Result<N,own Bytes> x){match(move x){Result::Ok(n)=>{return 42;},Result::Err(owner)=>{return bytes_len(borrow_bytes(ref owner));}}} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "sum-affine-record-argument-requires-move",
       "rule": "DUR-SUM-AFFINE",
       "operation": "check-reject",
       "entry": "source",
       "files": {
-        "main.dur": "enum N{Tag(int)} int test(Result<N,own Bytes> x){return 0;} int main(){return 0;}"
+        "main.dur": "struct Packet{own Bytes payload;} int consume(Option<Packet> x){return 0;} int main(){Option<Packet> x=Option<Packet>::None;return consume(x);}"
       },
       "expected": {
         "stage": "type",
-        "message": "test: invalid Option/Result payload: OwnBytes is not a supported Copy type or in-scope type parameter"
+        "message": "main: affine Option/Result binding x requires an explicit move"
       }
     }
   ]

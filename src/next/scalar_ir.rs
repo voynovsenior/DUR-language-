@@ -1,7 +1,10 @@
 //! Typed control-flow IR for native scalar functions.
 //! Deterministic admission checks the entire program; general emission also
 //! verifies compatible individual bodies after normal frontend validation.
-use super::ast::{AssignOp, Binary, Expr, Function, Program, Stmt, Type, Unary, MAX_RECORD_FIELDS};
+use super::ast::{
+    AssignOp, Binary, Expr, Function, Program, Stmt, StructDef, Type, Unary, MAX_RECORD_CELLS,
+    MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
+};
 use std::collections::{BTreeMap, VecDeque};
 
 mod provider_bridge;
@@ -47,41 +50,92 @@ struct RecordTable<'a> {
 
 struct RecordLayout {
     symbol: String,
-    fields: Vec<(Id, Atom)>,
+    fields: Vec<(Id, Ty)>,
+    depth: usize,
+    cells: usize,
 }
 
 impl<'a> RecordTable<'a> {
     fn from_program(p: &'a Program) -> Self {
         let mut table = Self::default();
+        let defs: BTreeMap<_, _> = p
+            .structs
+            .iter()
+            .map(|def| (def.name.as_str(), def))
+            .collect();
+        let mut active = Vec::new();
         for def in &p.structs {
-            if !(1..=MAX_RECORD_FIELDS).contains(&def.fields.len())
-                || !def
-                    .fields
-                    .iter()
-                    .all(|(ty, _)| Atom::from_type(ty).is_some())
-            {
-                continue;
-            }
-
-            table.ids.insert(&def.name, table.layouts.len());
-            let fields = def
-                .fields
-                .iter()
-                .map(|(ty, name)| {
-                    let field = *table.field_ids.entry(name).or_insert_with(|| {
-                        let id = table.field_symbols.len();
-                        table.field_symbols.push(super::emit::field(name));
-                        id
-                    });
-                    (field, Atom::from_type(ty).expect("scalar layout"))
-                })
-                .collect();
-            table.layouts.push(RecordLayout {
-                symbol: super::emit::record(&def.name),
-                fields,
-            });
+            table.resolve(def, &defs, &mut active);
         }
         table
+    }
+
+    fn resolve(
+        &mut self,
+        def: &'a StructDef,
+        defs: &BTreeMap<&'a str, &'a StructDef>,
+        active: &mut Vec<&'a str>,
+    ) -> Option<Id> {
+        if let Some(&known) = self.ids.get(def.name.as_str()) {
+            return Some(known);
+        }
+        if active.len() >= MAX_RECORD_DEPTH
+            || !(1..=MAX_RECORD_FIELDS).contains(&def.fields.len())
+            || active.contains(&def.name.as_str())
+        {
+            return None;
+        }
+        // Only completed children are memoized. Reaching the depth guard
+        // inside an ineligible parent must not blacklist a valid later root.
+        active.push(&def.name);
+        let shape = (|| {
+            let mut types = Vec::with_capacity(def.fields.len());
+            let mut cells = 0;
+            let mut depth = 1;
+            for (kind, _) in &def.fields {
+                if let Some(atom) = Atom::from_type(kind) {
+                    types.push(Ty::from_atom(atom));
+                    cells += 1;
+                } else if let Type::Named(child) = kind {
+                    let child = self.resolve(defs.get(child.as_str())?, defs, active)?;
+                    let layout = &self.layouts[child];
+                    types.push(Ty::Record(child));
+                    cells += layout.cells;
+                    depth = depth.max(layout.depth + 1);
+                } else {
+                    return None;
+                }
+                if cells > MAX_RECORD_CELLS || depth > MAX_RECORD_DEPTH {
+                    return None;
+                }
+            }
+            Some((types, cells, depth))
+        })();
+        active.pop();
+        let (types, cells, depth) = shape?;
+
+        let fields = def
+            .fields
+            .iter()
+            .zip(types)
+            .map(|((_, name), ty)| {
+                let field = *self.field_ids.entry(name).or_insert_with(|| {
+                    let id = self.field_symbols.len();
+                    self.field_symbols.push(super::emit::field(name));
+                    id
+                });
+                (field, ty)
+            })
+            .collect();
+        let id = self.layouts.len();
+        self.ids.insert(&def.name, id);
+        self.layouts.push(RecordLayout {
+            symbol: super::emit::record(&def.name),
+            fields,
+            depth,
+            cells,
+        });
+        Some(id)
     }
 
     fn get(&self, id: Id) -> R<&RecordLayout> {
@@ -138,7 +192,7 @@ impl Ty {
     fn aggregate_cells(self, records: &RecordTable<'_>) -> usize {
         match self {
             Self::Array(_, len) => len,
-            Self::Record(id) => records.layouts[id].fields.len(),
+            Self::Record(id) => records.layouts[id].cells,
             _ => 0,
         }
     }
@@ -223,6 +277,13 @@ enum LinkedFunction {
 struct VerifiedFunction {
     graph: Graph,
     block_stacks: Vec<Vec<Ty>>,
+    projected_cells: usize,
+}
+
+#[derive(Debug)]
+struct VerifiedFlow {
+    block_stacks: Vec<Vec<Ty>>,
+    projected_cells: usize,
 }
 
 impl VerifiedProgram {
@@ -429,13 +490,14 @@ impl VerifiedFunction {
         signatures: &[Signature],
         records: &RecordTable<'_>,
     ) -> bool {
-        let mut cells = self
-            .graph
-            .locals
-            .iter()
-            .copied()
-            .map(|ty| ty.aggregate_cells(records))
-            .sum::<usize>();
+        let mut cells = self.projected_cells
+            + self
+                .graph
+                .locals
+                .iter()
+                .copied()
+                .map(|ty| ty.aggregate_cells(records))
+                .sum::<usize>();
         for (block, stack) in self.graph.blocks.iter().zip(&self.block_stacks) {
             cells += stack
                 .iter()
@@ -445,7 +507,7 @@ impl VerifiedFunction {
             for op in &block.ops {
                 cells += match *op {
                     Op::MakeArray(len) => len,
-                    Op::MakeRecord(id, _) => records.layouts[id].fields.len(),
+                    Op::MakeRecord(id, _) => records.layouts[id].cells,
                     Op::Read(id) => self.graph.locals[id].aggregate_cells(records),
                     Op::Call(id) => signatures[id].ret.aggregate_cells(records),
                     _ => 0,
@@ -469,10 +531,11 @@ fn lower_and_verify(
     budget: &mut VerifyBudget,
 ) -> VerifyResult<VerifiedFunction> {
     let graph = lower(function, ids, records, mode)?;
-    let block_stacks = verify(&graph, signature, signatures, records, mode, budget)?;
+    let flow = verify(&graph, signature, signatures, records, mode, budget)?;
     Ok(VerifiedFunction {
         graph,
-        block_stacks,
+        block_stacks: flow.block_stacks,
+        projected_cells: flow.projected_cells,
     })
 }
 
@@ -818,7 +881,7 @@ fn verify(
     records: &RecordTable<'_>,
     mode: Mode,
     budget: &mut VerifyBudget,
-) -> VerifyResult<Vec<Vec<Ty>>> {
+) -> VerifyResult<VerifiedFlow> {
     let words = g.locals.len().div_ceil(64);
     budget.charge(g.blocks.len())?;
     budget.charge(words)?;
@@ -842,10 +905,13 @@ fn verify(
     let mut incoming = vec![None; g.blocks.len()];
     *incoming.first_mut().ok_or("missing entry")? = Some((Vec::new(), entry_init));
     let mut queued = vec![false; g.blocks.len()];
+    let mut visited = vec![false; g.blocks.len()];
+    let mut projected_cells = 0;
     queued[0] = true;
     let mut work = VecDeque::from([0usize]);
     while let Some(i) = work.pop_front() {
         queued[i] = false;
+        let first_visit = !std::mem::replace(&mut visited[i], true);
         let block = &g.blocks[i];
         let saved = incoming[i].as_ref().expect("queued block");
         budget.charge(1)?;
@@ -943,7 +1009,7 @@ fn verify(
                     budget.charge(order.len())?;
                     let mut seen = 0u32;
                     for &index in order.iter().rev() {
-                        let &(_, atom) = layout
+                        let &(_, ty) = layout
                             .fields
                             .get(index)
                             .ok_or("IR record field index out of bounds")?;
@@ -952,7 +1018,7 @@ fn verify(
                             return Err("duplicate field in IR record constructor".into());
                         }
                         seen |= bit;
-                        pop(&mut stack, Ty::from_atom(atom))?;
+                        pop(&mut stack, ty)?;
                     }
                     stack.push(Ty::Record(id));
                 }
@@ -965,12 +1031,17 @@ fn verify(
                     };
                     let layout = records.get(layout)?;
                     budget.charge(layout.fields.len())?;
-                    let &(_, atom) = layout
+                    let &(_, ty) = layout
                         .fields
                         .iter()
                         .find(|&&(id, _)| id == field)
                         .ok_or("IR field is not in the operand layout")?;
-                    stack.push(Ty::from_atom(atom));
+                    if first_visit {
+                        // Only definite-init bits can change on revisit; the
+                        // projected layout and result width are invariant.
+                        projected_cells += ty.aggregate_cells(records);
+                    }
+                    stack.push(ty);
                 }
                 Op::Index => {
                     if mode == Mode::Deterministic {
@@ -1074,7 +1145,10 @@ fn verify(
         })
         .collect::<R<_>>()?;
     verify_metering(g)?;
-    Ok(block_stacks)
+    Ok(VerifiedFlow {
+        block_stacks,
+        projected_cells,
+    })
 }
 
 // Removing all metered blocks must leave an acyclic subgraph. This rules
@@ -1586,6 +1660,107 @@ mod tests {
         .unwrap_err()
         .diagnostic();
         assert_eq!(error, "unequal stack at control-flow join");
+    }
+
+    #[test]
+    fn nested_record_layout_checks_depth_leaf_count_and_nominal_child_types() {
+        let mut source = String::new();
+        for n in 0..MAX_RECORD_DEPTH {
+            source.push_str(&format!("struct D{n} {{ D{} child; }} ", n + 1));
+        }
+        source.push_str(&format!("struct D{MAX_RECORD_DEPTH} {{ int leaf; }} "));
+        source.push_str("struct Cycle { Cycle child; } struct A { int n; } struct B { int n; } struct Wrap { A child; } ");
+        let fields = (0..32).map(|i| format!("int f{i};")).collect::<String>();
+        source.push_str(&format!("struct Wide {{ {fields} }} "));
+        let eight = (0..8).map(|i| format!("Wide w{i};")).collect::<String>();
+        source.push_str(&format!(
+            "struct Full {{ {eight} }} struct Over {{ {eight} int extra; }} "
+        ));
+        source.push_str("int main(){return 0;}");
+        let p = super::super::parse::parse(&source).unwrap();
+        let records = RecordTable::from_program(&p);
+        assert!(!records.ids.contains_key("D0"));
+        assert!(!records.ids.contains_key("Cycle"));
+        assert!(!records.ids.contains_key("Over"));
+        assert_eq!(records.layouts[records.ids["D1"]].depth, MAX_RECORD_DEPTH);
+        assert_eq!(records.layouts[records.ids["Full"]].cells, MAX_RECORD_CELLS);
+        let wrap = records.ids["Wrap"];
+        let a = records.ids["A"];
+        let b = records.ids["B"];
+        let child = records.field_ids["child"];
+        let n = records.field_ids["n"];
+        let test = |id| {
+            let graph = Graph {
+                locals: vec![],
+                blocks: vec![block(
+                    vec![
+                        Op::Int(42),
+                        Op::MakeRecord(id, Box::new([0])),
+                        Op::MakeRecord(wrap, Box::new([0])),
+                        Op::Field(child),
+                        Op::Field(n),
+                    ],
+                    Exit::Return,
+                )],
+            };
+            verify(
+                &graph,
+                &Signature {
+                    params: vec![],
+                    ret: Ty::Int,
+                },
+                &[],
+                &records,
+                Mode::Native,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+        };
+        assert_eq!(test(a).unwrap().projected_cells, 1);
+        assert!(test(b)
+            .unwrap_err()
+            .diagnostic()
+            .contains("expected Record"));
+    }
+
+    #[test]
+    fn repeated_verifier_visit_counting_keeps_one_projected_nested_value() {
+        let p = super::super::parse::parse(
+            "struct A { int n; } struct Wrap { A child; } int main(){return 0;}",
+        )
+        .unwrap();
+        let records = RecordTable::from_program(&p);
+        let wrap = records.ids["Wrap"];
+        let child = records.field_ids["child"];
+        let n = records.field_ids["n"];
+        // Block 3 is processed first via path 1 with scratch slot 1 initialized.
+        // Path 2 -> 4 then weakens initialization and forces a second visit.
+        let locals = vec![Ty::Record(wrap), Ty::Int];
+        let graph = Graph {
+            locals,
+            blocks: vec![
+                block(vec![Op::Bool(false)], Exit::If(1, 2)),
+                block(vec![Op::Int(31), Op::Write(1)], Exit::Jump(3)),
+                block(vec![], Exit::Jump(4)),
+                block(
+                    vec![Op::Read(0), Op::Field(child), Op::Field(n)],
+                    Exit::Return,
+                ),
+                block(vec![], Exit::Jump(3)),
+            ],
+        };
+        let verified = verify(
+            &graph,
+            &Signature {
+                params: vec![Ty::Record(wrap)],
+                ret: Ty::Int,
+            },
+            &[],
+            &records,
+            Mode::Native,
+            &mut VerifyBudget(MAX_VERIFY_WORK),
+        )
+        .unwrap();
+        assert_eq!(verified.projected_cells, 1);
     }
 
     #[test]

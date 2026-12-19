@@ -395,12 +395,7 @@ impl<'a> Graph<'a> {
                     Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => {
                         Binding::Ref(rhs.ok_or("DUR-O004: missing loan initializer")?)
                     }
-                    _ if ty.is_affine_byte_wrapper() => {
-                        let place = self.owner(name);
-                        self.step(Event::Init(place))?;
-                        Binding::Place(place)
-                    }
-                    Type::Named(_) => {
+                    Type::Named(_) | Type::Option(_) | Type::Result(..) => {
                         let place = self.owner(name);
                         // This executes after the RHS, including a call
                         // returning an affine record. A loop creates a fresh
@@ -556,8 +551,7 @@ impl<'a> Graph<'a> {
                     Binding::Ref(g.issue(owner, exclusive, None, TextRange::default())?)
                 }
                 _ if ScalarPlace::from_type(t).is_some()
-                    || matches!(t, Type::Named(_))
-                    || t.is_affine_byte_wrapper() =>
+                    || matches!(t, Type::Named(_) | Type::Option(_) | Type::Result(..)) =>
                 {
                     Binding::Place(g.owner(n))
                 }

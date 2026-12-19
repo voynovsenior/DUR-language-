@@ -1,7 +1,7 @@
 //! Bounded standalone interface compilation and check-only admission.
 use super::ast::{Expr, Function, Program, Stmt, Type};
 use super::{c_abi, module_scope, parse, project};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -312,28 +312,68 @@ pub fn expected_provider_symbols(expected: &Path, namespace: &str) -> Result<Vec
 }
 
 /// Generate a checked executable and its isolated ABI bridge as separate Rust crates.
-/// The pinned link driver verifies the object itself before invoking this emitter.
 pub fn emit_consumer(
     entry: &Path,
     expected: &Path,
     namespace: &str,
 ) -> Result<(String, String), String> {
-    let contract = Interface::load(expected)?;
-    let stem = c_abi::provider_stem(namespace)?;
-    let aliases = contract.provider_aliases()?;
-    let bindings = aliases
-        .into_iter()
-        .map(|(name, suffix)| {
-            (module_scope::symbol(&contract.module, &name), format!("{stem}_{suffix}"))
-        })
-        .collect();
-    let program = project::load_with_interfaces(
-        entry,
-        BTreeMap::from([(contract.module.clone(), contract.declaration_source())]),
-    )?;
+    let (consumer, bridge, _) =
+        emit_consumer_set(entry, &[(expected.to_owned(), namespace.into())])?;
+    Ok((consumer, bridge))
+}
+
+/// The inventory describes every external slot actually bound by this
+/// source check, not every name advertised by an arbitrary ELF input.
+pub fn emit_consumer_set(
+    entry: &Path,
+    providers: &[(PathBuf, String)],
+) -> Result<(String, String, String), String> {
+    if providers.is_empty() || providers.len() > MAX_MODULES {
+        return Err("provide 1..=16 provider bindings".into());
+    }
+    let mut sources = BTreeMap::new();
+    let mut bindings = BTreeMap::new();
+    let mut inventory = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for (expected, namespace) in providers {
+        let contract = Interface::load(expected)?;
+        let stem = c_abi::provider_stem(namespace)?;
+        if sources
+            .insert(contract.module.clone(), contract.declaration_source())
+            .is_some()
+        {
+            return Err(format!(
+                "duplicate provider module binding for {}",
+                contract.module
+            ));
+        }
+        for (name, suffix) in contract.provider_aliases()? {
+            let symbol = format!("{stem}_{suffix}");
+            if !names.insert(symbol.clone())
+                || bindings
+                    .insert(
+                        module_scope::symbol(&contract.module, &name),
+                        symbol.clone(),
+                    )
+                    .is_some()
+            {
+                return Err("colliding provider exports in the linked program".into());
+            }
+            inventory.insert((contract.module.clone(), namespace.clone(), symbol));
+        }
+    }
+    let program = project::load_with_interfaces(entry, sources)?;
     super::check_program(&program).map_err(|why| why.message)?;
-    super::deterministic::check(&program).map_err(|why| format!("provider consumer profile: {why}"))?;
-    super::scalar_ir::compile_with_provider(&program, &bindings)?.emit_provider_rust()
+    super::deterministic::check(&program)
+        .map_err(|why| format!("provider consumer profile: {why}"))?;
+    let (consumer, bridge) =
+        super::scalar_ir::compile_with_provider(&program, &bindings)?.emit_provider_rust()?;
+    let mut report = "DUR-PROVIDER-BINDINGS-1\n".to_owned();
+    for (module, namespace, symbol) in inventory {
+        use std::fmt::Write as _;
+        writeln!(report, "{module}\t{namespace}\t{symbol}").unwrap();
+    }
+    Ok((consumer, bridge, report))
 }
 
 pub fn check(entry: &Path, pairs: &[PathBuf]) -> Result<(), String> {

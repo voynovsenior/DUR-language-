@@ -4,7 +4,7 @@ Ordinary native emission now verifies named records with 1–32 fields of
 concrete int, bool or float64. Its copied declaration layout has a nominal
 record ID and field IDs with exact element kinds. The subset includes
 named literals, field projection, local copy/whole-record assignment, by-value
-calls and returns. Records with arrays, nested nominal records, ownership,
+calls and returns. Nested scalar-only records are covered by ADR 0099. Records with arrays, ownership,
 references or other fields stay on the existing checked AST. There is no
 new field mutation, raw ABI, tuple or equality rule.
 

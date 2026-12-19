@@ -1,0 +1,696 @@
+{
+  "schema": "trait-receivers-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-RECEIVER-SHAPE": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECEIVER-CHOICE": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECEIVER-LOANS": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECEIVER-EFFECTS": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECEIVER-ABSTRACT": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-RECEIVER-EQUALITY": [
+      "native-run",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-RECEIVER-PROJECTION": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-RECEIVER-SCOPED": [
+      "native-run",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "receiver-shape-int-bool-concrete-receivers",
+      "rule": "DUR-RECEIVER-SHAPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\ntrait Flag {\n    pure static int get(ref Self cell);\n    static Self flip(mut ref Self cell);\n}\nimpl Flag for bool {\n    static int get(ref bool q){if(*q){return 42;}return 0;}\n    static bool flip(mut ref bool q){*q=!*q;return *q;}\n}\nint main(){mut bool b=false;bool moved=Flag::bool::flip(mut ref b);\n    if(moved){return Flag::auto::get(ref b);}return 0;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-shape-float-loan-implementation",
+      "rule": "DUR-RECEIVER-SHAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int read(ref Self x){return 0;}} impl A for float64{} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "borrowed static trait receiver requires int or bool target: A"
+      }
+    },
+    {
+      "id": "receiver-shape-must-match-exact-loan-kind",
+      "rule": "DUR-RECEIVER-SHAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int read(ref Self x);} impl A for int{static int read(mut ref int x){return *x;}} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "static method signature mismatch for A::read"
+      }
+    },
+    {
+      "id": "receiver-shape-cannot-return-loan",
+      "rule": "DUR-RECEIVER-SHAPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static ref int read(ref Self x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 23: unsupported static method result type"
+      }
+    },
+    {
+      "id": "receiver-value-order-exactly-once",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\ntrait Pair{static int combine(Self a,int b);}\nimpl Pair for int{static int combine(int a,int b){return a*2+b;}}\nint next(mut ref int n){*n=*n+1;return *n;}\nint main(){mut int n=0;int x=Pair::auto::combine(next(mut ref n),next(mut ref n));\n    if(n==2){return x+38;}return 0;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-value-receiver-float",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\ntrait Number{pure static int get(Self x);}\nimpl Number for int{static int get(int x){return x;}}\nimpl Number for float64{static int get(float64 x){if(x>0.0){return 42;}return 0;}}\nint main(){if(Number::auto::get(1)==1){return Number::auto::get(0.5);}return 0;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-no-implicit-loan",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int read(ref Self x){return *x;}} impl A for int{} int main(){return A::auto::read(1);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in A::auto::read receiver: expected ScalarRef(Int, false), found Int"
+      }
+    },
+    {
+      "id": "receiver-no-implicit-dereference",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x){return 42;}} impl A for int{} int main(){int x=0;return A::auto::get(ref x);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in A::auto::get receiver: expected Int, found ScalarRef(Int, false)"
+      }
+    },
+    {
+      "id": "receiver-no-shared-to-exclusive-coercion",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int bump(mut ref Self x){*x=*x+1;return *x;}} impl A for int{} int main(){int x=0;return A::auto::bump(ref x);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in A::auto::bump receiver: expected ScalarRef(Int, true), found ScalarRef(Int, false)"
+      }
+    },
+    {
+      "id": "receiver-no-exclusive-to-shared-coercion",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int read(ref Self x){return *x;}} impl A for int{} int main(){mut int x=0;return A::int::read(mut ref x);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in @A::int::read argument x: expected ScalarRef(Int, false), found ScalarRef(Int, true)"
+      }
+    },
+    {
+      "id": "receiver-first-argument-required",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x);} int main(){return A::auto::get();}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong number of arguments for A::auto::get: expected 1, found 0"
+      }
+    },
+    {
+      "id": "receiver-selected-implementation-must-exist",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x);} int main(){return A::auto::get(1);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: A::auto::get: no implementation for receiver Int"
+      }
+    },
+    {
+      "id": "receiver-no-ambient-method-name",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x);} int main(){return A::auto::other(1);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: undeclared static method A::other"
+      }
+    },
+    {
+      "id": "receiver-first-argument-limited-scalar-domain",
+      "rule": "DUR-RECEIVER-CHOICE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x);} int main(){return A::auto::get(\"text\");}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: A::auto::get: receiver requires int, bool, or float64 (or ref int or ref bool)"
+      }
+    },
+    {
+      "id": "receiver-disjoint-fields-can-be-borrowed-across-argument-evaluation",
+      "rule": "DUR-RECEIVER-LOANS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nstruct Pair { int left; int right; }\ntrait Counter {\n    pure static int add(ref Self x,int y){return *x+y;}\n    static int grow(mut ref Self x){*x=*x+1;return *x;}\n}\nimpl Counter for int64 {}\nint main(){\n    mut Pair p=Pair{left:1,right:40};\n    ref int saved=ref p.left;\n    return Counter::auto::add(saved,Counter::int::grow(mut ref p.right));\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-named-loan-and-explicit-reborrow-update-same-place",
+      "rule": "DUR-RECEIVER-LOANS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int bump(mut ref Self x){*x=*x+1;return *x;}} impl A for int{} \nint twice(mut ref int x){\n    int first=A::auto::bump(mut ref x);\n    int second=A::int::bump(x);\n    return second;\n}\nint main(){mut int n=40;int result=twice(mut ref n);if(n==result){return n;}return -1;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-exclusive-loan-requires-mutable-place",
+      "rule": "DUR-RECEIVER-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int bump(mut ref Self x){*x=*x+1;return *x;}} impl A for int{} int main(){int x=0;return A::auto::bump(mut ref x);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: mutable borrow requires a mutable scalar binding: x"
+      }
+    },
+    {
+      "id": "receiver-later-overlapping-mutation-rejected-auto",
+      "rule": "DUR-RECEIVER-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait C{pure static int get(ref Self x,int y){return *x+y;}} impl C for int{} int change(mut ref int x){*x=0;return *x;} int main(){mut int n=42;return C::auto::get(ref n,change(mut ref n));}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'n'"
+      }
+    },
+    {
+      "id": "receiver-later-overlapping-mutation-rejected-int",
+      "rule": "DUR-RECEIVER-LOANS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait C{pure static int get(ref Self x,int y){return *x+y;}} impl C for int{} int change(mut ref int x){*x=0;return *x;} int main(){mut int n=42;return C::int::get(ref n,change(mut ref n));}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'n'"
+      }
+    },
+    {
+      "id": "receiver-pure-shared-receiver-call",
+      "rule": "DUR-RECEIVER-EFFECTS",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int read(ref Self x){return *x;}} impl A for int{} pure int result(ref int x){return A::auto::read(x);} pure int main(){int v=42;return result(ref v);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-exclusive-declaration-not-pure",
+      "rule": "DUR-RECEIVER-EFFECTS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(mut ref Self x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "A::get: pure static method cannot have an exclusive receiver"
+      }
+    },
+    {
+      "id": "receiver-pure-caller-cannot-mutate-through-auto",
+      "rule": "DUR-RECEIVER-EFFECTS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int bump(mut ref Self x){*x=*x+1;return *x;}} impl A for int{} pure int main(){mut int n=41;return A::auto::bump(mut ref n);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "pure function main has external effect: main -> @A::int::bump -> exclusive reference parameter"
+      }
+    },
+    {
+      "id": "receiver-pure-caller-cannot-disguise-console-effect-auto",
+      "rule": "DUR-RECEIVER-EFFECTS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int say(Self x);} impl A for int{static int say(int x){return print_text(\"hi\");}} pure int main(){return A::auto::say(1);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "pure function main has external effect: main -> @A::int::say -> console output (print_text)"
+      }
+    },
+    {
+      "id": "receiver-pure-caller-cannot-disguise-console-effect-int",
+      "rule": "DUR-RECEIVER-EFFECTS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int say(Self x);} impl A for int{static int say(int x){return print_text(\"hi\");}} pure int main(){return A::int::say(1);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "pure function main has external effect: main -> @A::int::say -> console output (print_text)"
+      }
+    },
+    {
+      "id": "receiver-abstract-value-supertrait-proof",
+      "rule": "DUR-RECEIVER-ABSTRACT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "\ntrait Base{pure static Self choose(Self x,Self fallback,bool wanted);}\ntrait Derived:Base{}\nimpl Base for int{static int choose(int x,int fallback,bool wanted){if(wanted){return x;}return fallback;}}\nimpl Base for bool{static bool choose(bool x,bool fallback,bool wanted){if(wanted){return x;}return fallback;}}\nimpl Derived for int{} impl Derived for bool{}\nT forward<T:Derived>(T x,T n){return Base::auto::choose(x,n,true);}\nint main(){if(forward(true,false)){return forward(42,0);}return 0;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-abstract-well-typed-unused-contract-without-impl",
+      "rule": "DUR-RECEIVER-ABSTRACT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x);} int forward<T:A>(T x){return A::auto::get(x);} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "receiver-abstract-missing-proof",
+      "rule": "DUR-RECEIVER-ABSTRACT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x);} int forward<T>(T x){return A::auto::get(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "forward: A::auto::get receiver: Param(\"T\") does not satisfy marker trait A"
+      }
+    },
+    {
+      "id": "receiver-abstract-needs-pure-declaration",
+      "rule": "DUR-RECEIVER-ABSTRACT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{static int read(Self x);} int forward<T:A>(T x){return A::auto::read(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "forward: A::auto::read: an abstract receiver requires a pure static method"
+      }
+    },
+    {
+      "id": "receiver-abstract-borrowed-dispatch-not-admitted",
+      "rule": "DUR-RECEIVER-ABSTRACT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int read(ref Self x);} int forward<T:A>(T x){return A::auto::read(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "forward: A::auto::read: a borrowed static method requires ref int or ref bool"
+      }
+    },
+    {
+      "id": "receiver-abstract-generic-recursive-component-rejected",
+      "rule": "DUR-RECEIVER-ABSTRACT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{pure static int get(Self x);} impl A for int{static int get(int x){return forward(x);}} int forward<T:A>(T x){return A::auto::get(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "forward: recursive call cycle containing a generic function is not supported"
+      }
+    },
+    {
+      "id": "receiver-concrete-equality-distinguishes-impls-and-normalizes-int64",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out; pure static Self::Out get(Self x);} \nimpl A for int64{type Out=bool; static bool get(int x){return x==42;}}\nimpl A for bool{type Out=int64; static int get(bool x){if(x){return 42;}return 0;}}\nbool one<T:A<Out=bool>>(T p){return A::auto::get(p);}\nint two<T:A<Out=int>>(T p){return A::auto::get(p);}\nint main(){return two(one(42));}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-equality-eight-members-at-limit",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Item0;type Item1;type Item2;type Item3;type Item4;type Item5;type Item6;type Item7;} int read<T:A<Item0=int,Item1=int,Item2=int,Item3=int,Item4=int,Item5=int,Item6=int,Item7=int>>(T x){return 0;} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "receiver-equality-nine-members-rejected",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Item0;type Item1;type Item2;type Item3;type Item4;type Item5;type Item6;type Item7;type Item8;} int read<T:A<Item0=int,Item1=int,Item2=int,Item3=int,Item4=int,Item5=int,Item6=int,Item7=int,Item8=int>>(T x){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 202: maximum 8 associated equalities per bound"
+      }
+    },
+    {
+      "id": "receiver-equality-trait-must-declare-member",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out;} trait B:A{} int f<T:B<Out=int>>(T x){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: undeclared associated type B::Out in bound on T"
+      }
+    },
+    {
+      "id": "receiver-equality-no-duplicate-members",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out;} int f<T:A<Out=int,Out=int64>>(T x){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: duplicate associated equality A::Out on T"
+      }
+    },
+    {
+      "id": "receiver-equality-only-concrete-scalar-rhs",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out;} int f<T:A<Out=Bytes>>(T x){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 38: associated equality requires int, bool or float64"
+      }
+    },
+    {
+      "id": "receiver-equality-does-not-infer-formal-input",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out;} int f<T:A<Out=int>>(int x){return 0;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: cannot infer type parameter T: it must appear directly or within Option/Result in a formal parameter"
+      }
+    },
+    {
+      "id": "receiver-equality-concrete-impl-must-match",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out;} impl A for int{type Out=bool;} int f<T:A<Out=int>>(T x){return 0;} int main(){return f(1);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: f type argument T: Int does not prove associated equality A::Out = Int"
+      }
+    },
+    {
+      "id": "receiver-equality-abstract-caller-must-forward-proof",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out;} int f<T:A<Out=int>>(T x){return 0;} int g<T:A>(T x){return f(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "g: f type argument T: Param(\"T\") does not prove associated equality A::Out = Int"
+      }
+    },
+    {
+      "id": "receiver-equality-abstract-incompatible-proof",
+      "rule": "DUR-RECEIVER-EQUALITY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out;} int f<T:A<Out=int>>(T x){return 0;} int g<T:A<Out=bool>>(T x){return f(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "g: f type argument T: Param(\"T\") does not prove associated equality A::Out = Int"
+      }
+    },
+    {
+      "id": "receiver-projection-assoc-argument-and-return-forward-through-scoped-generic",
+      "rule": "DUR-RECEIVER-PROJECTION",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=trait_receivers\nversion=1.0.0\nentry=main.dur\n",
+        "api.dur": "module api;\npub trait Read { type In; type Out; pure static Self::Out read(Self x,Self::In y); }\npub trait D:Read {}\n",
+        "worker.dur": "module worker; import api;\nimpl api.Read for int64 { type In=int64; type Out=bool; static bool read(int x,int y){return x==y;} }\nimpl api.D for int {}\n",
+        "main.dur": "module app scoped; import api; import worker;\npure bool inner<T:api.Read<In=int,Out=bool>>(T x){return api.Read::auto::read(x,42);}\npure bool outer<T:api.D+api.Read<Out=bool,In=int64>>(Option<T> x){\n    match(x){Option::Some(v)=>{return inner(v);},Option::None=>{return false;}}\n}\nint main(){if(outer(Option<int>::Some(42))){return 42;}return 0;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-projection-trait-same-named-member-is-distinct",
+      "rule": "DUR-RECEIVER-PROJECTION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out; pure static Self::Out get(Self x);} \ntrait B{type Out;pure static Self::Out get(Self x);}\nimpl A for int{type Out=bool; static bool get(int x){return x==42;}}\nimpl B for int{type Out=int; static int get(int x){return x;}}\nint f<T:A<Out=bool>+B<Out=int>>(T x){if(A::auto::get(x)){return B::auto::get(x);}return 0;}\nint main(){return f(42);}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-projection-without-equality-rejected",
+      "rule": "DUR-RECEIVER-PROJECTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out; pure static Self::Out get(Self x);} int f<T:A>(T x){return A::auto::get(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: A::auto::get: an associated type requires a concrete receiver or proven equality for A::Out"
+      }
+    },
+    {
+      "id": "receiver-projection-other-traits-equality-not-proof",
+      "rule": "DUR-RECEIVER-PROJECTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type Out; pure static Self::Out get(Self x);} trait B{type Out;} int f<T:A+B<Out=int>>(T x){return A::auto::get(x);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: A::auto::get: an associated type requires a concrete receiver or proven equality for A::Out"
+      }
+    },
+    {
+      "id": "receiver-projection-requires-trailing-argument-type",
+      "rule": "DUR-RECEIVER-PROJECTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "trait A{type In; pure static int get(Self x,Self::In arg);} int f<T:A<In=bool>>(T x){return A::auto::get(x,1);} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: type mismatch in A::auto::get argument arg: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "receiver-scoped-borrowed-default-override-and-concrete-associated-result",
+      "rule": "DUR-RECEIVER-SCOPED",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=trait_receivers\nversion=1.0.0\nentry=main.dur\n",
+        "api.dur": "module api; pub trait Count{type Out; pure static Self::Out get(ref Self n); pure static Self::Out relay(ref Self n){return Count::auto::get(n);} static Self bump(mut ref Self n);}",
+        "worker.dur": "module worker; import api; impl api.Count for int64{type Out=int; static int get(ref int x){return *x;} static int bump(mut ref int x){*x=*x+1;return *x;}}",
+        "main.dur": "module app scoped; import api; import worker;\nint main(){mut int n=41;int moved=api.Count::auto::bump(mut ref n);\n    if(moved==42){return api.Count::int::relay(ref n);}return 0;}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "receiver-scoped-private-trait-not-a-call-namespace",
+      "rule": "DUR-RECEIVER-SCOPED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "api.dur": "module api; trait Hidden {pure static int get(ref Self x){return *x;}} impl Hidden for int{}",
+        "main.dur": "module app scoped; import api; int main(){int x=42;return api.Hidden::auto::get(ref x);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: trait 'api.Hidden' is private"
+      }
+    },
+    {
+      "id": "receiver-scoped-no-transitive-trait-reexport",
+      "rule": "DUR-RECEIVER-SCOPED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "api.dur": "module api; pub trait Count{type Out; pure static Self::Out get(ref Self n); pure static Self::Out relay(ref Self n){return Count::auto::get(n);} static Self bump(mut ref Self n);}",
+        "worker.dur": "module worker; import api; impl api.Count for int64{type Out=int; static int get(ref int x){return *x;} static int bump(mut ref int x){*x=*x+1;return *x;}}",
+        "main.dur": "module app scoped; import worker; int main(){int x=42;return api.Count::auto::get(ref x);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: module 'api' is not directly imported"
+      }
+    },
+    {
+      "id": "receiver-scoped-no-imported-bare-alias",
+      "rule": "DUR-RECEIVER-SCOPED",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "api.dur": "module api; pub trait Count{type Out; pure static Self::Out get(ref Self n); pure static Self::Out relay(ref Self n){return Count::auto::get(n);} static Self bump(mut ref Self n);}",
+        "worker.dur": "module worker; import api; impl api.Count for int64{type Out=int; static int get(ref int x){return *x;} static int bump(mut ref int x){*x=*x+1;return *x;}}",
+        "main.dur": "module app scoped; import api; import worker; int main(){int x=42;return Count::auto::get(ref x);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: unknown local trait 'Count'; use a qualified name for an import"
+      }
+    }
+  ]
+}

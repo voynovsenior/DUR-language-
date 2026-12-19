@@ -5,7 +5,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -130,6 +130,41 @@ pub(super) fn emit_consumer(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         durc::next::emit_provider_consumer(Path::new(entry), Path::new(expected), namespace(ns)?)?;
     fs::create_dir(output)?;
     for (name, data) in [("consumer.rs", consumer), ("bridge.rs", bridge)] {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output.join(name))?
+            .write_all(data.as_bytes())?;
+    }
+    Ok(())
+}
+
+pub(super) fn emit_consumer_set(args: &[OsString]) -> Result<(), Box<dyn Error>> {
+    host()?;
+    let [entry, output, descriptors @ ..] = args else {
+        return Err(super::USAGE.into());
+    };
+    let output = Path::new(output);
+    if descriptors.len() < 4 || descriptors.len() > 32 || !descriptors.len().is_multiple_of(2) {
+        return Err("provide 2..=16 expected interface/namespace pairs".into());
+    }
+    if fs::symlink_metadata(output).is_ok() {
+        return Err("provider consumer source output must be a new directory".into());
+    }
+    let providers = descriptors
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[expected, ns]| Ok((PathBuf::from(expected), namespace(ns)?.to_owned())))
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    let (consumer, bridge, inventory) =
+        durc::next::emit_provider_consumer_set(Path::new(entry), &providers)?;
+    fs::create_dir(output)?;
+    for (name, data) in [
+        ("consumer.rs", consumer),
+        ("bridge.rs", bridge),
+        ("provider-exports.tsv", inventory),
+    ] {
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)

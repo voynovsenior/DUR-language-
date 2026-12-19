@@ -318,6 +318,12 @@ pub fn build(source: &str) -> Result<Vec<u8>, Error> {
     let mut locals = program.locals.iter().peekable();
     for (index, node) in program.nodes.iter().enumerate() {
         let op = match &node.expr {
+            Expr::Call(..) => {
+                return Err(Error::new(
+                    node.offset,
+                    "helper calls require transaction source",
+                ))
+            }
             Expr::Int(value) => Operation::Int(*value),
             Expr::Name(name) => Operation::Copy(
                 *names

@@ -5,8 +5,9 @@ Partial specification of the supported native behavior in
 [ADR 0022](../adr/0022-parametric-standard-sum-types.md),
 [ADR 0024](../adr/0024-standard-postfix-propagation.md),
 [ADR 0075](../adr/0075-copy-wrapper-aggregate-payloads.md),
-[ADR 0081](../adr/0081-affine-option-result-owners.md) and
-[ADR 0087](../adr/0087-nested-affine-byte-sums.md).
+[ADR 0081](../adr/0081-affine-option-result-owners.md),
+[ADR 0087](../adr/0087-nested-affine-byte-sums.md) and
+[ADR 0097](../adr/0097-nominal-record-payloads-in-standard-sums.md).
 It does not freeze C ABI, wire layout, general generics or exception handling.
 
 ### `DUR-SUM-CONSTRUCTOR`
@@ -20,9 +21,9 @@ not convert implicitly. The payload is evaluated once.
 ### `DUR-SUM-PAYLOAD`
 
 A standalone Copy wrapper supports a builtin Copy scalar or runtime handle,
-a completed Copy enum, a legal nested wrapper or an in-scope generic
-parameter. Loan, array and record leaves do not qualify. An owned byte leaf makes a
-wrapper affine under the separate rule below; it does not qualify as Copy.
+a completed Copy enum or record, a legal nested wrapper or an in-scope
+generic parameter. Loan and array leaves do not qualify. An owned byte
+leaf or affine record leaf makes the wrapper affine, not Copy.
 Copy wrappers in bounded record fields and enum payloads can nest around Copy
 atoms or a template's declared type parameters, but do not admit nominal
 leaves, arrays, owners or references.
@@ -31,15 +32,17 @@ snapshot does not create an affine owner or extend a borrow.
 
 ### `DUR-SUM-AFFINE`
 
-`Option` and `Result` may nest over builtin Copy atoms and direct
-`own Bytes` leaves. At least one owned leaf makes the static type affine,
-even when the current tag does not contain that leaf. Named affine wrappers
+`Option` and `Result` may nest over builtin Copy atoms, Copy enums,
+nominal records and direct `own Bytes` leaves. At least one owned leaf
+or affine record makes the static type affine, even when the current tag
+does not contain that leaf. Named affine wrappers
 are consumed with `move` in argument, return, assignment, match and
 propagation expressions. An affine match binding is a fresh initialized
-place. Local record fields may contain affine wrappers; such fields are
-consumed and restored explicitly, making the entire record affine.
-Affine wrappers cannot be borrowed, inferred as generic arguments, or
-embedded into user enum payloads. The positive fixtures check admission;
+place. Local record fields may contain affine wrappers over the closed
+builtin family; such fields are consumed and restored explicitly, making
+the entire record affine. Wrappers with nominal leaves are standalone
+only, not record fields. Affine wrappers cannot be borrowed, inferred as
+generic arguments, or embedded into user enum payloads. The positive fixtures check admission;
 the [ownership tranche](DUR-2.1.5-named-ownership.md) executes hosted
 transfers and early propagation without replacing the native Copy fixtures.
 
@@ -48,9 +51,9 @@ transfers and early propagation without replacing the native Copy fixtures.
 
 Wrapper nesting is limited to sixteen levels. Option costs one logical
 tag cell plus the payload width; Result costs one plus the maximum of its
-two widths. When a wrapper contains a Copy enum, use that enum's full
-width (one plus the widest variant payload), not its number of arguments.
-The 512-cell function frame cap counts these complete values. These
+two widths. A nominal leaf contributes the complete layout width of its
+enum or record. The 512-cell function frame cap counts these complete
+values. These
 are admission limits, not native sizes or foreign layout guarantees.
 
 ### `DUR-SUM-MATCH`

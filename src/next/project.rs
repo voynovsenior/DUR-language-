@@ -408,11 +408,14 @@ fn load_project(entry: &Path, c_abi: Option<&'static str>) -> Result<Program, St
         },
     };
     project.visit(Path::new(name), None)?;
-    if project.scoped {
-        return module_scope::link(project.units, project.program);
-    }
-    parse::materialize_defaults(&mut project.program);
-    Ok(project.program)
+    let mut program = if project.scoped {
+        module_scope::link(project.units, project.program)?
+    } else {
+        parse::materialize_defaults(&mut project.program);
+        project.program
+    };
+    super::generic_records::materialize(&mut program)?;
+    Ok(program)
 }
 
 #[cfg(test)]

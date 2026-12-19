@@ -98,6 +98,11 @@ jobs:
         run: python3 tools/release/spec214.py --compiler target/release/dur-next --host-runtime --suite 2.1.5-dev --json
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Exercise operational cases for the scalar-core specification
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/scalar_core215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Verify reconstructed C ABI and portable VM from real clients
         if: runner.os == 'Linux'
         run: python3 tools/release/platform214.py --suite 2.1.5-dev --compiler target/release/dur-next --vm target/release/dur --deterministic-compiler target/release/dur-next --freestanding-compiler target/release/dur-next

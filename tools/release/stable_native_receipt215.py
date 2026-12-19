@@ -4,6 +4,7 @@ import argparse
 from io import BytesIO
 import json
 import os
+from pathlib import Path
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from zlib import error as ZlibError
 import native_matrix214 as matrix
 import preflight214 as p
 import repro214 as r
+from release_output215 import exact_inventory, new_stage, retain
 import stable_repro214 as stable
 from stable_pipeline215 import target
 from stable_repro_receipt214 import GitHub, raw_artifact, read_artifact, successful_artifacts, successful_attempt
@@ -39,7 +41,7 @@ def unpack(raw, name):
         return archive.read(OBSERVATION_FILE), archive.read(name)
 
 
-def finalize(api, identity, run_id, attempt):
+def finalize(api, identity, run_id, attempt, *, retain_archive=None):
     release = target(identity["version"])
     workflow = release.workflow("native")
     commit = identity["commit"]
@@ -63,6 +65,8 @@ def finalize(api, identity, run_id, attempt):
         hosts[variant] = {"variant": variant, "job_id": job["id"], "clean_runner": True,
                           "host": observation["host"], "compiler_version": observation["compiler_version"],
                           "checks": observation["checks"], "asset": asset}
+        if retain_archive is not None:
+            retain_archive(asset["name"], archive)
         local_hashes[variant] = {"zip_sha256": asset["sha256"], "observation_sha256": p.digest(observed)}
     remote = read_artifact(api, artifacts[summary_name], summary_name, MATRIX_FILE, repo_id, run_id, commit)
     local = {"schema": 1, "kind": "stable-native-matrix-observations", "candidate": identity,
@@ -75,17 +79,38 @@ def finalize(api, identity, run_id, attempt):
             "publish_allowed": False}
 
 
+def collect(api, identity, run_id, attempt, destination):
+    release = target(identity["version"])
+    with new_stage(destination) as (stage, final):
+        def save(name, raw):
+            with (stage / name).open("xb") as file:
+                file.write(raw)
+
+        receipt = finalize(api, identity, run_id, attempt, retain_archive=save)
+        r.write_json(stage / "native.json", receipt)
+        exact_inventory(stage, {"native.json", *(release.asset_name(variant) for variant in p.HOSTS)})
+        retain(stage, final, "native.json")
+    return receipt
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    stable.common(parser)
+    stable.common(parser, include_output=False)
+    output = parser.add_mutually_exclusive_group(required=True)
+    output.add_argument("--output", type=Path, help="write the native receipt without retaining ZIPs")
+    output.add_argument("--collect-dir", type=Path, help="retain the exact verified ZIPs and native.json")
     parser.set_defaults(version="2.1.5")
     parser.add_argument("--run-id", type=int, required=True)
     args = parser.parse_args()
     try:
-        p.need(not os.path.lexists(args.output), "receipt output must be new")
+        destination = args.output if args.collect_dir is None else args.collect_dir
+        p.need(not os.path.lexists(destination), "receipt output must be new")
         identity = matrix.frozen_identity(args.repo, args.commit, args.tree, version=args.version)
         p.blob(args.repo, args.commit, target(args.version).workflow("native"))
-        r.write_json(args.output, finalize(GitHub(), identity, args.run_id, args.attempt))
+        if args.collect_dir is None:
+            r.write_json(args.output, finalize(GitHub(), identity, args.run_id, args.attempt))
+        else:
+            collect(GitHub(), identity, args.run_id, args.attempt, args.collect_dir)
         print(json.dumps({"candidate": identity, "publish_allowed": False}, sort_keys=True))
         return 0
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError,

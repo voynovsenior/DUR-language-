@@ -31,6 +31,23 @@ class SuiteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s.legacy.validate_diagnostic_fields(bad, stage)
 
+    def test_ownership_ranges_extend_but_do_not_weaken_diagnostic_contract(self):
+        access = dict(file="lib/source.dur", start=20, end=28)
+        loan = dict(file="lib/source.dur", start=8, end=12)
+        report = dict(severity="error", message="f: DUR-O002: conflicting access",
+                      stage="ownership", code="DUR-E-OWNERSHIP", primary=access, related=loan)
+        s.legacy.validate_diagnostic_fields(report, "ownership")
+        partial = dict(report)
+        del partial["related"]
+        for invalid in (partial, dict(report, message="not an ownership conflict"),
+                        dict(report, primary=dict(access, start=True)),
+                        dict(report, primary=dict(access, start=28)),
+                        dict(report, primary=dict(access, file="../source.dur")),
+                        dict(report, primary=dict(access, file="elsewhere.dur")),
+                        dict(report, stage="type", code="DUR-E-TYPE")):
+            with self.assertRaises(ValueError):
+                s.legacy.validate_diagnostic_fields(invalid)
+
     def test_fixture_ids_cannot_be_counted_twice(self):
         groups = s.legacy.matrix(s.legacy.MANIFEST, s.ROOT)
         doc = s.RULE_DOC.read_text(encoding="utf-8")

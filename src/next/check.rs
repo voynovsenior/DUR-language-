@@ -27,6 +27,7 @@ struct Binding {
 struct Checker<'a> {
     structs: BTreeMap<&'a str, &'a StructDef>,
     record_layouts: BTreeMap<&'a str, RecordLayout>,
+    record_templates: BTreeSet<&'a str>,
     enums: BTreeMap<&'a str, &'a EnumDef>,
     traits: BTreeSet<&'a str>,
     trait_impls: BTreeSet<(&'a str, Argument)>,
@@ -361,9 +362,13 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| format!("unknown variable: {name}"))
     }
 
+    fn record_name(&self, n: &str) -> bool {
+        self.structs.contains_key(n) || self.record_templates.contains(n)
+    }
+
     fn define(&mut self, n: &'a str, ty: &Type, mutable: bool) -> Result<(), String> {
         name_ok(n, false)?;
-        if self.structs.contains_key(n)
+        if self.record_name(n)
             || self.enums.contains_key(n)
             || self.traits.contains(n)
             || self
@@ -815,6 +820,10 @@ impl<'a> Checker<'a> {
                     self.define(name, &ty, *mutable)?;
                     false
                 }
+                Stmt::UninitOwner { name } => {
+                    self.define(name, &Type::OwnBytes, true)?;
+                    false
+                }
                 Stmt::Assign {
                     name, op, value, ..
                 } => {
@@ -1025,6 +1034,7 @@ pub fn check(p: &Program) -> Result<(), String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
         record_layouts: BTreeMap::new(),
+        record_templates: BTreeSet::new(),
         enums: BTreeMap::new(),
         traits: BTreeSet::new(),
         trait_impls: BTreeSet::new(),
@@ -1140,7 +1150,11 @@ pub fn check(p: &Program) -> Result<(), String> {
         }
     }
     for s in &p.structs {
-        name_ok(&s.name, false)?;
+        if let Some((template, _)) = super::generic_records::split_application(&s.name) {
+            c.record_templates.insert(template);
+        } else {
+            name_ok(&s.name, false)?;
+        }
         if c.traits.contains(s.name.as_str()) || c.enums.contains_key(s.name.as_str()) {
             return Err(format!("duplicate top-level name: {}", s.name));
         }
@@ -1211,7 +1225,7 @@ pub fn check(p: &Program) -> Result<(), String> {
                 if !seen.insert(t) {
                     return Err(format!("duplicate type parameter: {t}"));
                 }
-                if c.structs.contains_key(t.as_str()) {
+                if c.record_name(t) {
                     return Err(format!("type parameter {t} shadows a structure"));
                 }
                 if c.enums.contains_key(t.as_str()) {
@@ -1302,6 +1316,7 @@ mod tests {
         Checker {
             structs: BTreeMap::new(),
             record_layouts: BTreeMap::new(),
+            record_templates: BTreeSet::new(),
             enums: BTreeMap::new(),
             traits: BTreeSet::new(),
             trait_impls: BTreeSet::new(),
@@ -1447,6 +1462,7 @@ mod tests {
                     let mut c = Checker {
                         structs: BTreeMap::new(),
                         record_layouts: BTreeMap::new(),
+                        record_templates: BTreeSet::new(),
                         enums: BTreeMap::new(),
                         traits: BTreeSet::new(),
                         trait_impls: BTreeSet::new(),

@@ -130,13 +130,14 @@ def aggregate(records, identity, epoch, attempt):
             "reproducible": True, "hosts": hosts, "actions_provenance_attested": False, "publish_allowed": False}
 
 
-def common(parser):
+def common(parser, *, include_output=True):
     parser.add_argument("--repo", type=Path, default=native.ROOT)
     parser.add_argument("--version", choices=VERSION_CHOICES, default=p.VERSION)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--tree", required=True)
     parser.add_argument("--attempt", required=True, type=int)
-    parser.add_argument("--output", required=True, type=Path)
+    if include_output:
+        parser.add_argument("--output", required=True, type=Path)
 
 
 def main():

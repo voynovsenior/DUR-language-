@@ -1,0 +1,40 @@
+(* DUR Next 2.1.5: proposed single-file scalar core, not the full language.
+   Syntax uses tokens after UTF-8 validation and trivia removal.
+   The byte lexer and static constraints are defined in the accompanying text. *)
+
+unit          = function, { function }, end-of-input ;
+function      = scalar-type, function-name, "(", [ parameters ], ")", block ;
+function-name = "main" | identifier ;
+parameters    = parameter, { ",", parameter } ;
+parameter     = scalar-type, identifier ;
+scalar-type   = "int" | "int64" | "bool" ;
+
+block         = "{", { statement }, "}" ;
+statement     = declaration | assignment | return | conditional | while
+              | "break", ";" | "continue", ";" | block ;
+declaration   = [ "mut" ], scalar-type, identifier, "=", expression, ";" ;
+assignment    = identifier, assign-op, expression, ";" ;
+assign-op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+return        = "return", expression, ";" ;
+conditional   = "if", "(", expression, ")", block,
+                [ "else", (block | conditional) ] ;
+while         = "while", "(", expression, ")", block ;
+
+expression    = disjunction ;
+disjunction   = conjunction, { "||", conjunction } ;
+conjunction   = equality, { "&&", equality } ;
+equality      = comparison, { ("==" | "!="), comparison } ;
+comparison    = sum, { ("<" | "<=" | ">" | ">="), sum } ;
+sum           = product, { ("+" | "-"), product } ;
+product       = prefix, { ("*" | "/" | "%"), prefix } ;
+prefix        = "!", prefix | "-", prefix | "-", min-magnitude | primary ;
+primary       = ordinary-integer | "true" | "false"
+              | identifier | call | "(", expression, ")" ;
+call          = function-name, "(", [ arguments ], ")" ;
+arguments     = expression, { ",", expression } ;
+
+(* Lexical terminals by predicates over complete maximal tokens:
+   identifier: ASCII [A-Za-z_][A-Za-z_0-9]*, excluding reserved names;
+   ordinary-integer: decimal digits, numeric value 0..9223372036854775807;
+   min-magnitude: decimal digits, numeric value exactly 9223372036854775808.
+   The latter is not a primary; see DUR-SCALAR-DECIMAL for its only use. *)

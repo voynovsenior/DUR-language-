@@ -1,5 +1,5 @@
 //! Scoped project symbol resolution before lowering into the existing AST.
-use super::{ast::*, builtins, check, parse};
+use super::{ast::*, builtins, check, generic_records, parse};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -182,11 +182,15 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
         }
         for mut declaration in unit.program.structs.drain(..) {
             let item = &resolver.locals()[&declaration.name];
-            for (ty, field) in &mut declaration.fields {
-                resolver
-                    .ty(ty, item.public)
-                    .map_err(|why| format!("{file}: {}.{field} field: {why}", declaration.name))?;
+            if declaration.type_params.is_empty() {
+                for (ty, field) in &mut declaration.fields {
+                    resolver.ty(ty, item.public).map_err(|why| {
+                        format!("{file}: {}.{field} field: {why}", declaration.name)
+                    })?;
+                }
             }
+            // Generic template fields are scalar or lexical parameters only.
+            // Their precise validation occurs before concrete expansion.
             declaration.name = item.lowered.clone();
             program.structs.push(declaration);
         }
@@ -291,15 +295,28 @@ impl Resolver<'_> {
             .map(|symbol| symbol.lowered.clone())
     }
 
+    fn applied_record(&self, name: &str, exposed: bool) -> Result<Option<String>, String> {
+        let Some((base, signature)) = generic_records::split_application(name) else {
+            return Ok(None);
+        };
+        let lowered = &self
+            .item(base, "struct", |kind| kind == Kind::Struct, exposed)?
+            .lowered;
+        Ok(Some(generic_records::application(lowered, signature)))
+    }
+
     fn ty(&self, ty: &mut Type, exposed: bool) -> Result<(), String> {
         match ty {
             Type::Named(name)
                 if self.type_params.contains(name) || (self.in_default && name == "Self") => {}
             Type::Named(name) => {
-                *name = self
-                    .item(name, "type", Kind::is_type, exposed)?
-                    .lowered
-                    .clone();
+                *name = if let Some(applied) = self.applied_record(name, exposed)? {
+                    applied
+                } else {
+                    self.item(name, "type", Kind::is_type, exposed)?
+                        .lowered
+                        .clone()
+                };
             }
             Type::Param(name) if !self.type_params.contains(name) => {
                 return Err(format!("unknown type parameter '{name}'"));
@@ -441,7 +458,7 @@ impl Resolver<'_> {
                     }
                 }
                 Stmt::Block(statements) => self.scope(std::iter::empty(), statements)?,
-                Stmt::Break | Stmt::Continue => {}
+                Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
             }
         }
         Ok(())
@@ -467,10 +484,13 @@ impl Resolver<'_> {
                 self.expression(rhs)?;
             }
             Expr::Record(name, fields) => {
-                *name = self
-                    .item(name, "struct", |kind| kind == Kind::Struct, false)?
-                    .lowered
-                    .clone();
+                *name = if let Some(applied) = self.applied_record(name, false)? {
+                    applied
+                } else {
+                    self.item(name, "struct", |kind| kind == Kind::Struct, false)?
+                        .lowered
+                        .clone()
+                };
                 for (_, value) in fields {
                     self.expression(value)?;
                 }

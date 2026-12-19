@@ -2,22 +2,26 @@
 # Boot a bounded, repository-owned AArch64 guest. There is no host semihosting.
 set -eu
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
-    echo "usage: $0 DUR_NEXT NEW_OUTPUT_DIR [--wrong-value|--wrong-trap|--wrong-svc]" >&2
+    echo "usage: $0 DUR_NEXT NEW_OUTPUT_DIR [--wrong-value|--wrong-trap|--wrong-svc|--no-timer|--no-eoi]" >&2
     exit 2
 fi
 dur_next=$1
 out=$2
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 source="$here/../qemu_boot214/kernel.dur"
-wrong_svc=0
+define=''
 case "${3:-}" in
-    '') marker='DUR214_AARCH64_OK sum=42 divzero=1 overflow=1 recovered=-42 svc=41 el1h=1' ;;
+    '') marker='DUR214_AARCH64_OK sum=42 divzero=1 overflow=1 recovered=-42 svc=41 el1h=1 timer_irq=27 count=1' ;;
     --wrong-value) source="$here/../qemu_boot214/wrong_value.dur"
         marker='DUR214_AARCH64_FAIL reason=sum' ;;
     --wrong-trap) source="$here/wrong_trap.dur"
         marker='DUR214_AARCH64_FAIL reason=trap' ;;
-    --wrong-svc) wrong_svc=1
+    --wrong-svc) define=DUR214_BAD_SVC
         marker='DUR214_AARCH64_FAIL reason=syndrome' ;;
+    --no-timer) define=DUR214_NO_TIMER
+        marker='DUR214_AARCH64_FAIL reason=timer-timeout' ;;
+    --no-eoi) define=DUR214_NO_EOI
+        marker='DUR214_AARCH64_FAIL reason=timer-quiesce' ;;
     *) echo "unknown ARM probe: $3" >&2; exit 2 ;;
 esac
 qemu=${QEMU_SYSTEM_AARCH64:-qemu-system-aarch64}
@@ -29,8 +33,8 @@ case "$qemu" in /*) ;; *) qemu=$(pwd)/$qemu ;; esac
 
 mkdir -- "$out"
 "$dur_next" build-freestanding --target aarch64-unknown-none "$source" boot "$out/dur"
-if [ "$wrong_svc" = 1 ]; then
-    set -- --defsym DUR214_BAD_SVC=1
+if [ -n "$define" ]; then
+    set -- --defsym "$define=1"
 else
     set --
 fi

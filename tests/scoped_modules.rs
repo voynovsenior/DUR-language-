@@ -237,11 +237,12 @@ fn refuses_scoped_c_export_and_keeps_flat_modules() {
         all(
             target_os = "macos",
             any(target_arch = "aarch64", target_arch = "x86_64")
-        )
+        ),
+        all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
     )) {
         "build-c does not support scoped modules"
     } else {
-        "C ABI v1 currently targets Linux x86_64 GNU and macOS ARM64/x86_64"
+        "C ABI v1 currently targets Linux x86_64 GNU, macOS ARM64/x86_64, and Windows x64 MSVC"
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(expected), "{stderr}");

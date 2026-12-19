@@ -1,0 +1,788 @@
+{
+  "schema": "scalar-core-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-SCALAR-LEXICAL": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-SCALAR-DECIMAL": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SCALAR-TYPE": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-SCALAR-ORDER": [
+      "native-run"
+    ],
+    "DUR-SCALAR-ARITHMETIC": [
+      "native-run"
+    ],
+    "DUR-SCALAR-BINDING": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SCALAR-CALL": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SCALAR-CONTROL": [
+      "native-run",
+      "check-reject"
+    ],
+    "DUR-SCALAR-LIMITS": [
+      "check-accept",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "comments-ignore-multibyte-utf8-and-crlf",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* début 🦀 */\r\nint main() { // две переменные\r\nint X = 16; int x = 26; return X + x; }"
+      },
+      "expected": null
+    },
+    {
+      "id": "invalid-utf8-in-comment",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": {
+          "hex": "696e74206d61696e2829207b2072657475726e20303b207d202f2f20ff0a"
+        }
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 28: invalid UTF-8"
+      }
+    },
+    {
+      "id": "bad-token-byte-after-utf8-crlf",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "// π 😀\r\nint main() { return @; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: unsupported character"
+      }
+    },
+    {
+      "id": "unterminated-block-comment",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 0; } /* never closed"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 25: unterminated block comment"
+      }
+    },
+    {
+      "id": "reserved-word-not-identifier",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { int return = 1; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 17: reserved word 'return' is not an identifier"
+      }
+    },
+    {
+      "id": "joined-decrement-is-not-two-operators",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return --1; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 20: increment and decrement are not supported"
+      }
+    },
+    {
+      "id": "operator-trivia-cannot-merge-tokens",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return - /* π */ -42; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "i64-minimum-after-trivia",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int64 main() { return - /* π */ 9223372036854775808; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "-9223372036854775808\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "i64-maximum",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 9223372036854775807; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "9223372036854775807\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "leading-zero-is-decimal",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 0042; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "positive-minimum-magnitude-is-out-of-range",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 9223372036854775808; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 20: integer literal out of int64 range"
+      }
+    },
+    {
+      "id": "parenthesized-positive-minimum-magnitude-is-out-of-range",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return -(9223372036854775808); }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 22: integer literal out of int64 range"
+      }
+    },
+    {
+      "id": "negative-literal-below-minimum-is-out-of-range",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return -9223372036854775809; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 21: integer literal out of int64 range"
+      }
+    },
+    {
+      "id": "binary-base-prefix-rejected",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 0b10; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 21: numeric suffixes, bases and separators are not supported"
+      }
+    },
+    {
+      "id": "numeric-separator-rejected",
+      "rule": "DUR-SCALAR-DECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 4_2; }"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 21: numeric suffixes, bases and separators are not supported"
+      }
+    },
+    {
+      "id": "int-and-int64-are-one-type",
+      "rule": "DUR-SCALAR-TYPE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { int64 x = 42; int y = x; if (true && (x == y)) { return y; } return 0; }"
+      },
+      "expected": null
+    },
+    {
+      "id": "no-truthiness-conversion",
+      "rule": "DUR-SCALAR-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { bool flag = 1; return 0; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer flag: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "no-boolean-to-integer-conversion",
+      "rule": "DUR-SCALAR-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return false; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in return: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "comparison-cannot-mix-types",
+      "rule": "DUR-SCALAR-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { if (0 == false) { return 1; } return 0; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in binary operator right operand: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "dead-short-circuit-operand-is-checked",
+      "rule": "DUR-SCALAR-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { bool ok = false && 1; return 0; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in binary operator right operand: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "unreachable-statement-still-checked",
+      "rule": "DUR-SCALAR-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 0; bool good = 5; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer good: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "precedence-and-left-associativity",
+      "rule": "DUR-SCALAR-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return (2 + 3 * 4) + (48 / 4 / 3) + (36 - 8 - 4); }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "logical-precedence-and-short-circuit",
+      "rule": "DUR-SCALAR-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { if (true || false && 1 / 0 > 0) { if (3 + 2 < 7 == true) { return 42; } } return 0; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "operator-arguments-left-first",
+      "rule": "DUR-SCALAR-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return (1 % 0) + (1 / 0); }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: remainder by zero\n"
+      }
+    },
+    {
+      "id": "call-arguments-left-first",
+      "rule": "DUR-SCALAR-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int pair(int a, int b) { return a + b; } int main() { return pair(1 / 0, 1 % 0); }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "children-evaluate-before-arithmetic-check",
+      "rule": "DUR-SCALAR-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 1 / (0 % 0); }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: remainder by zero\n"
+      }
+    },
+    {
+      "id": "signed-quotients-and-remainders",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { if (-7 / 3 != -2 || -7 % 3 != -1) { return 1; } if (7 / -3 != -2 || 7 % -3 != 1) { return 2; } if (-7 / -3 != 2 || -7 % -3 != -1) { return 3; } return 42; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "minimum-unary-negation-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { int x = -9223372036854775808; return -x; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: negation overflow\n"
+      }
+    },
+    {
+      "id": "maximum-plus-one-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 9223372036854775807 + 1; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "minimum-minus-one-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return -9223372036854775808 - 1; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: subtraction overflow\n"
+      }
+    },
+    {
+      "id": "maximum-times-two-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 9223372036854775807 * 2; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: multiplication overflow\n"
+      }
+    },
+    {
+      "id": "division-zero-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 42 / 0; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "remainder-zero-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return 42 % 0; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: remainder by zero\n"
+      }
+    },
+    {
+      "id": "minimum-divide-negative-one-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return -9223372036854775808 / -1; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division overflow\n"
+      }
+    },
+    {
+      "id": "minimum-rem-negative-one-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return -9223372036854775808 % -1; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: remainder overflow\n"
+      }
+    },
+    {
+      "id": "shadowing-initializer-resolves-outer-binding",
+      "rule": "DUR-SCALAR-BINDING",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { int outer = 7; mut int score = 0; { mut int outer = outer * 4; outer += 7; score = outer; } return outer + score; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "same-block-redeclaration",
+      "rule": "DUR-SCALAR-BINDING",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { int x = 1; int x = 2; return x; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate local or parameter: x"
+      }
+    },
+    {
+      "id": "parameter-and-outer-block-are-one-scope",
+      "rule": "DUR-SCALAR-BINDING",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int helper(int x) { int x = 42; return x; } int main() { return helper(0); }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "helper: duplicate local or parameter: x"
+      }
+    },
+    {
+      "id": "inner-binding-does-not-escape",
+      "rule": "DUR-SCALAR-BINDING",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { { int local = 42; } return local; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: local"
+      }
+    },
+    {
+      "id": "local-cannot-initialize-from-itself",
+      "rule": "DUR-SCALAR-BINDING",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { int x = x; return x; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: x"
+      }
+    },
+    {
+      "id": "immutable-binding-fails-assignment",
+      "rule": "DUR-SCALAR-BINDING",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { int x = 1; x += 2; return x; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: x"
+      }
+    },
+    {
+      "id": "compound-assignment-shares-overflow-rule",
+      "rule": "DUR-SCALAR-BINDING",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { mut int x = 9223372036854775807; x += 1; return x; }"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "forward-call-and-recursive-scalar-value",
+      "rule": "DUR-SCALAR-CALL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int64 main() { return sum(6) * 2; } int sum(int n) { if (n == 0) { return 0; } return n + sum(n - 1); }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "entry-signature-requires-no-parameters",
+      "rule": "DUR-SCALAR-CALL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(int x) { return x; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "entry point must be int main() or int64 main()"
+      }
+    },
+    {
+      "id": "entry-call-is-forbidden",
+      "rule": "DUR-SCALAR-CALL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { return main(); }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: main is the entry point, not a callable function"
+      }
+    },
+    {
+      "id": "wrong-number-of-arguments",
+      "rule": "DUR-SCALAR-CALL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int f(int a, int b) { return a + b; } int main() { return f(42); }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: wrong number of arguments for f: expected 2, found 1"
+      }
+    },
+    {
+      "id": "local-value-hides-function",
+      "rule": "DUR-SCALAR-CALL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int f() { return 42; } int main() { bool f = true; return f(); }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: local binding is not callable: f"
+      }
+    },
+    {
+      "id": "overload-is-duplicate-top-level-name",
+      "rule": "DUR-SCALAR-CALL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int f() { return 41; } int f(int x) { return x; } int main() { return f(); }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "duplicate top-level name: f"
+      }
+    },
+    {
+      "id": "nearest-loop-break-and-continue",
+      "rule": "DUR-SCALAR-CONTROL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { mut int outer = 0; mut int score = 0; while (outer < 6) { outer += 1; mut int inner = 0; while (true) { inner += 1; if (inner == 1) { continue; } score += 7; break; } } return score; }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "else-if-branch-and-pretest-loop",
+      "rule": "DUR-SCALAR-CONTROL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { while (false) { return 1 / 0; } if (false) { return 1; } else if (true) { return 42; } else { return 2; } }"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "if-condition-is-not-truthy-integer",
+      "rule": "DUR-SCALAR-CONTROL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { if (1) { return 42; } return 0; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in if condition: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "continue-outside-loop",
+      "rule": "DUR-SCALAR-CONTROL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { continue; return 42; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: break or continue outside a loop"
+      }
+    },
+    {
+      "id": "one-returning-if-arm-is-not-enough",
+      "rule": "DUR-SCALAR-CONTROL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { if (true) { return 42; } }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: not all paths provably return (a while loop alone does not count)"
+      }
+    },
+    {
+      "id": "loop-return-not-proof-for-whole-function",
+      "rule": "DUR-SCALAR-CONTROL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { while (true) { return 42; } }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: not all paths provably return (a while loop alone does not count)"
+      }
+    },
+    {
+      "id": "exact-scalar-frame-binding-limit",
+      "rule": "DUR-SCALAR-LIMITS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } return 42; }"
+      },
+      "expected": null
+    },
+    {
+      "id": "one-past-scalar-frame-binding-limit",
+      "rule": "DUR-SCALAR-LIMITS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main() { { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } { int x = 1; } return 42; }"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: function binding capacity exceeded (512 scalar cells)"
+      }
+    }
+  ]
+}

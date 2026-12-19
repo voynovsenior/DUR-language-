@@ -11,13 +11,13 @@
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Explicit source parameters bind returned shared and exclusive Bytes, int and bool loans to caller loans with escape and alias checking for named whole places. Local int/bool leaves of bounded nested Copy records support prefix-aware borrow checks. Arbitrary lifetimes and projections, escaping field references, partial moves and general destructor order are not established.",
+      "reason": "Explicit source parameters bind returned shared and exclusive Bytes, int and bool loans to caller loans with escape and alias checking for named whole places. Local int/bool leaves of bounded nested Copy records support prefix-aware borrow checks. Deferred local byte owners enforce definite initialization. Arbitrary lifetimes and projections, escaping field references, partial moves and general destructor order are not established.",
       "evidence": []
     },
     {
       "id": "language.traits-generics",
       "status": "blocked",
-      "reason": "Restricted Copy-like parameters in standard sum types extend the generic function profile; user-defined generic types, associated types, general receiver lifetimes and general coherence remain unverified.",
+      "reason": "Restricted Copy-like parameters in standard sum types extend the generic function profile; bounded scalar associated types and explicitly instantiated generic records are supported. General receiver lifetimes, arbitrary type arguments and general coherence remain unverified.",
       "evidence": []
     },
     {

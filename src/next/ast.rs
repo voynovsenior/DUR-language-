@@ -130,6 +130,7 @@ pub struct TraitImpl {
 #[derive(Debug)]
 pub struct StructDef {
     pub name: String,
+    pub type_params: Vec<String>,
     pub fields: Vec<(Type, String)>,
 }
 #[derive(Debug)]
@@ -175,6 +176,10 @@ pub enum Stmt {
         ty: Type,
         name: String,
         value: Expr,
+    },
+    /// A named mutable OwnBytes local whose first value is assigned later.
+    UninitOwner {
+        name: String,
     },
     Assign {
         name: String,

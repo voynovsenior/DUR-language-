@@ -39,11 +39,18 @@ type CallOrigins<'a> = BTreeMap<&'a str, CallOrigin>;
 enum Event {
     Nop,
     Init(Id),
+    Uninit(Id),
     Move(Id),
     Read(Id),
     Issue(Id),
     Use(Vec<Id>),
 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Absent {
+    Deferred,
+    Moved,
+}
+
 struct Node {
     ev: Event,
     range: TextRange,
@@ -388,6 +395,11 @@ impl<'a> Graph<'a> {
                 };
                 self.bind(name, b)
             }
+            Stmt::UninitOwner { name } => {
+                let owner = self.owner(name);
+                self.step(Event::Uninit(owner))?;
+                self.bind(name, Binding::Owner(owner));
+            }
             Stmt::Assign {
                 name,
                 value,
@@ -634,30 +646,40 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        // A moved owner remains potentially uninitialized on every outgoing
-        // path until reinitialized. Union at joins; loops use the same edges.
+        // A declaration of an empty slot or a move makes the owner
+        // unavailable on that edge. Keep both causal states at joins.
+        // Revisiting a declaration starts a fresh lexical instance.
+        let mut absence_queue = VecDeque::new();
         for (i, n) in self.nodes.iter().enumerate() {
-            if reached[i] {
-                if let Event::Move(owner) = n.ev {
-                    queue.extend(n.next.iter().map(|&p| (p, owner)));
-                }
-            }
-        }
-        let mut moved = vec![BTreeSet::<Id>::new(); count];
-        while let Some((i, id)) = queue.pop_front() {
-            charge()?;
-            let n = &self.nodes[i];
-            if matches!(n.ev,Event::Init(v) if v==id) || !moved[i].insert(id) {
+            if !reached[i] {
                 continue;
             }
-            if matches!(n.ev,Event::Move(v) if v==id)
+            let (owner, why) = match n.ev {
+                Event::Uninit(owner) => (owner, Absent::Deferred),
+                Event::Move(owner) => (owner, Absent::Moved),
+                _ => continue,
+            };
+            absence_queue.extend(n.next.iter().map(|&p| (p, owner, why)));
+        }
+        let mut absent = vec![BTreeSet::<(Id, Absent)>::new(); count];
+        while let Some((i, id, why)) = absence_queue.pop_front() {
+            charge()?;
+            let n = &self.nodes[i];
+            if matches!(n.ev, Event::Init(v) | Event::Uninit(v) if v == id)
+                || !absent[i].insert((id, why))
+            {
+                continue;
+            }
+            if matches!(n.ev, Event::Move(v) if v == id)
                 || matches!(n.ev, Event::Issue(loan) if self.loans[loan].owner == id)
             {
-                return Err(
-                    format!("DUR-O001: use after move of '{}'", self.owners[id].name).into(),
-                );
+                let reason = match why {
+                    Absent::Deferred => "DUR-O006: use before definite initialization",
+                    Absent::Moved => "DUR-O001: use after move",
+                };
+                return Err(format!("{reason} of '{}'", self.owners[id].name).into());
             }
-            queue.extend(n.next.iter().map(|&p| (p, id)));
+            absence_queue.extend(n.next.iter().map(|&p| (p, id, why)));
         }
         Ok(())
     }
@@ -691,7 +713,7 @@ fn ownership_expr(expr: &Expr) -> bool {
 fn needed(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
-        Stmt::AssignDeref { .. } => true,
+        Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } => true,
         Stmt::Assign { value, .. } | Stmt::Return(value) => ownership_expr(value),
         Stmt::AssignIndex { index, value, .. } => ownership_expr(index) || ownership_expr(value),
         Stmt::If { cond, yes, no } => ownership_expr(cond) || needed(yes) || needed(no),

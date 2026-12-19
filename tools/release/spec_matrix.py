@@ -211,12 +211,29 @@ def validate_diagnostic_fields(report, require_stage=None):
     need(type(report) is dict, "checker diagnostic must be an object")
     if set(report) == {"severity", "message"} and require_stage is None:
         return
-    fields(report, ("severity", "message", "stage", "code"), "checker diagnostic")
+    paired = "primary" in report or "related" in report
+    base = ("severity", "message", "stage", "code")
+    fields(report, base + (("primary", "related") if paired else ()), "checker diagnostic")
     stage = report["stage"]
     need(type(stage) is str and stage in DIAGNOSTIC_CODES
          and DIAGNOSTIC_CODES[stage] == report["code"], "checker diagnostic stage/code disagree")
     need(require_stage is None or require_stage == stage,
          f"expected checker diagnostic stage {require_stage}, got {stage}")
+    if paired:
+        need(stage == "ownership" and type(report["message"]) is str
+             and "DUR-O002:" in report["message"], "paired locations require an ownership conflict")
+        for key in ("primary", "related"):
+            span = report[key]
+            fields(span, ("file", "start", "end"), key + " location")
+            source, start, end = span["file"], span["start"], span["end"]
+            need(type(source) is str and source.endswith(".dur")
+                 and "\\" not in source and ":" not in source and source.isprintable()
+                 and all(part not in ("", ".", "..") for part in source.split("/")),
+                 "diagnostic location must be project-relative DUR source")
+            need(type(start) is int and type(end) is int and 0 <= start < end <= 65536,
+                 "invalid UTF-8 byte range")
+        need(report["primary"]["file"] == report["related"]["file"],
+             "ownership conflict locations must identify the same source file")
 
 
 def case_result(tool, root, env, case):

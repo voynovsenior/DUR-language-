@@ -9,6 +9,7 @@ mod check;
 mod deterministic;
 mod diagnostics;
 mod emit;
+mod generic_records;
 mod manifest;
 mod module_scope;
 mod ownership;

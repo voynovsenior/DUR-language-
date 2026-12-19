@@ -1,0 +1,14 @@
+own Bytes select(bool use_given) {
+    mut own Bytes packet;
+    if (use_given) {
+        packet = own_bytes(bytes_from_hex("2a"));
+    } else {
+        packet = own_bytes(bytes_from_hex("00"));
+    }
+    return move packet;
+}
+
+int main() {
+    own Bytes result = select(true);
+    return bytes_get(borrow_bytes(ref result), 0);
+}

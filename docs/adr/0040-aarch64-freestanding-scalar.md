@@ -36,5 +36,7 @@ for vector and exception-return rules.
 This is evidence for one bounded scalar ABI and one single-vCPU virtual
 machine. It does not imply a general kernel, asynchronous interrupts,
 MMU support, full AAPCS64 coverage, Android or a successful phone boot.
+[ADR 0050](0050-qemu-aarch64-virtual-timer.md) separately covers one virtual
+timer IRQ; the SVC path described here is still synchronous.
 
 [arm-exceptions]: https://developer.arm.com/-/media/Arm%20Developer%20Community/PDF/Learn%20the%20Architecture/Exception%20model.pdf

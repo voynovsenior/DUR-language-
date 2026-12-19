@@ -22,7 +22,8 @@ OWN = "examples/ownership141.dur"
 REBORROW = "examples/reborrow214.dur"
 ENUMS = "examples/enums214.dur"
 NESTED_LOANS = "examples/nested-record-loans214.dur"
-ASSOCIATED_215 = "examples/associated_types215.dur"
+EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215.dur",
+                "examples/deferred-owner215.dur")
 LEGACY_SCALAR = "examples/legacy_scalar214.dur"
 PORTABLE_FLOW = "examples/portable_flow.dur"
 PORTABLE_LOOP = "examples/portable_loop.dur"
@@ -96,8 +97,9 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     check([cli, "check", folder / ENUMS], work, sans, "OK")
     check([cli, "check", folder / NESTED_LOANS], work, sans, "OK")
     if version in ("2.1.5", "2.1.5-dev"):
-        check([cli, "check", folder / ASSOCIATED_215], work, sans, "OK")
-        check([cli, "run", folder / ASSOCIATED_215], work, env, "42", timeout=600)
+        for example in EXAMPLES_215:
+            check([cli, "check", folder / example], work, sans, "OK")
+            check([cli, "run", folder / example], work, env, "42", timeout=600)
     check([cli, "check", folder / "examples/byte-loop-return214.dur"], work, sans, "OK")
     check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
@@ -123,6 +125,19 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     workspace = folder / WORKSPACE
     helper = folder / WORKSPACE_TOOL
     check([sys.executable, helper, "verify", workspace], work, sans, "verified")
+    if version in ("2.1.5", "2.1.5-dev"):
+        workspace_bundle = work / "workspace.zip"
+        check([sys.executable, helper, "bundle", workspace, workspace_bundle], work, sans, "bundled")
+        unpacked = work / "recreated workspace"
+        with ZipFile(workspace_bundle) as bundle:
+            members = set(bundle.namelist())
+            expected_files = {name[len(WORKSPACE) + 1:] for name in WORKSPACE_FILES
+                              if name.startswith(WORKSPACE + "/") and not name.endswith("/.gitattributes")}
+            if len(bundle.infolist()) != len(expected_files) or members != expected_files or bundle.testzip():
+                raise ValueError("unexpected offline workspace ZIP inventory")
+            bundle.extractall(unpacked)
+        check([sys.executable, helper, "verify", unpacked], work, sans, "verified")
+        check([sys.executable, helper, "check", unpacked, "--compiler", cli], work, sans, "OK")
     check([sys.executable, helper, "check", workspace, "--compiler", cli], work, sans, "OK")
     check([sys.executable, helper, "run", workspace, "--compiler", cli], work, env, "214", timeout=600)
     check([cli, "check", folder / "examples/static214.dur"], work, sans, "OK")
@@ -271,9 +286,15 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
         sources["README-RU.md"] = ROOT / "tools/next/README-215-ZIP-RU.md"
         sources["docs/stability-gates-2.1.5.json"] = ROOT / "docs/stability-gates-2.1.5.json"
         sources["docs/DUR-2.1.5-READINESS-RU.md"] = ROOT / "docs/DUR-2.1.5-READINESS-RU.md"
-        for name in (ASSOCIATED_215, "docs/adr/0044-scalar-trait-associated-types.md",
+        for name in (*EXAMPLES_215, "docs/adr/0044-scalar-trait-associated-types.md",
                      "docs/adr/0045-ownership-diagnostic-ranges.md",
-                     "docs/adr/0046-signed-minimum-literal.md"):
+                     "docs/adr/0046-signed-minimum-literal.md",
+                     "docs/adr/0047-concrete-generic-records.md",
+                     "docs/adr/0048-deferred-byte-owner-initialization.md",
+                     "docs/adr/0050-qemu-aarch64-virtual-timer.md",
+                     "docs/adr/0052-offline-workspace-bundle.md",
+                     "docs/specification/DUR-2.1.5-scalar-core.md",
+                     "docs/specification/DUR-2.1.5-scalar-core.ebnf"):
             sources[name] = ROOT / name
     if version in STABLE_VERSIONS:
         stable_rules = f"docs/specification/DUR-{version}-stable-rules.json"

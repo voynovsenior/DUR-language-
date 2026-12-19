@@ -342,6 +342,10 @@ fn stmt(
             expr(out, value, type_params, features);
             out.push_str(";\n");
         }
+        Stmt::UninitOwner { name } => {
+            let item = ty(&Type::OwnBytes, type_params, features);
+            writeln!(out, "let mut {}: {item};", local(name)).unwrap();
+        }
         Stmt::Assign {
             name, op, value, ..
         } => {

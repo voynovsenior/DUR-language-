@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZIP_STORED, ZipFile
 
 TOOL = Path(__file__).with_name("dur_workspace.py").resolve()
 EXAMPLE = TOOL.parents[2] / "examples/workspace214"
@@ -142,6 +143,45 @@ class WorkspaceTest(unittest.TestCase):
         lock.unlink()
         lock.symlink_to(self.root / "calc/lib.dur")
         self.invoke("lock", error="links/reparse")
+
+    def test_bundle_relocates_exact_workspace_without_unlisted_files(self):
+        (self.root / "app/not_listed.dur").write_text("int secret() { return 1; }")
+        (self.root / "private.txt").write_text("not a dependency")
+        first = Path(self.temp.name) / "one.zip"
+        second = Path(self.temp.name) / "two.ZIP"
+        self.assertEqual(self.invoke("bundle", str(first)), "bundled")
+        self.config(lambda c: c.update(packages=dict(reversed(list(c["packages"].items())))))
+        self.assertEqual(self.invoke("bundle", str(second)), "bundled")
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        unpacked = Path(self.temp.name) / "relocated"
+        with ZipFile(first) as bundle:
+            expected = {"dur.lock", "dur.workspace.json", "app/dur.project", "app/main.dur",
+                        "base/dur.project", "base/lib.dur", "calc/dur.project", "calc/lib.dur"}
+            entries = bundle.infolist()
+            self.assertEqual(bundle.namelist(), sorted(expected))
+            self.assertTrue(all(x.compress_type == ZIP_STORED and x.date_time == (1980, 1, 1, 0, 0, 0)
+                                for x in entries))
+            bundle.extractall(unpacked)
+        self.root = unpacked
+        self.assertEqual(self.invoke("verify"), "verified")
+        if "DUR_TEST_COMPILER" in os.environ:
+            self.assertEqual(self.invoke("check", "--compiler", os.environ["DUR_TEST_COMPILER"]), "OK")
+            self.assertEqual(self.invoke("run", "--compiler", os.environ["DUR_TEST_COMPILER"]), "214")
+
+    def test_bundle_refuses_stale_and_existing_destinations(self):
+        out = Path(self.temp.name) / "existing.zip"
+        out.write_bytes(b"retain me")
+        self.invoke("bundle", str(out), error="already exists")
+        self.assertEqual(out.read_bytes(), b"retain me")
+        bad = Path(self.temp.name) / "not_zip"
+        self.invoke("bundle", str(bad), error="must end in .zip")
+        self.assertFalse(bad.exists())
+        source = self.root / "app/main.dur"
+        source.write_bytes(source.read_bytes() + b"\n")
+        absent = Path(self.temp.name) / "stale.zip"
+        self.invoke("bundle", str(absent), error="dur.lock is stale")
+        self.assertFalse(absent.exists())
+        self.assertFalse(list(Path(self.temp.name).glob(".dur-bundle-*")))
 
     @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
     def test_check_build_run_real_compiler_and_exclude_unlisted_files(self):

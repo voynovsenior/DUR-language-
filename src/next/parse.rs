@@ -1,4 +1,4 @@
-use super::ast::*;
+use super::{ast::*, generic_records};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SOURCE: usize = 65_536;
@@ -481,7 +481,12 @@ impl<'a> Parser<'a> {
         } else if self.accept(Token::Name("BytesResult")) {
             Type::BytesResult
         } else {
-            Type::Named(self.scoped_name()?)
+            let name = self.scoped_name()?;
+            Type::Named(if self.peek() == Token::Sym("<") {
+                self.record_application(&name)?
+            } else {
+                name
+            })
         };
         if !self.accept(Token::Sym("[")) {
             return Ok(element);
@@ -496,6 +501,33 @@ impl<'a> Parser<'a> {
                 length.byte,
                 "array length must be a decimal integer in 1..=64",
             )),
+        }
+    }
+
+    fn record_application(&mut self, name: &str) -> Result<String, String> {
+        self.sym("<")?;
+        let mut args = Vec::new();
+        loop {
+            let at = self.take();
+            let arg = match at.token {
+                Token::Name("int" | "int64") => "int",
+                Token::Name("bool") => "bool",
+                Token::Name("float64") => "float64",
+                _ => {
+                    return Err(error(
+                        at.byte,
+                        "generic record arguments must be int, bool or float64",
+                    ))
+                }
+            };
+            args.push(arg);
+            if self.accept(Token::Sym(">")) {
+                return Ok(generic_records::application(name, &args.join(",")));
+            }
+            if args.len() == generic_records::MAX_PARAMS {
+                return Err(self.fail("maximum two generic record type arguments"));
+            }
+            self.sym(",")?;
         }
     }
 
@@ -678,6 +710,15 @@ impl<'a> Parser<'a> {
                 enums.push(declaration);
             } else if self.accept(Token::Name("struct")) {
                 let name = self.name()?;
+                let TypeParameters {
+                    names: type_params,
+                    bounds,
+                } = self.type_params()?;
+                if type_params.len() > generic_records::MAX_PARAMS || !bounds.is_empty() {
+                    return Err(
+                        self.fail("generic records accept one or two unbounded type parameters")
+                    );
+                }
                 if let Some(exports) = self.scoped_exports.as_mut().filter(|_| public) {
                     exports.insert(name.clone());
                 }
@@ -689,7 +730,11 @@ impl<'a> Parser<'a> {
                     self.sym(";")?;
                     fields.push((ty, field));
                 }
-                structs.push(StructDef { name, fields });
+                structs.push(StructDef {
+                    name,
+                    type_params,
+                    fields,
+                });
             } else {
                 let ret = self.ty()?;
                 let name = self.name()?;
@@ -971,6 +1016,10 @@ impl<'a> Parser<'a> {
         let mutable = self.next_token() != Token::Name("ref") && self.accept(Token::Name("mut"));
         let ty = self.ty()?;
         let name = self.name()?;
+        if self.peek() == Token::Sym(";") && mutable && ty == Type::OwnBytes {
+            self.sym(";")?;
+            return Ok(Stmt::UninitOwner { name });
+        }
         self.sym("=")?;
         let value = self.expr(1, 0)?.expr;
         self.sym(";")?;
@@ -1129,6 +1178,17 @@ impl<'a> Parser<'a> {
         Measured::new(Expr::Array(items), depth, byte)
     }
 
+    // At an expression name, '<' starts a typed record literal only if
+    // followed by a scalar type keyword (not an expression operand).
+    fn starts_record_application_at(&self, pos: usize) -> bool {
+        self.tokens
+            .get(pos)
+            .is_some_and(|s| s.token == Token::Sym("<"))
+            && self.tokens.get(pos + 1).is_some_and(|s| {
+                matches!(s.token, Token::Name("int" | "int64" | "bool" | "float64"))
+            })
+    }
+
     // Recognize a dotted namespace path only when the following token
     // starts a function call, enum constructor, or record literal.
     // Otherwise leave member access to the ordinary postfix parser.
@@ -1157,6 +1217,7 @@ impl<'a> Parser<'a> {
             .tokens
             .get(end)
             .is_some_and(|s| matches!(s.token, Token::Sym("(" | ":" | "{")))
+            && !self.starts_record_application_at(end)
         {
             return Ok(None);
         }
@@ -1215,6 +1276,16 @@ impl<'a> Parser<'a> {
         // trait method. Let the usual postfix grammar distinguish them.
         let module_path = self.scoped_expr_name(name)?;
         let name = module_path.as_deref().unwrap_or(name);
+        let applied = if self.starts_record_application_at(self.pos) {
+            let name = self.record_application(name)?;
+            if self.peek() != Token::Sym("{") {
+                return Err(self.fail("expected '{' after generic record arguments"));
+            }
+            Some(name)
+        } else {
+            None
+        };
+        let name = applied.as_deref().unwrap_or(name);
         let qualified;
         let name = if self.accept(Token::Sym(":")) {
             self.sym(":")?;
@@ -1226,7 +1297,7 @@ impl<'a> Parser<'a> {
                 if self.in_default && name == "Self" {
                     return Err(self.fail("Self cannot construct an enum in a scalar default"));
                 }
-                if variant.contains('.') {
+                if variant.contains('.') || generic_records::split_application(&variant).is_some() {
                     return Err(self.fail("enum variant must be an unqualified identifier"));
                 }
                 return self.user_variant(name.into(), variant, byte, recursion);
@@ -1325,6 +1396,7 @@ fn assignment(token: Token<'_>) -> Option<AssignOp> {
 pub fn parse(source: &str) -> Result<Program, String> {
     let mut program = parse_unlinked(source)?;
     materialize_defaults(&mut program);
+    generic_records::materialize(&mut program)?;
     Ok(program)
 }
 
@@ -1460,7 +1532,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                 substitute_block(body, concrete, tag);
             }
             Stmt::Block(body) => substitute_block(body, concrete, tag),
-            Stmt::Break | Stmt::Continue => {}
+            Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
         }
     }
 }
@@ -1607,7 +1679,7 @@ mod tests {
             // >= is one token; do not steal '>' to close the generic list.
             ("T id<T>=", ">=", "expected ',' or '>' after type parameter"),
             ("T id<T>", "", "expected '('"),
-            ("struct Point<T>", "<", "expected '{'"),
+            ("enum Point<T>", "<", "expected '{'"),
             (
                 "int identity<int>(int arg)",
                 "int>",

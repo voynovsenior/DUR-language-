@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 ID = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z")
@@ -98,7 +99,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def snapshot(root):
+def snapshot(root, *, portable=None):
     cfg = json.loads(read(root / "dur.workspace.json", 65536).decode("utf-8"), object_pairs_hook=object_pairs)
     keys(cfg, "format root packages", "dur.workspace.json")
     require(type(cfg["format"]) is int and cfg["format"] == 1, "unsupported workspace format")
@@ -126,6 +127,8 @@ def snapshot(root):
         require(entry in srcs, "entry missing from declared sources: " + name)
         if name == app:
             staged["dur.project"] = manifest
+        if portable is not None:
+            portable[path + "/dur.project"] = manifest
         hashes = {}
         for src in srcs:
             fs = parts(src, True)
@@ -139,6 +142,8 @@ def snapshot(root):
             hashes[src] = digest(raw)
             target = src if name == app else "vendor/" + name + "/" + src
             staged[target] = raw
+            if portable is not None:
+                portable[path + "/" + src] = raw
         records[name] = dict(path=path, version=version, dependencies=deps, sources=hashes, manifest_sha256=digest(manifest))
 
     done, stack = set(), []
@@ -155,7 +160,16 @@ def snapshot(root):
     visit(app)
     require(len(done) == len(records), "unreachable workspace packages: " + ", ".join(sorted(set(records) - done)))
     content = json.dumps(dict(format=1, root=app, packages=records), indent=2, sort_keys=True) + "\n"
-    return content.encode("ascii"), staged
+    canonical_lock = content.encode("ascii")
+    if portable is not None:
+        packages = {name: {"path": row["path"], "version": row["version"],
+                           "sources": sorted(row["sources"]), "dependencies": row["dependencies"]}
+                    for name, row in records.items()}
+        canonical_config = json.dumps({"format": 1, "root": app, "packages": packages},
+                                      indent=2, sort_keys=True) + "\n"
+        portable["dur.workspace.json"] = canonical_config.encode("ascii")
+        portable["dur.lock"] = canonical_lock
+    return canonical_lock, staged
 
 
 def publish(path, data):
@@ -174,13 +188,39 @@ def publish(path, data):
                 temp.unlink()
 
 
+def create_bundle(path, files):
+    require(path.suffix.lower() == ".zip", "bundle path must end in .zip")
+    require(not os.path.lexists(path), "bundle destination already exists")
+    # Same-directory staging and no-clobber publication; do not silently
+    # fall back to streaming or replacing existing files on other filesystems.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".dur-bundle-", delete=False) as out:
+        temp = Path(out.name)
+        try:
+            with ZipFile(out, "w", compression=ZIP_STORED, allowZip64=False) as bundle:
+                for name, data in sorted(files.items()):
+                    entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                    entry.create_system = 3
+                    entry.external_attr = (stat.S_IFREG | 0o644) << 16
+                    bundle.writestr(entry, data)
+            out.flush()
+            os.fsync(out.fileno())
+            out.close()
+            try:
+                os.link(temp, path)
+            except FileExistsError as err:
+                raise ValueError("bundle destination already exists") from err
+        finally:
+            out.close()
+            temp.unlink(missing_ok=True)
+
+
 def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("lock", "verify", "check", "run", "build"):
+    for name in ("lock", "verify", "check", "run", "build", "bundle"):
         cmd = sub.add_parser(name)
         cmd.add_argument("directory", type=Path)
-        if name == "build":
+        if name in ("build", "bundle"):
             cmd.add_argument("output", type=Path)
         if name in ("check", "run", "build"):
             cmd.add_argument("--compiler", default="dur-next")
@@ -188,7 +228,8 @@ def cli(argv=None):
     node(args.directory, True)
     root = args.directory.resolve(strict=True)
     lock = root / "dur.lock"
-    expected, files = snapshot(root)
+    portable = {} if args.action == "bundle" else None
+    expected, files = snapshot(root, portable=portable)
     if args.action == "lock":
         publish(lock, expected)
         print("locked")
@@ -196,6 +237,10 @@ def cli(argv=None):
     require(read(lock, 2 * 1024 * 1024) == expected, "dur.lock is stale; review changes, then explicitly run lock")
     if args.action == "verify":
         print("verified")
+        return 0
+    if args.action == "bundle":
+        create_bundle(args.output, portable)
+        print("bundled")
         return 0
     exe = shutil.which(args.compiler)
     require(exe is not None, "compiler not found: " + args.compiler)

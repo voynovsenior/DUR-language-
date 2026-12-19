@@ -460,7 +460,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: borrowed field pair.first must have type int or bool"
+        "message": "main: borrowed field pair.first must have type int or bool, or own Bytes"
       }
     },
     {

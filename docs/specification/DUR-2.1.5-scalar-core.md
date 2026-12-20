@@ -29,7 +29,7 @@
 
    ```text
    Bytes BytesResult CastError IntMap IntResult IntVec Json LoopbackTcpCap
-   Option Result StorageReadCap Tuple Vec array_get as async auto await bool
+   Option Result StorageReadCap Tuple Vec array_get array_len as async auto await bool
    break byte cast char char_code_point const continue contract deterministic
    drop else enum extern false float32 float64 for if impl import in int
    int128 int16 int32 int64 int8 loop main match module move mut never own

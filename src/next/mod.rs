@@ -24,6 +24,7 @@ pub use interfaces::{
 };
 mod manifest;
 mod module_scope;
+mod overlays;
 mod ownership;
 mod parse;
 mod project;
@@ -337,6 +338,17 @@ pub fn check_json_overlay(entry: &Path, input: impl std::io::Read) -> (String, b
         })?;
         let mut program =
             project::load_overlay(entry, text).map_err(project::LoadError::diagnostic)?;
+        check_program(&mut program)
+    })();
+    diagnostics::check_report(result)
+}
+
+/// Check the ordinary reachable graph with a bounded set of source buffers.
+pub fn check_project_overlays_json(entry: &Path, input: impl std::io::Read) -> (String, bool) {
+    let result = (|| {
+        let buffers = overlays::read(input).map_err(|message| Stage::Load.failure(message))?;
+        let mut program = project::load_project_overlays(entry, buffers)
+            .map_err(project::LoadError::diagnostic)?;
         check_program(&mut program)
     })();
     diagnostics::check_report(result)

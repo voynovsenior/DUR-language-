@@ -13,7 +13,7 @@ import spec_matrix as checker
 
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
-    "dur-next": {"check_json", "check_primary_range", "check_metrics_json", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
+    "dur-next": {"check_json", "check_primary_range", "check_metrics_json", "check_batch_json", "check_overlay_json", "check_project_overlay_json", "package_check_json", "deterministic_native",
                  "check_deterministic_json", "package_check_deterministic_json", "format_stdin",
                  "c_abi", "c_word_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
@@ -200,6 +200,42 @@ def check_overlay_diagnostics(compiler, folder, env):
         checker.need(message in report["diagnostic"]["message"], "overlay byte error mismatch")
 
 
+def check_project_overlays(compiler, folder, env):
+    project = folder / "project overlays"
+    project.mkdir()
+    entry, provider = project / "main.dur", project / "values.dur"
+    saved_entry = b"module app scoped;int main(){return false;}"
+    saved_provider = b"module values;pub int answer(){return 40;}"
+    entry.write_bytes(saved_entry)
+    provider.write_bytes(saved_provider)
+    unsaved_entry = b"module app scoped;import values;int main(){return values.answer(42);}"
+    unsaved_provider = "module values;\r\n/* 🦀 */ pub int answer(int n){return n;}"
+
+    def report(provider_text, status):
+        overlay = [(b"main.dur", unsaved_entry), (b"values.dur", provider_text.encode())]
+        frame = b"DUR-OVERLAY-1\n" + b"".join(
+            name + b"\t" + str(len(data)).encode("ascii") + b"\n" + data
+            for name, data in overlay
+        )
+        result = subprocess.run([compiler, "check-project-overlay-json", entry],
+                                input=frame, cwd=folder, env=env, capture_output=True,
+                                timeout=15, check=False)
+        checker.need(result.returncode == status and not result.stderr,
+                     "wrong project overlay status or stderr")
+        return checker.parse(result.stdout.decode("utf-8"))
+
+    checker.need(report(unsaved_provider, 0) == {"ok": True, "diagnostic": None},
+                 "multi-file overlay was not applied to the reachable project")
+    bad = unsaved_provider.replace("return n;", "return false;")
+    start = bad.encode("utf-8").index(b"false")
+    diagnostic = report(bad, 1)["diagnostic"]
+    checker.validate_diagnostic_fields(diagnostic, "type")
+    checker.need(diagnostic["primary"] == {"file": "values.dur", "start": start, "end": start+5},
+                 "dependency diagnostic did not use the unsaved byte positions")
+    checker.need(entry.read_bytes() == saved_entry and provider.read_bytes() == saved_provider,
+                 "project overlay wrote a source file")
+
+
 def check_deterministic_diagnostics(compiler, folder, env):
     entry = folder / "main.dur"
     manifest = folder / "dur.project"
@@ -281,6 +317,7 @@ def verify(compiler, vm, suite):
         check_syntax_locations(compiler, folder, env)
         check_batch_diagnostics(compiler, folder, env)
         check_overlay_diagnostics(compiler, folder, env)
+        check_project_overlays(compiler, folder, env)
         check_deterministic_diagnostics(compiler, folder, env)
         provider = folder / "provider.dur"
         provider.write_bytes(b"module lib.math; pub pure int answer(int x){return x+1;}\n")

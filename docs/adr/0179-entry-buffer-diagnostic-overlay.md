@@ -29,3 +29,7 @@ when the requested document is their owning file, or summarized at the
 entry when an import blocks entry analysis. Closing the entry buffer
 returns pulls to the saved graph. Older editors or compiler
 versions retain saved-file push diagnostics.
+
+Newer compilers can advertise a separate [project overlay interface](0220-bounded-reachable-source-overlays.md).
+In that case pull diagnostics also respect unsaved buffers in reachable
+dependencies; otherwise the single-entry behavior above remains in use.

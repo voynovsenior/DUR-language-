@@ -92,6 +92,13 @@ local saved project; there is no overlay for dependencies. The command
 neither writes nor creates the entry, and any entry error ranges refer to
 the bytes supplied on stdin.
 
+`dur-next check-project-overlay-json ENTRY.dur` also accepts bounded
+snapshots of reachable dependencies, in the byte format described by
+[ADR 0220](adr/0220-bounded-reachable-source-overlays.md). It checks them
+against the same saved import policy and never writes buffers to disk.
+Pull diagnostics in the editor use this interface when advertised,
+falling back to the single-entry command with earlier compilers.
+
 ## Deterministic admission
 
 `dur-next check-deterministic-json ENTRY.dur` (or

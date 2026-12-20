@@ -38,6 +38,32 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(read_packet(outgoing)["error"]["code"], -32601)
         self.assertIsNone(read_packet(outgoing)["result"])
 
+    def test_single_entry_only_compiler_preserves_its_diagnostic_fallback(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            main, provider = root / "main.dur", root / "provider.dur"
+            main.write_text("int main(){return false;}", encoding="utf-8")
+            provider.write_text("int n(){return 0;}", encoding="utf-8")
+            entry_text = "int main(){return 42;}"
+            incoming, outgoing = io.BytesIO(), io.BytesIO()
+            emit(incoming, method="initialize", id=1,
+                 params={"capabilities": {"textDocument": {"diagnostic": {}}}})
+            for path, text in [(main, entry_text), (provider, "int n(){return 42;}")]:
+                emit(incoming, method="textDocument/didOpen",
+                     params={"textDocument": {"uri": path.as_uri(), "version": 1, "text": text}})
+            emit(incoming, method="textDocument/diagnostic", id=2,
+                 params={"textDocument": {"uri": provider.as_uri()}})
+            emit(incoming, method="shutdown", id=3)
+            emit(incoming, method="exit")
+            incoming.seek(0)
+            with (patch("dur_lsp.supported_interfaces", return_value={"check_overlay_json"}),
+                  patch("dur_lsp.check_overlay", return_value={"ok": True, "diagnostic": None}) as check):
+                self.assertEqual(serve(incoming, outgoing, SimpleNamespace(command=["old-dur"]), main, root), 0)
+                check.assert_called_once_with("old-dur", main, entry_text.encode("utf-8"))
+            outgoing.seek(0)
+            self.assertIn("diagnosticProvider", read_packet(outgoing)["result"]["capabilities"])
+            self.assertEqual(read_packet(outgoing)["result"], {"kind": "full", "items": []})
+
     def test_strict_byte_framing_can_read_consecutive_unicode_messages(self):
         stream = io.BytesIO()
         emit(stream, id=1, result="😃")
@@ -345,37 +371,26 @@ class BridgeTest(unittest.TestCase):
                     })
                     self.assertEqual(original["code"], "DUR-E-TYPE")
 
-                    # Unsaved dependency edits must not replace the only
-                    # supported overlay, even when that dependency is queried.
+                    repaired = "module values; pub int answer(){return 42;}"
                     emit(p.stdin, method="textDocument/didOpen",
-                         params={"textDocument": {"uri": dep_uri, "version": 1,
-                                                  "text": "module values;pub int answer(){return 42;}"}})
-                    self.assertEqual(pull(3, dep_uri), [original])
+                         params={"textDocument": {"uri": dep_uri, "version": 1, "text": repaired}})
+                    self.assertEqual(pull(3, dep_uri), [])
                     emit(p.stdin, method="textDocument/didOpen",
                          params={"textDocument": {"uri": uri, "version": 1, "text": clean}})
                     self.assertEqual(pull(4, uri), [])
                     self.assertEqual(pull(5, dep_uri), [])
 
+                    # Restoring the unsaved import does not restore the
+                    # dependency's on-disk arity error when its buffer is fixed.
                     emit(p.stdin, method="textDocument/didChange",
                          params={"textDocument": {"uri": uri, "version": 2},
                                  "contentChanges": [{"text": saved}]})
-                    self.assertEqual(pull(6, dep_uri), [original])
-                    [forwarded] = pull(7, uri)
-                    self.assertEqual(forwarded["relatedInformation"][0]["location"],
-                                     {"uri": dep_uri, "range": original["range"]})
-
+                    self.assertEqual(pull(6, dep_uri), [])
+                    unknown = broken.replace("id /* gap */ ()", "/* another 😃 */ missing()")
                     emit(p.stdin, method="textDocument/didChange",
-                         params={"textDocument": {"uri": uri, "version": 3},
-                                 "contentChanges": [{"text": clean}]})
-                    self.assertEqual(pull(8, dep_uri), [])
-                    emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": uri}})
-                    self.assertEqual(pull(9, dep_uri), [original])
-                    self.assertEqual(entry.read_bytes(), saved.encode())
-                    self.assertEqual(dependency.read_bytes(), broken.encode("utf-8"))
-
-                    unknown = broken.replace("id /* gap */ ()", "missing()")
-                    dependency.write_bytes(unknown.encode("utf-8"))
-                    [linked] = pull(10, dep_uri)
+                         params={"textDocument": {"uri": dep_uri, "version": 2},
+                                 "contentChanges": [{"text": unknown}]})
+                    [linked] = pull(7, dep_uri)
                     line = unknown.split("\r\n")[-1]
                     column = len(line[:line.index("missing")].encode("utf-16-le")) // 2
                     self.assertEqual(linked["code"], "DUR-E-LOAD")
@@ -383,9 +398,20 @@ class BridgeTest(unittest.TestCase):
                         "start": {"line": 2, "character": column},
                         "end": {"line": 2, "character": column + 1},
                     })
-                    [forwarded] = pull(11, uri)
+                    [forwarded] = pull(8, uri)
                     self.assertEqual(forwarded["relatedInformation"][0]["location"],
                                      {"uri": dep_uri, "range": linked["range"]})
+
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 3},
+                                 "contentChanges": [{"text": clean}]})
+                    self.assertEqual(pull(9, dep_uri), [])
+                    emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": uri}})
+                    self.assertEqual(pull(10, dep_uri), [linked])
+                    emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": dep_uri}})
+                    self.assertEqual(pull(11, dep_uri), [original])
+                    self.assertEqual(entry.read_bytes(), saved.encode())
+                    self.assertEqual(dependency.read_bytes(), broken.encode("utf-8"))
 
                     emit(p.stdin, method="shutdown", id=12)
                     self.assertIsNone(read_packet(p.stdout)["result"])

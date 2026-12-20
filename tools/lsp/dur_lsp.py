@@ -114,7 +114,7 @@ def document_path(uri, root):
         return None
 
 
-def source_range(entry, root, value, overlay=None, *, syntax=False):
+def source_range(entry, root, value, overlay=None, *, syntax=False, project_overlays=None):
     if type(value) is not dict or set(value) != {"file", "start", "end"}:
         return None
     name, lo, hi = value["file"], value["start"], value["end"]
@@ -127,7 +127,9 @@ def source_range(entry, root, value, overlay=None, *, syntax=False):
         path = local_regular(entry.parent / name, root)
         if path is None:
             return None
-        if overlay is not None and path == entry:
+        if project_overlays is not None and path in project_overlays:
+            data = project_overlays[path]
+        elif overlay is not None and path == entry:
             data = overlay
         else:
             with path.open("rb") as stream:
@@ -309,8 +311,35 @@ def get_object(obj, key):
     return obj.get(key) if type(obj) is dict else None
 
 
-def check_overlay(compiler, entry, source):
-    proc = subprocess.run([compiler, "check-overlay-json", entry], input=source,
+def linked_buffers(entry, root, documents):
+    chosen = {}
+    for uri, (version, source) in documents.items():
+        path = document_path(uri, root)
+        if path is None or not path.is_relative_to(entry.parent):
+            continue
+        if path not in chosen or version >= chosen[path][0]:
+            chosen[path] = (version, source)
+    if any(source is None for _, source in chosen.values()):
+        raise ValueError("No current local DUR text buffer")
+    return {path: source.encode("utf-8") for path, (_, source) in chosen.items()}
+
+
+def project_frame(entry, overlays):
+    data = bytearray(b"DUR-OVERLAY-1\n")
+    for path, source in sorted(overlays.items()):
+        relative = path.relative_to(entry.parent).as_posix()
+        name = relative.encode("utf-8")
+        if (len(name) > 2048 or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in relative)
+                or "\\" in relative or ":" in relative):
+            raise ValueError("Invalid local overlay source path")
+        data.extend(name + b"\t" + str(len(source)).encode("ascii") + b"\n")
+        data.extend(source)
+    return bytes(data)
+
+
+def check_overlay(compiler, entry, source, *, project=False):
+    command = "check-project-overlay-json" if project else "check-overlay-json"
+    proc = subprocess.run([compiler, command, entry], input=source,
                           capture_output=True, timeout=IO_SECONDS, check=False)
     if proc.returncode not in (0, 1) or proc.stderr or len(proc.stdout) > MAX_CHECK_REPLY:
         raise ValueError("invalid overlay response")
@@ -320,15 +349,17 @@ def check_overlay(compiler, entry, source):
     return report
 
 
-def diagnostic(entry, root, report, overlay=None):
+def diagnostic(entry, root, report, overlay=None, *, project_overlays=None):
     if report["ok"]:
         return None
     known = report.get("diagnostic")
     if type(known) is not dict or not isinstance(known.get("message"), str):
         raise ValueError("invalid checker diagnostic")
     code = known.get("code")
-    primary = source_range(entry, root, known.get("primary"), overlay, syntax=code == "DUR-E-LOAD")
-    related = source_range(entry, root, known.get("related"), overlay)
+    primary = source_range(entry, root, known.get("primary"), overlay,
+                           syntax=code == "DUR-E-LOAD", project_overlays=project_overlays)
+    related = source_range(entry, root, known.get("related"), overlay,
+                           project_overlays=project_overlays)
     uri, span = primary if primary else (entry.as_uri(), {"start": ZERO, "end": ZERO})
     item = {"range": span, "severity": 1, "source": "DUR", "message": known["message"][:8192]}
     if isinstance(code, str) and code in CODES:
@@ -342,7 +373,7 @@ def diagnostic(entry, root, report, overlay=None):
 
 def serve(incoming, outgoing, checker, entry, root):
     initialized, stopping, last = False, False, None
-    pull = formatting = False
+    pull = formatting = project_overlay = False
     documents = {}
     entry_snapshot_key = None
     while True:
@@ -361,7 +392,8 @@ def serve(incoming, outgoing, checker, entry, root):
             client = get_object(packet.get("params"), "capabilities")
             requests = get_object(get_object(client, "textDocument"), "diagnostic")
             interfaces = supported_interfaces(checker.command[0])
-            pull = type(requests) is dict and "check_overlay_json" in interfaces
+            project_overlay = "check_project_overlay_json" in interfaces
+            pull = type(requests) is dict and (project_overlay or "check_overlay_json" in interfaces)
             formatting = "format_stdin" in interfaces
             capabilities = {
                 "positionEncoding": "utf-16",
@@ -419,10 +451,16 @@ def serve(incoming, outgoing, checker, entry, root):
                 emit(outgoing, id=identity, error={"code": -32602, "message": "No current local DUR text buffer"})
                 continue
             try:
-                overlay = snapshot[1].encode("utf-8") if snapshot is not None else None
-                report = (check_overlay(checker.command[0], entry, overlay)
-                          if overlay is not None else checker.check())
-                current = diagnostic(entry, root, report, overlay)
+                if project_overlay:
+                    overlays = linked_buffers(entry, root, documents)
+                    report = (check_overlay(checker.command[0], entry, project_frame(entry, overlays),
+                                            project=True) if overlays else checker.check())
+                    current = diagnostic(entry, root, report, project_overlays=overlays)
+                else:
+                    overlay = snapshot[1].encode("utf-8") if snapshot is not None else None
+                    report = (check_overlay(checker.command[0], entry, overlay)
+                              if overlay is not None else checker.check())
+                    current = diagnostic(entry, root, report, overlay)
                 items = []
                 if current is not None:
                     owner, item = current

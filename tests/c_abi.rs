@@ -592,3 +592,150 @@ fn record_abi_rejects_unsupported_layouts_and_record_returns_without_output() {
         assert!(!lib.exists());
     }
 }
+
+#[test]
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "requires an x64 MSVC developer prompt"
+)]
+fn native_word_abi_preserves_unsigned_range_signed_bits_and_failure_status() {
+    let f = Fixture::new();
+    let input = f.put(
+        "word source.dur",
+        r#"
+        uint64 add_words(uint64 a, uint64 b) { return a+b; }
+        uint64 div_words(uint64 a, uint64 b) { return a/b; }
+        uint64 mul_words(uint64 a, uint64 b) { return a*b; }
+        bool less_than(uint64 a, uint64 b) { return a<b; }
+        uint64 shift_left(uint64 a, uint64 b) { return a<<b; }
+        uint64 shift_right(uint64 a, uint64 b) { return a>>b; }
+        uint64 mixed(uint64 a, bool all) {
+            if (all) { return ~a; }
+            return a;
+        }
+        uint64 longest() {
+            const uint64 result=18446744073709551615;
+            return result;
+        }
+        int signed_bits(int value) { return value; }
+        int signed_shift(int value, int shift) { return value>>shift; }
+        bool boolean(bool arg) { return !arg; }
+        "#,
+    );
+    let lib = f.0.join("word lib");
+    success(
+        dur()
+            .args(["build-c-word", "--profile", "speed"])
+            .arg(&input)
+            .arg("mixed")
+            .arg(&lib)
+            .output()
+            .unwrap(),
+    );
+    let stem = "dur_word_abi_v1_mixed";
+    let header = fs::read_to_string(lib.join(format!("{stem}.h"))).unwrap();
+    let manifest = fs::read_to_string(lib.join(format!("{stem}.abi.json"))).unwrap();
+    assert!(header.contains("uint64_t value;"));
+    assert!(manifest.contains("\"format\":\"dur-c-word-abi-layout-v1\""));
+    assert!(manifest.contains("\"field_type\":\"uint64_t\",\"status_field_type\":\"int64_t\""));
+    assert!(manifest.contains("\"success_value\":\"int64_twos_complement\""));
+    assert!(manifest.contains("\"success_value\":\"uint64_t\""));
+    assert!(manifest.contains("\"success_value\":\"bool01\""));
+    let harness = f.put(
+        "word harness.c",
+        r#"
+        #include <assert.h>
+        #include <stddef.h>
+        #include "dur_word_abi_v1_mixed.h"
+        _Static_assert(sizeof(dur_word_abi_v1_result) == 16, "word ABI result size");
+        _Static_assert(_Alignof(dur_word_abi_v1_result) == 8, "word ABI result alignment");
+        _Static_assert(offsetof(dur_word_abi_v1_result, status) == 8, "status offset");
+        int main(void) {
+            dur_word_abi_v1_result r = dur_word_abi_v1_mixed_longest();
+            assert(r.status == DUR_WORD_ABI_V1_OK && r.value == UINT64_MAX);
+            r = dur_word_abi_v1_mixed_add_words(UINT64_MAX - 1, 1);
+            assert(r.status == DUR_WORD_ABI_V1_OK && r.value == UINT64_MAX);
+            r = dur_word_abi_v1_mixed_add_words(UINT64_MAX, 1);
+            assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_div_words(UINT64_MAX, 0);
+            assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_shift_left(1, 63);
+            assert(r.status == DUR_WORD_ABI_V1_OK && r.value == (UINT64_C(1) << 63));
+            r = dur_word_abi_v1_mixed_shift_left(2, 63);
+            assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_shift_left(0, 64);
+            assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_shift_right(UINT64_MAX, 63);
+            assert(r.status == DUR_WORD_ABI_V1_OK && r.value == 1);
+            r = dur_word_abi_v1_mixed_shift_right(UINT64_MAX, UINT64_MAX);
+            assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_signed_bits(INT64_MIN);
+            assert(r.status == DUR_WORD_ABI_V1_OK && dur_word_abi_v1_signed_value(r.value) == INT64_MIN);
+            r = dur_word_abi_v1_mixed_signed_bits(INT64_MAX);
+            assert(r.status == DUR_WORD_ABI_V1_OK && dur_word_abi_v1_signed_value(r.value) == INT64_MAX);
+            r = dur_word_abi_v1_mixed_signed_shift(-INT64_C(7), 1);
+            assert(r.status == DUR_WORD_ABI_V1_OK && dur_word_abi_v1_signed_value(r.value) == -INT64_C(4));
+            r = dur_word_abi_v1_mixed_mixed(0, 1);
+            assert(r.status == DUR_WORD_ABI_V1_OK && r.value == UINT64_MAX);
+            r = dur_word_abi_v1_mixed_boolean(0);
+            assert(r.status == DUR_WORD_ABI_V1_OK && r.value == 1);
+            r = dur_word_abi_v1_mixed_boolean(2);
+            assert(r.status == DUR_WORD_ABI_V1_INPUT && r.value == 0);
+
+            /* A separate native C model compares values and status on edge pairs. */
+            const uint64_t edge[] = {
+                0, 1, 2, 63, 64, 65535, UINT64_C(1) << 32,
+                (UINT64_C(1) << 63) - 1, UINT64_C(1) << 63, UINT64_MAX - 1, UINT64_MAX,
+            };
+            for (size_t i = 0; i < sizeof(edge) / sizeof(edge[0]); ++i) {
+                for (size_t j = 0; j < sizeof(edge) / sizeof(edge[0]); ++j) {
+                    const uint64_t x = edge[i], y = edge[j];
+                    r = dur_word_abi_v1_mixed_add_words(x, y);
+                    if (y <= UINT64_MAX - x) { assert(r.status == 0 && r.value == x + y); }
+                    else { assert(r.status == 1 && r.value == 0); }
+                    r = dur_word_abi_v1_mixed_mul_words(x, y);
+                    if (y == 0 || x <= UINT64_MAX / y) { assert(r.status == 0 && r.value == x * y); }
+                    else { assert(r.status == 1 && r.value == 0); }
+                    r = dur_word_abi_v1_mixed_div_words(x, y);
+                    if (y != 0) { assert(r.status == 0 && r.value == x / y); }
+                    else { assert(r.status == 1 && r.value == 0); }
+                    r = dur_word_abi_v1_mixed_shift_left(x, y);
+                    if (y < 64 && x <= (UINT64_MAX >> y)) { assert(r.status == 0 && r.value == x << y); }
+                    else { assert(r.status == 1 && r.value == 0); }
+                    r = dur_word_abi_v1_mixed_shift_right(x, y);
+                    if (y < 64) { assert(r.status == 0 && r.value == x >> y); }
+                    else { assert(r.status == 1 && r.value == 0); }
+                    r = dur_word_abi_v1_mixed_less_than(x, y);
+                    assert(r.status == 0 && r.value == (x < y ? UINT64_C(1) : UINT64_C(0)));
+                }
+            }
+            return 0;
+        }
+        "#,
+    );
+    let native = f.0.join(format!("word caller{}", env::consts::EXE_SUFFIX));
+    link_c_caller(&lib, &harness, &native, stem);
+    success(Command::new(native).output().unwrap());
+}
+
+#[test]
+fn legacy_scalar_abi_does_not_inherit_the_word_profile() {
+    let f = Fixture::new();
+    let input = f.put(
+        "word.dur",
+        "uint64 boundary(uint64 value) { return value; }",
+    );
+    let out = f.0.join("old-lib");
+    let rejected = dur()
+        .arg("build-c")
+        .arg(&input)
+        .arg("oldabi")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("exports other than int/int64 and bool")
+    );
+    assert!(!out.exists());
+}

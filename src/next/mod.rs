@@ -165,6 +165,11 @@ pub fn emit_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
     c_abi::emit(&abi_program(entry, "build-c")?, namespace)
 }
 
+/// Generate the separate hosted uint64-aware static library and its C header.
+pub fn emit_word_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
+    c_abi::emit_word(&abi_program(entry, "build-c-word")?, namespace)
+}
+
 /// Generate the hosted integer-record input ABI and its C header.
 pub fn emit_record_c_abi_file(entry: &Path, namespace: &str) -> Result<CAbi, String> {
     c_abi::emit_records(&abi_program(entry, "build-c-records")?, namespace)

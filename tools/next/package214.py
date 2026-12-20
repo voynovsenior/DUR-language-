@@ -171,6 +171,11 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     helper = folder / WORKSPACE_TOOL
     check([sys.executable, helper, "verify", workspace], work, sans, "verified")
     if version in ("2.1.5", "2.1.5-dev"):
+        check([cli, "check", folder / "examples/c_word_abi215/words.dur"], work, sans, "OK")
+        for tool in ("tools/lsp/dur_lsp.py", "tools/workspace/dur_resolve.py"):
+            help_reply = run([sys.executable, folder / tool, "--help"], work, sans)
+            if help_reply.returncode or help_reply.stderr or "usage:" not in help_reply.stdout:
+                raise ValueError(f"extracted developer tool did not answer --help: {tool}")
         workspace_bundle = work / "workspace.zip"
         check([sys.executable, helper, "bundle", workspace, workspace_bundle], work, sans, "bundled")
         unpacked = work / "recreated workspace"
@@ -448,6 +453,14 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0115-apple-silicon-provider-objects.md",
                      "docs/adr/0120-intel-macos-provider-objects.md",
                      "docs/adr/0125-windows-coff-provider-objects.md",
+                     "docs/adr/0179-entry-buffer-diagnostic-overlay.md",
+                     "docs/adr/0182-prune-impossible-offline-resolver-branches.md",
+                     "docs/adr/0184-structured-deterministic-profile-diagnostics.md",
+                     "docs/adr/0185-hosted-c-word-abi.md",
+                     "tools/lsp/dur_lsp.py",
+                     "tools/workspace/dur_resolve.py",
+                     "examples/c_word_abi215/words.dur",
+                     "examples/c_word_abi215/harness.c",
                      "tools/workspace/dur_provider.py",
                      "examples/separate_provider215/math.dur",
                      "examples/separate_provider215/main.dur",

@@ -26,7 +26,7 @@ pub(super) const STATUS_CODES: [(&str, i64); 5] = [
 struct Export {
     symbol: String,
     parameters: Vec<String>,
-    bool_result: bool,
+    success_value: &'static str,
 }
 
 pub struct CAbi {
@@ -34,6 +34,7 @@ pub struct CAbi {
     pub header: String,
     pub stem: String,
     prefix: &'static str,
+    word: bool,
     exports: Vec<Export>,
     records: Vec<records::Record>,
 }
@@ -62,7 +63,9 @@ impl CAbi {
         header: &str,
         response: &str,
     ) -> String {
-        let format = if self.records.is_empty() {
+        let format = if self.word {
+            "dur-c-word-abi-layout-v1"
+        } else if self.records.is_empty() {
             "dur-c-abi-layout-v1"
         } else {
             "dur-c-record-abi-layout-v1"
@@ -78,9 +81,15 @@ impl CAbi {
         json_text(&mut out, header);
         out.push_str(",\"link_response\":");
         json_text(&mut out, response);
+        let value_type = if self.word { "uint64_t" } else { "int64_t" };
+        let status_type = if self.word {
+            r#","status_field_type":"int64_t""#
+        } else {
+            ""
+        };
         writeln!(
             out,
-            "}},\n  \"result\":{{\"size\":{RESULT_SIZE},\"align\":{RESULT_ALIGN},\"value_offset\":{VALUE_OFFSET},\"status_offset\":{STATUS_OFFSET},\"field_type\":\"int64_t\",\"failure_value\":{FAILURE_VALUE}}},"
+            "}},\n  \"result\":{{\"size\":{RESULT_SIZE},\"align\":{RESULT_ALIGN},\"value_offset\":{VALUE_OFFSET},\"status_offset\":{STATUS_OFFSET},\"field_type\":\"{value_type}\"{status_type},\"failure_value\":{FAILURE_VALUE}}},"
         )
         .unwrap();
         out.push_str("  \"statuses\":{");
@@ -116,14 +125,7 @@ impl CAbi {
                 json_text(&mut out, parameter);
             }
             out.push_str("],\"success_value\":");
-            json_text(
-                &mut out,
-                if export.bool_result {
-                    "bool01"
-                } else {
-                    "int64_t"
-                },
-            );
+            json_text(&mut out, export.success_value);
             out.push('}');
         }
         out.push_str("\n  ]\n}\n");
@@ -133,13 +135,14 @@ impl CAbi {
 
 struct Admission<'p> {
     record_inputs: bool,
+    word: bool,
     nodes: usize,
     allowed: &'p BTreeMap<&'p str, usize>,
     calls: BTreeSet<usize>,
 }
 
-fn scalar(t: &Type) -> bool {
-    matches!(t, Type::Int | Type::Bool)
+fn scalar(t: &Type, word: bool) -> bool {
+    matches!(t, Type::Int | Type::Bool) || word && *t == Type::UInt
 }
 
 fn unavailable(feature: &str) -> String {
@@ -161,6 +164,7 @@ impl Admission<'_> {
         self.tick()?;
         match e {
             Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => {}
+            Expr::UInt(_) if self.word => {}
             Expr::Unary(_, inner) => self.expr(inner)?,
             Expr::Field(base, _, _) if self.record_inputs => self.expr(base)?,
             Expr::Binary(_, a, b) => {
@@ -195,7 +199,7 @@ impl Admission<'_> {
             self.tick()?;
             match s {
                 Stmt::Let { ty, value, .. } => {
-                    if !scalar(ty) {
+                    if !scalar(ty, self.word) {
                         return Err(unavailable("non-scalar locals"));
                     }
                     self.expr(value)?;
@@ -249,6 +253,10 @@ pub(super) fn emit(program: &Program, namespace: &str) -> Result<CAbi, String> {
     emit_for(program, namespace, AbiMode::Scalar, None)
 }
 
+pub(super) fn emit_word(program: &Program, namespace: &str) -> Result<CAbi, String> {
+    emit_for(program, namespace, AbiMode::Word, None)
+}
+
 pub(super) fn emit_freestanding(
     program: &Program,
     namespace: &str,
@@ -265,6 +273,7 @@ pub(super) fn emit_freestanding(
 #[derive(PartialEq, Eq)]
 enum AbiMode {
     Scalar,
+    Word,
     Records,
     Freestanding,
     Provider,
@@ -308,6 +317,7 @@ fn emit_for(
 ) -> Result<CAbi, String> {
     let freestanding = matches!(mode, AbiMode::Freestanding | AbiMode::Provider);
     let record_inputs = mode == AbiMode::Records;
+    let word = mode == AbiMode::Word;
     validate_namespace(namespace)?;
     if (!record_inputs && !program.structs.is_empty())
         || !program.enums.is_empty()
@@ -319,6 +329,7 @@ fn emit_for(
     }
     let prefix = match mode {
         AbiMode::Scalar => "dur_abi_v1",
+        AbiMode::Word => "dur_word_abi_v1",
         AbiMode::Records => "dur_record_abi_v1",
         AbiMode::Freestanding => "dur_freestanding_v1",
         AbiMode::Provider => "dur_provider_v1",
@@ -363,16 +374,21 @@ fn emit_for(
                 f.name
             ));
         }
-        if !scalar(&f.ret)
+        if !scalar(&f.ret, word)
             || f.params.iter().any(|(t, _)| {
-                !scalar(t)
+                !scalar(t, word)
                     && !matches!(t, Type::Named(name) if records.iter().any(|r| r.name == *name))
             })
         {
-            return Err(unavailable("exports other than int/int64 and bool"));
+            return Err(unavailable(if word {
+                "word exports other than int/int64, uint64 and bool"
+            } else {
+                "exports other than int/int64 and bool"
+            }));
         }
         let mut pass = Admission {
             record_inputs,
+            word,
             nodes: 0,
             allowed: &allowed,
             calls: BTreeSet::new(),
@@ -391,15 +407,25 @@ fn emit_for(
     if freestanding {
         rust.push_str("#![no_std]\n");
     }
-    rust.push_str(RUNTIME);
+    let value_rust_type = if word { "u64" } else { "i64" };
+    let value_c_type = if word { "uint64_t" } else { "int64_t" };
+    if word {
+        rust.push_str(&RUNTIME.replacen("DurResult { value: i64,", "DurResult { value: u64,", 1));
+    } else {
+        rust.push_str(RUNTIME);
+    }
     rust.push_str(super::emit::CHECKED_SHIFT_CORE);
-    rust.push_str(SHIFT_WRAPPERS);
+    rust.push_str(if word {
+        WORD_SHIFT_WRAPPERS
+    } else {
+        SHIFT_WRAPPERS
+    });
     for (name, status) in STATUS_CODES {
         writeln!(rust, "const DUR_{name}: i64 = {status};").unwrap();
     }
     writeln!(
         rust,
-        "const DUR_FAILURE_VALUE: i64 = {FAILURE_VALUE};\n\
+        "const DUR_FAILURE_VALUE: {value_rust_type} = {FAILURE_VALUE};\n\
          const _: () = {{\n\
              assert!(cfg!(target_endian = \"little\"));\n\
              assert!(core::mem::size_of::<DurResult>() == {RESULT_SIZE});\n\
@@ -409,19 +435,23 @@ fn emit_for(
          }};"
     )
     .unwrap();
-    rust.push_str(if freestanding {
-        FREESTANDING_BOUNDARY
+    if freestanding {
+        rust.push_str(FREESTANDING_BOUNDARY);
     } else {
-        HOSTED_BOUNDARY
-    });
+        write!(rust, "fn dur_boundary(f: impl FnOnce() -> Result<{value_rust_type}, i64> + std::panic::UnwindSafe) -> DurResult ").unwrap();
+        rust.push_str(HOSTED_BOUNDARY_BODY);
+    }
     let macros = prefix.to_ascii_uppercase();
     let mut header = format!(
         "#ifndef {upper}_H\n#define {upper}_H\n#include <stdint.h>\n\n\
          #ifndef {macros}_COMMON\n#define {macros}_COMMON\n\
-         typedef struct {prefix}_result {{\n    int64_t value;\n    int64_t status;\n}} {prefix}_result;\n"
+         typedef struct {prefix}_result {{\n    {value_c_type} value;\n    int64_t status;\n}} {prefix}_result;\n"
     );
     for (name, status) in STATUS_CODES {
         writeln!(header, "#define {macros}_{name} {status}").unwrap();
+    }
+    if word {
+        header.push_str(WORD_C_SIGNED_HELPER);
     }
     header.push_str("#endif\n");
     if record_inputs {
@@ -480,6 +510,7 @@ fn emit_for(
             }
             let (wire, c) = match t {
                 Type::Int => ("i64".into(), "int64_t".into()),
+                Type::UInt => ("u64".into(), "uint64_t".into()),
                 Type::Bool => ("u8".into(), "uint8_t".into()),
                 Type::Named(name) => {
                     let r = records
@@ -514,6 +545,8 @@ fn emit_for(
         rust.push_str("&mut fuel)?;\n");
         if f.ret == Type::Bool {
             rust.push_str("        Ok(if value { 1 } else { 0 })\n");
+        } else if word && f.ret == Type::Int {
+            rust.push_str("        Ok(u64::from_ne_bytes(value.to_ne_bytes()))\n");
         } else {
             rust.push_str("        Ok(value)\n");
         }
@@ -521,7 +554,12 @@ fn emit_for(
         exports.push(Export {
             symbol,
             parameters,
-            bool_result: f.ret == Type::Bool,
+            success_value: match f.ret {
+                Type::Bool => "bool01",
+                Type::UInt => "uint64_t",
+                Type::Int if word => "int64_twos_complement",
+                _ => "int64_t",
+            },
         });
     }
     if aliases.is_some_and(|aliases| exports.len() != aliases.len()) {
@@ -533,6 +571,7 @@ fn emit_for(
         header,
         stem,
         prefix,
+        word,
         exports,
         records,
     })
@@ -549,6 +588,7 @@ fn encoded(prefix: &str, name: &str) -> String {
 fn rust_type(t: &Type) -> String {
     match t {
         Type::Int => "i64".into(),
+        Type::UInt => "u64".into(),
         Type::Bool => "bool".into(),
         Type::Named(name) => encoded("DurRecord", name),
         _ => unreachable!("types admitted before emission"),
@@ -570,6 +610,7 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Int(i64::MIN) => out.push_str("i64::MIN"),
         Expr::Int(n) => write!(out, "({n}i64)").unwrap(),
+        Expr::UInt(n) => write!(out, "({n}u64)").unwrap(),
         Expr::Bool(b) => write!(out, "{b}").unwrap(),
         Expr::Name(name, _) => out.push_str(&encoded("dur_bind_", name)),
         Expr::Field(base, field, _) => {
@@ -777,6 +818,44 @@ fn dur_shr(value: i64, count: i64) -> Result<i64, i64> {
 }
 "#;
 
+const WORD_SHIFT_WRAPPERS: &str = r#"
+trait DurShift: Sized {
+    fn dur_left(self, count: Self) -> Result<Self, i64>;
+    fn dur_right(self, count: Self) -> Result<Self, i64>;
+}
+impl DurShift for i64 {
+    fn dur_left(self, count: Self) -> Result<Self, i64> {
+        let count = dur_shift_count(count).ok_or(DUR_ARITHMETIC)?;
+        dur_checked_shl(self, count).ok_or(DUR_ARITHMETIC)
+    }
+    fn dur_right(self, count: Self) -> Result<Self, i64> {
+        let count = dur_shift_count(count).ok_or(DUR_ARITHMETIC)?;
+        Ok(self.wrapping_shr(count))
+    }
+}
+impl DurShift for u64 {
+    fn dur_left(self, count: Self) -> Result<Self, i64> {
+        if count >= 64 { return Err(DUR_ARITHMETIC); }
+        let count = count as u32;
+        let result = self << count;
+        if result >> count == self { Ok(result) } else { Err(DUR_ARITHMETIC) }
+    }
+    fn dur_right(self, count: Self) -> Result<Self, i64> {
+        if count >= 64 { return Err(DUR_ARITHMETIC); }
+        Ok(self >> (count as u32))
+    }
+}
+fn dur_shl<T: DurShift>(value: T, count: T) -> Result<T, i64> { value.dur_left(count) }
+fn dur_shr<T: DurShift>(value: T, count: T) -> Result<T, i64> { value.dur_right(count) }
+"#;
+
+const WORD_C_SIGNED_HELPER: &str = r#"
+static inline int64_t dur_word_abi_v1_signed_value(uint64_t value) {
+    if (value <= (uint64_t)INT64_MAX) { return (int64_t)value; }
+    return -INT64_C(1) - (int64_t)(UINT64_MAX - value);
+}
+"#;
+
 const RUNTIME: &str = r#"#![deny(unsafe_code)]
 #![allow(dead_code, unused_parens, unused_mut, unused_variables, unreachable_code)]
 #[repr(C)]
@@ -787,7 +866,7 @@ fn dur_tick(fuel: &mut u64) -> Result<(), i64> {
 }
 "#;
 
-const HOSTED_BOUNDARY: &str = r#"fn dur_boundary(f: impl FnOnce() -> Result<i64, i64> + std::panic::UnwindSafe) -> DurResult {
+const HOSTED_BOUNDARY_BODY: &str = r#"{
     match std::panic::catch_unwind(f) {
         Ok(Ok(value)) => DurResult { value, status: DUR_OK },
         Ok(Err(status)) => DurResult { value: DUR_FAILURE_VALUE, status },

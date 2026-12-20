@@ -27,7 +27,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-deterministic-json FILE.dur | check-json FILE.dur | check-overlay-json FILE.dur | check-batch-json FILE.dur [FILE.dur ...] | check-session FILE.dur | fmt [--check] FILE.dur | fmt --stdin | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | emit-direct-c11 FILE.dur | build-direct-c11 FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-deterministic-json|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-deterministic-json FILE.dur | check-json FILE.dur | check-overlay-json FILE.dur | check-batch-json FILE.dur [FILE.dur ...] | check-session FILE.dur | fmt [--check] FILE.dur | fmt --stdin | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | emit-direct-c11 FILE.dur | build-direct-c11 FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-word [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-deterministic-json|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -512,7 +512,13 @@ fn build_direct_c11(source: &Path, output: &Path) -> Result<(), Box<dyn Error>> 
     publish_executable(&executable, output)
 }
 
-fn build_c(args: &[OsString], records: bool) -> Result<(), Box<dyn Error>> {
+enum CBuildMode {
+    Scalar,
+    Word,
+    Records,
+}
+
+fn build_c(args: &[OsString], mode: CBuildMode) -> Result<(), Box<dyn Error>> {
     let (profile, rest) = Profile::select(args)?;
     let [source, namespace, output] = rest else {
         return Err(USAGE.into());
@@ -527,10 +533,11 @@ fn build_c(args: &[OsString], records: bool) -> Result<(), Box<dyn Error>> {
     if fs::symlink_metadata(output).is_ok() {
         return Err("build-c requires a new output directory (not overwritten)".into());
     }
-    let library = if records {
-        durc::next::emit_record_c_abi_file(Path::new(source), namespace)?
-    } else {
-        durc::next::emit_c_abi_file(Path::new(source), namespace)?
+    let source = Path::new(source);
+    let library = match mode {
+        CBuildMode::Scalar => durc::next::emit_c_abi_file(source, namespace)?,
+        CBuildMode::Word => durc::next::emit_word_c_abi_file(source, namespace)?,
+        CBuildMode::Records => durc::next::emit_record_c_abi_file(source, namespace)?,
     };
     let stage = Stage::new(&env::temp_dir())?;
     let input = stage.0.join("library.rs");
@@ -770,8 +777,9 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
         [cmd, file, output] if cmd == "export-rust" => export(file, output)?,
         [cmd, rest @ ..] if cmd == "build-batch" => build_batch(rest)?,
         [cmd, rest @ ..] if cmd == "run-batch" => run_batch(rest)?,
-        [cmd, rest @ ..] if cmd == "build-c" => build_c(rest, false)?,
-        [cmd, rest @ ..] if cmd == "build-c-records" => build_c(rest, true)?,
+        [cmd, rest @ ..] if cmd == "build-c" => build_c(rest, CBuildMode::Scalar)?,
+        [cmd, rest @ ..] if cmd == "build-c-records" => build_c(rest, CBuildMode::Records)?,
+        [cmd, rest @ ..] if cmd == "build-c-word" => build_c(rest, CBuildMode::Word)?,
         [cmd, rest @ ..] if cmd == "build-freestanding" => freestanding214::build(rest)?,
         [cmd, rest @ ..] if is_native_op(cmd) => native_command(cmd, rest, false)?,
         _ => return Err(USAGE.into()),

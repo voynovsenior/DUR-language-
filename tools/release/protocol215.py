@@ -15,7 +15,7 @@ SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
     "dur-next": {"check_json", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
                  "check_deterministic_json", "package_check_deterministic_json",
-                 "c_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
+                 "c_abi", "c_word_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
     "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text",
             "dur3_batch", "ledger_transfer", "dur3_source_conditions", "dur3_source_helpers", "dur3_args", "dur3_readonly_batch_args", "dur3_helper_chains", "dur3_bool_locals"},

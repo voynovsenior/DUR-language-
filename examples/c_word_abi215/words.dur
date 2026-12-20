@@ -1,0 +1,15 @@
+uint64 add_words(uint64 left, uint64 right) {
+    return left + right;
+}
+
+uint64 shift_right(uint64 value, uint64 count) {
+    return value >> count;
+}
+
+int signed_identity(int value) {
+    return value;
+}
+
+int main() {
+    return 42;
+}

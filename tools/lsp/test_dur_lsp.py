@@ -227,8 +227,18 @@ class BridgeTest(unittest.TestCase):
                                        "end": {"line": 0, "character": begin + 2}},
                              "text": ""}]})
                     self.assertEqual(pull(3), {"kind": "full", "items": []})
+                    unresolved = "/* 😃 */ int main(){return missing;}"
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 3},
+                                 "contentChanges": [{"text": unresolved}]})
+                    [name_error] = pull(4)["items"]
+                    at = len(unresolved[:unresolved.index("missing")].encode("utf-16-le")) // 2
+                    self.assertEqual(name_error["code"], "DUR-E-TYPE")
+                    self.assertEqual(name_error["range"], {"start": {"line": 0, "character": at},
+                                                            "end": {"line": 0, "character": at + 7}})
+                    self.assertNotIn("relatedInformation", name_error)
                     self.assertEqual(source.read_bytes(), saved)
-                    emit(p.stdin, method="shutdown", id=4)
+                    emit(p.stdin, method="shutdown", id=5)
                     self.assertIsNone(read_packet(p.stdout)["result"])
                     emit(p.stdin, method="exit")
                     self.assertEqual(p.wait(timeout=10), 0)

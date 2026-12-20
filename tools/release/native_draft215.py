@@ -31,10 +31,12 @@ TRANCHES = {
     "int-map": r"DUR-IMAP-[A-Z]+",
     "fixed-integer-bytes": r"DUR-INTBYTES-[A-Z]+",
     "boolean-match": r"DUR-BOOLMATCH-[A-Z]+",
+    "vector-prefixes": r"DUR-VECPREFIX-[A-Z]+",
+    "integer-ranges": r"DUR-INTRANGE-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime",
-             "fixed-integer-bytes": "host-runtime"}
+             "fixed-integer-bytes": "host-runtime", "vector-prefixes": "host-runtime"}
 
 
 def tranche(key, doc, definition):

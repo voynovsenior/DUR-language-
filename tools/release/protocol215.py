@@ -13,7 +13,7 @@ import spec_matrix as checker
 
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
-    "dur-next": {"check_json", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
+    "dur-next": {"check_json", "check_primary_range", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
                  "check_deterministic_json", "package_check_deterministic_json",
                  "c_abi", "c_word_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
@@ -218,6 +218,14 @@ def verify(compiler, vm, suite):
             checker.fields(info, ("ok", "diagnostic"), "check-json response")
             checker.need(info["ok"] is False, "unexpected accepted invalid program")
             checker.validate_diagnostic_fields(info["diagnostic"], "type")
+        spelling = "/* 🦀 */ int main(){return missing;}".encode("utf-8")
+        src.write_bytes(spelling)
+        missing = spelling.index(b"missing")
+        report = checker.parse(run(compiler, ["check-json", src], folder, env, code=1))
+        issue = report["diagnostic"]
+        checker.validate_diagnostic_fields(issue, "type")
+        checker.need(issue["primary"] == {"file": "main.dur", "start": missing, "end": missing+7},
+                     "wrong structured byte location for unresolved value")
         check_utf8_inputs(compiler, folder, env)
         check_batch_diagnostics(compiler, folder, env)
         check_overlay_diagnostics(compiler, folder, env)

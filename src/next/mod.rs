@@ -33,7 +33,12 @@ use diagnostics::{Failure, Stage};
 use std::path::Path;
 
 fn check_program(program: &mut ast::Program) -> Result<(), Failure> {
-    let inferred = check::infer_types(program).map_err(|message| Stage::Type.failure(message))?;
+    let mut primary = None;
+    let inferred = check::infer_types(program, &mut primary).map_err(|message| {
+        let mut failure = Stage::Type.failure(message);
+        failure.primary = primary;
+        failure
+    })?;
     inference::apply(program, inferred).map_err(|message| Stage::Type.failure(message))?;
     ownership::check(program).map_err(|error| {
         let mut failure = Stage::Ownership.failure(error.message);

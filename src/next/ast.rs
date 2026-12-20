@@ -176,6 +176,7 @@ pub enum VectorOp {
     Get,
     Push,
     Set,
+    Truncate,
 }
 
 impl VectorOp {
@@ -185,13 +186,14 @@ impl VectorOp {
             Self::Get => "vector_get",
             Self::Push => "vector_push",
             Self::Set => "vector_set",
+            Self::Truncate => "vector_truncate",
         }
     }
 
     pub(super) fn arity(self) -> usize {
         match self {
             Self::Len => 1,
-            Self::Get | Self::Push => 2,
+            Self::Get | Self::Push | Self::Truncate => 2,
             Self::Set => 3,
         }
     }

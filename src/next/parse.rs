@@ -69,6 +69,7 @@ fn reserved(name: &str) -> bool {
             | "vector_get"
             | "vector_push"
             | "vector_set"
+            | "vector_truncate"
             | "char_code_point"
             | "cast"
             | "CastError"
@@ -1853,28 +1854,46 @@ impl<'a> Parser<'a> {
 
     fn range_for(&mut self, depth: usize, at: usize) -> Result<Stmt, String> {
         self.sym("(")?;
-        if !matches!(self.peek(), Token::Name("int" | "int64")) {
-            return Err(self.fail("for range binding must be int or int64"));
-        }
-        self.take();
+        let at_ty = self.cursor();
+        let kind = match self.take().token {
+            Token::Name("int" | "int64") => Type::Int,
+            Token::Name("uint" | "uint64") => Type::UInt,
+            Token::Name("uint256") => Type::Uint256,
+            Token::Name(word) if NarrowInt::from_source(word).is_some() => {
+                Type::Narrow(NarrowInt::from_source(word).expect("tested narrow type"))
+            }
+            Token::Name(word) if WideInt::from_source(word).is_some() => {
+                Type::Wide(WideInt::from_source(word).expect("tested wide type"))
+            }
+            _ => return Err(error(at_ty.byte, "for range binding must be an ordinary integer type")),
+        };
+        let context = numeric_context(&kind).map(|(width, _)| width);
+        let step = match kind {
+            Type::Int => Expr::Int(1),
+            Type::UInt => Expr::UInt(1),
+            Type::Narrow(width) => Expr::Narrow(width, 1),
+            Type::Wide(width) => Expr::Wide(width, 1),
+            Type::Uint256 => Expr::Uint256(0, 1),
+            _ => unreachable!("checked integer range"),
+        };
         let name = self.name()?;
         self.expect(Token::Name("in"), "'in' after for range binding")?;
-        let initial = self.expr(1, 0)?.expr;
+        let initial = self.expr_with_numeric_context(1, 0, context)?.expr;
         self.sym("..")?;
-        let bound = self.expr(1, 0)?.expr;
+        let bound = self.expr_with_numeric_context(1, 0, context)?.expr;
         self.sym(")")?;
         let span = self.range_since(at);
-        let mut source = self.block_with_bindings(depth + 1, [(name.as_str(), None)])?;
+        let mut source = self.block_with_bindings(depth + 1, [(name.as_str(), Some(&kind))])?;
         let index = format!("@range:{at}:start");
         let end = format!("@range:{at}:end");
 
         // Bounds are evaluated before the loop binding exists. Advancing
         // the private cursor before the source body makes 'continue' use
-        // the next value. The guard proves the cursor is below i64::MAX.
+        // the next value. The guard proves the cursor is below the maximum of its type.
         let mut body = Vec::with_capacity(source.len() + 2);
         body.push(Stmt::Let {
             mutable: false,
-            ty: Type::Int,
+            ty: kind.clone(),
             name,
             value: Expr::Name(index.clone(), span),
         });
@@ -1882,7 +1901,7 @@ impl<'a> Parser<'a> {
             name: index.clone(),
             range: span,
             op: AssignOp::Add,
-            value: Expr::Int(1),
+            value: step,
         });
         body.append(&mut source);
         let cond = Expr::Binary(
@@ -1893,13 +1912,13 @@ impl<'a> Parser<'a> {
         Ok(Stmt::Block(vec![
             Stmt::Let {
                 mutable: true,
-                ty: Type::Int,
+                ty: kind.clone(),
                 name: index,
                 value: initial,
             },
             Stmt::Let {
                 mutable: false,
-                ty: Type::Int,
+                ty: kind.clone(),
                 name: end,
                 value: bound,
             },
@@ -2120,7 +2139,7 @@ impl<'a> Parser<'a> {
         let contextual = match context {
             Some(kind) => self.contextual_numeric_literal(
                 kind,
-                &[Token::Sym(";"), Token::Sym(")"), Token::Sym(",")],
+                &[Token::Sym(";"), Token::Sym(")"), Token::Sym(","), Token::Sym("..")],
                 true,
                 recursion,
             )?,
@@ -2300,12 +2319,13 @@ impl<'a> Parser<'a> {
                 self.sym(")")?;
                 Measured::leaf(Expr::VectorNew(item))
             }
-            Token::Name(name @ ("vector_len" | "vector_get" | "vector_push" | "vector_set")) => {
+            Token::Name(name @ ("vector_len" | "vector_get" | "vector_push" | "vector_set" | "vector_truncate")) => {
                 let op = match name {
                     "vector_len" => VectorOp::Len,
                     "vector_get" => VectorOp::Get,
                     "vector_push" => VectorOp::Push,
                     "vector_set" => VectorOp::Set,
+                    "vector_truncate" => VectorOp::Truncate,
                     _ => unreachable!(),
                 };
                 self.sym("(")?;

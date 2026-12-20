@@ -30,8 +30,11 @@ Read fields with a JSON parser rather than matching field order or interpreting
 `message`. Message wording and human-readable offsets are not API fields.
 The report describes the first failed stage, and the message can give multiple
 errors from that stage. Ownership conflicts can additionally carry optional structured primary and
-related source ranges, with half-open byte offsets in the original file. These
-fields do not constitute full parser recovery or per-rule diagnostics.
+related source ranges, with half-open byte offsets in the original file.
+Unresolved local values can carry only a primary range in a type diagnostic.
+This range identifies the original spelling, including in an imported file
+or in a supplied entry overlay. These fields do not constitute full parser
+recovery or per-rule diagnostics.
 Older DUR Next builds do not supply the two
 added fields.
 

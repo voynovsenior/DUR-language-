@@ -1,0 +1,136 @@
+{
+  "schema": "integer-ranges-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-INTRANGE-TYPE": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-INTRANGE-ORDER": [
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "integer-range-u256-bound-admission",
+      "rule": "DUR-INTRANGE-TYPE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(uint256 i in 0..0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff){return 42;}return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "integer-range-out-of-width",
+      "rule": "DUR-INTRANGE-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(uint8 i in 0..256){}return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 29: integer literal out of uint8 range"
+      }
+    },
+    {
+      "id": "integer-range-non-integer-declaration",
+      "rule": "DUR-INTRANGE-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(float32 i in 0.0..1.0){}return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 15: for range binding must be an ordinary integer type"
+      }
+    },
+    {
+      "id": "integer-range-no-implicit-bound-coercion",
+      "rule": "DUR-INTRANGE-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int n=3;for(uint8 i in 0..n){}return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in for range end: expected Narrow(U8), found Int"
+      }
+    },
+    {
+      "id": "integer-range-source-binding-never-mutable",
+      "rule": "DUR-INTRANGE-ORDER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(uint8 i in 0..3){i=1;}return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: assignment to immutable binding: i"
+      }
+    },
+    {
+      "id": "signed-int8-minimum-and-literal-context",
+      "rule": "DUR-INTRANGE-TYPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int seen=40;for(int8 v in -128..-126){seen+=1;}return seen;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "unsigned64-largest-endpoint-exclusive",
+      "rule": "DUR-INTRANGE-TYPE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int seen=40;for(uint64 i in 18446744073709551613..18446744073709551615){seen+=1;continue;}return seen;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "integer-range-evaluates-start-before-end",
+      "rule": "DUR-INTRANGE-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(int8 v in (-(-128))..(1/0)){}return 0;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: negation overflow\n"
+      }
+    },
+    {
+      "id": "integer-range-reversed-and-empty",
+      "rule": "DUR-INTRANGE-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(uint8 v in 255..254){return 0;}for(uint8 v in 255..255){return 1;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

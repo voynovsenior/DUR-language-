@@ -1,0 +1,13 @@
+(* Development extension to the pinned base grammar in specifications/GRAMMAR.ebnf.
+   Existing syntax continues to apply. These productions supplement ordinary
+   C-like source; they do not alter a stable profile or the base draft digest. *)
+
+boolean-match = "match", "(", expression, ")", "{", boolean-arms, [ "," ], "}" ;
+boolean-arms  = ( "true", "=>", block, ",", ( "false" | "_" ), "=>", block
+                | "false", "=>", block, ",", ( "true" | "_" ), "=>", block ) ;
+
+integer-for   = "for", "(", range-integer-type, identifier, "in",
+                expression, "..", expression, ")", block ;
+range-integer-type = "int" | "int64" | "uint" | "uint64" | "byte"
+                   | "int8" | "uint8" | "int16" | "uint16" | "int32" | "uint32"
+                   | "int128" | "uint128" | "uint256" ;

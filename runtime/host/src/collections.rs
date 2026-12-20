@@ -377,9 +377,88 @@ pub fn vector_set<T: VectorWord>(v: ScalarVec<T>, at: i64, item: T) -> Option<Sc
     Some(ScalarVec(vec_set(v.0, at, item.pack()), PhantomData))
 }
 
+pub fn vector_truncate<T: VectorWord>(v: ScalarVec<T>, new_len: i64) -> Option<ScalarVec<T>> {
+    let len = usize::try_from(new_len).ok()?;
+    VERSIONS.with(|arena| {
+        let mut versions = arena.borrow_mut();
+        let current = length(&versions, v.0);
+        if len > current {
+            return None;
+        }
+        if len == current {
+            return Some(v);
+        }
+        if len == 0 {
+            return Some(vector_new());
+        }
+        // No real element can be at MAX_LEN. Truncating only retains the
+        // earlier prefix; every later append overwrites its new final index.
+        let prefix = save(&mut versions, Change {
+            parent: v.0,
+            len,
+            index: MAX_LEN,
+            value: 0,
+        });
+        Some(ScalarVec(prefix, PhantomData))
+    })
+}
+
 #[cfg(test)]
 mod typed_vectors {
     use super::*;
+
+    #[test]
+    fn typed_prefixes_match_native_vec_across_divergent_versions() {
+        let start = vector_push(vector_push(vector_push(vector_new(), 9u64), 8), 7);
+        let before = VERSIONS.with(|arena| arena.borrow().len());
+        assert_eq!(vector_len(vector_truncate(start, 3).unwrap()), 3);
+        assert_eq!(vector_len(vector_truncate(start, 0).unwrap()), 0);
+        assert!(vector_truncate(start, -1).is_none());
+        assert!(vector_truncate(start, 4).is_none());
+        assert_eq!(VERSIONS.with(|arena| arena.borrow().len()), before);
+
+        let prefix = vector_truncate(start, 1).unwrap();
+        assert_eq!(VERSIONS.with(|arena| arena.borrow().len()), before + 1);
+        let previous = TYPED_WALK_LEFT.with(std::cell::Cell::get);
+        assert_eq!(vector_get(prefix, 0), Some(9));
+        // The extra prefix marker is charged along with every ancestor edit.
+        assert_eq!(TYPED_WALK_LEFT.with(std::cell::Cell::get), previous - 4);
+        let mut handles = vec![start, prefix];
+        let mut reference = vec![vec![9u64, 8, 7], vec![9u64]];
+
+        for n in 0..300usize {
+            let from = (n * 97 + n / 7) % reference.len();
+            let old = &reference[from];
+            let mut model = old.clone();
+            let value = u64::MAX - n as u64;
+            let changed = match n % 3 {
+                0 => {
+                    let end = (n / 3) % (old.len() + 1);
+                    model.truncate(end);
+                    vector_truncate(handles[from], end as i64).unwrap()
+                }
+                1 => {
+                    model.push(value);
+                    vector_push(handles[from], value)
+                }
+                _ if !old.is_empty() => {
+                    let index = n % old.len();
+                    model[index] = value;
+                    vector_set(handles[from], index as i64, value).unwrap()
+                }
+                _ => handles[from],
+            };
+            assert_eq!(vector_len(changed), model.len() as i64);
+            for (index, expected) in model.iter().copied().enumerate() {
+                assert_eq!(vector_get(changed, index as i64), Some(expected));
+            }
+            assert_eq!(vector_get(changed, model.len() as i64), None);
+            assert_eq!(vector_len(handles[from]), old.len() as i64);
+            assert_eq!(vector_get(handles[from], 0), old.first().copied());
+            reference.push(model);
+            handles.push(changed);
+        }
+    }
 
     #[test]
     fn typed_reads_preserve_words_and_persistent_branches() {

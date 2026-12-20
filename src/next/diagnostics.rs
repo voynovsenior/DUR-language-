@@ -30,8 +30,14 @@ impl Stage {
             stage: self,
             message,
             locations: None,
+            primary: None,
         }
     }
+}
+
+pub(super) struct PrimaryLocation {
+    pub file: Arc<str>,
+    pub range: TextRange,
 }
 
 pub(super) struct PairedLocations {
@@ -44,6 +50,7 @@ pub(super) struct Failure {
     stage: Stage,
     pub(super) message: String,
     pub(super) locations: Option<PairedLocations>,
+    pub(super) primary: Option<PrimaryLocation>,
 }
 
 impl Failure {
@@ -73,6 +80,7 @@ pub(super) fn check_report(result: Result<(), Failure>) -> (String, bool) {
             &failure.message,
             Some(failure.stage),
             failure.locations.as_ref(),
+            failure.primary.as_ref(),
         ),
     }
 }
@@ -81,7 +89,7 @@ pub(super) fn check_report(result: Result<(), Failure>) -> (String, bool) {
 pub(super) fn legacy_report(result: Result<(), String>) -> (String, bool) {
     match result {
         Ok(()) => success(),
-        Err(message) => error(&message, None, None),
+        Err(message) => error(&message, None, None, None),
     }
 }
 
@@ -93,6 +101,7 @@ fn error(
     message: &str,
     stage: Option<Stage>,
     locations: Option<&PairedLocations>,
+    primary: Option<&PrimaryLocation>,
 ) -> (String, bool) {
     let mut out = String::from(r#"{"ok":false,"diagnostic":{"severity":"error","message":"#);
     append_json_string(&mut out, message);
@@ -108,6 +117,9 @@ fn error(
         append_range(&mut out, &locs.file, locs.primary);
         out.push_str(r#","related":"#);
         append_range(&mut out, &locs.file, locs.related);
+    } else if let Some(loc) = primary {
+        out.push_str(r#","primary":"#);
+        append_range(&mut out, &loc.file, loc.range);
     }
     out.push_str("}}");
     (out, false)

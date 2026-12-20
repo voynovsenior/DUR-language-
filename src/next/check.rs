@@ -1,8 +1,9 @@
+use super::diagnostics::PrimaryLocation;
 use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Tuple Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntMap IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Tuple Vec vector_new vector_len vector_get vector_push vector_set vector_truncate array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntMap IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -39,6 +40,7 @@ struct Checker<'a> {
     funcs: BTreeMap<&'a str, &'a Function>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     current: Option<&'a Function>,
+    unresolved_use: RefCell<Option<(String, PrimaryLocation)>>,
     calls: RefCell<BTreeSet<(&'a str, &'a str)>>,
     external_effects: RefCell<BTreeMap<&'a str, &'static str>>,
     instance_calls: RefCell<InstanceCalls<'a>>,
@@ -463,6 +465,27 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| format!("unknown variable: {name}"))
     }
 
+    fn lookup_value(&self, name: &str, range: TextRange) -> Result<&Binding, String> {
+        self.lookup(name).inspect_err(|message| {
+            let Some(file) = self.current.and_then(|function| function.source_file.as_ref()) else {
+                return;
+            };
+            if range.is_known()
+                && !name.starts_with('@')
+                && range.end <= 65_536
+                && file.ends_with(".dur")
+                && !file.contains(['\\', ':'])
+                && !file.chars().any(char::is_control)
+                && file.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+            {
+                *self.unresolved_use.borrow_mut() = Some((
+                    message.clone(),
+                    PrimaryLocation { file: file.clone(), range },
+                ));
+            }
+        })
+    }
+
     fn record_name(&self, n: &str) -> bool {
         self.structs.contains_key(n) || self.record_templates.contains(n)
     }
@@ -654,7 +677,7 @@ impl<'a> Checker<'a> {
 
     fn field_operand_type(&self, expr: &Expr) -> Result<Type, String> {
         match expr {
-            Expr::Name(name, _) => Ok(self.lookup(name)?.ty.clone()),
+            Expr::Name(name, range) => Ok(self.lookup_value(name, *range)?.ty.clone()),
             // Traversing an affine prefix is not an implicit whole-value read.
             Expr::Field(object, field, _) => {
                 let owner = self.field_operand_type(object)?;
@@ -794,8 +817,8 @@ impl<'a> Checker<'a> {
             Expr::Bool(_) => Type::Bool,
             Expr::Char(_) => Type::Char,
             Expr::Text(_) => Type::Text,
-            Expr::Name(n, _) => {
-                let b = self.lookup(n)?;
+            Expr::Name(n, range) => {
+                let b = self.lookup_value(n, *range)?;
                 if b.ty == Type::OwnBytes {
                     return Err(format!(
                         "owned Bytes binding {n} requires move or an explicit borrow"
@@ -896,6 +919,10 @@ impl<'a> Checker<'a> {
                     VectorOp::Set => {
                         require(&self.expr(&args[1])?, &Type::Int, "vector_set index")?;
                         require(&self.expr(&args[2])?, &item, "vector_set element")?;
+                        Type::Option(Box::new(Type::Vector(kind)))
+                    }
+                    VectorOp::Truncate => {
+                        require(&self.expr(&args[1])?, &Type::Int, "vector_truncate length")?;
                         Type::Option(Box::new(Type::Vector(kind)))
                     }
                 }
@@ -1697,10 +1724,13 @@ fn trait_hierarchy<'a>(
 
 #[cfg(test)]
 pub fn check(p: &Program) -> Result<(), String> {
-    infer_types(p).map(|_| ())
+    infer_types(p, &mut None).map(|_| ())
 }
 
-pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String> {
+pub(super) fn infer_types(
+    p: &Program,
+    primary: &mut Option<PrimaryLocation>,
+) -> Result<super::inference::Types, String> {
     let mut c = Checker {
         structs: BTreeMap::new(),
         record_layouts: BTreeMap::new(),
@@ -1716,6 +1746,7 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
         funcs: BTreeMap::new(),
         scopes: Vec::new(),
         current: None,
+        unresolved_use: RefCell::default(),
         calls: RefCell::default(),
         external_effects: RefCell::default(),
         instance_calls: RefCell::default(),
@@ -1946,6 +1977,7 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
         return Err("entry point must be int main() or int64 main()".into());
     }
     for f in &p.functions {
+        c.unresolved_use.get_mut().take();
         (|| {
             c.current = Some(f);
             if f.type_params.len() > 8 {
@@ -2097,7 +2129,14 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
             }
             Ok(())
         })()
-        .map_err(|msg: String| format!("{}: {msg}", f.name))?;
+        .map_err(|msg: String| {
+            if let Some((origin, location)) = c.unresolved_use.get_mut().take() {
+                if origin == msg {
+                    *primary = Some(location);
+                }
+            }
+            format!("{}: {msg}", f.name)
+        })?;
     }
     let calls = c.calls.into_inner();
     reject_generic_cycles(p, &calls)?;
@@ -2126,6 +2165,7 @@ mod tests {
             funcs: BTreeMap::new(),
             scopes: vec![BTreeMap::new()],
             current: None,
+            unresolved_use: RefCell::default(),
             calls: RefCell::default(),
             external_effects: RefCell::default(),
             instance_calls: RefCell::default(),
@@ -2281,6 +2321,7 @@ mod tests {
                         funcs: BTreeMap::new(),
                         scopes: vec![BTreeMap::new()],
                         current: None,
+                        unresolved_use: RefCell::default(),
                         calls: RefCell::default(),
                         external_effects: RefCell::default(),
                         instance_calls: RefCell::default(),

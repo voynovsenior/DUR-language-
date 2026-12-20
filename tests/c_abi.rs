@@ -604,6 +604,13 @@ fn native_word_abi_preserves_unsigned_range_signed_bits_and_failure_status() {
         "word source.dur",
         r#"
         uint64 add_words(uint64 a, uint64 b) { return a+b; }
+        uint64 range_count(uint64 start, uint64 end) {
+            mut uint64 count=0;
+            const uint64 one=1;
+            for(uint64 value in start..end){count+=one;}
+            return count;
+        }
+
         uint64 div_words(uint64 a, uint64 b) { return a/b; }
         uint64 mul_words(uint64 a, uint64 b) { return a*b; }
         bool less_than(uint64 a, uint64 b) { return a<b; }
@@ -657,6 +664,10 @@ fn native_word_abi_preserves_unsigned_range_signed_bits_and_failure_status() {
             assert(r.status == DUR_WORD_ABI_V1_OK && r.value == UINT64_MAX);
             r = dur_word_abi_v1_mixed_add_words(UINT64_MAX, 1);
             assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_range_count(UINT64_MAX - 2, UINT64_MAX);
+            assert(r.status == DUR_WORD_ABI_V1_OK && r.value == 2);
+            r = dur_word_abi_v1_mixed_range_count(0, UINT64_MAX);
+            assert(r.status == DUR_WORD_ABI_V1_FUEL && r.value == 0);
             r = dur_word_abi_v1_mixed_div_words(UINT64_MAX, 0);
             assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
             r = dur_word_abi_v1_mixed_shift_left(1, 63);

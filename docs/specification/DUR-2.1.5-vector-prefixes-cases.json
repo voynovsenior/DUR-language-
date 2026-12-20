@@ -1,0 +1,67 @@
+{
+  "schema": "vector-prefixes-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-VECPREFIX-TYPE": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-VECPREFIX-PERSIST": [
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "prefix-keeps-narrow-element-type",
+      "rule": "DUR-VECPREFIX-TYPE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Vec<int8> v=vector_new<int8>();Option<Vec<int8>> o=vector_truncate(v,0);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "prefix-length-does-not-coerce-bool",
+      "rule": "DUR-VECPREFIX-TYPE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Vec<int> v=vector_new<int>();Option<Vec<int>> cut=vector_truncate(v,true);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in vector_truncate length: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "prefix-old-data-does-not-resurface-after-append",
+      "rule": "DUR-VECPREFIX-PERSIST",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Vec<int> old=vector_push(vector_push(vector_new<int>(),20),9);match(vector_truncate(old,1)){Option::Some(prefix)=>{Vec<int> updated=vector_push(prefix,22);match(vector_get(updated,1)){Option::Some(n)=>{match(vector_get(old,1)){Option::Some(prev)=>{if(prev==9&&n==22&&vector_len(prefix)==1){return n+20;}},Option::None=>{}}},Option::None=>{}}},Option::None=>{}}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "prefix-invalid-length-is-recoverable",
+      "rule": "DUR-VECPREFIX-PERSIST",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Vec<int> root=vector_new<int>();match(vector_truncate(root,-1)){Option::Some(_)=>{return 0;},Option::None=>{}}match(vector_truncate(root,1)){Option::Some(_)=>{return 0;},Option::None=>{}}match(vector_truncate(root,0)){Option::Some(empty)=>{if(vector_len(empty)==0){return 42;}},Option::None=>{}}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

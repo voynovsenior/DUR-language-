@@ -18,7 +18,7 @@ int main() {
 ## Expressions
 Left-to-right evaluation. Precedence high to low: calls/index/member/?; unary ! ~ - move ref; * / %; + -; << >>; comparisons; equality; &; ^; |; &&; ||. Binary operators left associative; logical operators short circuit. Assignment is a statement. No ++ or --. Indexing bounds checked; get returns Option. Conditions must be bool.
 ## Control flow
-if (condition) {} else {}; while (condition) {}; for (int i in 0..10) {}; loop {}; break; continue; return. Range end exclusive. match requires exhaustive arms; no implicit fallthrough. Boolean matches use true and false, or one explicit value followed by a residual wildcard. Non-void functions must return on all reachable paths.
+if (condition) {} else {}; while (condition) {}; for (int i in 0..10) {}; loop {}; break; continue; return. Range end exclusive. match requires exhaustive arms; no implicit fallthrough. Non-void functions must return on all reachable paths.
 ## Functions and data
 ```c
 pub pure int add(int a, int b) { return a+b; }

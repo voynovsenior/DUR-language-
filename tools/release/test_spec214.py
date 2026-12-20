@@ -48,6 +48,18 @@ class SuiteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s.legacy.validate_diagnostic_fields(invalid)
 
+    def test_type_primary_range_is_optional_and_not_a_relaxed_ownership_pair(self):
+        at = dict(file="lib/source.dur", start=20, end=28)
+        report = dict(severity="error", message="f: unknown variable: missing",
+                      stage="type", code="DUR-E-TYPE", primary=at)
+        s.legacy.validate_diagnostic_fields(report, "type")
+        for bad in (dict(report, related=at),
+                    dict(report, primary=dict(at, end=65537)),
+                    dict(report, primary=dict(at, file="C:/source.dur")),
+                    dict(report, stage="ownership", code="DUR-E-OWNERSHIP")):
+            with self.assertRaises(ValueError):
+                s.legacy.validate_diagnostic_fields(bad)
+
     def test_fixture_ids_cannot_be_counted_twice(self):
         groups = s.legacy.matrix(s.legacy.MANIFEST, s.ROOT)
         doc = s.RULE_DOC.read_text(encoding="utf-8")

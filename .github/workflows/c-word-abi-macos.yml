@@ -1,0 +1,48 @@
+name: DUR hosted word C ABI on macOS
+on:
+  push:
+    branches: [dev/dur-2.1.5-readiness]
+    paths:
+      - '.github/workflows/c-word-abi-macos.yml'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'src/**'
+      - 'tests/c_abi.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: '1.100.1'
+
+jobs:
+  word-abi:
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-2.1.5-readiness'
+    name: Hosted word C ABI (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: aarch64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    concurrency:
+      group: dur-word-abi-${{ github.ref }}-${{ matrix.arch }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          test "$(rustc -vV | sed -n 's/^host: //p')" = '${{ matrix.arch }}-apple-darwin'
+          cargo fetch --locked
+      - name: Link and run the real C caller against the word archive
+        run: cargo test --locked --offline --release --test c_abi native_word_abi_preserves_unsigned_range_signed_bits_and_failure_status
+        env:
+          CARGO_NET_OFFLINE: 'true'

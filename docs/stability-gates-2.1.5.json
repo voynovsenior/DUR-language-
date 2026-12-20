@@ -5,7 +5,7 @@
     {
       "id": "language.spec-conformance",
       "status": "blocked",
-      "reason": "The draft index connects 145 declared rules to 840 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
+      "reason": "The draft index connects 147 declared rules to 848 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
       "evidence": []
     },
     {
@@ -23,7 +23,7 @@
     {
       "id": "language.algebraic-types",
       "status": "blocked",
-      "reason": "Bounded records, tuples, nominal enums, standard Option/Result, residual Copy patterns and shallow typed pattern discard have development witnesses. General nominal and affine enum payloads, advanced patterns and propagation are incomplete.",
+      "reason": "Bounded records, tuples, nominal enums, standard Option/Result, residual Copy patterns, exhaustive Boolean matching and shallow typed pattern discard have development witnesses. General nominal and affine enum payloads, advanced patterns and propagation are incomplete.",
       "evidence": []
     },
     {
@@ -35,7 +35,7 @@
     {
       "id": "language.effects-profiles",
       "status": "blocked",
-      "reason": "Transitive effects include opaque read-only storage and explicit loopback TCP authority. Complete profile rules, revocation, general capabilities, and a production consensus model remain unverified.",
+      "reason": "Transitive effects include opaque read-only storage and explicit loopback TCP authority. A separate frontend suite verifies deterministic exclusion of unsupported types and uncalled host effects without running code. Complete profile rules, revocation, general capabilities, and a production consensus model remain unverified.",
       "evidence": []
     },
     {

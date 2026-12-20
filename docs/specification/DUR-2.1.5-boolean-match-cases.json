@@ -1,0 +1,121 @@
+{
+  "schema": "boolean-match-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-BOOLMATCH-COVER": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-BOOLMATCH-BRANCH": [
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "bool-match-first-false",
+      "rule": "DUR-BOOLMATCH-COVER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(false){false=>{return 42;},true=>{return 0;}}}"
+      },
+      "expected": null
+    },
+    {
+      "id": "bool-match-partial",
+      "rule": "DUR-BOOLMATCH-COVER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(true){true=>{return 42;}}}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 23: Boolean match must cover true and false"
+      }
+    },
+    {
+      "id": "bool-match-duplicate-label",
+      "rule": "DUR-BOOLMATCH-COVER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(false){false=>{return 0;},false=>{return 42;}}}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 43: duplicate Boolean match label"
+      }
+    },
+    {
+      "id": "bool-match-nonboolean-scrutinee",
+      "rule": "DUR-BOOLMATCH-COVER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(1){true=>{return 1;},false=>{return 42;}}}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in if condition: expected Bool, found Int"
+      }
+    },
+    {
+      "id": "bool-match-residual-wildcard",
+      "rule": "DUR-BOOLMATCH-COVER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(true){false=>{return 0;},_=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "bool-match-noncopy-flow-join",
+      "rule": "DUR-BOOLMATCH-BRANCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int take(own Bytes v){return 0;}int caller(bool choose){own Bytes x=own_bytes(bytes_from_hex(\"2a\"));match(choose){true=>{int a=take(move x);},_=>{}}return take(move x);}int main(){return caller(false);}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "caller: DUR-O001: use after move of 'x'"
+      }
+    },
+    {
+      "id": "bool-match-branch-local-unavailable-after-join",
+      "rule": "DUR-BOOLMATCH-BRANCH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(false){true=>{int local=42;},false=>{}}return local;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: local"
+      }
+    },
+    {
+      "id": "bool-match-orders-guard-and-selected-branch",
+      "rule": "DUR-BOOLMATCH-BRANCH",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int choice(bool v){match(v){false=>{return 20;},true=>{return 22;}}}int main(){match(choice(true)+choice(false)==42){true=>{return 42;},false=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

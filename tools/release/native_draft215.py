@@ -30,6 +30,7 @@ TRANCHES = {
     "ordinary-constants": r"DUR-CONST-[A-Z]+",
     "int-map": r"DUR-IMAP-[A-Z]+",
     "fixed-integer-bytes": r"DUR-INTBYTES-[A-Z]+",
+    "boolean-match": r"DUR-BOOLMATCH-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime",

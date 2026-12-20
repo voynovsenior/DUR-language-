@@ -93,6 +93,8 @@ jobs:
         run: python3 -B tools/release/integer_width_oracle215.py --compiler target/release/dur-next --constants --seed 732
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare ordinary and deterministic source admission without host tools
+        run: ${{ matrix.python }} -B tools/release/profile_partition215.py --compiler ${{ matrix.binary }}
       - name: Observe compile-only source and import resource edges
         if: runner.os == 'Linux'
         run: python3 -B tools/release/check_resources215.py --compiler target/release/dur-next
@@ -173,6 +175,10 @@ jobs:
       - name: Exercise local scoped-module resolution rules
         if: runner.os == 'Linux'
         run: python3 -B tools/release/native_draft215.py --tranche scoped-modules --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Exercise exhaustive Boolean match against native branch semantics
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche boolean-match --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Execute native fixed-width binary codec cases

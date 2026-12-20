@@ -1,0 +1,136 @@
+{
+  "schema": "dur-2.1.5-profile-partition/1",
+  "complete": false,
+  "cases": [
+    {
+      "id": "plain-signed-and-boolean",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const auto n=40+2;bool ok=n==42;if(ok){return n;}return 0;}"
+      },
+      "profile_rejection": null
+    },
+    {
+      "id": "boolean-pattern-admitted",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(false){true=>{return 0;},_=>{return 42;}}}"
+      },
+      "profile_rejection": null
+    },
+    {
+      "id": "ordinary-array",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int[2] x=[20,22];return x[0]+x[1];}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Array(Int, 2)"
+    },
+    {
+      "id": "ordinary-record",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct R{int a;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: struct declarations are not allowed"
+    },
+    {
+      "id": "ordinary-enum",
+      "entry": "source",
+      "files": {
+        "main.dur": "enum Ready{Yes,No}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: enum declarations are not allowed in the scalar profile"
+    },
+    {
+      "id": "ordinary-option",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> item=Option<int>::Some(42);match(item){Option::Some(x)=>{return x;},Option::None=>{return 0;}}}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Option(Int)"
+    },
+    {
+      "id": "ordinary-unsigned64",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 x=18446744073709551615;return 42;}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found UInt"
+    },
+    {
+      "id": "ordinary-float32",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 x=42.0;return 42;}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Float32"
+    },
+    {
+      "id": "ordinary-float64",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 x=42.0;return 42;}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Float"
+    },
+    {
+      "id": "ordinary-character",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){char x='a';return 42;}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Char"
+    },
+    {
+      "id": "ordinary-character-in-unused-branch",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){if(false){char x='a';return 0;}return 42;}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Char"
+    },
+    {
+      "id": "unreachable-console-effect",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){if(false){int out=print_text(\"still denied\");return out;}return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: host/runtime call 'print_text' is not allowed"
+    },
+    {
+      "id": "unused-storage-effect",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){if(store_exists(\"not_read\")){return 1;}return 2;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: host/runtime call 'store_exists' is not allowed"
+    },
+    {
+      "id": "ordinary-reference",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut int x=42;ref int v=ref x;return *v;}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found ScalarRef(Int, false)"
+    },
+    {
+      "id": "ordinary-generic",
+      "entry": "source",
+      "files": {
+        "main.dur": "T id<T>(T x){return x;}int main(){return id(42);}"
+      },
+      "profile_rejection": "deterministic profile: id: generic functions are not allowed"
+    },
+    {
+      "id": "scoped-pure-package",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=profile_acceptance\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped;import values;int main(){return values.answer();}",
+        "values.dur": "module values;pub pure int answer(){return 42;}"
+      },
+      "profile_rejection": null
+    }
+  ]
+}

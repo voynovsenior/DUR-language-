@@ -1542,9 +1542,50 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn bool_match_statement(&mut self, value: Expr, depth: usize) -> Result<Stmt, String> {
+        let mut yes = None;
+        let mut no = None;
+        let at = self.cursor().byte;
+        let arms = self.separated(2, "}", "Boolean match arms", true, |p| {
+            let label = p.take();
+            p.sym("=>")?;
+            Ok((label, p.block(depth + 1)?))
+        })?;
+        for (i, (label, body)) in arms.into_iter().enumerate() {
+            let target = match label.token {
+                Token::Name("true") => &mut yes,
+                Token::Name("false") => &mut no,
+                Token::Name("_") if i == 1 => {
+                    if yes.is_some() {
+                        &mut no
+                    } else {
+                        &mut yes
+                    }
+                }
+                _ => {
+                    return Err(error(
+                        label.byte,
+                        "expected true, false, or a final '_' in Boolean match",
+                    ))
+                }
+            };
+            if target.is_some() {
+                return Err(error(label.byte, "duplicate Boolean match label"));
+            }
+            *target = Some(body);
+        }
+        let (Some(yes), Some(no)) = (yes, no) else {
+            return Err(error(at, "Boolean match must cover true and false"));
+        };
+        Ok(Stmt::If { cond: value, yes, no })
+    }
+
     fn match_statement(&mut self, depth: usize) -> Result<Stmt, String> {
         let value = self.condition()?;
         self.sym("{")?;
+        if matches!(self.peek(), Token::Name("true" | "false")) {
+            return self.bool_match_statement(value, depth);
+        }
         let arms = self.separated(MAX_VARIANTS, "}", "match arms", true, |p| {
             if p.peek() == Token::Name("_") && p.next_token() == Token::Sym("=>") {
                 p.take();

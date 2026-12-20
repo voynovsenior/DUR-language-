@@ -542,7 +542,7 @@ fn stmt(
             expr(out, call, type_params, features);
             out.push_str(";\n");
         }
-        Stmt::Return(value) => {
+        Stmt::Return(value, _) => {
             if let Some(exclusive) = features.exclusive_return_origin {
                 // The checker proves the exact input place, including the
                 // path for a projected result. Evaluate the

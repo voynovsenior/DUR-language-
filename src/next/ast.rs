@@ -587,7 +587,7 @@ pub enum Stmt {
         op: AssignOp,
         value: Expr,
     },
-    Return(Expr),
+    Return(Expr, TextRange),
     Drop(Expr),
     CallStatement(Expr),
     If {

@@ -35,7 +35,10 @@ Unresolved locals, invalid field projections and assignments to immutable
 locals can carry a single primary range in a type diagnostic. Named call
 type errors can highlight the written callee without its argument list
 or trailing trivia. An argument diagnostic with its own location keeps that
-more specific range. See [ADR 0213](adr/0213-type-diagnostics-locate-callee.md).
+more specific range. A wrong return value highlights its written
+expression, or the `return` keyword for a missing value. See
+[ADR 0213](adr/0213-type-diagnostics-locate-callee.md) and
+[ADR 0219](adr/0219-return-type-diagnostic-ranges.md).
 A load diagnostic from the lexer, parser or module header can also carry a
 single primary range: one original UTF-8 scalar, or an empty range at end
 of input. These ranges identify the original source, including in an imported

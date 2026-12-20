@@ -1502,14 +1502,16 @@ impl<'a> Checker<'a> {
                         false
                     }
                 }
-                Stmt::Return(exp) => {
-                    if *returns == Type::Never {
-                        return Err("never procedure cannot use return".into());
-                    }
-                    if *returns == Type::Void && !matches!(exp, Expr::Unit) {
-                        return Err("void procedure must return without a value".into());
-                    }
-                    require(&self.expr(exp)?, returns, "return")?;
+                Stmt::Return(exp, range) => {
+                    let contract = if *returns == Type::Never {
+                        Err("never procedure cannot use return".into())
+                    } else if *returns == Type::Void && !matches!(exp, Expr::Unit) {
+                        Err("void procedure must return without a value".into())
+                    } else {
+                        // Do not replace a more precise error from the expression itself.
+                        require(&self.expr(exp)?, returns, "return")
+                    };
+                    contract.inspect_err(|message| self.note_type_range(message, *range))?;
                     true
                 }
                 Stmt::If { cond, yes, no } => {

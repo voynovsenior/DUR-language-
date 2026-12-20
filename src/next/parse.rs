@@ -2004,13 +2004,16 @@ impl<'a> Parser<'a> {
                 return Ok(Stmt::Drop(value));
             }
             Token::Name("return") => {
-                self.take();
+                let keyword = self.take();
                 if self.accept(Token::Sym(";")) {
-                    return Ok(Stmt::Return(Expr::Unit));
+                    let range = TextRange::from_offsets(keyword.byte, keyword.end);
+                    return Ok(Stmt::Return(Expr::Unit, range));
                 }
+                let value_start = self.cursor().byte;
                 let expr = self.contextual_value(self.numeric_return)?;
+                let range = self.range_since(value_start);
                 self.sym(";")?;
-                return Ok(Stmt::Return(expr));
+                return Ok(Stmt::Return(expr, range));
             }
             Token::Name("break" | "continue") => {
                 let is_break = self.take().token == Token::Name("break");
@@ -2904,7 +2907,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
             Stmt::Assign { value, .. }
             | Stmt::AssignField { value, .. }
             | Stmt::AssignDeref { value, .. }
-            | Stmt::Return(value)
+            | Stmt::Return(value, _)
             | Stmt::Drop(value)
             | Stmt::CallStatement(value) => substitute_calls(value, concrete, tag),
             Stmt::AssignIndex { index, value, .. } => {
@@ -3081,12 +3084,12 @@ mod tests {
         assert_eq!(p.functions[2].type_params.len(), MAX_TYPE_PARAMS);
         assert!(p.functions[3].type_params.is_empty());
         assert!(matches!(&p.functions[3].body[0],
-            Stmt::Return(Expr::Binary(Binary::Lt, left, right))
+            Stmt::Return(Expr::Binary(Binary::Lt, left, right), _)
             if matches!(left.as_ref(), Expr::Call(name, ..) if name == "identity")
                 && matches!(right.as_ref(), Expr::Call(name, ..) if name == "identity")));
         assert!(matches!(
             &p.functions[4].body[0],
-            Stmt::Return(Expr::Binary(Binary::And, ..))
+            Stmt::Return(Expr::Binary(Binary::And, ..), _)
         ));
     }
 
@@ -3217,7 +3220,7 @@ mod tests {
             Stmt::Let { mutable: false, ty: Type::RefBytes, value: Expr::Borrow(n, _), .. } if n == "y"));
         assert!(matches!(&f.body[2],
             Stmt::Let { mutable: false, ty: Type::MutRefBytes, value: Expr::BorrowMut(n, _), .. } if n == "y"));
-        assert!(matches!(&f.body[4], Stmt::Return(Expr::Move(n, _)) if n == "y"));
+        assert!(matches!(&f.body[4], Stmt::Return(Expr::Move(n, _), _) if n == "y"));
         assert!(matches!(
             &p.functions[1].body[0],
             Stmt::Let {
@@ -3297,7 +3300,7 @@ mod tests {
     #[test]
     fn left_associative_and_unary_postfix() {
         let program = parse("int main() { return -p.x - 3 - 4 * 5; }").expect("valid syntax");
-        let Stmt::Return(Expr::Binary(Binary::Sub, ref left, ref right)) =
+        let Stmt::Return(Expr::Binary(Binary::Sub, ref left, ref right), _) =
             program.functions[0].body[0]
         else {
             panic!("expected subtract");
@@ -3317,7 +3320,7 @@ mod tests {
         let f = &p.functions[0];
         assert_eq!(f.ret, Type::Float);
         assert_eq!(f.params[0].0, Type::Array(Box::new(Type::Float), 2));
-        let Stmt::Return(Expr::Binary(Binary::Add, lhs, rhs)) = &f.body[0] else {
+        let Stmt::Return(Expr::Binary(Binary::Add, lhs, rhs), _) = &f.body[0] else {
             panic!()
         };
         assert!(

@@ -1105,7 +1105,7 @@ impl Builder<'_> {
                     i = self.expr(i, call)?;
                     self.g.blocks[i].ops.push(Op::DiscardUnit);
                 }
-                Stmt::Return(e) => {
+                Stmt::Return(e, _) => {
                     i = self.expr(i, e)?;
                     self.g.blocks[i].exit = Exit::Return;
                     at = None;

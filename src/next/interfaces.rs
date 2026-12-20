@@ -258,7 +258,7 @@ fn compile_provider(entry: &Path) -> Result<(Interface, Program), String> {
         ret: Type::Int,
         return_borrow: None,
         source_file: None,
-        body: vec![Stmt::Return(Expr::Int(0))],
+        body: vec![Stmt::Return(Expr::Int(0), Default::default())],
     });
     let _verified = super::check_deterministic_program(&mut program)?;
     Ok((Interface { module, signatures }, program))

@@ -65,9 +65,10 @@ fn unresolved_names_have_project_relative_original_utf8_ranges() {
         "saved source not preserved"
     );
 
-    fs::write(&entry, "int main(){return false;}").unwrap();
-    let (report, ok) = durc::next::check_json_file(&entry);
-    assert!(!ok && !report.contains("\"primary\""), "{report}");
+    let wrong_return = "int main(){return false;}";
+    fs::write(&entry, wrong_return).unwrap();
+    type_span(&durc::next::check_json_file(&entry), "main.dur", "false",
+              wrong_return, "type mismatch in return");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -336,5 +337,34 @@ fn missing_calls_in_imported_trait_defaults_keep_the_library_location() {
     let repaired = declaration.replace("unknown(x)", "42");
     fs::write(&library, repaired).unwrap();
     assert!(session.check_json(&entry).0.1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+
+#[test]
+fn return_contract_points_to_written_value_or_bare_keyword() {
+    let dir = temp_dir::reserve("dur-return-contract-range");
+    let file = dir.join("main.dur");
+    fs::write(
+        dir.join("dur.project"),
+        "name = p\nversion = 1.0.0\nentry = main.dur\n",
+    )
+    .unwrap();
+    for (source, spelling, reason) in [
+        ("/* café 🦀 */\r\nint main(){return /* start */ ('🦀') /* before semicolon */;}",
+         "('🦀')", "type mismatch in return"),
+        ("/* café */ int main(){return ;}", "return", "type mismatch in return"),
+        ("void bad(){return (true);}int main(){return 42;}",
+         "(true)", "void procedure must return without a value"),
+        ("never bad(){return;}int main(){loop{}}", "return", "never procedure cannot use return"),
+        ("int choose(int n){return n;}int main(){return choose(unknown);}",
+         "unknown", "unknown variable"),
+    ] {
+        fs::write(&file, source).unwrap();
+        let direct = durc::next::check_json_file(&file);
+        type_span(&direct, "main.dur", spelling, source, reason);
+        assert_eq!(durc::next::check_json_package(&dir), direct);
+        assert_eq!(durc::next::check_json_overlay(&file, source.as_bytes()), direct);
+    }
     fs::remove_dir_all(dir).unwrap();
 }

@@ -533,7 +533,7 @@ impl Resolver<'_> {
                 Stmt::Assign { value, .. }
                 | Stmt::AssignDeref { value, .. }
                 | Stmt::AssignField { value, .. }
-                | Stmt::Return(value)
+                | Stmt::Return(value, _)
                 | Stmt::Drop(value)
                 | Stmt::CallStatement(value) => {
                     self.expression(value)?;

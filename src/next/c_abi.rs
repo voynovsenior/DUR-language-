@@ -204,7 +204,7 @@ impl Admission<'_> {
                     }
                     self.expr(value)?;
                 }
-                Stmt::Assign { value, .. } | Stmt::Return(value) => self.expr(value)?,
+                Stmt::Assign { value, .. } | Stmt::Return(value, _) => self.expr(value)?,
                 Stmt::Block(block) | Stmt::Loop(block) => self.block(block)?,
                 Stmt::If { cond, yes, no } => {
                     self.expr(cond)?;
@@ -763,7 +763,7 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
                 }
                 out.push_str(";\n");
             }
-            Stmt::Return(e) => {
+            Stmt::Return(e, _) => {
                 out.push_str("return Ok(");
                 emit_expr(out, e)?;
                 out.push_str(");\n");

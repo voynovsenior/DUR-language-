@@ -226,7 +226,7 @@ fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, Stri
             ret: ast::Type::Int,
             return_borrow: None,
             source_file: None,
-            body: vec![ast::Stmt::Return(ast::Expr::Int(0))],
+            body: vec![ast::Stmt::Return(ast::Expr::Int(0), Default::default())],
         });
     }
     check_program(&mut program).map_err(|failure| failure.message)?;

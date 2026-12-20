@@ -277,7 +277,7 @@ impl Requests {
                 Stmt::Assign { value, .. }
                 | Stmt::AssignField { value, .. }
                 | Stmt::AssignDeref { value, .. }
-                | Stmt::Return(value)
+                | Stmt::Return(value, _)
                 | Stmt::Drop(value)
                 | Stmt::CallStatement(value) => self.expr(value),
                 Stmt::AssignIndex { index, value, .. } => {

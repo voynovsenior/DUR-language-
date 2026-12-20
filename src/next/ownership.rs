@@ -548,7 +548,7 @@ impl<'a> Graph<'a> {
             Stmt::CallStatement(call) => {
                 self.expr(call)?;
             }
-            Stmt::Return(e) => {
+            Stmt::Return(e, _) => {
                 let value = self.expr(e)?;
                 if let Some(origin) = &self.returned_from {
                     let loan = value.ok_or("DUR-O004: missing loan for typed borrowed return")?;
@@ -866,7 +866,7 @@ fn needed(ss: &[Stmt]) -> bool {
         Stmt::Let { ty, value, .. } => ownership_type(ty) || ownership_expr(value),
         Stmt::UninitOwner { .. } | Stmt::AssignDeref { .. } | Stmt::AssignField { .. } => true,
         Stmt::Drop(_) => true,
-        Stmt::Assign { value, .. } | Stmt::Return(value) | Stmt::CallStatement(value) => {
+        Stmt::Assign { value, .. } | Stmt::Return(value, _) | Stmt::CallStatement(value) => {
             ownership_expr(value)
         }
         Stmt::AssignIndex {

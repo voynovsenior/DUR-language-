@@ -100,7 +100,7 @@ impl Profile<'_> {
                     self.scalar(ty, "binding type")?;
                     self.expression(value)?;
                 }
-                Stmt::Assign { value, .. } | Stmt::Return(value) => self.expression(value)?,
+                Stmt::Assign { value, .. } | Stmt::Return(value, _) => self.expression(value)?,
                 Stmt::AssignField { value, .. } if self.native => self.expression(value)?,
                 Stmt::AssignIndex { index, value, .. } if self.native => {
                     self.expression(index)?;

@@ -283,8 +283,19 @@ class BridgeTest(unittest.TestCase):
                     at = {"line": 1, "character": len("    return 42;")}
                     self.assertEqual(eof_error["code"], "DUR-E-LOAD")
                     self.assertEqual(eof_error["range"], {"start": at, "end": at})
+                    wrong_return = "/* 😃 */ int main(){return /* between */ (false);}"
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 6},
+                                 "contentChanges": [{"text": wrong_return}]})
+                    [return_error] = pull(7)["items"]
+                    at = len(wrong_return[:wrong_return.index("(false)")].encode("utf-16-le")) // 2
+                    self.assertEqual(return_error["code"], "DUR-E-TYPE")
+                    self.assertEqual(return_error["range"], {
+                        "start": {"line": 0, "character": at},
+                        "end": {"line": 0, "character": at + len("(false)")},
+                    })
                     self.assertEqual(source.read_bytes(), saved)
-                    emit(p.stdin, method="shutdown", id=7)
+                    emit(p.stdin, method="shutdown", id=8)
                     self.assertIsNone(read_packet(p.stdout)["result"])
                     emit(p.stdin, method="exit")
                     self.assertEqual(p.wait(timeout=10), 0)

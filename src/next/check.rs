@@ -3,17 +3,14 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Tuple Vec vector_new vector_len vector_get vector_push vector_set vector_truncate array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntMap IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
-
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
+    use super::parse::{continue_name, reserved, start_name};
+
     let mut bytes = name.bytes();
-    let valid = bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    if !valid
-        || (RESERVED.split_ascii_whitespace().any(|w| w == name) && !(entry && name == "main"))
-    {
+    let valid = bytes.next().is_some_and(start_name) && bytes.all(continue_name);
+    let protected =
+        reserved(name) || matches!(name, "Option" | "Result") || (name == "main" && !entry);
+    if !valid || protected {
         return Err(format!("invalid or reserved name: {name}"));
     }
     Ok(())

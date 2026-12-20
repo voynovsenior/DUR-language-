@@ -72,93 +72,32 @@ pub(super) fn continue_name(byte: u8) -> bool {
     start_name(byte) || byte.is_ascii_digit()
 }
 
-fn reserved(name: &str) -> bool {
-    matches!(
-        name,
-        "int"
-            | "array_get"
-            | "Vec"
-            | "Tuple"
-            | "vector_new"
-            | "vector_len"
-            | "vector_get"
-            | "vector_push"
-            | "vector_set"
-            | "vector_truncate"
-            | "char_code_point"
-            | "cast"
-            | "CastError"
-            | "StorageReadCap"
-            | "LoopbackTcpCap"
-            | "int64"
-            | "bool"
-            | "Bytes"
-            | "IntVec"
-            | "IntMap"
-            | "IntResult"
-            | "BytesResult"
-            | "Json"
-            | "true"
-            | "false"
-            | "mut"
-            | "struct"
-            | "return"
-            | "if"
-            | "else"
-            | "while"
-            | "break"
-            | "continue"
-            | "drop"
-            | "import"
-            | "module"
-            | "pub"
-            | "private"
-            | "const"
-            | "auto"
-            | "static"
-            | "enum"
-            | "trait"
-            | "impl"
-            | "match"
-            | "for"
-            | "loop"
-            | "void"
-            | "never"
-            | "own"
-            | "ref"
-            | "move"
-            | "async"
-            | "await"
-            | "spawn"
-            | "extern"
-            | "unsafe"
-            | "pure"
-            | "deterministic"
-            | "contract"
-            | "state"
-            | "type"
-            | "as"
-            | "in"
-            | "where"
-            | "self"
-            | "super"
-            | "uint"
-            | "char"
-            | "string"
-            | "byte"
-            | "int8"
-            | "int16"
-            | "int32"
-            | "int128"
-            | "uint8"
-            | "uint16"
-            | "uint32"
-            | "uint64"
-            | "uint128"
-            | "uint256"
-            | "float32"
-            | "float64"
-    )
+macro_rules! reserved_spellings {
+    ($($name:literal),+ $(,)?) => {
+        pub(super) fn reserved(name: &str) -> bool {
+            matches!(name, $($name)|+)
+        }
+
+        #[cfg(test)]
+        const RESERVED_SPELLINGS: &[&str] = &[$($name),+];
+    };
+}
+
+reserved_spellings! {
+    "int", "array_get", "Vec", "Tuple", "vector_new", "vector_len",
+    "vector_get", "vector_push", "vector_set", "vector_truncate", "char_code_point", "cast",
+    "CastError", "StorageReadCap", "LoopbackTcpCap", "int64", "bool", "Bytes",
+    "IntVec", "IntMap", "IntResult", "BytesResult", "Json", "true",
+    "false", "mut", "struct", "return", "if", "else",
+    "while", "break", "continue", "drop", "import", "module",
+    "pub", "private", "const", "auto", "static", "enum",
+    "trait", "impl", "match", "for", "loop", "void",
+    "never", "own", "ref", "move", "async", "await",
+    "spawn", "extern", "unsafe", "pure", "deterministic", "contract",
+    "state", "type", "as", "in", "where", "self",
+    "super", "uint", "char", "string", "byte", "int8",
+    "int16", "int32", "int128", "uint8", "uint16", "uint32",
+    "uint64", "uint128", "uint256", "float32", "float64",
 }
 
 // 'at' points to the byte after the backslash. 'base' is zero when
@@ -3042,6 +2981,38 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn protected_identifier_catalog_matches_parser_and_semantic_checker() {
+        let catalog = include_str!("../../docs/specification/DUR-2.1.5-scalar-core.md");
+        let lexical = catalog.split("### `DUR-SCALAR-LEXICAL`").nth(1).unwrap();
+        let visible = lexical.split_once("```text").unwrap().1.split_once("```").unwrap().0;
+        let mut documented: Vec<_> = visible.split_ascii_whitespace().collect();
+        documented.sort_unstable();
+        let mut protected = super::RESERVED_SPELLINGS.to_vec();
+        protected.extend(["Option", "Result", "main"]);
+        protected.sort_unstable();
+        assert_eq!(documented, protected);
+        for name in &protected {
+            let program = format!("int main(){{int {name}=0;return 42;}}");
+            assert!(crate::next::check(&program).is_err(), "{name}");
+        }
+        for name in super::RESERVED_SPELLINGS {
+            assert!(super::reserved(name));
+            assert!(crate::next::check::name_ok(name, false).is_err());
+            assert!(crate::next::check::name_ok(name, true).is_err());
+        }
+        for name in ["Option", "Result", "main"] {
+            assert!(!super::reserved(name));
+            assert!(crate::next::check::name_ok(name, false).is_err());
+        }
+        assert!(crate::next::check::name_ok("main", true).is_ok());
+        for name in ["item0", "Drop", "_literal", "Optionally"] {
+            assert!(!super::reserved(name));
+            assert!(crate::next::check::name_ok(name, false).is_ok());
+        }
+    }
+
+
     use super::*;
 
     #[test]

@@ -28,16 +28,22 @@
    зарезервирован следующий набор:
 
    ```text
-   main Bytes Json IntVec IntResult BytesResult Option Result
-   import module pub private const mut auto static struct enum trait impl
-   if else match for while loop break continue return true false void never
-   own ref move async await spawn extern unsafe pure deterministic contract
-   state type as in where self super
-   int uint bool char string byte int8 int16 int32 int64 int128
-   uint8 uint16 uint32 uint64 uint128 uint256 float32 float64
+   Bytes BytesResult CastError IntMap IntResult IntVec Json LoopbackTcpCap
+   Option Result StorageReadCap Tuple Vec array_get as async auto await bool
+   break byte cast char char_code_point const continue contract deterministic
+   drop else enum extern false float32 float64 for if impl import in int
+   int128 int16 int32 int64 int8 loop main match module move mut never own
+   private pub pure ref return self spawn state static string struct super
+   trait true type uint uint128 uint16 uint256 uint32 uint64 uint8 unsafe
+   vector_get vector_len vector_new vector_push vector_set vector_truncate
+   void where while
    ```
 
-   `main` разрешён только как имя точки входа. Имена встроенных функций
+   `main` разрешён как имя точки входа, а `Option` и `Result` используются
+   для путей к конструкторам. Эти три слова не являются именами обычных
+   привязок; ограничения имён модулей описаны отдельно (см.
+   [ADR 0211](../adr/0211-one-ordinary-reserved-identifier-table.md)).
+   Имена встроенных функций
    также не могут быть именами пользовательских функций; каталог
    встроенных функций не определяется этой главой.
 4. Токен операторов выбирается по максимальной длине в грамматике.

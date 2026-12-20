@@ -1291,14 +1291,21 @@ impl<'a> Parser<'a> {
                     _ => break,
                 }
             }
-            if (pure || visibility == Some("private"))
-                && matches!(self.peek(), Token::Name("impl" | "trait" | "struct" | "enum"))
+            if pure
+                && matches!(
+                    self.peek(),
+                    Token::Name("impl" | "trait" | "struct" | "enum")
+                )
             {
-                return Err(self.fail("pure and explicit private modifiers require a function"));
+                return Err(self.fail("pure modifier requires a function"));
             }
             let public = visibility == Some("pub");
-            if public && self.peek() == Token::Name("impl") {
-                return Err(self.fail("trait implementations cannot be declared pub"));
+            if let Some(word) = visibility {
+                if self.peek() == Token::Name("impl") {
+                    return Err(
+                        self.fail(format!("trait implementations cannot be declared {word}"))
+                    );
+                }
             }
             if self.accept(Token::Name("trait")) {
                 let name = self.name()?;

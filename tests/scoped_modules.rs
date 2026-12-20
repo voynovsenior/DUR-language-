@@ -121,7 +121,7 @@ fn scoped_function_modifiers_are_unordered_but_unique() {
     }
     f.rejects("module app scoped; pure pure int main(){ return 0; }", "duplicate pure modifier");
     f.rejects("module app scoped; pure struct S { int x; } int main(){ return 0; }",
-              "modifiers require a function");
+              "pure modifier requires a function");
     f.rejects(
         r#"module app scoped; pure private int hidden(){ return print_text("x"); } int main(){return 0;}"#,
         "console output (print_text)",

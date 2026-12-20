@@ -5,7 +5,11 @@
 This extends [ADR 0020](0020-scoped-function-modules.md). Ordinary projects
 remain flat unless the entry file declares `module NAME scoped;`. In a
 scoped project, user-defined enums and structs now occupy their declaring
-module's namespace and are private unless marked `pub`.
+module's namespace and are private unless marked `pub`. In scoped projects,
+`private struct` and `private enum` explicitly select that same default: the
+name remains local and cannot appear in a public interface. Visibility is
+optional, not repeatable. `pure` is not a nominal declaration modifier.
+Flat linking does not accept visibility on a declaration.
 
 ```dur
 // lib/codec.dur

@@ -30,14 +30,15 @@ int main() { return lib.rank.Scored::int::total(keep(40)); }
 
 Run `dur-next run examples/scoped_traits/main.dur` to print `42`.
 
-- Traits are private unless marked `pub`. Within their declaring module
+- Traits are private unless marked `pub`. In scoped projects an explicit
+  `private trait` selects that same default. Within their declaring module
   use the bare trait name. From another module, use the full dotted name
   of a public trait from a direct import in bounds, implementations and
   static calls. Imports are not re-exports.
 - A public function cannot require one of its module's private traits.
   A public trait exposes its declared static method signatures, still
   restricted to the existing scalar and `Self` types.
-- Implementations do not declare separate exports; `pub impl` is invalid.
+- Implementations do not declare separate exports; neither `pub impl` nor `private impl` is valid.
   There can be only one implementation for a given resolved trait and
   target in the linked project. An importing module may supply an
   implementation for a directly imported public trait under that rule.

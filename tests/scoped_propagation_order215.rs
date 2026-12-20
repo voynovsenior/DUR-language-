@@ -100,7 +100,7 @@ int main(){
         (
             helper,
             "pure private struct Dummy { int x; } int adjust(int x){return x+1;}",
-            "pure and explicit private modifiers require a function",
+            "pure modifier requires a function",
         ),
     ] {
         fs::write(&lib, library.replace(from, to)).unwrap();

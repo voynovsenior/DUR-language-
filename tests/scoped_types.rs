@@ -197,3 +197,90 @@ fn legacy_flat_type_linking_is_unchanged() {
     assert!(execution.status.success(), "{execution:?}");
     assert_eq!(execution.stdout, b"42\n");
 }
+
+#[test]
+fn explicit_private_scoped_declarations_stay_local() {
+    let f = Fixture::new();
+    let local = "module lib.data; private /* local */ struct Boxed { int value; }
+        private enum Choice { Pick(int) } private trait Mark {} impl Mark for int {}
+        int id<T: Mark>(int x, T tag) { return x; }
+        pub int answer() { Boxed b = Boxed { value: 42 }; Choice c = Choice::Pick(b.value);
+            match (c) { Choice::Pick(n) => { return id(n, n); } } }";
+    f.put("lib/data.dur", local);
+    let main = "module app scoped; import lib.data; int main() { return lib.data.answer(); }";
+    let out = cli("check", &f.main(main));
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"OK\n");
+
+    let run = cli("run", &f.main(main));
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"42\n");
+
+    for (body, reason) in [
+        (
+            "lib.data.Boxed b = lib.data.Boxed { value: 9 }; return b.value;",
+            "type 'lib.data.Boxed' is private",
+        ),
+        (
+            "lib.data.Choice c = lib.data.Choice::Pick(2); return 0;",
+            "type 'lib.data.Choice' is private",
+        ),
+    ] {
+        f.reject(
+            &format!("module app scoped; import lib.data; int main() {{ {body} }}"),
+            reason,
+        );
+    }
+    f.reject(
+        "module app scoped; import lib.data; impl lib.data.Mark for bool {} int main(){return 0;}",
+        "trait 'lib.data.Mark' is private",
+    );
+    for (added, reason) in [
+        (
+            "pub Boxed leak() { return Boxed { value: 0 }; }",
+            "public declaration exposes private type",
+        ),
+        (
+            "pub Choice leak() { return Choice::Pick(2); }",
+            "public declaration exposes private type",
+        ),
+        (
+            "pub T leak<T: Mark>(T x) { return x; }",
+            "public declaration exposes private trait",
+        ),
+    ] {
+        f.put("lib/data.dur", &format!("{local} {added}"));
+        f.reject(main, reason);
+    }
+    for (from, to, reason) in [
+        (
+            "private enum",
+            "private pub enum",
+            "duplicate or conflicting visibility modifier",
+        ),
+        (
+            "private trait",
+            "pure private trait",
+            "pure modifier requires a function",
+        ),
+        (
+            "impl Mark",
+            "private impl Mark",
+            "trait implementations cannot be declared private",
+        ),
+    ] {
+        f.put("lib/data.dur", &local.replace(from, to));
+        f.reject(main, reason);
+    }
+    for source in [
+        "private struct X { int n; }",
+        "private enum X { A }",
+        "private trait X {}",
+    ] {
+        let out = cli(
+            "check",
+            &f.main(&format!("{source} int main() {{ return 1; }}")),
+        );
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+    }
+}

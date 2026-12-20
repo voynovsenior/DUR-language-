@@ -27,6 +27,8 @@ def fixtures(raw):
         keys = ("id", "entry", "files", "profile_rejection")
         if type(row) is dict and "draft_rule" in row:
             keys += ("draft_rule",)
+        if type(row) is dict and "admission_rule" in row:
+            keys += ("admission_rule",)
         p.fields(row, keys, "profile observation")
         name, why = row["id"], row["profile_rejection"]
         p.need(type(name) is str and bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name))
@@ -38,6 +40,11 @@ def fixtures(raw):
             p.need(why is not None and type(rule) is str
                    and re.fullmatch(r"DUR-[A-Z]+(?:-[A-Z]+)+", rule) is not None,
                    f"{name}: a draft rule link needs a specific profile rejection")
+        if "admission_rule" in row:
+            rule = row["admission_rule"]
+            p.need(why is None and type(rule) is str
+                   and re.fullmatch(r"DUR-[A-Z]+(?:-[A-Z]+)+", rule) is not None,
+                   f"{name}: an admission rule link requires deterministic acceptance")
         unique.add(name)
         spec.validate_files(row["files"], row["entry"], name)
     p.need(any(case["profile_rejection"] is None for case in doc["cases"])

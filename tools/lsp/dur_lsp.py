@@ -413,7 +413,9 @@ def serve(incoming, outgoing, checker, entry, root):
                                                       "workspaceDiagnostics": False}
             emit(outgoing, id=identity, result={
                 "capabilities": capabilities,
-                "serverInfo": {"name": "DUR local diagnostics", "version": "2.1.5-dev"},
+                # The bridge is the same source in development and candidate archives.
+                # Its optional LSP version is not a compiler suite version.
+                "serverInfo": {"name": "DUR local diagnostics"},
             })
         elif method == "shutdown" and wants_reply and initialized:
             stopping = True

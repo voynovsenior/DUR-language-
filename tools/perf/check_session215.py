@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure scoped source edits with and without the in-memory DUR syntax cache."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import threading
 import time
 
 from bench import digest, measurement
-from edit_workload215 import ENTRY, PROVIDER, changed, make_corpus, no_toolchain, unique, write_revision
+from edit_workload215 import ENTRY, PROVIDER, changed, contents, make_corpus, no_toolchain, unique, write_revision
 
 
 def fresh(compiler, cwd, env, frame=None):
@@ -135,17 +136,38 @@ def project_frame(base, revision):
     )
 
 
-def run(compiler, modules, samples, directory, *, large=False, commit=None, project_frames=False):
+VERSIONS = ("2.1.5-dev", "2.1.5")
+
+
+def check_version(result, expected):
+    if expected not in VERSIONS:
+        raise ValueError("unsupported expected 2.1.5 compiler version")
+    label = "DUR Next " + expected
+    raw = label.encode("ascii")
+    if result.returncode or result.stderr or result.stdout not in (raw + b"\n", raw + b"\r\n"):
+        raise ValueError("unexpected compiler version (expected " + label + ")")
+    return label
+
+
+def revision_sha256(revision):
+    # File names as well as file bytes identify the scoped module graph.
+    inventory = json.dumps(contents(revision), sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(inventory).hexdigest()
+
+
+def run(compiler, modules, samples, directory, *, large=False, commit=None, project_frames=False,
+        expected_version="2.1.5-dev"):
     if commit is not None and not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("--compiler-commit requires a full lowercase commit SHA")
+    if expected_version == "2.1.5" and (commit is None or commit == "0" * 40):
+        raise ValueError("stable-version measurement requires an exact operator-reported commit")
     identity = {"sha256": digest(compiler), "operator_reported_commit": commit}
     base, body, signature = make_large_corpus() if large else make_corpus(modules)[0]
     stale = {**body, PROVIDER: signature[PROVIDER]}
     stages = dict(zip(STAGES, (base, body, stale, signature)))
     env = no_toolchain(directory / "no-external-tools", os.environ)
     version = subprocess.run([compiler, "--version"], env=env, capture_output=True, timeout=15)
-    if version.returncode or version.stdout.strip() != b"DUR Next 2.1.5-dev" or version.stderr:
-        raise ValueError("unexpected compiler version")
+    version_label = check_version(version, expected_version)
     write_revision(directory, base, {})
     client = Client(compiler, directory, env)
     timings = {name: {"fresh": [], "session": []} for name in STAGES}
@@ -199,7 +221,8 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None, proj
         raise ValueError("measured compiler changed during the run")
     return {
         "schema": "dur-check-session-measurement/1",
-        "compiler": {**identity, "version": version.stdout.decode("ascii").strip()},
+        "compiler": {**identity, "version": version_label},
+        "revision_sha256": {label: revision_sha256(revision) for label, revision in stages.items()},
         "modules": files,
         "workers": LARGE_WORKERS if large else modules,
         **({"fixture": "100k-assignment-lines", "assignment_lines": 100_000} if large else {}),
@@ -220,6 +243,8 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None, proj
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
+    parser.add_argument("--expected-version", choices=VERSIONS, default=VERSIONS[0],
+                        help="require this exact compiler version; defaults to the development binary")
     parser.add_argument("--compiler-commit", help="operator-reported exact commit of the compiler")
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--modules", type=int)
@@ -233,7 +258,8 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="dur-215-check-session-") as tmp:
             report = run(args.compiler.resolve(strict=True), modules, args.samples, Path(tmp),
-                         large=args.large, commit=args.compiler_commit, project_frames=args.project_frames)
+                         large=args.large, commit=args.compiler_commit, project_frames=args.project_frames,
+                         expected_version=args.expected_version)
         print(json.dumps(report, sort_keys=True))
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         print(json.dumps({"error": str(err), "stable_release_verified": False}, sort_keys=True))

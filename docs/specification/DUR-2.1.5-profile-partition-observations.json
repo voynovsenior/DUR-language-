@@ -16,7 +16,8 @@
       "files": {
         "main.dur": "int main(){match(false){true=>{return 0;},_=>{return 42;}}}"
       },
-      "profile_rejection": null
+      "profile_rejection": null,
+      "admission_rule": "DUR-BOOLMATCH-BRANCH"
     },
     {
       "id": "ordinary-array",

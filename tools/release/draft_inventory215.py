@@ -173,6 +173,12 @@ def inventory(repo, commit, include_witnesses=False, include_coverage=False):
     # Validate rule links even for compact inventory and crosswalk callers.
     profile_rows = partition.fixtures(p.blob(repo, commit, partition.FIXTURE_PATH))
     profile_links = paired_profile_links(profile_rows, identities)
+    admissions = {}
+    for case in profile_rows:
+        if "admission_rule" in case:
+            rule = case["admission_rule"]
+            p.need(rule in identities, f"{case['id']}: admission links an unknown draft rule: {rule}")
+            admissions.setdefault(rule, []).append(case["id"])
     plan_rows = native_plan.fixtures(p.blob(repo, commit, native_plan.FIXTURE_PATH), identities)
     plan_links = {row["draft_rule"]: {"id": row["id"], "entries": ["source", "package"],
                                      "edge": "verified-ir", "over": "checked-ast",
@@ -181,6 +187,8 @@ def inventory(repo, commit, include_witnesses=False, include_coverage=False):
     if include_witnesses:
         result["renderer_plan_witnesses"] = {
             "fixtures_path": native_plan.FIXTURE_PATH, "witnesses_by_rule": plan_links}
+        result["paired_profile_admissions"] = {
+            "fixtures_path": partition.FIXTURE_PATH, "witnesses_by_rule": admissions}
         result["paired_profile_witnesses"] = {
             "fixtures_path": partition.FIXTURE_PATH, "witnesses_by_rule": profile_links}
     if include_coverage:

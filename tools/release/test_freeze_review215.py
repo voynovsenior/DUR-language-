@@ -30,9 +30,16 @@ class FreezeReviewTests(unittest.TestCase):
                 src[path] = {row["id"]: row for row in f.p.parse(f.p.blob(self.root, self.head, path))["cases"]}
             original = src[path][index]
             self.assertEqual(case["files"], original["files"])
-            self.assertEqual(case["rule"], original.get("rule", original.get("draft_rule")))
+            self.assertEqual(case["rule"], original.get("rule", original.get("draft_rule", original.get("admission_rule"))))
         self.assertEqual(len(r["fixture_origin"]), len(r["fixture_declarations"]))
         self.assertEqual(r["represented_rules"], sum(bool(v) for v in r["draft_rule_operations"].values()))
+
+    def test_explicit_profile_admission_remains_positive_on_both_sides(self):
+        rows = [r for r in self.r["fixture_declarations"] if
+                self.r["fixture_origin"][r["id"]][1] == "boolean-pattern-admitted"]
+        self.assertEqual({r["operation"] for r in rows}, {"check-accept", "profile-accept"})
+        self.assertTrue(all(r["rule"] == "DUR-BOOLMATCH-BRANCH" and r["expected"] is None for r in rows))
+        self.assertFalse(self.r["unrepresented_operations"])
 
     def test_ownership_conflict_expectations_preserve_both_byte_spans(self):
         path = "docs/specification/DUR-2.1.5-named-ownership-cases.json"

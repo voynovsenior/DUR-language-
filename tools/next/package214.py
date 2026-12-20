@@ -12,6 +12,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from package141 import check, host_variant, run, VARIANTS
+from zip_lsp215 import verify as verify_extracted_lsp
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "2.1.4-dev"
@@ -209,6 +210,7 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     check([sys.executable, helper, "verify", workspace], work, sans, "verified")
     if version in ("2.1.5", "2.1.5-dev"):
         check([cli, "check", folder / "examples/c_word_abi215/words.dur"], work, sans, "OK")
+        verify_extracted_lsp(folder, cli, work, sans)
         for tool in ("tools/lsp/dur_lsp.py", "tools/workspace/dur_resolve.py"):
             help_reply = run([sys.executable, folder / tool, "--help"], work, sans)
             if help_reply.returncode or help_reply.stderr or "usage:" not in help_reply.stdout:

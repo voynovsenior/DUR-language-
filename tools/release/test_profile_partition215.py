@@ -26,6 +26,8 @@ class ProfileFixtures(unittest.TestCase):
         content = json.loads(profile.FIXTURE.read_bytes())
         for edit in (
             lambda doc: doc.update(complete=True),
+            lambda doc: next(r for r in doc["cases"] if r["profile_rejection"]).update(admission_rule="DUR-ARRAY-ADMISSION"),
+            lambda doc: doc["cases"][0].update(admission_rule="not a rule"),
             lambda doc: doc["cases"].append(doc["cases"][0]),
             lambda doc: doc["cases"][0].update(draft_rule="DUR-ARRAY-ADMISSION"),
             lambda doc: doc["cases"][2].update(draft_rule="not a rule"),

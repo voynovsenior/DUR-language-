@@ -52,13 +52,17 @@ def review(repo, commit):
     # specialized observations cannot be reclassified as native runtime tests.
     unassigned = []
     for row in partition.fixtures(p.blob(repo, commit, partition.FIXTURE_PATH)):
-        if "draft_rule" not in row:
+        if "draft_rule" not in row and "admission_rule" not in row:
             unassigned.append(row)
             continue
-        base = {"entry": row["entry"], "files": row["files"], "rule": row["draft_rule"]}
+        base = {"entry": row["entry"], "files": row["files"],
+                "rule": row.get("draft_rule", row.get("admission_rule"))}
+        why = row["profile_rejection"]
+        restrictive = ("profile-accept", None) if why is None else (
+            "profile-reject", {"stage": "profile", "message": why})
         for side, op, expected in (
                 ("ordinary", "check-accept", None),
-                ("restricted", "profile-reject", {"stage": "profile", "message": row["profile_rejection"]})):
+                ("restricted", *restrictive)):
             add({**base, "id": "partition-" + row["id"] + "-" + side,
                  "operation": op, "expected": expected}, partition.FIXTURE_PATH, row["id"])
 

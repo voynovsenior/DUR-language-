@@ -241,6 +241,15 @@ new project-overlay process for each frame, while the session reuses
 unchanged syntax. The runner also verifies that the saved files did not
 change. The dev performance workflow retains the two observations separately.
 
+The session observer defaults to the exact `DUR Next 2.1.5-dev` banner.
+To repeat it on a separately obtained stable-version binary, pass
+`--expected-version 2.1.5 --compiler-commit "$REVIEWED_COMMIT"`.
+The two versions are not interchangeable. Each report identifies the four
+source revisions by SHA-256 over a sorted file-name/file-digest manifest.
+These hashes support repeatable comparisons; they do not prove compiler
+build provenance, operator approval, physical runner isolation or a release.
+No stable-version binary is produced by this benchmark.
+
 ### Direct scalar native backends
 
 ```sh

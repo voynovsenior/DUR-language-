@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from check_session215 import Client, LARGE_STATEMENTS_PER_FILE, make_large_corpus, project_frame
+from check_session215 import Client, LARGE_STATEMENTS_PER_FILE, check_version, make_large_corpus, project_frame, revision_sha256, run
 from edit_workload215 import ENTRY, PROVIDER, changed
 
 
@@ -28,6 +28,33 @@ class CheckSessionCorpus(unittest.TestCase):
         new = {**base, "lib/a.dur": "🦀\n".encode()}
         self.assertEqual(project_frame(base, new), b"DUR-OVERLAY-1\nlib/a.dur\t5\n" + "🦀\n".encode())
         self.assertEqual(project_frame(base, base), b"DUR-OVERLAY-1\n")
+
+    def test_exact_version_is_selected_and_development_never_impersonates_stable(self):
+        for version in ("2.1.5", "2.1.5-dev"):
+            label = "DUR Next " + version
+            for newline in (b"\n", b"\r\n"):
+                result = subprocess.CompletedProcess([], 0, label.encode() + newline, b"")
+                self.assertEqual(check_version(result, version), label)
+                other = "2.1.5" if version.endswith("-dev") else "2.1.5-dev"
+                with self.assertRaises(ValueError):
+                    check_version(result, other)
+            for out, err, rc in ((label + " \n", "", 0), (label + "\n", "err", 0),
+                                 (label + "\n", "", 1), ("DUR Next 2.1.6\n", "", 0)):
+                with self.assertRaises(ValueError):
+                    check_version(subprocess.CompletedProcess([], rc, out.encode(), err.encode()), version)
+        for missing in (None, "0" * 40):
+            with self.assertRaisesRegex(ValueError, "requires an exact"):
+                run(None, 4, 3, None, expected_version="2.1.5", commit=missing)
+
+    def test_revision_identity_commits_file_names_bytes_and_all_four_edits(self):
+        base, body, signature = make_large_corpus()
+        stale = {**body, PROVIDER: signature[PROVIDER]}
+        hashes = [revision_sha256(x) for x in (base, body, stale, signature)]
+        self.assertEqual(len(set(hashes)), 4)
+        self.assertEqual(revision_sha256(dict(reversed(list(base.items())))), hashes[0])
+        renamed = dict(base)
+        renamed["renamed.dur"] = renamed.pop(PROVIDER)
+        self.assertNotEqual(revision_sha256(renamed), hashes[0])
 
     def test_large_edits_modify_only_the_intended_sources(self):
         base, body, signature = make_large_corpus()

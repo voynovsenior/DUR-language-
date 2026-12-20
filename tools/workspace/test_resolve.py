@@ -1,13 +1,15 @@
 """Focused tests for offline resolution and exact format-3 lock interoperability."""
+from itertools import product
 import json
 import os
 from pathlib import Path
+from random import Random
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from dur_resolve import requirement, resolve
+from dur_resolve import Solver, requirement, resolve
 from dur_workspace import canonical, pin_bytes, snapshot, source_object, stage_sources
 
 
@@ -128,6 +130,69 @@ class ResolveTest(unittest.TestCase):
         for n in range(10):
             self.assertEqual(result["packages"][f"mid{n}"]["version"], "1.1.0")
         self.assertFalse((self.root / "dur.lock").exists())
+
+    def test_closed_cycle_is_pruned_before_unrelated_version_combinations(self):
+        older = self.package("library", "1.0.0", {})
+        newest = self.package("library", "1.1.0", {"anchor": "2.0.0"})
+        support = self.package("anchor", "2.0.0", {"library": "1.1.0"})
+        packages = {"library": {"1.0.0": older, "1.1.0": newest},
+                    "anchor": {"2.0.0": support}}
+        wants = {"library": "^1.0.0"}
+        for n in range(10):
+            name = f"mid{n}"
+            packages[name] = {v: self.package(name, v, {}) for v in ("1.0.0", "1.1.0")}
+            wants[name] = "^1.0.0"
+        self.request(wants)
+        pin = self.index(packages)
+        with patch("dur_resolve.MAX_STATES", 32):
+            result = resolve(self.root, self.req, self.reg, pin)
+            # Demonstrate what this unchanged budget buys with the same exact fixture.
+            with patch("dur_resolve.closes_cycle", return_value=False):
+                with self.assertRaisesRegex(ValueError, "offline resolver state budget exceeded"):
+                    resolve(self.root, self.req, self.reg, pin)
+        self.assertEqual(result["packages"]["library"], {"version": "1.0.0", "pin": older})
+        self.assertNotIn("anchor", result["packages"])
+        for n in range(10):
+            self.assertEqual(result["packages"][f"mid{n}"]["version"], "1.1.0")
+        self.assertFalse((self.root / "dur.lock").exists())
+
+    def test_cycle_pruning_matches_independent_exhaustive_version_selection(self):
+        names = ("alpha", "beta", "delta", "omega")
+        labels = ("2.0.0", "1.0.0")
+        index = {name: [((int(label[0]), 0, 0), label, "fixture") for label in labels]
+                 for name in names}
+        wanted = {name: [requirement(">=1.0.0 <3.0.0")] for name in names}
+        random = Random(2150208)
+        valid, invalid = 0, 0
+        for trial in range(240):
+            sources = {(name, label): {dep: random.choice(labels) for dep in names
+                                       if random.randrange(6) < trial % 4}
+                       for name in names for label in labels}
+            expected = None
+            for selection in product(labels, repeat=len(names)):
+                versions = dict(zip(names, selection))
+                edges = {name: set(sources[name, versions[name]]) for name in names}
+                if any(versions[dep] != version
+                       for name in names for dep, version in sources[name, versions[name]].items()):
+                    continue
+                while edges:
+                    leaves = {name for name, deps in edges.items() if not deps}
+                    if not leaves:
+                        break
+                    edges = {name: deps - leaves for name, deps in edges.items()
+                             if name not in leaves}
+                if not edges:
+                    expected = versions
+                    break
+            solver = Solver(self.root, index, "app")
+            with patch.object(solver, "dependencies", side_effect=lambda n, c: sources[n, c[1]]):
+                selected = solver.solve({}, wanted, {})
+            found = None if selected is None else {name: row[1] for name, row in selected.items()}
+            self.assertEqual(found, expected, f"exact selected versions differ on graph {trial}")
+            valid += found is not None
+            invalid += found is None
+        self.assertGreater(valid, 70)
+        self.assertGreater(invalid, 70)
 
     def test_index_and_selected_package_integrity_are_required(self):
         pick = self.package("library", "1.0.0", {})

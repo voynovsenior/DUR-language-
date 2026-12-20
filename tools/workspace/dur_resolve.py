@@ -70,6 +70,20 @@ def registry(path, pin):
     return result
 
 
+def closes_cycle(name, dependencies, selected_edges):
+    """Only edges from fixed versions can prove the branch impossible."""
+    pending = list(dependencies)
+    seen = set()
+    while pending:
+        dep = pending.pop()
+        if dep == name:
+            return True
+        if dep not in seen:
+            seen.add(dep)
+            pending.extend(selected_edges.get(dep, ()))
+    return False
+
+
 class Solver:
     def __init__(self, root, index, app):
         self.root, self.index, self.app = root, index, app
@@ -106,7 +120,7 @@ class Solver:
             return success
         return all(visit(name) for name in sorted(selected))
 
-    def solve(self, selected, needed):
+    def solve(self, selected, needed, selected_edges):
         self.states += 1
         require(self.states <= MAX_STATES, "offline resolver state budget exceeded")
         if self.app in needed or len(needed) >= MAX_PACKAGES:
@@ -135,10 +149,16 @@ class Solver:
             if not possible:
                 return None
         for choice in choices:
+            dependencies = self.dependencies(name, choice)
+            if closes_cycle(name, dependencies, selected_edges):
+                continue
             next_needed = {dep: list(rules) for dep, rules in needed.items()}
-            for dep, label in self.dependencies(name, choice).items():
+            for dep, label in dependencies.items():
                 next_needed.setdefault(dep, []).append(Range(version(label), None))
-            decision = self.solve({**selected, name: choice}, next_needed)
+            decision = self.solve(
+                {**selected, name: choice}, next_needed,
+                {**selected_edges, name: tuple(dependencies)},
+            )
             if decision is not None:
                 return decision
         return None
@@ -157,7 +177,7 @@ def resolve(root, needs_path, index_path, index_pin):
     for name in wanted:
         require(identifier(name) and name != app, f"invalid direct dependency: {name!r}")
     solver = Solver(root, registry(index_path, index_pin), app)
-    selected = solver.solve({}, {name: [requirement(value)] for name, value in wanted.items()})
+    selected = solver.solve({}, {name: [requirement(value)] for name, value in wanted.items()}, {})
     require(selected is not None, "no compatible acyclic solution in the pinned offline index")
     packages = {name: {"pin": row[2], "version": row[1]} for name, row in sorted(selected.items())}
     packages[app] = {

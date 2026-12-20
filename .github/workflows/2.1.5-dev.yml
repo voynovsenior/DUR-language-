@@ -149,6 +149,11 @@ jobs:
         run: python3 -B tools/release/draft_format_roundtrip215.py --compiler target/release/dur-next --commit "${{ github.sha }}"
       - name: Compare ordinary and deterministic source admission without host tools
         run: ${{ matrix.python }} -B tools/release/profile_partition215.py --compiler ${{ matrix.binary }}
+      - name: Verify offline package resolution on the native host
+        run: ${{ matrix.python }} -B tools/workspace/test_resolve.py
+        env:
+          DUR_TEST_COMPILER: ${{ github.workspace }}/${{ matrix.binary }}
+          CARGO_NET_OFFLINE: 'true'
       - name: Observe compile-only source and import resource edges
         run: ${{ matrix.python }} -B tools/release/check_resources215.py --compiler ${{ matrix.binary }}
       - name: Compare the two-module text counter with independent observations
@@ -191,7 +196,6 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python3 tools/workspace/test_workspace.py
-          python3 -B tools/workspace/test_resolve.py
           python3 tools/workspace/test_provider_objects.py
         env:
           DUR_TEST_COMPILER: ${{ github.workspace }}/target/release/dur-next

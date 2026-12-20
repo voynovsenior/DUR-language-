@@ -373,3 +373,20 @@ jobs:
         run: ${{ matrix.python }} tools/next/package214.py ${{ matrix.variant }} ${{ matrix.binary }} --vm ${{ matrix.vm }} --version 2.1.5-dev
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Verify development artifact identity checks
+        run: ${{ matrix.python }} -B -m unittest discover -s tools/next -p test_dev215_artifact.py
+      - name: Record development ZIP checksum and exact run
+        if: github.ref == 'refs/heads/dev/dur-2.1.5-readiness'
+        run: ${{ matrix.python }} -B tools/next/dev215_artifact.py --variant "${{ matrix.variant }}" --commit "${{ github.sha }}" --run "${{ github.run_id }}" --attempt "${{ github.run_attempt }}"
+      - name: Make the verified development ZIP available in Actions (not a release)
+        if: github.ref == 'refs/heads/dev/dur-2.1.5-readiness'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DUR-Next-2.1.5-dev-${{ matrix.variant }}-attempt-${{ github.run_attempt }}
+          path: |
+            dist-next/DUR-Next-2.1.5-dev-${{ matrix.variant }}.zip
+            dist-next/DUR-Next-2.1.5-dev-${{ matrix.variant }}.zip.sha256
+            dist-next/DUR-Next-2.1.5-dev-${{ matrix.variant }}.zip.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

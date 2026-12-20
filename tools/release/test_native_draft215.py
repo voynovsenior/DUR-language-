@@ -1,5 +1,8 @@
 """Language tranches remain explicitly partial and strictly validated."""
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import native_draft215 as d
 
@@ -126,6 +129,27 @@ class NativeTranches(unittest.TestCase):
                         or row["operation"] != "check-reject"]
         with self.assertRaises(ValueError):
             d.tranche(key, doc, definition)
+
+    def test_host_batch_preserves_order_and_leaves_package_and_non_host_checks_serial(self):
+        def case(i, op, entry):
+            return {"id": f"case-{i}", "rule": "DUR-TEST-ORDER",
+                    "operation": op, "entry": entry}
+        cases = [case(i, "host-runtime", "source") for i in range(17)]
+        cases += [case(17, "host-runtime", "package"), case(18, "check-reject", "source"),
+                  case(19, "host-runtime", "source"), case(20, "host-runtime", "source")]
+        events = []
+        record_single = lambda _tool, c, _folder, _env, _empty: events.append(c["id"])
+        record_batch = lambda _tool, batch, _root, _work, _env: events.append(
+            tuple(c["id"] for c in batch))
+        with TemporaryDirectory() as work, patch.object(d.spec, "run_case", side_effect=record_single):
+            with patch.object(d, "run_fast_host_group", side_effect=record_batch):
+                info = {"cases": cases}
+                results = d.execute_draft_batch("dur-next", info, Path(work), {})
+        self.assertEqual(results, d.spec.result_list(info))
+        self.assertEqual(events, [
+            tuple(f"case-{i}" for i in range(16)),
+            "case-16", "case-17", "case-18", ("case-19", "case-20"),
+        ])
 
     def test_missing_cases_and_unmatched_definition_fail_closed(self):
         doc, definition = read("generic-enums")

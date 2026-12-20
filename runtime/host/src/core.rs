@@ -116,6 +116,30 @@ pub fn read_text(handle: Text) -> String {
     with_text(handle, |data| data.to_owned())
 }
 
+pub(crate) fn read_bytes_exact_8(handle: Bytes) -> Option<[u8; 8]> {
+    with_bytes(handle, |data| data.try_into().ok())
+}
+
+pub fn i64_to_le(value: i64) -> Bytes {
+    make_bytes(value.to_le_bytes().to_vec())
+}
+
+pub fn u64_to_be(value: u64) -> Bytes {
+    make_bytes(value.to_be_bytes().to_vec())
+}
+
+pub fn u64_to_le(value: u64) -> Bytes {
+    make_bytes(value.to_le_bytes().to_vec())
+}
+
+pub fn try_u64_from_be(bytes: Bytes) -> Option<u64> {
+    read_bytes_exact_8(bytes).map(u64::from_be_bytes)
+}
+
+pub fn try_u64_from_le(bytes: Bytes) -> Option<u64> {
+    read_bytes_exact_8(bytes).map(u64::from_le_bytes)
+}
+
 pub fn bytes_len(value: Bytes) -> i64 {
     with_bytes(value, |data| data.len() as i64)
 }
@@ -626,6 +650,28 @@ pub fn ed25519_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> bo
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn exact_endian_byte_codecs() {
+        for (number, big, little) in [
+            (0, [0; 8], [0; 8]),
+            (u64::MAX, [255; 8], [255; 8]),
+            (0xfedcba9876543210, [254, 220, 186, 152, 118, 84, 50, 16],
+                               [16, 50, 84, 118, 152, 186, 220, 254]),
+        ] {
+            assert_eq!(read_bytes(u64_to_be(number)), big);
+            assert_eq!(read_bytes(u64_to_le(number)), little);
+            assert_eq!(try_u64_from_be(make_bytes(big.to_vec())), Some(number));
+            assert_eq!(try_u64_from_le(make_bytes(little.to_vec())), Some(number));
+        }
+        let signed = i64_to_le(i64::MIN);
+        assert_eq!(read_bytes_exact_8(signed), Some([0, 0, 0, 0, 0, 0, 0, 128]));
+        for length in [0, 1, 7, 9, 16, BLOB_LIMIT] {
+            let input = make_bytes(vec![255; length]);
+            assert_eq!(try_u64_from_be(input), None);
+            assert_eq!(try_u64_from_le(input), None);
+        }
+    }
 
     #[test]
     fn bytes_utf8_and_slice() {

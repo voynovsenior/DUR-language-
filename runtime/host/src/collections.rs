@@ -1,5 +1,5 @@
 // DUR preview builtins. Handles never escape their owning thread.
-use super::{make_bytes, read_bytes, trap, Bytes};
+use super::{make_bytes, read_bytes_exact_8, trap, Bytes};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -116,12 +116,17 @@ pub fn i64_to_be(value: i64) -> Bytes {
     make_bytes(value.to_be_bytes().to_vec())
 }
 
-fn decode_be(input: &[u8]) -> Option<i64> {
-    Some(i64::from_be_bytes(input.try_into().ok()?))
-}
 
 pub fn i64_from_be(bytes: Bytes) -> i64 {
-    decode_be(&read_bytes(bytes)).unwrap_or_else(|| trap("i64_from_be requires exactly 8 bytes"))
+    read_bytes_exact_8(bytes)
+        .map(i64::from_be_bytes)
+        .unwrap_or_else(|| trap("i64_from_be requires exactly 8 bytes"))
+}
+
+pub fn i64_from_le(bytes: Bytes) -> i64 {
+    read_bytes_exact_8(bytes)
+        .map(i64::from_le_bytes)
+        .unwrap_or_else(|| trap("i64_from_le requires exactly 8 bytes"))
 }
 
 pub fn int_to_float(value: i64) -> f64 {
@@ -145,6 +150,7 @@ pub fn float_to_int(value: f64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use crate::read_bytes;
     use super::*;
 
     #[test]
@@ -194,7 +200,7 @@ mod tests {
             assert_eq!(i64_from_be(make_bytes(golden.to_vec())), n);
         }
         for width in [0, 1, 7, 9, 16] {
-            assert_eq!(decode_be(&vec![0; width]), None);
+            assert_eq!(read_bytes_exact_8(make_bytes(vec![0; width])), None);
         }
     }
 

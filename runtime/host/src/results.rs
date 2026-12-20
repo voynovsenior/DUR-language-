@@ -1,6 +1,6 @@
 // Opaque inline result values. No additional runtime arena is needed.
 use super::{
-    bytes_get_raw, bytes_slice_raw, decimal_text_to_int_raw, make_bytes, read_bytes, read_text,
+    bytes_get_raw, bytes_slice_raw, decimal_text_to_int_raw, make_bytes, read_bytes_exact_8, read_text,
     text_scalar_at_raw, text_scalar_slice_raw, trap, Bytes, Text,
 };
 
@@ -93,13 +93,11 @@ pub fn try_float_to_int(value: f64) -> IntResult {
 }
 
 pub fn try_i64_from_be(bytes: Bytes) -> IntResult {
-    IntResult(
-        read_bytes(bytes)
-            .as_slice()
-            .try_into()
-            .map(i64::from_be_bytes)
-            .map_err(|_| INVALID_INPUT),
-    )
+    IntResult(read_bytes_exact_8(bytes).map(i64::from_be_bytes).ok_or(INVALID_INPUT))
+}
+
+pub fn try_i64_from_le(bytes: Bytes) -> IntResult {
+    IntResult(read_bytes_exact_8(bytes).map(i64::from_le_bytes).ok_or(INVALID_INPUT))
 }
 
 fn nibble(digit: u8) -> Option<u8> {
@@ -138,6 +136,7 @@ pub fn try_bytes_from_hex(text: Text) -> BytesResult {
 
 #[cfg(test)]
 mod tests {
+    use crate::read_bytes;
     use super::*;
     use crate::text_literal;
 

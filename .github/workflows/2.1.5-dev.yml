@@ -6,11 +6,6 @@ permissions:
   contents: read
 env:
   RUSTUP_TOOLCHAIN: "1.100.1"
-concurrency:
-  group: dur-next-2.1.5-readiness-${{ github.ref }}
-  # Let the running four-host attempt finish; GitHub replaces older pending runs.
-  cancel-in-progress: false
-
 jobs:
   development:
     name: 2.1.5-dev (${{ matrix.variant }})
@@ -39,6 +34,11 @@ jobs:
             binary: target/release/dur-next
             vm: target/release/dur
             python: python3
+    # A slow host must not delay fresh verification on the other hosts.
+    # Preserve the active job per host; GitHub keeps only its newest pending job.
+    concurrency:
+      group: dur-next-2.1.5-readiness-${{ github.ref }}-${{ matrix.variant }}
+      cancel-in-progress: false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     steps:
@@ -173,6 +173,10 @@ jobs:
       - name: Exercise local scoped-module resolution rules
         if: runner.os == 'Linux'
         run: python3 -B tools/release/native_draft215.py --tranche scoped-modules --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Execute native fixed-width binary codec cases
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche fixed-integer-bytes --batch-host --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Execute the UTF-8 and signed decimal host specification cases

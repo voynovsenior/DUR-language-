@@ -118,9 +118,23 @@ class Solver:
         if not pending:
             return selected if self.acyclic(selected) else None
         name = min(pending)
-        for choice in self.index.get(name, []):
-            if not all(rule.includes(choice[0]) for rule in needed[name]):
-                continue
+        choices = ()
+        # A pinned index has all available versions. No package object can
+        # make a currently impossible requirement possible deeper in search.
+        # Keep the existing package order and version preference for success.
+        for other in sorted(pending):
+            candidates = self.index.get(other, ())
+            rules = needed[other]
+            if other == name:
+                choices = [candidate for candidate in candidates
+                           if all(rule.includes(candidate[0]) for rule in rules)]
+                possible = bool(choices)
+            else:
+                possible = any(all(rule.includes(candidate[0]) for rule in rules)
+                               for candidate in candidates)
+            if not possible:
+                return None
+        for choice in choices:
             next_needed = {dep: list(rules) for dep, rules in needed.items()}
             for dep, label in self.dependencies(name, choice).items():
                 next_needed.setdefault(dep, []).append(Range(version(label), None))

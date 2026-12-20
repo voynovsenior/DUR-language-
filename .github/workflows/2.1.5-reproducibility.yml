@@ -9,7 +9,8 @@ permissions:
 
 concurrency:
   group: dur215-repro-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep the active exact-commit build pair; a later push may replace only a pending run.
+  cancel-in-progress: false
 
 jobs:
   build:

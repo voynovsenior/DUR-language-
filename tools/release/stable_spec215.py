@@ -164,12 +164,39 @@ def case_command(compiler, case, op, *extra):
     return [compiler, "package", op, *extra, "."]
 
 
-def run_case(compiler, case, folder, env, empty):
+def candidate_binary(folder, profile):
+    suffix = ".exe" if os.name == "nt" else ""
+    return folder / ("candidate-" + profile + suffix)
+
+
+def stage_case(case, folder):
     folder.mkdir()
     for name, text in case["files"].items():
         target = folder / p.relative(name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(contents(text))
+
+
+def check_runtime_lowering(compiler, case, folder, env):
+    export = folder / "observed-rust"
+    exported = run(case_command(compiler, case, "export-rust") + [export], folder, env)
+    p.need(exported.returncode == 0, "could not independently identify host-runtime lowering")
+    generated = p.read(export / "src" / "main.rs", 2 * 1024 * 1024)
+    needs_host = b"\nmod dur_host {\n" in generated
+    p.need(needs_host == (case["operation"] == "host-runtime"),
+           "case did not use its declared native/host runtime")
+
+
+def check_native_outcome(binary, folder, env, profile, expected):
+    p.need(binary.is_file() and not binary.is_symlink(),
+           f"{profile}: candidate case could not build")
+    out = run([binary], folder, env, timeout=15)
+    actual = {"exit": out.returncode, "stdout": out.stdout.decode("utf-8"), "stderr": out.stderr.decode("utf-8")}
+    p.need(actual == expected, f"{profile}: execution outcome differs from the frozen fixture")
+
+
+def run_case(compiler, case, folder, env, empty):
+    stage_case(case, folder)
     operation, expected = case["operation"], case["expected"]
     if operation.startswith("check-"):
         sandbox = {**env, "PATH": str(empty), "CARGO": str(empty / "cargo"), "RUSTC": str(empty / "rustc")}
@@ -187,21 +214,13 @@ def run_case(compiler, case, folder, env, empty):
                and type(why["message"]) is str and why["message"].replace("\\", "/") == expected["message"],
                "wrong rejection type or message")
         return
-    export = folder / "observed-rust"
-    exported = run(case_command(compiler, case, "export-rust") + [export], folder, env)
-    p.need(exported.returncode == 0, "could not independently identify host-runtime lowering")
-    generated = p.read(export / "src" / "main.rs", 2 * 1024 * 1024)
-    needs_host = b"\nmod dur_host {\n" in generated
-    p.need(needs_host == (operation == "host-runtime"), "case did not use its declared native/host runtime")
+    check_runtime_lowering(compiler, case, folder, env)
     for profile in (["debug", "speed"] if operation == "native-run" else ["debug"]):
-        binary = folder / ("candidate-" + profile)
+        binary = candidate_binary(folder, profile)
         built = run(case_command(compiler, case, "build", "--profile", profile) + [binary],
                     folder, env, timeout=300)
-        p.need(built.returncode == 0 and binary.is_file() and not binary.is_symlink(),
-               f"{profile}: candidate case could not build")
-        out = run([binary], folder, env, timeout=15)
-        actual = {"exit": out.returncode, "stdout": out.stdout.decode("utf-8"), "stderr": out.stderr.decode("utf-8")}
-        p.need(actual == expected, f"{profile}: execution outcome differs from the frozen fixture")
+        p.need(built.returncode == 0, f"{profile}: candidate case could not build")
+        check_native_outcome(binary, folder, env, profile, expected)
 
 
 def execute(compiler, info, folder, env):

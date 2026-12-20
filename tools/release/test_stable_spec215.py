@@ -92,6 +92,12 @@ class StableSpecTests(unittest.TestCase):
                 "fixtures_sha256": info["fixtures_sha256"], "results": s.result_list(info),
                 "actions_provenance_attested": False, "publish_allowed": False}
 
+    def test_spec_case_paths_use_the_native_executable_suffix(self):
+        folder = Path("local")
+        for os_name, expected in (("nt", "candidate-debug.exe"), ("posix", "candidate-debug")):
+            with patch.object(s.os, "name", os_name):
+                self.assertEqual(s.candidate_binary(folder, "debug").name, expected)
+
     def test_exact_commit_fixture_receipt_roundtrip(self):
         repo, commit, tree = self.repo()
         identity, normative, info = s.tracked(repo, commit, tree)

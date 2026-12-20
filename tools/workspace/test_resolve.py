@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from dur_resolve import requirement, resolve
 from dur_workspace import canonical, pin_bytes, snapshot, source_object, stage_sources
@@ -104,6 +105,29 @@ class ResolveTest(unittest.TestCase):
         self.request({"library": "^9.0.0"})
         with self.assertRaisesRegex(ValueError, "no compatible acyclic solution"):
             resolve(self.root, self.req, self.reg, pin)
+
+    def test_impossible_late_dependency_does_not_exhaust_search_before_valid_branch(self):
+        older = self.package("library", "1.0.0", {"zzsupport": "1.0.0"})
+        newer = self.package("library", "1.1.0", {"zzsupport": "2.0.0"})
+        support = self.package("zzsupport", "1.0.0", {})
+        packages = {"library": {"1.0.0": older, "1.1.0": newer},
+                    "zzsupport": {"1.0.0": support}}
+        wants = {"library": "^1.0.0"}
+        for n in range(10):
+            name = f"mid{n}"
+            packages[name] = {v: self.package(name, v, {}) for v in ("1.0.0", "1.1.0")}
+            wants[name] = "^1.0.0"
+        self.request(wants)
+        pin = self.index(packages)
+        # Without forward checking the doomed newest branch enumerates all
+        # combinations of the middle packages before noticing zzsupport.
+        with patch("dur_resolve.MAX_STATES", 32):
+            result = resolve(self.root, self.req, self.reg, pin)
+        self.assertEqual(result["packages"]["library"], {"version": "1.0.0", "pin": older})
+        self.assertEqual(result["packages"]["zzsupport"]["version"], "1.0.0")
+        for n in range(10):
+            self.assertEqual(result["packages"][f"mid{n}"]["version"], "1.1.0")
+        self.assertFalse((self.root / "dur.lock").exists())
 
     def test_index_and_selected_package_integrity_are_required(self):
         pick = self.package("library", "1.0.0", {})

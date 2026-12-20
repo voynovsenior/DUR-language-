@@ -233,3 +233,11 @@ elapsed build time, process-inclusive execution time and bytes of the output
 file. This is a fixed local workload with different host compiler drivers and
 optimization strategies; it is not an approved release regression budget or
 a prediction about entire projects.
+
+### Batch check observation
+
+`python3 tools/perf/check_batch215.py --before /path/to/old/dur-next --after /path/to/new/dur-next`
+compares compiler binaries using the same 32-entry shared-module workload.
+It alternates order and rejects differences in the complete diagnostic
+response. The report is a local observation, not an accepted stable
+performance threshold or a full incremental compilation benchmark.

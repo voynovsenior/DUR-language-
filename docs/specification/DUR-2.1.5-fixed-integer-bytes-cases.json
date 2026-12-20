@@ -1,0 +1,99 @@
+{
+  "schema": "fixed-integer-bytes-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-INTBYTES-WIDTH": [
+      "host-runtime",
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-INTBYTES-ORDER": [
+      "host-runtime"
+    ],
+    "DUR-INTBYTES-ERROR": [
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "signed-min-little-endian",
+      "rule": "DUR-INTBYTES-WIDTH",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Bytes bytes=bytes_from_hex(\"0000000000000080\");if(i64_from_le(bytes)==-9223372036854775808){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "unsigned-width-checked-additional-type",
+      "rule": "DUR-INTBYTES-WIDTH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 max=18446744073709551615;Bytes encoded=u64_to_be(max);Option<uint64> decoded=try_u64_from_be(encoded);return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "unsigned-codec-does-not-coerce-signed",
+      "rule": "DUR-INTBYTES-WIDTH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Bytes b=u64_to_be(42);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in u64_to_be argument 1: expected UInt, found Int"
+      }
+    },
+    {
+      "id": "unsigned-both-endian-golden-bytes",
+      "rule": "DUR-INTBYTES-ORDER",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 v=18364758544493064720;if(text_eq(bytes_to_hex(u64_to_be(v)),\"fedcba9876543210\")&&text_eq(bytes_to_hex(u64_to_le(v)),\"1032547698badcfe\")){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "checked-length-strict-and-nontrapping",
+      "rule": "DUR-INTBYTES-ERROR",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Bytes short=bytes_from_hex(\"00010203040506\");Bytes long=bytes_from_hex(\"000102030405060708\");if(int_result_code(try_i64_from_le(short))!=1){return 0;}match(try_u64_from_be(long)){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "trapping-length-has-no-partial-integer",
+      "rule": "DUR-INTBYTES-ERROR",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return i64_from_le(bytes_from_hex(\"010203040506070809\"));}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: i64_from_le requires exactly 8 bytes\n"
+      }
+    }
+  ]
+}

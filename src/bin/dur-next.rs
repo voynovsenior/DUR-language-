@@ -182,8 +182,9 @@ fn check_batch_json(entries: &[OsString], output: &mut impl Write) -> io::Result
     }
     let mut reports = Vec::with_capacity(entries.len());
     let mut accepted = true;
+    let mut session = durc::next::CheckSession::default();
     for entry in entries {
-        let (report, success) = durc::next::check_json_file(Path::new(entry));
+        let ((report, success), _) = session.check_json(Path::new(entry));
         reports.push(report);
         accepted &= success;
     }

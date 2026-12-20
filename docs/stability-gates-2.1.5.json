@@ -5,7 +5,7 @@
     {
       "id": "language.spec-conformance",
       "status": "blocked",
-      "reason": "The draft index connects 142 declared rules to 834 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
+      "reason": "The draft index connects 145 declared rules to 840 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
       "evidence": []
     },
     {
@@ -29,7 +29,7 @@
     {
       "id": "language.modules-visibility-packages",
       "status": "blocked",
-      "reason": "Scoped visibility, locked workspace import edges and independent scalar signatures have executable checks. Selected source-isolated scalar providers run on Linux, Mac and Windows development targets. General portable linkage, package compatibility and a complete resolver are not established.",
+      "reason": "Scoped visibility, locked workspace import edges and independent scalar signatures have executable checks. Selected source-isolated scalar providers run on Linux, Mac and Windows development targets. General portable linkage, package compatibility and a complete resolver are not established; known-impossible pinned version branches are pruned without changing selection order.",
       "evidence": []
     },
     {
@@ -59,7 +59,7 @@
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Immutable typed vectors, a bounded persistent IntMap, typed read and loopback authority and bounded value codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
+      "reason": "Immutable typed vectors, a bounded persistent IntMap, typed read and loopback authority and exact-width signed and unsigned byte codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
       "evidence": []
     },
     {

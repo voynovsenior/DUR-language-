@@ -149,21 +149,32 @@ fn check_file_with_stage(entry: &Path) -> Result<(), Failure> {
 pub use project::CheckCacheStats;
 
 /// Toolchain-free local checking with an in-memory cache of unlinked syntax.
-/// Files, manifests, module visibility and semantic checks are still read or
-/// recomputed for each request. Nothing is written to the project or cache disk.
+/// Each request reloads source and validates path and import policy. Exact
+/// unchanged inputs can reuse the previous linked-and-checked report.
+/// Nothing is written to the project or cache disk.
 #[derive(Default)]
 pub struct CheckSession {
     syntax: project::ParseCache,
+    last_report: Option<(String, bool)>,
 }
 
 impl CheckSession {
     /// Return the ordinary check-json report and cache counters for this request.
     pub fn check_json(&mut self, entry: &Path) -> ((String, bool), CheckCacheStats) {
         let (program, stats) = project::load_cached(entry, &mut self.syntax);
-        let result = program
-            .map_err(project::LoadError::diagnostic)
-            .and_then(|mut program| check_program(&mut program));
-        (diagnostics::check_report(result), stats)
+        let report = match program {
+            Ok(Some(mut program)) => {
+                let report = diagnostics::check_report(check_program(&mut program));
+                self.last_report = Some(report.clone());
+                report
+            }
+            Ok(None) => self.last_report.clone().expect("previous completed check"),
+            Err(why) => {
+                self.last_report = None;
+                diagnostics::check_report(Err(why.diagnostic()))
+            }
+        };
+        (report, stats)
     }
 }
 

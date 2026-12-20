@@ -214,9 +214,11 @@ python3 tools/perf/check_session215.py --compiler target/release/dur-next --modu
 ```
 
 The same scratch fixture and edit revisions go through fresh `check-json`
-and an in-process syntax cache, without a Rust toolchain on either measured
-PATH. The harness requires identical diagnostics, including a stale
-signature rejection, and checks reuse counters before reporting timings.
+and a persistent check session, without a Rust toolchain on either measured
+PATH. The session can reuse its last checked report for an exact unchanged
+project, but still verifies every reachable path and the import policy.
+The harness requires identical diagnostics, including a stale signature
+rejection, and checks reuse counters before reporting timings.
 This local comparison includes fresh-process startup and excludes the
 one-time session startup; it is not a release regression threshold.
 

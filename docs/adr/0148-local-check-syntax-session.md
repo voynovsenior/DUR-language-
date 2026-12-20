@@ -1,6 +1,8 @@
 # ADR 0148 — Local toolchain-free incremental syntax sessions
 
 Status: 2.1.5 development; not a stable conformance claim.
+[ADR 0203](0203-exact-check-session-report-cache.md) extends the reuse
+implementation described below without changing this wire protocol.
 
 Opt in with `dur-next check-session ENTRY.dur`. Each exact `check` line
 (LF or CRLF) requests one check. The response is one flushed JSON line with

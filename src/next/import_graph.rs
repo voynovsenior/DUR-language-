@@ -22,6 +22,7 @@ fn component(word: &str) -> bool {
         })
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct ImportGraph {
     root: String,
     edges: BTreeMap<String, BTreeSet<String>>,

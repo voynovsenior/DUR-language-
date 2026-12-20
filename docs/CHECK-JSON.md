@@ -58,9 +58,12 @@ report and per-request reuse counts:
 Compiler diagnostics do not stop the session. Send EOF when finished.
 Exit status at EOF describes the session transport, not the last diagnostic.
 This opt-in 2.1.5 development interface does not change `check-json`.
-It saves parsing for unchanged files, not checking or linking. Use only a
-project under the caller's control as with ordinary local checking. See
-[ADR 0148](adr/0148-local-check-syntax-session.md).
+The session saves parsing for unchanged files. When the complete reachable
+project and its import policy are identical to the last completed load, it
+also reuses the linked-and-checked report. It still reads the files and
+validates paths and import policy. Use only a project under the caller's
+control. See [ADR 0148](adr/0148-local-check-syntax-session.md) and
+[ADR 0203](adr/0203-exact-check-session-report-cache.md).
 
 ## Several entry files at once
 

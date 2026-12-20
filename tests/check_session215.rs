@@ -37,6 +37,7 @@ fn incremental_syntax_matches_fresh_check_on_every_import_revision() {
         ("warm", 3, 0, 3, true),
         ("body", 2, 1, 3, true),
         ("signature", 2, 1, 3, false),
+        ("unchanged type error", 3, 0, 3, false),
         ("broken", 1, 1, 1, false),
         ("restored", 1, 2, 3, true),
         ("removed edge", 1, 1, 2, true),

@@ -218,14 +218,22 @@ pub(super) fn redirect(m: &fs::Metadata) -> bool {
     }
 }
 
-/// Reuses only unlinked syntax whose source body is byte-for-byte unchanged.
+/// Reuses unlinked syntax only when the complete original file is byte-identical.
 #[derive(Default)]
 pub(super) struct ParseCache {
     root: Option<PathBuf>,
     entries: BTreeMap<PathBuf, ParsedBody>,
     used: BTreeSet<PathBuf>,
+    order: Vec<PathBuf>,
+    previous: Option<ProjectSnapshot>,
     bytes: usize,
     stats: CheckCacheStats,
+}
+
+#[derive(PartialEq, Eq)]
+struct ProjectSnapshot {
+    files: Vec<PathBuf>,
+    graph: Option<ImportGraph>,
 }
 
 struct ParsedBody {
@@ -314,9 +322,20 @@ impl ParseCache {
     fn begin(&mut self, root: &Path) {
         if self.root.as_deref() != Some(root) {
             self.entries.clear();
+            self.previous = None;
             self.bytes = 0;
             self.root = Some(root.to_owned());
         }
+    }
+
+    fn reuse_report(&mut self, graph: Option<ImportGraph>) -> bool {
+        let current = ProjectSnapshot {
+            files: std::mem::take(&mut self.order),
+            graph,
+        };
+        let reuse = self.stats.misses == 0 && self.previous.as_ref() == Some(&current);
+        self.previous = Some(current);
+        reuse
     }
 
     fn remove(&mut self, file: &Path) {
@@ -336,6 +355,7 @@ impl ParseCache {
         self.stats.retained_files = self.entries.len();
         self.stats.retained_source_bytes = self.bytes;
         self.used.clear();
+        self.order.clear();
     }
 
     fn parse(
@@ -343,8 +363,10 @@ impl ParseCache {
         file: &Path,
         text: String,
         scoped: bool,
+        body_start: usize,
     ) -> Result<(Program, BTreeSet<String>), LoadError> {
         self.used.insert(file.to_owned());
+        self.order.push(file.to_owned());
         if let Some(entry) = self.entries.get(file) {
             if entry.scoped == scoped && entry.text == text {
                 self.stats.hits += 1;
@@ -353,7 +375,14 @@ impl ParseCache {
         }
         self.stats.misses += 1;
         self.remove(file);
-        let (program, exports) = parse_body(file, &text, scoped)?;
+        let parsed = if body_start == 0 {
+            parse_body(file, &text, scoped)
+        } else {
+            let body = mask_header(text.clone(), body_start)
+                .map_err(|why| format!("{}: {why}", file.display()))?;
+            parse_body(file, &body, scoped)
+        };
+        let (program, exports) = parsed?;
         while self.entries.len() >= MAX_FILES || self.bytes + text.len() > PROJECT_BYTES {
             let Some(stale) = self
                 .entries
@@ -529,10 +558,13 @@ impl Project<'_> {
         } else {
             None
         };
-        let body = mask_header(src, parsed.body_start).map_err(|why| format!("{here}: {why}"))?;
         let (mut program, exports) = match self.cache.as_deref_mut() {
-            Some(cache) => cache.parse(rel, body, self.scoped),
-            None => parse_body(rel, &body, self.scoped),
+            Some(cache) => cache.parse(rel, src, self.scoped, parsed.body_start),
+            None => {
+                let body =
+                    mask_header(src, parsed.body_start).map_err(|why| format!("{here}: {why}"))?;
+                parse_body(rel, &body, self.scoped)
+            }
         }?;
         let source_file = display_source_name(rel);
         for function in &mut program.functions {
@@ -585,6 +617,21 @@ impl Project<'_> {
         self.heights.insert(rel.to_owned(), height);
         Ok(height)
     }
+
+    fn link(mut self) -> Result<Program, LoadError> {
+        if let Some(unused) = self.interface_sources.keys().next() {
+            return Err(format!("unused separate interface binding for {unused}").into());
+        }
+        let mut program = if self.scoped {
+            module_scope::link(self.units, self.program)?
+        } else {
+            parse::materialize_defaults(&mut self.program);
+            self.program
+        };
+        super::associated::normalize_projections(&mut program)?;
+        super::generic_records::materialize(&mut program)?;
+        Ok(program)
+    }
 }
 
 /// Parse each source at its original offsets and link declarations, in import
@@ -594,41 +641,60 @@ pub(super) fn load(entry: &Path) -> Result<Program, String> {
 }
 
 pub(super) fn load_diagnostic(entry: &Path) -> Result<Program, LoadError> {
-    load_project(entry, None, BTreeMap::new(), None, None)
+    gather_project(entry, None, BTreeMap::new(), None, None)?.link()
 }
 
 pub(super) fn load_overlay(entry: &Path, text: String) -> Result<Program, LoadError> {
-    load_project(entry, None, BTreeMap::new(), None, Some(text))
+    gather_project(entry, None, BTreeMap::new(), None, Some(text))?.link()
 }
 
 pub(super) fn load_with_interfaces(
     entry: &Path,
     sources: BTreeMap<String, String>,
 ) -> Result<Program, String> {
-    load_project(entry, None, sources, None, None).map_err(|why| why.message)
+    gather_project(entry, None, sources, None, None)
+        .and_then(Project::link)
+        .map_err(|why| why.message)
 }
 
 pub(super) fn load_for_c_abi(entry: &Path, command: &'static str) -> Result<Program, String> {
-    load_project(entry, Some(command), BTreeMap::new(), None, None).map_err(|why| why.message)
+    gather_project(entry, Some(command), BTreeMap::new(), None, None)
+        .and_then(Project::link)
+        .map_err(|why| why.message)
 }
 
 pub(super) fn load_cached(
     entry: &Path,
     cache: &mut ParseCache,
-) -> (Result<Program, LoadError>, CheckCacheStats) {
+) -> (Result<Option<Program>, LoadError>, CheckCacheStats) {
     cache.stats = CheckCacheStats::default();
-    let result = load_project(entry, None, BTreeMap::new(), Some(cache), None);
+    let result =
+        gather_project(entry, None, BTreeMap::new(), Some(cache), None).and_then(|mut project| {
+            let graph = project.graph.take();
+            if project
+                .cache
+                .as_deref_mut()
+                .is_some_and(|cache| cache.reuse_report(graph))
+            {
+                Ok(None)
+            } else {
+                project.link().map(Some)
+            }
+        });
+    if result.is_err() {
+        cache.previous = None;
+    }
     cache.finish();
     (result, cache.stats)
 }
 
-fn load_project(
+fn gather_project<'a>(
     entry: &Path,
     c_abi: Option<&'static str>,
     interface_sources: BTreeMap<String, String>,
-    mut cache: Option<&mut ParseCache>,
+    mut cache: Option<&'a mut ParseCache>,
     entry_overlay: Option<String>,
-) -> Result<Program, LoadError> {
+) -> Result<Project<'a>, LoadError> {
     let name = entry
         .file_name()
         .ok_or_else(|| format!("{}: expected source filename", entry.display()))?;
@@ -670,18 +736,7 @@ fn load_project(
         },
     };
     project.visit(Path::new(name), None)?;
-    if let Some(unused) = project.interface_sources.keys().next() {
-        return Err(format!("unused separate interface binding for {unused}").into());
-    }
-    let mut program = if project.scoped {
-        module_scope::link(project.units, project.program)?
-    } else {
-        parse::materialize_defaults(&mut project.program);
-        project.program
-    };
-    super::associated::normalize_projections(&mut program)?;
-    super::generic_records::materialize(&mut program)?;
-    Ok(program)
+    Ok(project)
 }
 
 #[cfg(test)]
@@ -719,6 +774,47 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn exact_report_reuse_is_invalidated_by_raw_bytes_policy_and_load_failures() {
+        let f = Fixture::new();
+        let entry = f.0.join("main.dur");
+        let mut cache = ParseCache::default();
+        let previous = "module /*x*/ app scoped;int main(){return false;}";
+        f.put("main.dur", previous);
+        let fresh = load_cached(&entry, &mut cache);
+        assert!(matches!(fresh.0, Ok(Some(_))));
+        assert_eq!((fresh.1.hits, fresh.1.misses), (0, 1));
+        assert!(matches!(load_cached(&entry, &mut cache).0, Ok(None)));
+
+        // Equal-length comment edits disappear from the masked body but are
+        // still changes to the complete raw source bytes.
+        f.put("main.dur", previous.replace("/*x*/", "/*y*/"));
+        let changed = load_cached(&entry, &mut cache);
+        assert!(matches!(changed.0, Ok(Some(_))));
+        assert_eq!((changed.1.hits, changed.1.misses), (0, 1));
+        assert!(matches!(load_cached(&entry, &mut cache).0, Ok(None)));
+
+        // A valid but changed import policy invalidates report reuse even
+        // with no imports and a complete set of syntax hits.
+        f.put("dur.imports.v1", "DUR-IMPORTS-1\napp\napp\n");
+        let new_policy = load_cached(&entry, &mut cache);
+        assert!(matches!(new_policy.0, Ok(Some(_))));
+        assert_eq!((new_policy.1.hits, new_policy.1.misses), (1, 0));
+        assert!(matches!(load_cached(&entry, &mut cache).0, Ok(None)));
+        f.put("dur.imports.v1", "DUR-IMPORTS-2\napp\napp\n");
+        assert!(load_cached(&entry, &mut cache).0.is_err());
+        f.put("dur.imports.v1", "DUR-IMPORTS-1\napp\napp\n");
+        assert!(matches!(load_cached(&entry, &mut cache).0, Ok(Some(_))));
+
+        let other = Fixture::new();
+        other.put("main.dur", previous.replace("/*x*/", "/*y*/"));
+        other.put("dur.imports.v1", "DUR-IMPORTS-1\napp\napp\n");
+        let other_entry = other.0.join("main.dur");
+        let switched = load_cached(&other_entry, &mut cache);
+        assert!(matches!(switched.0, Ok(Some(_))));
+        assert_eq!((switched.1.hits, switched.1.misses), (0, 1));
     }
 
     #[test]

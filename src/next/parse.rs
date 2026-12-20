@@ -310,7 +310,7 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), SyntaxError>
     if let Some(at) = first_separator.filter(|_| fraction || exponent_starts_here) {
         return Err(error(
             at,
-            "separators are not supported in float64 literals",
+            "separators are not supported in floating-point literals",
         ));
     }
     if fraction {
@@ -338,7 +338,7 @@ fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), SyntaxError>
     if bytes.get(end) == Some(&b'_') {
         return Err(error(
             end,
-            "separators are not supported in float64 literals",
+            "separators are not supported in floating-point literals",
         ));
     }
     if bytes.get(end).is_some_and(|b| start_name(*b)) {
@@ -3421,15 +3421,15 @@ mod tests {
             ("42_", "byte 2: integer separator must be between digits"),
             (
                 "1_2.0",
-                "byte 1: separators are not supported in float64 literals",
+                "byte 1: separators are not supported in floating-point literals",
             ),
             (
                 "1.2_0",
-                "byte 3: separators are not supported in float64 literals",
+                "byte 3: separators are not supported in floating-point literals",
             ),
             (
                 "1e2_0",
-                "byte 3: separators are not supported in float64 literals",
+                "byte 3: separators are not supported in floating-point literals",
             ),
             ("0x1.2", "byte 3: prefixed float literals are not supported"),
             ("0B1", "byte 1: numeric suffixes are not supported"),

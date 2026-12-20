@@ -31,3 +31,18 @@ members once, from left to right, before any projection observes the result.
 non-finite literals and non-finite arithmetic are disallowed. Integral
 narrowing is checked. Binary32 and binary64 are distinct types rather than
 implicitly promoted operands.
+
+### `DUR-VALUES-FLOATLEX`
+
+A floating token starts with one or more ASCII decimal digits. If a
+decimal point begins a fraction, at least one digit must follow. An
+exponent is `e` or `E`, optionally followed by `+` or `-`, and then one
+or more digits. A floating token must have a fraction or an exponent.
+The two periods of an ordinary local range are not a fractional point.
+A sign on the value is an operator, not part of the numeric token.
+
+No numeric separators, suffixes, nondecimal float prefixes, whitespace
+or comment trivia are allowed inside a floating token. These lexical
+rules precede target-width selection. The finite binary64 admission
+check and binary32 contextual rounding are separate from this grammar.
+See [ADR 0212](../adr/0212-width-neutral-floating-literal-syntax.md).

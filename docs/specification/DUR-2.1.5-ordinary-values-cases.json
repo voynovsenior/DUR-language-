@@ -18,6 +18,11 @@
       "check-reject",
       "native-run"
     ],
+    "DUR-VALUES-FLOATLEX": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
     "DUR-VALUES-BINARY": [
       "check-accept",
       "check-reject",
@@ -210,6 +215,134 @@
         "exit": 0,
         "stdout": "42\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "decimal-floating-spelling-checks-both-widths",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 a=1E+1;float64 b=5e-1;return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "decimal-floating-spelling-executes-both-widths",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 a=1E+1;float32 ten=10.0;float64 b=5e-1;float64 half=0.5;if(a==ten&&b==half){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "float32-integer-part-separator-has-no-width-assumption",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 x=1_2.5;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 22: separators are not supported in floating-point literals"
+      }
+    },
+    {
+      "id": "float64-fraction-separator-has-no-width-assumption",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 x=1.5_0;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 24: separators are not supported in floating-point literals"
+      }
+    },
+    {
+      "id": "float-exponent-cannot-contain-comment-trivia",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 x=1e/**/+2;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 23: expected decimal digit in exponent"
+      }
+    },
+    {
+      "id": "nondecimal-floating-prefix-is-rejected",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 x=0x1.8;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 24: prefixed float literals are not supported"
+      }
+    },
+    {
+      "id": "floating-fraction-needs-a-following-digit",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 x=1.;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 23: expected decimal digit after '.'"
+      }
+    },
+    {
+      "id": "finite-binary64-lexical-range",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 x=1e309;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 21: float64 literal is out of finite range"
+      }
+    },
+    {
+      "id": "float-numeric-suffix-is-not-a-width-marker",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 x=1.0f64;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 24: numeric suffixes are not supported"
+      }
+    },
+    {
+      "id": "floating-exponent-needs-a-digit-after-its-sign",
+      "rule": "DUR-VALUES-FLOATLEX",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 x=1e+;return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 24: expected decimal digit in exponent"
       }
     }
   ]

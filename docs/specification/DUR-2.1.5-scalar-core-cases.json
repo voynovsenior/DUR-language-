@@ -999,7 +999,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "main.dur: byte 29: separators are not supported in float64 literals"
+        "message": "main.dur: byte 29: separators are not supported in floating-point literals"
       }
     },
     {

@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
+
 use durc::bytecode::{build, execute, verify, MAX_BYTECODE_BYTES, MAX_INSTRUCTIONS};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const SOURCE: &str = "int main(){ int x=6; return x*7; }";
 const GOLDEN: &[u8] =
@@ -147,13 +149,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn create() -> Self {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("dur0-{}-{now}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur0"))
     }
 }
 

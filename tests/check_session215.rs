@@ -1,23 +1,18 @@
 #![forbid(unsafe_code)]
 
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
+
 use durc::next::{CheckSession, check_json_file};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let age = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("dur-check-cache-{}-{age}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur-check-cache"))
     }
 }
 impl Drop for Temp {

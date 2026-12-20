@@ -1,9 +1,11 @@
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::bytecode::{self, MAX_EXECUTION_FUEL};
 use std::{
     env, fs,
     path::PathBuf,
-    process::{self, Command},
-    time::{SystemTime, UNIX_EPOCH},
+    process::Command,
 };
 
 const COUNT: &str = include_str!("../examples/portable_loop.dur");
@@ -249,13 +251,7 @@ fn malformed_wire_never_executes_and_verified_traps_publish_no_value() {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = env::temp_dir().join(format!("dur2-cli-{}-{nanos}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur2-cli"))
     }
 }
 impl Drop for Temp {

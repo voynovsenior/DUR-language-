@@ -1,3 +1,6 @@
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::bytecode::{
     self, decode_dur3_state, encode_dur3_state, verify_dur3, Dur2Trap, Dur3Outcome,
     Dur3RequestError, Dur3Result, DUR3_MAX_FUEL, DUR3_MAX_STATE_BYTES, DUR3_MAX_STATE_SLOTS,
@@ -5,8 +8,7 @@ use durc::bytecode::{
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::{self, Command, Output},
-    time::{SystemTime, UNIX_EPOCH},
+    process::{Command, Output},
 };
 
 fn literal(n: i64) -> Vec<u8> {
@@ -205,13 +207,7 @@ fn snapshot_codec_is_canonical_bounded_and_exact() {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = env::temp_dir().join(format!("dur3-state-{}-{nanos}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur3-state"))
     }
 }
 impl Drop for Temp {

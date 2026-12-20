@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::next::{check, check_deterministic};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -6,18 +9,12 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let p = std::env::temp_dir().join(format!("dur-loopback-{}-{nonce}", std::process::id()));
-        fs::create_dir(&p).unwrap();
-        Self(p)
+        Self(temp_dir::reserve("dur-loopback"))
     }
 }
 impl Drop for Temp {

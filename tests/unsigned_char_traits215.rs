@@ -1,16 +1,16 @@
 #![forbid(unsafe_code)]
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::next::check;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let nonce=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let p=std::env::temp_dir().join(format!("dur-value-traits-{}-{nonce}",std::process::id()));
-        fs::create_dir(&p).unwrap(); Self(p)
+        Self(temp_dir::reserve("dur-value-traits"))
     }
 }
 impl Drop for Temp {

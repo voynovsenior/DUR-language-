@@ -1,8 +1,10 @@
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::bytecode::{build_transaction, encode_dur3_state, verify_dur3, Dur2Trap, Dur3Result};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const ADD: &str =
     "int main(mut int balance, int delta) { balance = balance + delta; return balance; }";
@@ -128,13 +130,7 @@ fn loops_branch_and_checked_arithmetic_use_the_staged_slots() {
 struct Work(PathBuf);
 impl Work {
     fn new() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("dur3-source-{}-{stamp}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur3-source"))
     }
     fn dur(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_dur"))

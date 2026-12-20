@@ -1,9 +1,11 @@
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::next;
 use std::{
     env, fs,
     path::PathBuf,
-    process::{self, Command},
-    time::{SystemTime, UNIX_EPOCH},
+    process::Command,
 };
 
 const EXAMPLE: &str = include_str!("../examples/reborrow214.dur");
@@ -74,14 +76,7 @@ fn shared_bytes_cannot_be_upgraded_to_exclusive() {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            env::temp_dir().join(format!("dur-214-mixed-reborrow-{}-{stamp}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur-214-mixed-reborrow"))
     }
 }
 impl Drop for Temp {

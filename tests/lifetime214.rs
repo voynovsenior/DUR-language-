@@ -1,9 +1,11 @@
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::next;
 use std::{
     env, fs,
     path::PathBuf,
-    process::{self, Command},
-    time::{SystemTime, UNIX_EPOCH},
+    process::Command,
 };
 
 const EXAMPLE: &str = include_str!("../examples/lifetime214.dur");
@@ -110,13 +112,7 @@ fn rejects_missing_misplaced_and_unsupported_annotations() {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = env::temp_dir().join(format!("dur-lifetime214-{}-{stamp}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur-lifetime214"))
     }
 }
 impl Drop for Temp {

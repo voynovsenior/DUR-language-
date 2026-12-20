@@ -1,3 +1,6 @@
+
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 use durc::bytecode::{
     self, verify_dur2, Dur2FuelLimit, Dur2Outcome, Dur2Result, Dur2Trap, DUR2_DEFAULT_FUEL,
     DUR2_MAX_FUEL, DUR2_PROFILE_ID,
@@ -5,8 +8,7 @@ use durc::bytecode::{
 use std::{
     env, fs,
     path::PathBuf,
-    process::{self, Command},
-    time::{SystemTime, UNIX_EPOCH},
+    process::Command,
 };
 
 fn literal(n: i64) -> Vec<u8> {
@@ -147,13 +149,7 @@ fn pins_signed_rounding_and_loop_tariff() {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = env::temp_dir().join(format!("dur2-profile-{}-{nanos}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(temp_dir::reserve("dur2-profile"))
     }
 }
 impl Drop for Temp {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check that each draft language heading and roadmap item has a tracked gap."""
+"""Index original spec requirements and detect drift without accepting a release."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -12,26 +13,37 @@ import stable_spec215 as spec
 
 CROSSWALK = "docs/release-crosswalk-2.1.5.json"
 GATES = "docs/stability-gates-2.1.5.json"
-SOURCES = {"specifications/LANGUAGE.md": r"^## (.+)$", "ROADMAP.md": r"^- \[ \] (.+)$"}
+SOURCES = {
+    "specifications/LANGUAGE.md": r"^## (.+)$",
+    "specifications/GRAMMAR.ebnf": r"^([a-z][a-z_-]*)[ \t]*=",
+    "specifications/COMPILER.md": r"^(Rust workspace|DVM|DURchain)\b",
+    "specifications/SECURITY-MODEL.md": r"^(Draft, not a proof|Capabilities must be host-issued)\b",
+    "ROADMAP.md": r"^- \[ \] (.+)$",
+}
 
 
 def audit(repo, commit):
     draft = inventory.inventory(repo, commit)
     data = p.parse(p.blob(repo, commit, CROSSWALK))
     gates = {r["id"] for r in p.tracked_gates(repo, commit, version=spec.VERSION, gates_path=GATES)}
-    p.fields(data, ("schema", "normative", "sources"), "draft crosswalk")
-    p.need(data["schema"] == "dur-2.1.5-release-crosswalk-draft/1"
-           and data["normative"] is False and set(data["sources"]) == set(SOURCES),
-           "expected draft crosswalk against the original language and roadmap")
+    p.fields(data, ("schema", "normative", "sources", "source_sha256"), "draft crosswalk")
+    p.need(data["schema"] == "dur-2.1.5-release-crosswalk-draft/2"
+           and data["normative"] is False and type(data["sources"]) is dict
+           and type(data["source_sha256"]) is dict
+           and set(data["sources"]) == set(data["source_sha256"]) == set(SOURCES),
+           "expected draft crosswalk against all original specifications and the roadmap")
     profiles = {r["profile"]: r["cases"] for r in draft["profiles"]}
     totals = {}
     seen_gates = set()
     for name, pattern in SOURCES.items():
-        raw = p.blob(repo, commit, name).decode("utf-8")
-        topics = re.findall(pattern, raw, flags=re.MULTILINE)
+        raw = p.blob(repo, commit, name)
+        topics = re.findall(pattern, raw.decode("utf-8"), flags=re.MULTILINE)
         rows = data["sources"][name]
-        p.need(topics and len(set(topics)) == len(topics) and
-               [row["topic"] for row in rows] == topics, f"{name}: headings or roadmap items changed")
+        p.need(type(rows) is list and all(type(row) is dict for row in rows), f"{name}: bad topic list")
+        p.need(topics and len(set(topics)) == len(topics)
+               and [row.get("topic") for row in rows] == topics, f"{name}: indexed topics changed")
+        p.need(data["source_sha256"][name] == hashlib.sha256(raw).hexdigest(),
+               f"{name}: source content changed; reconcile the crosswalk before updating its digest")
         totals[name] = len(rows)
         for row in rows:
             p.fields(row, ("topic", "gates", "draft_profiles", "remaining"), "draft crosswalk entry")
@@ -45,7 +57,7 @@ def audit(repo, commit):
                    f"{row['topic']}: state the remaining gap")
             seen_gates.update(ids)
     p.need(len(gates) == 17 and seen_gates == gates, "not all original stable gates are linked")
-    return {"schema": 1, "commit": commit, "tree": draft["tree"], "topics": totals,
+    return {"schema": 2, "commit": commit, "tree": draft["tree"], "topics": totals,
             "mapped_gates": len(seen_gates), "distinct_draft_rules": draft["distinct_draft_rules"],
             "draft_cases": draft["draft_cases"], "normative": False,
             "executed": False, "publish_allowed": False}

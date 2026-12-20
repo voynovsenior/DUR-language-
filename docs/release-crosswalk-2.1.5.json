@@ -1,5 +1,5 @@
 {
-  "schema": "dur-2.1.5-release-crosswalk-draft/1",
+  "schema": "dur-2.1.5-release-crosswalk-draft/2",
   "normative": false,
   "sources": {
     "specifications/LANGUAGE.md": [
@@ -303,6 +303,706 @@
         "draft_profiles": [],
         "remaining": "Mandatory offline boot and hardware/OS integration evidence beyond the emulator."
       }
+    ],
+    "specifications/GRAMMAR.ebnf": [
+      {
+        "topic": "program",
+        "gates": [
+          "language.spec-conformance",
+          "language.modules-visibility-packages"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze the complete top-level declaration vocabulary and every ordering and visibility interaction."
+      },
+      {
+        "topic": "declaration",
+        "gates": [
+          "language.spec-conformance",
+          "language.modules-visibility-packages"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze the complete top-level declaration vocabulary and every ordering and visibility interaction."
+      },
+      {
+        "topic": "import",
+        "gates": [
+          "language.spec-conformance",
+          "language.modules-visibility-packages"
+        ],
+        "draft_profiles": [
+          "scoped-modules-draft",
+          "module-interfaces-draft"
+        ],
+        "remaining": "Settle all qualified path forms and grammar/package boundary, including cycles and unsupported syntax."
+      },
+      {
+        "topic": "module",
+        "gates": [
+          "language.spec-conformance",
+          "language.modules-visibility-packages"
+        ],
+        "draft_profiles": [
+          "scoped-modules-draft",
+          "module-interfaces-draft"
+        ],
+        "remaining": "Settle all qualified path forms and grammar/package boundary, including cycles and unsupported syntax."
+      },
+      {
+        "topic": "path",
+        "gates": [
+          "language.spec-conformance",
+          "language.modules-visibility-packages"
+        ],
+        "draft_profiles": [
+          "scoped-modules-draft",
+          "module-interfaces-draft"
+        ],
+        "remaining": "Settle all qualified path forms and grammar/package boundary, including cycles and unsupported syntax."
+      },
+      {
+        "topic": "function",
+        "gates": [
+          "language.spec-conformance",
+          "language.traits-generics",
+          "language.effects-profiles"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze signature grammar, complete modifier combinations and type-argument, bound and receiver syntax."
+      },
+      {
+        "topic": "modifier",
+        "gates": [
+          "language.spec-conformance",
+          "language.traits-generics",
+          "language.effects-profiles"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze signature grammar, complete modifier combinations and type-argument, bound and receiver syntax."
+      },
+      {
+        "topic": "generics",
+        "gates": [
+          "language.spec-conformance",
+          "language.traits-generics",
+          "language.effects-profiles"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze signature grammar, complete modifier combinations and type-argument, bound and receiver syntax."
+      },
+      {
+        "topic": "parameters",
+        "gates": [
+          "language.spec-conformance",
+          "language.traits-generics",
+          "language.effects-profiles"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze signature grammar, complete modifier combinations and type-argument, bound and receiver syntax."
+      },
+      {
+        "topic": "parameter",
+        "gates": [
+          "language.spec-conformance",
+          "language.traits-generics",
+          "language.effects-profiles"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze signature grammar, complete modifier combinations and type-argument, bound and receiver syntax."
+      },
+      {
+        "topic": "type",
+        "gates": [
+          "language.spec-conformance",
+          "language.traits-generics",
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "ordinary-values-draft",
+          "scalar-arrays-draft",
+          "named-ownership-draft",
+          "generic-enums-draft"
+        ],
+        "remaining": "Specify every contextual type form, nesting, reference forms and expression/type delimiter conflict."
+      },
+      {
+        "topic": "structure",
+        "gates": [
+          "language.spec-conformance",
+          "language.algebraic-types",
+          "language.ownership-borrowing"
+        ],
+        "draft_profiles": [
+          "copy-records-draft",
+          "named-ownership-draft"
+        ],
+        "remaining": "Reconcile record modifiers, generics, field layout and owned field forms with the full draft."
+      },
+      {
+        "topic": "enumeration",
+        "gates": [
+          "language.spec-conformance",
+          "language.algebraic-types",
+          "language.traits-generics"
+        ],
+        "draft_profiles": [
+          "generic-enums-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Reconcile full payload grammar, generics and owned or nested variants."
+      },
+      {
+        "topic": "variant",
+        "gates": [
+          "language.spec-conformance",
+          "language.algebraic-types",
+          "language.traits-generics"
+        ],
+        "draft_profiles": [
+          "generic-enums-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Reconcile full payload grammar, generics and owned or nested variants."
+      },
+      {
+        "topic": "block",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "named-ownership-draft"
+        ],
+        "remaining": "Resolve the complete statement vocabulary, declaration placement and scope/exit interaction."
+      },
+      {
+        "topic": "statement",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "named-ownership-draft"
+        ],
+        "remaining": "Resolve the complete statement vocabulary, declaration placement and scope/exit interaction."
+      },
+      {
+        "topic": "variable",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-constants-draft",
+          "named-ownership-draft"
+        ],
+        "remaining": "Freeze all type inference, initialization, shadowing and ambiguity boundaries for local declarations."
+      },
+      {
+        "topic": "return",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir",
+          "compiler.deterministic-vm"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Complete grammar, expression-context and accepted/rejected exit combinations for every supported profile."
+      },
+      {
+        "topic": "conditional",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir",
+          "compiler.deterministic-vm"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Complete grammar, expression-context and accepted/rejected exit combinations for every supported profile."
+      },
+      {
+        "topic": "while",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir",
+          "compiler.deterministic-vm"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Complete grammar, expression-context and accepted/rejected exit combinations for every supported profile."
+      },
+      {
+        "topic": "for",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir",
+          "compiler.deterministic-vm"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Complete grammar, expression-context and accepted/rejected exit combinations for every supported profile."
+      },
+      {
+        "topic": "loop",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir",
+          "compiler.deterministic-vm"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Complete grammar, expression-context and accepted/rejected exit combinations for every supported profile."
+      },
+      {
+        "topic": "match",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "boolean-match-draft",
+          "generic-enums-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Specify all supported patterns, payload and binding forms, exhaustiveness and owned-payload behavior."
+      },
+      {
+        "topic": "match-arm",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "boolean-match-draft",
+          "generic-enums-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Specify all supported patterns, payload and binding forms, exhaustiveness and owned-payload behavior."
+      },
+      {
+        "topic": "binding-pattern",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "boolean-match-draft",
+          "generic-enums-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Specify all supported patterns, payload and binding forms, exhaustiveness and owned-payload behavior."
+      },
+      {
+        "topic": "assignment",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft",
+          "projected-loans-draft"
+        ],
+        "remaining": "Freeze allowed assignment targets, operator/type matrix and writeback ordering for supported places."
+      },
+      {
+        "topic": "expression",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "logical_or",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "logical_and",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "bit_or",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "bit_xor",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "bit_and",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "equality",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "comparison",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "shift",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "additive",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "product",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft"
+        ],
+        "remaining": "Reconcile the full operator grouping and evaluation rules across types, profiles and backends."
+      },
+      {
+        "topic": "unary",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft",
+          "projected-loans-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Reconcile reference prefixes, calls, projections, payload propagation and all supported atomic literals with the parser."
+      },
+      {
+        "topic": "postfix",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft",
+          "projected-loans-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Reconcile reference prefixes, calls, projections, payload propagation and all supported atomic literals with the parser."
+      },
+      {
+        "topic": "primary",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft",
+          "projected-loans-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Reconcile reference prefixes, calls, projections, payload propagation and all supported atomic literals with the parser."
+      },
+      {
+        "topic": "integer",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "decimal_integer",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "binary_integer",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "octal_integer",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "hex_integer",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "binary_digit",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "octal_digit",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "decimal_digit",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      },
+      {
+        "topic": "hex_digit",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Freeze the exact token and range rules and integrate all malformed and boundary observations into the stable corpus."
+      }
+    ],
+    "specifications/COMPILER.md": [
+      {
+        "topic": "Rust workspace",
+        "gates": [
+          "language.spec-conformance",
+          "language.ownership-borrowing",
+          "language.effects-profiles",
+          "compiler.verified-ir",
+          "compiler.native-abi"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "named-ownership-draft",
+          "module-interfaces-draft"
+        ],
+        "remaining": "Complete stage invariants, backend disposition and supported ABIs; keep trusted FFI out of safe profiles."
+      },
+      {
+        "topic": "DVM",
+        "gates": [
+          "compiler.deterministic-vm",
+          "safety.resource-limits",
+          "compiler.verified-ir",
+          "language.effects-profiles"
+        ],
+        "draft_profiles": [
+          "dur3-source-args-draft",
+          "scalar-core-draft"
+        ],
+        "remaining": "Specify and cross-check full instruction, control-flow, host, transactional, limit and fuel contracts across architectures."
+      },
+      {
+        "topic": "DURchain",
+        "gates": [
+          "ecosystem.reference-projects",
+          "compiler.deterministic-vm",
+          "safety.independent-review"
+        ],
+        "draft_profiles": [
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Validate reference projects separately; transaction fixtures do not establish a production network or physical devices."
+      }
+    ],
+    "specifications/SECURITY-MODEL.md": [
+      {
+        "topic": "Draft, not a proof",
+        "gates": [
+          "language.ownership-borrowing",
+          "compiler.verified-ir",
+          "language.effects-profiles",
+          "safety.independent-review"
+        ],
+        "draft_profiles": [
+          "named-ownership-draft",
+          "projected-loans-draft",
+          "scalar-arrays-draft"
+        ],
+        "remaining": "Complete ownership joins, lifetimes, move paths and destruction; verify safety contracts and independent review."
+      },
+      {
+        "topic": "Capabilities must be host-issued",
+        "gates": [
+          "language.effects-profiles",
+          "safety.resource-limits",
+          "safety.independent-review"
+        ],
+        "draft_profiles": [
+          "dur3-source-args-draft",
+          "storage-metadata-draft",
+          "process-arguments-draft"
+        ],
+        "remaining": "Validate default-denied authority, OS enforcement, all resource bounds and independent review without claiming a proof."
+      }
     ]
+  },
+  "source_sha256": {
+    "specifications/LANGUAGE.md": "31c9bb3eb60824ba2041dcee130276b83a2e4a3badf86b3281226137e8f5e6cb",
+    "ROADMAP.md": "9c7b9fb7a9dc39207e2cb5e816e173d43f4c57ede6d24f648ef3be46b4d95653",
+    "specifications/GRAMMAR.ebnf": "c9de738913c9fd5147c5f02c37ce5871954afe3d63ae0623d8cfe65d9bb7f944",
+    "specifications/COMPILER.md": "b429540d1fd450acc6364a38fbb1b5d4e007e8ebac117ba8cf262880ce48a116",
+    "specifications/SECURITY-MODEL.md": "2ee4582326df27eefa9964cafa94afab9ec39a18980e55c22c42c659f0f82aa8"
   }
 }

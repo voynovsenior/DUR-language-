@@ -48,9 +48,16 @@ it does not run them, infer their normative applicability or verify a gate.
 ## Roadmap trace (not acceptance evidence)
 
 `python3 tools/release/draft_release_crosswalk215.py --commit "$COMMIT"`
-checks that every original language heading and unchecked roadmap item
-has an explicit record in [the draft crosswalk](release-crosswalk-2.1.5.json).
-Each record links to stable gate IDs, any related development fixtures,
-and scope that those fixtures do not cover. The audit reads the exact Git
-tree and fails if a source heading changes or a reference no longer exists.
-It does not execute fixtures, freeze rules or verify any of the 17 gates.
+checks [the draft crosswalk](release-crosswalk-2.1.5.json) against all four
+original specification files and the roadmap. It indexes language
+headings, EBNF productions, architecture and safety sections, and unchecked
+roadmap items. Each entry names existing stable gate IDs, any related
+development fixture families, and the work those fixtures do not cover.
+
+The audit reads the exact Git commit and checks each source's byte digest.
+Edits inside a heading, grammar production, paragraph or comment require
+reconciling the entries before updating the recorded digest; renaming or
+adding an indexed topic also requires changing its entry. An unchanged
+digest is only a revision check. The audit does not claim that linked
+fixture families test every production, execute tests, freeze rules, or
+verify any of the 17 gates.

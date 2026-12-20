@@ -1,5 +1,5 @@
 """Focused tests for offline resolution and exact format-3 lock interoperability."""
-from itertools import product
+from itertools import permutations, product
 import json
 import os
 from pathlib import Path
@@ -65,6 +65,36 @@ class ResolveTest(unittest.TestCase):
                 for command in ("lock", "verify"):
                     subprocess.run([sys.executable, tools / "dur_workspace.py", command, self.root],
                                    capture_output=True, check=True, timeout=30)
+
+    def test_source_inventory_permutations_produce_identical_workspace_config_and_lock(self):
+        pin = self.index({})
+        self.request({})
+        manifest = json.loads(self.req.read_bytes())
+        sources = ["main.dur", "alpha.dur", "beta.dur"]
+        for name in sources[1:]:
+            (self.root / "app" / name).write_bytes(b"// additional source module\n")
+        tools = Path(__file__).resolve().parent
+        args = [sys.executable, tools / "dur_resolve.py", self.root,
+                "--requirements", self.req, "--index", self.reg, "--index-pin", pin]
+        expected = None
+        for order in permutations(sources):
+            self.req.write_bytes(canonical(dict(manifest, sources=list(order))))
+            actual = subprocess.run(args, capture_output=True, timeout=30, check=True).stdout
+            (self.root / "dur.workspace.json").write_bytes(actual)
+            for verb in ("lock", "verify"):
+                subprocess.run([sys.executable, tools / "dur_workspace.py", verb, self.root],
+                               capture_output=True, timeout=30, check=True)
+            pair = actual, (self.root / "dur.lock").read_bytes()
+            if expected is None:
+                expected = pair
+            self.assertEqual(expected, pair, order)
+            self.assertEqual(json.loads(actual)["packages"]["app"]["sources"], sorted(sources))
+        for bad in (["main.dur", "main.dur"], ["main.dur", 1]):
+            self.req.write_bytes(canonical(dict(manifest, sources=bad)))
+            failure = subprocess.run(args, capture_output=True, timeout=30)
+            self.assertEqual((failure.returncode, failure.stdout), (1, b""))
+            self.assertIn(b"DUR offline resolver:", failure.stderr)
+            self.assertNotIn(b"Traceback", failure.stderr)
 
     def test_strict_version_ranges(self):
         edge = requirement("^0.1.4")

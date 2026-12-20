@@ -317,17 +317,20 @@ def get_object(obj, key):
     return obj.get(key) if type(obj) is dict else None
 
 
-def linked_buffers(entry, root, documents):
+def linked_buffers(entry, root, documents, *, entry_only=False):
     chosen = {}
-    for uri, (version, source) in documents.items():
+    for uri, (_, source) in documents.items():
         path = document_path(uri, root)
-        if path is None or not path.is_relative_to(entry.parent):
+        if path is None or not path.is_relative_to(entry.parent) or (entry_only and path != entry):
             continue
-        if path not in chosen or version >= chosen[path][0]:
-            chosen[path] = (version, source)
-    if any(source is None for _, source in chosen.values()):
-        raise ValueError("No current local DUR text buffer")
-    return {path: source.encode("utf-8") for path, (_, source) in chosen.items()}
+        if source is None:
+            raise ValueError("No current local DUR text buffer")
+        # A document version is local to its URI. Do not select stale text
+        # by comparing versions of two spellings of the same local path.
+        if path in chosen and chosen[path] != source:
+            raise ValueError("Conflicting local DUR text buffers")
+        chosen[path] = source
+    return {path: source.encode("utf-8") for path, source in chosen.items()}
 
 
 def project_frame(entry, overlays):
@@ -381,7 +384,6 @@ def serve(incoming, outgoing, checker, entry, root):
     initialized, stopping, last = False, False, None
     pull = formatting = project_overlay = project_session = False
     documents = {}
-    entry_snapshot_key = None
     while True:
         packet = read_packet(incoming)
         if packet is None:
@@ -431,8 +433,6 @@ def serve(incoming, outgoing, checker, entry, root):
                 continue
             if method == "textDocument/didClose":
                 documents.pop(uri, None)
-                if uri == entry_snapshot_key:
-                    entry_snapshot_key = None
                 continue
             if document_path(uri, root) is None:
                 continue
@@ -455,13 +455,13 @@ def serve(incoming, outgoing, checker, entry, root):
                 continue
             # A pull is a view of one current entry graph, even if the
             # requested file is a dependency and reads its text from disk.
-            snapshot = documents.get(entry_snapshot_key)
-            if snapshot is not None and snapshot[1] is None:
-                emit(outgoing, id=identity, error={"code": -32602, "message": "No current local DUR text buffer"})
+            try:
+                overlays = linked_buffers(entry, root, documents, entry_only=not project_overlay)
+            except ValueError as err:
+                emit(outgoing, id=identity, error={"code": -32602, "message": str(err)})
                 continue
             try:
                 if project_overlay:
-                    overlays = linked_buffers(entry, root, documents)
                     if not overlays:
                         report = checker.check()
                     else:
@@ -470,7 +470,7 @@ def serve(incoming, outgoing, checker, entry, root):
                                   else check_overlay(checker.command[0], entry, frame, project=True))
                     current = diagnostic(entry, root, report, project_overlays=overlays)
                 else:
-                    overlay = snapshot[1].encode("utf-8") if snapshot is not None else None
+                    overlay = overlays.get(entry)
                     report = (check_overlay(checker.command[0], entry, overlay)
                               if overlay is not None else checker.check())
                     current = diagnostic(entry, root, report, overlay)
@@ -518,8 +518,6 @@ def serve(incoming, outgoing, checker, entry, root):
                     previous = documents.get(uri)
                     if previous is None or version > previous[0]:
                         documents[uri] = (version, text if valid_text(text) else None)
-                        if path == entry:
-                            entry_snapshot_key = uri
             if pull:
                 continue
             try:

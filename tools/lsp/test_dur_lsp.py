@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -63,6 +64,91 @@ class BridgeTest(unittest.TestCase):
             outgoing.seek(0)
             self.assertIn("diagnosticProvider", read_packet(outgoing)["result"]["capabilities"])
             self.assertEqual(read_packet(outgoing)["result"], {"kind": "full", "items": []})
+
+    def test_entry_alias_close_keeps_other_unsaved_diagnostic_snapshot(self):
+        # Local file URIs can encode an unreserved letter. Versions belong
+        # to individual documents, not to the underlying filesystem path.
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            main = root / "main.dur"
+            main.write_text("int main(){return 42;}", encoding="utf-8")
+            canonical = main.as_uri()
+            alias = canonical[:-8] + "%6dain.dur"
+            bad, clean = "int main(){return missing;}", main.read_text()
+            for interfaces in ({"check_overlay_json"}, {"check_project_overlay_json"}):
+                incoming, outgoing = io.BytesIO(), io.BytesIO()
+                emit(incoming, method="initialize", id=1,
+                     params={"capabilities": {"textDocument": {"diagnostic": {}}}})
+                for uri, version, text in ((canonical, 10, bad), (alias, 1, clean)):
+                    emit(incoming, method="textDocument/didOpen",
+                         params={"textDocument": {"uri": uri, "version": version, "text": text}})
+                def pull(i):
+                    emit(incoming, method="textDocument/diagnostic", id=i,
+                         params={"textDocument": {"uri": canonical}})
+                pull(2)
+                emit(incoming, method="textDocument/didClose", params={"textDocument": {"uri": alias}})
+                pull(3)
+                emit(incoming, method="shutdown", id=4)
+                emit(incoming, method="exit")
+                incoming.seek(0)
+                bad_report = {"ok": False, "diagnostic": {"code": "DUR-E-TYPE", "message": "unknown name",
+                    "primary": {"file": "main.dur", "start": 18, "end": 25}}}
+                def overlay(_, __, data, **kwargs):
+                    self.assertIn(bad.encode(), data)
+                    return bad_report
+                checker = SimpleNamespace(command=["compiler"], check=lambda: {"ok": True})
+                with (self.subTest(interfaces=interfaces),
+                      patch("dur_lsp.supported_interfaces", return_value=interfaces),
+                      patch("dur_lsp.check_overlay", side_effect=overlay)):
+                    self.assertEqual(serve(incoming, outgoing, checker, main, root), 0)
+                    outgoing.seek(0)
+                    self.assertIn("result", read_packet(outgoing))
+                    self.assertEqual(read_packet(outgoing)["error"]["code"], -32602)
+                    [item] = read_packet(outgoing)["result"]["items"]
+                    self.assertEqual(item["code"], "DUR-E-TYPE")
+                    self.assertEqual(item["range"], {"start": {"line": 0, "character": 18},
+                                                     "end": {"line": 0, "character": 25}})
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_alias_diagnostics_match_cli_after_one_buffer_closes(self):
+        compiler = os.environ["DUR_TEST_COMPILER"]
+        script = Path(__file__).with_name("dur_lsp.py").absolute()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            main = root / "main.dur"
+            clean = "int main(){return 42;}"
+            bad = "/* 🦀 */ int main(){return missing;}"
+            main.write_text(clean, encoding="utf-8")
+            direct = subprocess.run([compiler, "check-overlay-json", main], input=bad.encode(),
+                                    capture_output=True, timeout=20)
+            self.assertEqual(direct.returncode, 1)
+            raw = json.loads(direct.stdout)["diagnostic"]
+            self.assertEqual(raw["primary"]["start"], bad.encode().index(b"missing"))
+            uri, alias = main.as_uri(), main.as_uri()[:-8] + "%6dain.dur"
+            stream = io.BytesIO()
+            emit(stream, method="initialize", id=1,
+                 params={"capabilities": {"textDocument": {"diagnostic": {}}}})
+            for name, version, text in ((uri, 10, bad), (alias, 1, clean)):
+                emit(stream, method="textDocument/didOpen",
+                     params={"textDocument": {"uri": name, "version": version, "text": text}})
+            for i in (2, 3):
+                if i == 3:
+                    emit(stream, method="textDocument/didClose", params={"textDocument": {"uri": alias}})
+                emit(stream, method="textDocument/diagnostic", id=i, params={"textDocument": {"uri": uri}})
+            emit(stream, method="shutdown", id=4)
+            emit(stream, method="exit")
+            proc = subprocess.run([sys.executable, "-B", script, "--entry", main, "--compiler", compiler],
+                                  input=stream.getvalue(), capture_output=True, timeout=30)
+            self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+            results = io.BytesIO(proc.stdout)
+            self.assertIn("diagnosticProvider", read_packet(results)["result"]["capabilities"])
+            self.assertEqual(read_packet(results)["error"]["code"], -32602)
+            [item] = read_packet(results)["result"]["items"]
+            self.assertEqual((item["message"], item["code"]), (raw["message"], raw["code"]))
+            unit = len(bad[:bad.index("missing")].encode("utf-16-le")) // 2
+            self.assertEqual(item["range"], {"start": {"line": 0, "character": unit},
+                                             "end": {"line": 0, "character": unit + 7}})
+            self.assertEqual(main.read_text(encoding="utf-8"), clean)
 
     def test_strict_byte_framing_can_read_consecutive_unicode_messages(self):
         stream = io.BytesIO()

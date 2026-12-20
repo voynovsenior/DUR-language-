@@ -187,6 +187,9 @@ def resolve(root, needs_path, index_path, index_pin):
     resolved = {"format": 3, "root": app, "packages": packages}
     # Reuse the existing strict source, total-byte, and lock graph validator.
     snapshot(root, configuration=resolved)
+    # The source list is an inventory, not module evaluation order. Canonicalize
+    # only after validation, without dropping duplicates or coercing bad types.
+    packages[app]["sources"] = sorted(manifest["sources"])
     return resolved
 
 

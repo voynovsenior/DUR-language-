@@ -11,6 +11,7 @@ import native_draft215 as native
 import preflight214 as p
 import profile_partition215 as partition
 import stable_spec215 as spec
+import transaction_review215 as transaction_review
 
 
 def review(repo, commit):
@@ -46,7 +47,8 @@ def review(repo, commit):
             row = {**row, "expected": {**row["expected"], **pair}}
         add(row, path, row["id"])
     interfaces = interface_review.bundle(repo, commit)
-    for key in sorted(inventory.SPECIAL - {"named-ownership", "module-interfaces"}):
+    transactions = transaction_review.bundle(repo, commit)
+    for key in sorted(inventory.SPECIAL - {"named-ownership", "module-interfaces", "dur3-source-args"}):
         profile = profiles[key + "-draft"]
         unresolved.append({"profile": key, "reason": "specialized observation requires lossless adapter",
                            "path": profile["fixtures_path"], "witnesses_by_rule": profile["witnesses_by_rule"]})
@@ -86,6 +88,9 @@ def review(repo, commit):
         "missing_outcomes_in_reusable_cases": limitations,
         "unrepresented_operations": sorted(spec.OPERATIONS - {op for _, op in pairs}),
         # Deliberately separate: specialized contracts are not stable-schema operations.
+        "transaction_review": transactions, "transaction_rules": len(transactions["rules"]),
+        "transaction_cases": len(transactions["cases"]),
+        "transaction_steps": sum(len(row["steps"]) for row in transactions["cases"]),
         "module_interface_review": interfaces, "module_interface_rules": len(interfaces["rules"]),
         "module_interface_cases": len(interfaces["cases"]),
         "specialized_observations": unresolved, "unassigned_profile_observations": unassigned,
@@ -105,7 +110,7 @@ def main():
     except spec.ERRORS as error:
         parser.exit(2, f"freeze review refused: {error}\n")
     if not args.full:
-        for key in ("module_interface_review", "original_topic_gaps", "specialized_observations", "unassigned_profile_observations", "fixture_origin",
+        for key in ("transaction_review", "module_interface_review", "original_topic_gaps", "specialized_observations", "unassigned_profile_observations", "fixture_origin",
                     "fixture_declarations", "draft_rule_operations"):
             del result[key]
     print(json.dumps(result, sort_keys=True))

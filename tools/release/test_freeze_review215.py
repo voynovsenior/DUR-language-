@@ -1,5 +1,6 @@
 """Non-normative fixture assembly must not silently lose provenance or narrow obligations."""
 import copy
+import json
 import unittest
 
 import freeze_review215 as f
@@ -18,7 +19,7 @@ class FreezeReviewTests(unittest.TestCase):
         self.assertEqual(len(r["original_topic_gaps"]), len(f.crosswalk.SOURCES))
         self.assertTrue(all(row["remaining"] for rows in r["original_topic_gaps"].values() for row in rows))
         special = {s["profile"] for s in r["specialized_observations"]}
-        self.assertEqual(special, {"dur3-source-args"})
+        self.assertEqual(special, set())
         self.assertTrue(any(x["profile_rejection"] is None for x in r["unassigned_profile_observations"]))
         self.assertIn("DUR-RECORD-BUDGET", r["missing_outcomes_in_reusable_cases"])
 
@@ -64,6 +65,31 @@ class FreezeReviewTests(unittest.TestCase):
                 altered["commit"] = "0" * 40
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 f.interface_review.check_binding(self.root, self.head, altered)
+
+    def test_transaction_export_keeps_canonical_runtime_receipt_order_after_sorted_json(self):
+        adapter = self.r["transaction_review"]
+        wire = json.loads(json.dumps(adapter, sort_keys=True))
+        rows = f.transaction_review.check_binding(self.root, self.head, wire)
+        original = f.p.parse(f.p.blob(self.root, self.head, adapter["fixtures_path"]))["cases"]
+        self.assertEqual(json.dumps(rows), json.dumps(original))
+        self.assertEqual(set(adapter["rules"]), {r["rule"] for r in rows})
+        self.assertEqual(self.r["transaction_steps"], sum(len(r["steps"]) for r in rows))
+        self.assertTrue(all(not self.r["draft_rule_operations"][r] for r in adapter["rules"]))
+        self.assertTrue(all(adapter[k] is False for k in ("executed", "normative", "publish_allowed")))
+
+    def test_transaction_binding_rejects_lost_inputs_wires_errors_and_state_chain(self):
+        adapter = self.r["transaction_review"]
+        for field in ("wire", "source_error", "legacy", "args", "fuel", "after", "receipt", "state"):
+            altered = copy.deepcopy(adapter)
+            if field in ("wire", "source_error", "legacy"):
+                row = next(r for r in altered["cases"] if r[field])
+                row[field] = None
+            else:
+                step = next(s for r in altered["cases"] for s in r["steps"]
+                            if (s[field] == "previous" if field == "state" else s[field] is not None))
+                step[field] = True
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                f.transaction_review.check_binding(self.root, self.head, altered)
 
     def test_explicit_profile_admission_remains_positive_on_both_sides(self):
         rows = [r for r in self.r["fixture_declarations"] if

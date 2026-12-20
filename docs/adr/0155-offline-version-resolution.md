@@ -22,7 +22,11 @@ authorization, limits and lock checks. The command prints only the
 resolved JSON to standard output as UTF-8 bytes without a BOM, using LF
 line endings, regardless of terminal encoding. Byte-preserving redirection
 thus produces a file readable by the workspace CLI without transcoding.
-Review it before replacing any existing
+The root source list is an unordered inventory, like the source list in a
+portable workspace bundle. Validate the original inventory first (duplicate
+paths remain errors), then emit its ASCII paths in ascending lexical order.
+Input ordering does not alter the resolved config or the lock, and the entry
+point still comes from `dur.project`. Review it before replacing any existing
 config. No network access, package execution, filesystem installation or
 lockfile overwrite occurs during resolution.
 

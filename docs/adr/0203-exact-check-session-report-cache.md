@@ -13,6 +13,11 @@ reuse the previous result. Successful loads with a semantic rejection are
 eligible, including exact diagnostic ranges. Loader failures themselves are
 not cached.
 
+Unlinked trees stay in the syntax cache until a fresh link actually needs
+them. An unchanged session validates source paths and revisions without
+cloning their cached trees. Fresh checks still link modules in dependency
+order, and parser failures retain precedence over errors in later imports.
+
 This reuses a single previous report in each session. The source cache
 still holds at most 64 unlinked syntax entries and 1 MiB of source bytes.
 Its hit/miss counters and the version 1 JSON wire shape are unchanged.

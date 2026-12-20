@@ -318,6 +318,21 @@ fn parse_body(
     result.map_err(|why| LoadError::syntax(file, src, why))
 }
 
+enum UnitBody {
+    // A current request marks every visited path as used. The syntax cache
+    // evicts only unvisited paths, so the entry lives until linking finishes.
+    Cached,
+    Owned(Box<Program>, BTreeSet<String>),
+}
+
+struct PendingUnit {
+    name: Option<String>,
+    file: PathBuf,
+    entry: bool,
+    imports: BTreeSet<String>,
+    body: UnitBody,
+}
+
 impl ParseCache {
     fn begin(&mut self, root: &Path) {
         if self.root.as_deref() != Some(root) {
@@ -364,13 +379,13 @@ impl ParseCache {
         text: String,
         scoped: bool,
         body_start: usize,
-    ) -> Result<(Program, BTreeSet<String>), LoadError> {
+    ) -> Result<UnitBody, LoadError> {
         self.used.insert(file.to_owned());
         self.order.push(file.to_owned());
         if let Some(entry) = self.entries.get(file) {
             if entry.scoped == scoped && entry.text == text {
                 self.stats.hits += 1;
-                return Ok((entry.program.clone(), entry.exports.clone()));
+                return Ok(UnitBody::Cached);
             }
         }
         self.stats.misses += 1;
@@ -390,7 +405,7 @@ impl ParseCache {
                 .find(|f| !self.used.contains(*f))
                 .cloned()
             else {
-                return Ok((program, exports));
+                return Ok(UnitBody::Owned(Box::new(program), exports));
             };
             self.remove(&stale);
         }
@@ -400,11 +415,11 @@ impl ParseCache {
             ParsedBody {
                 scoped,
                 text,
-                program: program.clone(),
-                exports: exports.clone(),
+                program,
+                exports,
             },
         );
-        Ok((program, exports))
+        Ok(UnitBody::Cached)
     }
 }
 
@@ -421,8 +436,7 @@ struct Project<'a> {
     bytes: usize,
     scoped: bool,
     c_abi: Option<&'static str>,
-    units: Vec<module_scope::Unit>,
-    program: Program,
+    units: Vec<PendingUnit>,
 }
 impl Project<'_> {
     fn resolve(&self, rel: &Path) -> Result<PathBuf, String> {
@@ -558,21 +572,15 @@ impl Project<'_> {
         } else {
             None
         };
-        let (mut program, exports) = match self.cache.as_deref_mut() {
-            Some(cache) => cache.parse(rel, src, self.scoped, parsed.body_start),
+        let body = match self.cache.as_deref_mut() {
+            Some(cache) => cache.parse(rel, src, self.scoped, parsed.body_start)?,
             None => {
                 let body =
                     mask_header(src, parsed.body_start).map_err(|why| format!("{here}: {why}"))?;
-                parse_body(rel, &body, self.scoped)
+                let (program, exports) = parse_body(rel, &body, self.scoped)?;
+                UnitBody::Owned(Box::new(program), exports)
             }
-        }?;
-        let source_file = display_source_name(rel);
-        for function in &mut program.functions {
-            function.source_file = Some(source_file.clone());
-        }
-        for method in &mut program.static_methods {
-            method.source_file = Some(source_file.clone());
-        }
+        };
         self.active.push(rel.to_owned());
         let mut height = 1;
         for (byte, import) in &parsed.imports {
@@ -589,48 +597,89 @@ impl Project<'_> {
             height = height.max(1 + h);
         }
         self.active.pop();
-        if let Some(name) = scoped_name {
-            self.units.push(module_scope::Unit {
-                name,
-                file: rel.to_owned(),
-                entry,
-                imports: parsed.imports.into_iter().map(|(_, path)| path).collect(),
-                exports,
-                program,
-            });
-        } else {
-            self.program.traits.append(&mut program.traits);
-            self.program
-                .trait_parents
-                .append(&mut program.trait_parents);
-            self.program
-                .associated_types
-                .append(&mut program.associated_types);
-            self.program
-                .static_methods
-                .append(&mut program.static_methods);
-            self.program.impls.append(&mut program.impls);
-            self.program.structs.append(&mut program.structs);
-            self.program.enums.append(&mut program.enums);
-            self.program.functions.append(&mut program.functions);
-        }
+        self.units.push(PendingUnit {
+            name: scoped_name,
+            file: rel.to_owned(),
+            entry,
+            imports: parsed.imports.into_iter().map(|(_, path)| path).collect(),
+            body,
+        });
         self.heights.insert(rel.to_owned(), height);
         Ok(height)
     }
 
-    fn link(mut self) -> Result<Program, LoadError> {
+    fn link(self) -> Result<Program, LoadError> {
         if let Some(unused) = self.interface_sources.keys().next() {
             return Err(format!("unused separate interface binding for {unused}").into());
         }
-        let mut program = if self.scoped {
-            module_scope::link(self.units, self.program)?
+        let mut units = Vec::new();
+        let mut program = empty_program();
+        for unit in self.units {
+            let (mut source, exports) = match unit.body {
+                UnitBody::Owned(program, exports) => (*program, exports),
+                UnitBody::Cached => {
+                    let body = self
+                        .cache
+                        .as_deref()
+                        .and_then(|cache| cache.entries.get(&unit.file))
+                        .ok_or_else(|| {
+                            "internal error: missing visited syntax cache entry".to_owned()
+                        })?;
+                    (body.program.clone(), body.exports.clone())
+                }
+            };
+            let file = display_source_name(&unit.file);
+            for function in &mut source.functions {
+                function.source_file = Some(file.clone());
+            }
+            for method in &mut source.static_methods {
+                method.source_file = Some(file.clone());
+            }
+            if let Some(name) = unit.name {
+                units.push(module_scope::Unit {
+                    name,
+                    file: unit.file,
+                    entry: unit.entry,
+                    imports: unit.imports,
+                    exports,
+                    program: source,
+                });
+            } else {
+                program.traits.append(&mut source.traits);
+                program.trait_parents.append(&mut source.trait_parents);
+                program
+                    .associated_types
+                    .append(&mut source.associated_types);
+                program.static_methods.append(&mut source.static_methods);
+                program.impls.append(&mut source.impls);
+                program.structs.append(&mut source.structs);
+                program.enums.append(&mut source.enums);
+                program.functions.append(&mut source.functions);
+            }
+        }
+        if self.scoped {
+            program = module_scope::link(units, program)?;
         } else {
-            parse::materialize_defaults(&mut self.program);
-            self.program
-        };
+            parse::materialize_defaults(&mut program);
+        }
         super::associated::normalize_projections(&mut program)?;
         super::generic_records::materialize(&mut program)?;
         Ok(program)
+    }
+}
+
+fn empty_program() -> Program {
+    Program {
+        record_templates: Vec::new(),
+        enum_templates: Vec::new(),
+        traits: Vec::new(),
+        trait_parents: Vec::new(),
+        static_methods: Vec::new(),
+        associated_types: Vec::new(),
+        impls: Vec::new(),
+        structs: Vec::new(),
+        enums: Vec::new(),
+        functions: Vec::new(),
     }
 }
 
@@ -722,18 +771,6 @@ fn gather_project<'a>(
         scoped: false,
         c_abi,
         units: Vec::new(),
-        program: Program {
-            record_templates: Vec::new(),
-            enum_templates: Vec::new(),
-            traits: Vec::new(),
-            trait_parents: Vec::new(),
-            static_methods: Vec::new(),
-            associated_types: Vec::new(),
-            impls: Vec::new(),
-            structs: Vec::new(),
-            enums: Vec::new(),
-            functions: Vec::new(),
-        },
     };
     project.visit(Path::new(name), None)?;
     Ok(project)

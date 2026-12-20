@@ -14,6 +14,7 @@ import spec_matrix as checker
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
     "dur-next": {"check_json", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
+                 "check_deterministic_json", "package_check_deterministic_json",
                  "c_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
     "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text",
@@ -162,6 +163,37 @@ def check_overlay_diagnostics(compiler, folder, env):
         checker.need(message in report["diagnostic"]["message"], "overlay byte error mismatch")
 
 
+def check_deterministic_diagnostics(compiler, folder, env):
+    entry = folder / "main.dur"
+    manifest = folder / "dur.project"
+    saved_entry, saved_manifest = entry.read_bytes(), manifest.read_bytes()
+    standalone = ["check-deterministic-json", entry]
+    package = ["package", "check-deterministic-json", folder]
+    try:
+        for text, stage in (
+            ("int main(){return 42;}", None),
+            ("int main(){return false;}", "type"),
+            ("int unchecked(){float64 v=1.0;return 0;}int main(){return 42;}", "profile"),
+        ):
+            entry.write_text(text, encoding="utf-8")
+            code = int(stage is not None)
+            direct = checker.parse(run(compiler, standalone, folder, env, code))
+            packaged = checker.parse(run(compiler, package, folder, env, code))
+            checker.need(direct == packaged and direct["ok"] is (stage is None),
+                         "deterministic source/package admission diagnostics disagree")
+            if stage is None:
+                checker.need(direct["diagnostic"] is None, "unexpected profile success diagnostic")
+            else:
+                checker.validate_diagnostic_fields(direct["diagnostic"], stage)
+        manifest.write_text("name=invalid\n", encoding="utf-8")
+        error = checker.parse(run(compiler, package, folder, env, code=1))
+        checker.need(error["ok"] is False, "invalid manifest accepted by deterministic check")
+        checker.validate_diagnostic_fields(error["diagnostic"], "project")
+    finally:
+        entry.write_bytes(saved_entry)
+        manifest.write_bytes(saved_manifest)
+
+
 def verify(compiler, vm, suite):
     compiler, vm = compiler.resolve(strict=True), vm.resolve(strict=True)
     env = {k: v for k, v in os.environ.items() if k.upper() not in
@@ -189,6 +221,7 @@ def verify(compiler, vm, suite):
         check_utf8_inputs(compiler, folder, env)
         check_batch_diagnostics(compiler, folder, env)
         check_overlay_diagnostics(compiler, folder, env)
+        check_deterministic_diagnostics(compiler, folder, env)
         provider = folder / "provider.dur"
         provider.write_bytes(b"module lib.math; pub pure int answer(int x){return x+1;}\n")
         contract = "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int"

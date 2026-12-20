@@ -88,9 +88,36 @@ pub fn emit_direct_c11_file(entry: &Path) -> Result<String, String> {
 fn check_deterministic_program(
     program: &mut ast::Program,
 ) -> Result<scalar_ir::VerifiedProgram, String> {
-    check_program(program).map_err(|failure| failure.message)?;
-    deterministic::check(program).map_err(|message| format!("deterministic profile: {message}"))?;
-    scalar_ir::compile(program).map_err(|message| format!("deterministic control flow: {message}"))
+    verified_deterministic_program(program).map_err(|failure| failure.message)
+}
+
+fn verified_deterministic_program(
+    program: &mut ast::Program,
+) -> Result<scalar_ir::VerifiedProgram, Failure> {
+    check_program(program)?;
+    deterministic::check(program)
+        .map_err(|message| Stage::Profile.failure(format!("deterministic profile: {message}")))?;
+    scalar_ir::compile(program)
+        .map_err(|message| Stage::Profile.failure(format!("deterministic control flow: {message}")))
+}
+
+fn check_deterministic_file_with_stage(entry: &Path) -> Result<(), Failure> {
+    let mut program = project::load(entry).map_err(|message| Stage::Load.failure(message))?;
+    verified_deterministic_program(&mut program).map(|_| ())
+}
+
+/// Report deterministic profile admission through the native JSON diagnostic format.
+pub fn check_deterministic_json_file(entry: &Path) -> (String, bool) {
+    diagnostics::check_report(check_deterministic_file_with_stage(entry))
+}
+
+/// Validate a local package and the deterministic profile without a host toolchain.
+pub fn check_deterministic_json_package(directory: &Path) -> (String, bool) {
+    diagnostics::check_report(
+        package_entry(directory)
+            .map_err(|message| Stage::Project.failure(message))
+            .and_then(|entry| check_deterministic_file_with_stage(&entry)),
+    )
 }
 
 /// Check the DUR front-end rules for a bounded, local multi-file project.

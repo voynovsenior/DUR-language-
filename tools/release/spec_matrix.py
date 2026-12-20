@@ -204,6 +204,7 @@ DIAGNOSTIC_CODES = {
     "load": "DUR-E-LOAD",
     "type": "DUR-E-TYPE",
     "ownership": "DUR-E-OWNERSHIP",
+    "profile": "DUR-E-PROFILE",
 }
 
 

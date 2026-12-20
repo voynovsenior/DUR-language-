@@ -11,6 +11,7 @@ pub(super) enum Stage {
     Load,
     Type,
     Ownership,
+    Profile,
 }
 
 impl Stage {
@@ -20,6 +21,7 @@ impl Stage {
             Self::Load => ("load", "DUR-E-LOAD"),
             Self::Type => ("type", "DUR-E-TYPE"),
             Self::Ownership => ("ownership", "DUR-E-OWNERSHIP"),
+            Self::Profile => ("profile", "DUR-E-PROFILE"),
         }
     }
 

@@ -54,3 +54,35 @@ This opt-in 2.1.5 development interface does not change `check-json`.
 It saves parsing for unchanged files, not checking or linking. Use only a
 project under the caller's control as with ordinary local checking. See
 [ADR 0148](adr/0148-local-check-syntax-session.md).
+
+## Several entry files at once
+
+`dur-next check-batch-json ENTRY.dur [ENTRY.dur ...]` checks up to 32 entries.
+Its response has `schema: 1`, an aggregate `ok` boolean, and ordered
+`reports` containing one ordinary check result per argument, including
+duplicates. A failed entry does not skip later checks. If any entry fails,
+the exit status is 1 and stderr remains empty; bad argument counts are usage
+errors instead. Within one batch, byte-identical unlinked syntax can be
+reused without reusing module resolution or visibility.
+
+## Validating an unsaved entry
+
+`dur-next check-overlay-json ENTRY.dur` checks up to 65,536 bytes of UTF-8
+from stdin in place of the existing entry's text. Imports still use the
+local saved project; there is no overlay for dependencies. The command
+neither writes nor creates the entry, and any entry error ranges refer to
+the bytes supplied on stdin.
+
+## Deterministic admission
+
+`dur-next check-deterministic-json ENTRY.dur` (or
+`dur-next package check-deterministic-json DIR`) performs the established
+frontend and deterministic profile checks, including verified control-flow
+admission. It neither builds a binary nor runs it. Ordinary syntax, type
+and ownership failures keep their original stages; deterministic admission
+failures use stage `profile` and code `DUR-E-PROFILE`. The output shape and
+exit status otherwise match `check-json`.
+
+The CLI advertises these interfaces separately in `--protocol-json`.
+An older compiler that lacks one of the keys does not implement that
+command's documented development protocol.

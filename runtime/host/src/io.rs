@@ -3,7 +3,10 @@ use super::results::{
     bytes_fail, bytes_succeed, int_result_from_io, BytesResult, IntResult, DENIED, INVALID_INPUT, IO, LIMIT,
     NOT_FOUND, TIMEOUT,
 };
-use super::{make_bytes, make_text, read_bytes, trap, with_text, Bytes, Text};
+use super::{
+    make_bytes, make_text, portable_key_component as valid_key, read_bytes, trap, with_text, Bytes,
+    Text,
+};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
@@ -147,27 +150,6 @@ fn fs_error(e: io::Error, text: &'static str, missing_code: i64) -> IoFailure {
         _ => IO,
     };
     failure(code, text)
-}
-
-fn valid_key(key: &str) -> bool {
-    let edge = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    let bytes = key.as_bytes();
-    if bytes.is_empty()
-        || bytes.len() > 64
-        || !edge(bytes[0])
-        || !edge(bytes[bytes.len() - 1])
-        || key.contains("..")
-        || !bytes
-            .iter()
-            .all(|&b| edge(b) || matches!(b, b'_' | b'-' | b'.'))
-    {
-        return false;
-    }
-    let stem = key.split('.').next().unwrap_or("");
-    !matches!(stem, "con" | "prn" | "aux" | "nul")
-        && !(stem.len() == 4
-            && (stem.starts_with("com") || stem.starts_with("lpt"))
-            && stem.as_bytes()[3].is_ascii_digit())
 }
 
 fn key(text: Text) -> Result<String, IoFailure> {

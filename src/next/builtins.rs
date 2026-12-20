@@ -259,6 +259,25 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "text_find" => (None, "dur_host::text_find", &[Text, Text], Type::Option(Box::new(Int))),
         "text_starts_with" => (None, "dur_host::text_starts_with", &[Text, Text], Bool),
         "text_ends_with" => (None, "dur_host::text_ends_with", &[Text, Text], Bool),
+        "portable_path_valid" => (None, "dur_host::portable_path_valid", &[Text], Bool),
+        "try_portable_path_join" => (
+            None,
+            "dur_host::try_portable_path_join",
+            &[Text, Text],
+            Type::Option(Box::new(Text)),
+        ),
+        "try_portable_path_parent" => (
+            None,
+            "dur_host::try_portable_path_parent",
+            &[Text],
+            Type::Option(Box::new(Text)),
+        ),
+        "try_portable_path_leaf" => (
+            None,
+            "dur_host::try_portable_path_leaf",
+            &[Text],
+            Type::Option(Box::new(Text)),
+        ),
         "arg_count" => (
             Some("process arguments (arg_count)"),
             "dur_host::cap_io::arg_count",

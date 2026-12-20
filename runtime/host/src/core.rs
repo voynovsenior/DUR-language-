@@ -440,6 +440,97 @@ pub fn text_eq(left: Text, right: Text) -> bool {
     with_text(left, |left| with_text(right, |right| left == right))
 }
 
+const PORTABLE_PATH_BYTES: usize = 256;
+const PORTABLE_PATH_PARTS: usize = 8;
+
+pub(crate) fn portable_key_component(key: &str) -> bool {
+    let edge = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let bytes = key.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 64
+        || !edge(bytes[0])
+        || !edge(bytes[bytes.len() - 1])
+        || key.contains("..")
+        || !bytes
+            .iter()
+            .all(|&b| edge(b) || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return false;
+    }
+    let stem = key.split('.').next().unwrap_or("");
+    !matches!(stem, "con" | "prn" | "aux" | "nul")
+        && !(stem.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.as_bytes()[3].is_ascii_digit())
+}
+
+fn portable_path_parts(value: &str) -> Option<usize> {
+    let mut count = 0;
+    for component in value.split('/') {
+        count += 1;
+        if count > PORTABLE_PATH_PARTS || !portable_key_component(component) {
+            return None;
+        }
+    }
+    Some(count)
+}
+
+pub fn portable_path_valid(value: Text) -> bool {
+    with_text(value, |value| {
+        if value.len() > PORTABLE_PATH_BYTES {
+            return false;
+        }
+        text_pair_charge(value, "");
+        portable_path_parts(value).is_some()
+    })
+}
+
+pub fn try_portable_path_join(left: Text, right: Text) -> Option<Text> {
+    let joined = with_text(left, |left| {
+        with_text(right, |right| {
+            let bytes = left.len().checked_add(right.len())?.checked_add(1)?;
+            if bytes > PORTABLE_PATH_BYTES {
+                return None;
+            }
+            text_pair_charge(left, right);
+            if portable_path_parts(left)? + portable_path_parts(right)? > PORTABLE_PATH_PARTS {
+                return None;
+            }
+            let mut output = String::with_capacity(bytes);
+            output.push_str(left);
+            output.push('/');
+            output.push_str(right);
+            Some(output)
+        })
+    })?;
+    Some(make_text(joined))
+}
+
+fn portable_path_extract(value: Text, parent: bool) -> Option<Text> {
+    let selected = with_text(value, |value| {
+        if value.len() > PORTABLE_PATH_BYTES {
+            return None;
+        }
+        text_pair_charge(value, "");
+        portable_path_parts(value)?;
+        match value.rsplit_once('/') {
+            Some((head, tail)) => Some(if parent { head } else { tail }),
+            None if parent => None,
+            None => Some(value),
+        }
+        .map(str::to_owned)
+    })?;
+    Some(make_text(selected))
+}
+
+pub fn try_portable_path_parent(value: Text) -> Option<Text> {
+    portable_path_extract(value, true)
+}
+
+pub fn try_portable_path_leaf(value: Text) -> Option<Text> {
+    portable_path_extract(value, false)
+}
+
 pub fn print_text(value: Text) -> i64 {
     let result = with_text(value, |value| {
         let stdout = stdio::stdout();
@@ -751,6 +842,68 @@ pub fn ed25519_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> bo
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn portable_path_boundaries_exact_text_and_no_allocation_on_error() {
+        let sizes = [
+            "x".repeat(64),
+            "y".repeat(64),
+            "z".repeat(64),
+            "q".repeat(61),
+        ];
+        let exact = sizes.join("/");
+        assert_eq!(exact.len(), PORTABLE_PATH_BYTES);
+        assert!(portable_path_valid(text_literal(&exact)));
+        assert!(!portable_path_valid(text_literal(&(exact + "q"))));
+        let base = text_literal("a/b/c/d/e/f/g");
+        let leaf = text_literal("data-01.log");
+        let full = try_portable_path_join(base, leaf).unwrap();
+        assert_eq!(read_text(full), "a/b/c/d/e/f/g/data-01.log");
+        assert_eq!(
+            read_text(try_portable_path_parent(full).unwrap()),
+            "a/b/c/d/e/f/g"
+        );
+        assert_eq!(
+            read_text(try_portable_path_leaf(full).unwrap()),
+            "data-01.log"
+        );
+        assert_eq!(
+            read_text(try_portable_path_leaf(leaf).unwrap()),
+            "data-01.log"
+        );
+        assert_eq!(try_portable_path_parent(leaf), None);
+        assert_eq!(try_portable_path_join(full, leaf), None);
+
+        let invalid = [
+            "",
+            "a//b",
+            "a/",
+            "/a",
+            "a/../b",
+            "a/./b",
+            "a/aux.txt",
+            "a/COM1",
+            "c:/a",
+            "a\\b",
+            "a/lpt0",
+            "é",
+            "a/_b",
+            "a/b.",
+            "a/a..b",
+            "a/b/c/d/e/f/g/h/i",
+        ]
+        .map(text_literal);
+        let before = ARENA.with(|arena| arena.borrow().items.len());
+        for value in invalid {
+            assert!(!portable_path_valid(value));
+            assert_eq!(try_portable_path_join(base, value), None);
+            assert_eq!(try_portable_path_parent(value), None);
+            assert_eq!(try_portable_path_leaf(value), None);
+        }
+        assert_eq!(ARENA.with(|arena| arena.borrow().items.len()), before);
+        assert!(portable_key_component("data-01.log"));
+        assert!(!portable_key_component("dir/data-01.log"));
+    }
 
     #[test]
     fn unicode_conversions_preserve_scalars_and_allocate_only_on_success() {

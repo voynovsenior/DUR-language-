@@ -219,6 +219,14 @@
         "main.dur": "int main(){Option<string> x=try_code_point_to_text(65);return 42;}"
       },
       "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Option(Text)"
+    },
+    {
+      "id": "portable-path-text-is-ordinary-host-only",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<string> p=try_portable_path_join(\"a\",\"b\");return 42;}"
+      },
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Option(Text)"
     }
   ]
 }

@@ -57,6 +57,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-TEXT-PATH": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -488,6 +493,29 @@
       }
     },
     {
+      "id": "portable-path-checks-are-pure",
+      "rule": "DUR-TEXT-PATH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){Option<string> p=try_portable_path_join(\"a\",\"b\");\n if(portable_path_valid(\"a/b\")){return 42;}return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "portable-path-does-not-coerce-bytes",
+      "rule": "DUR-TEXT-PATH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){if(portable_path_valid(bytes_from_hex(\"61\"))){return 1;}return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in portable_path_valid argument 1: expected Text, found Bytes"
+      }
+    },
+    {
       "id": "text-measure-byte-and-scalar-units",
       "rule": "DUR-TEXT-MEASURE",
       "operation": "host-runtime",
@@ -681,6 +709,48 @@
         "exit": 0,
         "stdout": "42\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "portable-path-exact-join-parent-and-leaf",
+      "rule": "DUR-TEXT-PATH",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool equals(Option<string> target,string expected){\n     match(target){Option::Some(x)=>{return text_eq(x,expected);},Option::None=>{return false;}}\n }\n pure int main(){\n     if(!equals(try_portable_path_join(\"out/v2\",\"intermediate/data-01.bin\"),\"out/v2/intermediate/data-01.bin\")){return 0;}\n     if(!equals(try_portable_path_parent(\"out/v2/data-01.bin\"),\"out/v2\")){return 0;}\n     if(!equals(try_portable_path_leaf(\"out/v2/data-01.bin\"),\"data-01.bin\")){return 0;}\n     if(!equals(try_portable_path_leaf(\"data-01.bin\"),\"data-01.bin\")){return 0;}\n     match(try_portable_path_parent(\"a\")){Option::Some(_)=>{return 0;},Option::None=>{}}\n     return 42;\n }"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
+      }
+    },
+    {
+      "id": "portable-path-component-and-total-boundaries",
+      "rule": "DUR-TEXT-PATH",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n     if(!portable_path_valid(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\")||portable_path_valid(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\")){return 0;}\n     if(!portable_path_valid(\"a/b/c/d/e/f/g/h\")||portable_path_valid(\"a/b/c/d/e/f/g/h/i\")){return 0;}\n     match(try_portable_path_join(\"a/b/c/d/e\",\"f/g/h/i\")){Option::Some(_)=>{return 0;},Option::None=>{}}\n     return 42;\n }"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
+      }
+    },
+    {
+      "id": "portable-path-no-traversal-normalization-or-result-allocation",
+      "rule": "DUR-TEXT-PATH",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n     if(portable_path_valid(\"a/../b\")||portable_path_valid(\"c:/a\")||portable_path_valid(\"a\\\\b\")||\n        portable_path_valid(\"a/aux.log\")||portable_path_valid(\"a/lpt3\")||portable_path_valid(\"a/é\")||\n        portable_path_valid(\"a//b\")||portable_path_valid(\"/a\")||portable_path_valid(\"a/b.\")){return 0;}\n     string first=\"out\";\n     string bad=\"../log\";\n     for(int i in 0..5000){\n         match(try_portable_path_join(first,bad)){Option::Some(_)=>{return 0;},Option::None=>{}}\n     }\n     return 42;\n }"
+      },
+      "expected": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "42\n"
       }
     }
   ]

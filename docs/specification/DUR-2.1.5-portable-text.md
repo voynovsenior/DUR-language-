@@ -116,6 +116,15 @@ accepts exactly `0` or `[1-9][0-9]{0,19}` in ASCII, and rejects overflow,
 signs, alternate bases, leading zeroes, and whitespace. The full uint64
 range is available without an intervening signed conversion.
 
+### `DUR-TEXT-PATH`
+
+Portable relative path strings use 1–8 slash-separated storage-key
+components, at most 256 bytes total. Valid text is not normalized or
+checked against the host filesystem. Join, parent and leaf return exact
+strings or `None` if invalid; a valid single component has no parent.
+See [ADR 0206](../adr/0206-portable-relative-path-text.md).
+The existing storage capability still accepts only one flat key.
+
 These value operations can be used in a `pure` function. They use the
 hosted value runtime, not a filesystem, network or platform text service.
 Some fixtures use console output outside pure code solely to observe exact

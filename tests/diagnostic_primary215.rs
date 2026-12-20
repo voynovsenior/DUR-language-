@@ -276,3 +276,65 @@ fn linked_calls_keep_the_imported_file_and_written_qualified_name() {
     assert_eq!(session.check_json(&entry).0, direct);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn scoped_call_lookup_errors_point_to_the_written_call_in_each_entry_mode() {
+    let dir = temp_dir::reserve("dur-scoped-callee-load");
+    let entry = dir.join("main.dur");
+    let lib = dir.join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        lib.join("items.dur"),
+        "module lib.items;int hidden(){return 21;}pub int visible(){return 42;}",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("dur.project"),
+        "name = p\nversion = 1.0.0\nentry = main.dur\n",
+    )
+    .unwrap();
+    for (header, written, message) in [
+        ("", "lib.items.visible", "not directly imported"),
+        ("import lib.items;", "lib./* split */items.missing", "has no function 'missing'"),
+        ("import lib.items;", "lib.items.hidden", "is private"),
+        ("", "unknown", "unknown local function"),
+    ] {
+        let source = format!(
+            "module app scoped;{header}\r\n/* café 🦀 */ int main(){{return {written}();}}"
+        );
+        let at = source.find(written).unwrap();
+        fs::write(&entry, &source).unwrap();
+        let direct = durc::next::check_json_file(&entry);
+        load_span(&direct, "main.dur", at, at + 1);
+        assert!(direct.0.contains(message), "{direct:?}");
+        assert_eq!(durc::next::check_json_package(&dir), direct);
+        assert_eq!(durc::next::check_json_overlay(&entry, source.as_bytes()), direct);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn missing_calls_in_imported_trait_defaults_keep_the_library_location() {
+    let dir = temp_dir::reserve("dur-scoped-default-load");
+    let entry = dir.join("main.dur");
+    fs::write(
+        &entry,
+        "module app scoped;import hooks;int main(){return 42;}",
+    )
+    .unwrap();
+    let library = dir.join("hooks.dur");
+    let declaration =
+        "module hooks;\r\n/* Unicode: 🦀 */ pub trait Hook{static int run(Self x){return unknown(x);}}";
+    fs::write(&library, declaration).unwrap();
+    let start = declaration.find("unknown").unwrap();
+    let direct = durc::next::check_json_file(&entry);
+    load_span(&direct, "hooks.dur", start, start + 1);
+    assert!(direct.0.contains("Hook::run default: unknown local function"));
+    let mut session = durc::next::CheckSession::default();
+    assert_eq!(session.check_json(&entry).0, direct);
+    assert_eq!(session.check_json(&entry).0, direct);
+    let repaired = declaration.replace("unknown(x)", "42");
+    fs::write(&library, repaired).unwrap();
+    assert!(session.check_json(&entry).0.1);
+    fs::remove_dir_all(dir).unwrap();
+}

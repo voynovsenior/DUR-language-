@@ -261,6 +261,11 @@ impl LoadError {
         self
     }
 
+    pub(super) fn with_primary(mut self, primary: Option<PrimaryLocation>) -> Self {
+        self.primary = primary;
+        self
+    }
+
     pub(super) fn diagnostic(self) -> Failure {
         let mut failure = Stage::Load.failure(self.message);
         failure.primary = self.primary;
@@ -277,7 +282,7 @@ impl From<String> for LoadError {
     }
 }
 
-fn display_source_name(file: &Path) -> Arc<str> {
+pub(super) fn display_source_name(file: &Path) -> Arc<str> {
     file.components()
         .map(|component| component.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()

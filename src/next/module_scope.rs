@@ -1,8 +1,11 @@
 //! Scoped project symbol resolution before lowering into the existing AST.
+use super::diagnostics::PrimaryLocation;
+use super::project::{display_source_name, LoadError};
 use super::{ast::*, builtins, check, generic_records, parse};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) const MAX_PATH_PARTS: usize = 16;
 pub(super) const MAX_PATH_COMPONENT: usize = 64;
@@ -95,7 +98,17 @@ fn insert_symbol(unit: &Unit, table: &mut Symbols, name: &str, kind: Kind) -> Re
     Ok(())
 }
 
-pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program, String> {
+pub(super) fn link(units: Vec<Unit>, program: Program) -> Result<Program, LoadError> {
+    let point = RefCell::new(None);
+    link_scoped(units, program, &point)
+        .map_err(|message| LoadError::from(message).with_primary(point.into_inner()))
+}
+
+fn link_scoped(
+    mut units: Vec<Unit>,
+    mut program: Program,
+    point: &RefCell<Option<PrimaryLocation>>,
+) -> Result<Program, String> {
     let mut symbols = SymbolTable::new();
     for unit in &units {
         let file = unit.file.display();
@@ -126,6 +139,8 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
         let file = unit.file.display();
         let mut resolver = Resolver {
             name: &unit.name,
+            file: &unit.file,
+            point,
             imports: &unit.imports,
             symbols: &symbols,
             scopes: Vec::new(),
@@ -230,6 +245,8 @@ pub(super) fn link(mut units: Vec<Unit>, mut program: Program) -> Result<Program
 
 struct Resolver<'a> {
     name: &'a str,
+    file: &'a Path,
+    point: &'a RefCell<Option<PrimaryLocation>>,
     imports: &'a BTreeSet<String>,
     symbols: &'a SymbolTable,
     scopes: Vec<BTreeSet<String>>,
@@ -596,8 +613,19 @@ impl Resolver<'_> {
                     self.expression(value)?;
                 }
             }
-            Expr::Call(name, args, _) => {
-                *name = self.call(name)?;
+            Expr::Call(name, args, range) => {
+                *name = self.call(name).inspect_err(|_| {
+                    if range.is_known() && range.end <= 65_536 {
+                        // A named callee starts with an ASCII identifier byte.
+                        *self.point.borrow_mut() = Some(PrimaryLocation {
+                            file: display_source_name(self.file),
+                            range: TextRange {
+                                start: range.start,
+                                end: range.start + 1,
+                            },
+                        });
+                    }
+                })?;
                 for arg in args {
                     self.expression(arg)?;
                 }

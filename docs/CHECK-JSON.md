@@ -39,8 +39,11 @@ more specific range. See [ADR 0213](adr/0213-type-diagnostics-locate-callee.md).
 A load diagnostic from the lexer, parser or module header can also carry a
 single primary range: one original UTF-8 scalar, or an empty range at end
 of input. These ranges identify the original source, including in an imported
-file or in a supplied entry overlay. I/O and malformed UTF-8 do not acquire a
-guessed range. See [ADR 0201](adr/0201-source-syntax-ranges.md).
+file or in a supplied entry overlay. A failed scoped lookup of a named
+call can similarly point to the callee's first original byte. I/O and
+malformed UTF-8 do not acquire a guessed range. See
+[ADR 0201](adr/0201-source-syntax-ranges.md) and
+[ADR 0217](adr/0217-scoped-call-link-diagnostic-points.md).
 These fields do not constitute full parser recovery or per-rule diagnostics.
 Older DUR Next builds do not supply the two
 added fields.

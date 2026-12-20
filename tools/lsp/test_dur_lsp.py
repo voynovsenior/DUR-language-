@@ -303,10 +303,10 @@ class BridgeTest(unittest.TestCase):
             root = Path(work).resolve()
             entry = root / "main.dur"
             dependency = root / "values.dur"
-            saved = "import values; int main(){return answer();}"
-            clean = "int main(){return 42;}"
+            saved = "module app scoped;import values;int main(){return values.answer();}"
+            clean = "module app scoped;int main(){return 42;}"
             broken = ("module values;\r\nint id(int n){return n;}\r\n"
-                      "/* café 🦀 */ int answer(){return id /* gap */ ();}")
+                      "/* café 🦀 */ pub int answer(){return id /* gap */ ();}")
             entry.write_bytes(saved.encode())
             dependency.write_bytes(broken.encode("utf-8"))
             uri = entry.as_uri()
@@ -338,7 +338,7 @@ class BridgeTest(unittest.TestCase):
                     # supported overlay, even when that dependency is queried.
                     emit(p.stdin, method="textDocument/didOpen",
                          params={"textDocument": {"uri": dep_uri, "version": 1,
-                                                  "text": "module values;int answer(){return 42;}"}})
+                                                  "text": "module values;pub int answer(){return 42;}"}})
                     self.assertEqual(pull(3, dep_uri), [original])
                     emit(p.stdin, method="textDocument/didOpen",
                          params={"textDocument": {"uri": uri, "version": 1, "text": clean}})
@@ -362,7 +362,21 @@ class BridgeTest(unittest.TestCase):
                     self.assertEqual(entry.read_bytes(), saved.encode())
                     self.assertEqual(dependency.read_bytes(), broken.encode("utf-8"))
 
-                    emit(p.stdin, method="shutdown", id=10)
+                    unknown = broken.replace("id /* gap */ ()", "missing()")
+                    dependency.write_bytes(unknown.encode("utf-8"))
+                    [linked] = pull(10, dep_uri)
+                    line = unknown.split("\r\n")[-1]
+                    column = len(line[:line.index("missing")].encode("utf-16-le")) // 2
+                    self.assertEqual(linked["code"], "DUR-E-LOAD")
+                    self.assertEqual(linked["range"], {
+                        "start": {"line": 2, "character": column},
+                        "end": {"line": 2, "character": column + 1},
+                    })
+                    [forwarded] = pull(11, uri)
+                    self.assertEqual(forwarded["relatedInformation"][0]["location"],
+                                     {"uri": dep_uri, "range": linked["range"]})
+
+                    emit(p.stdin, method="shutdown", id=12)
                     self.assertIsNone(read_packet(p.stdout)["result"])
                     emit(p.stdin, method="exit")
                     self.assertEqual(p.wait(timeout=10), 0)

@@ -46,6 +46,16 @@ python3 tools/workspace/dur_workspace.py run examples/workspace214 --compiler ./
 Пакетный пример `examples/warehouse215` проверяется через `package check` без Rust.
 С установленным Rust выполните `package run --profile speed examples/warehouse215`: ожидаемый остаток — `35`.
 
+**Пример из двух файлов: расчёт среднего балла.** В папке распакованного архива:
+
+```sh
+./dur-next package check examples/gradebook215
+./dur-next package build examples/gradebook215 gradebook
+./gradebook A B B I
+```
+
+Ответ `333` означает 3,33: незавершённый курс `I` не входит в среднее. Для сборки нужен Rust и зависимости, как указано выше. На Windows используйте `.\dur-next.exe`, при сборке назовите результат `gradebook.exe` и запустите `.\gradebook.exe A B B I`. [Описание примера](examples/gradebook215/README.md).
+
 В поставку с `dur` входит [описание формата D3B1](docs/adr/0082-d3b1-atomic-transaction-batches.md).
 Из папки архива можно проверить атомарное применение двух контрактов без
 Rust и Cargo; команды создают новые файлы и не перезаписывают существующие:

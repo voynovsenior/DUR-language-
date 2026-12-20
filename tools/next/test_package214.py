@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
-from package214 import extract, make_archive
+from package214 import DEV_215_FILES, GRADEBOOK_215, GRADEBOOK_FILES_215, GRADEBOOK_RUNNER_215, extract, make_archive, verify_gradebook
 import zip_lsp215 as editor
 
 
@@ -55,6 +55,26 @@ class Packaging(unittest.TestCase):
         for malformed in (correct[:-1], correct + reply(5), reply(3) + correct, b""):
             with self.subTest(malformed=malformed[:80]), self.assertRaises(ValueError):
                 editor._read_replies(malformed)
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for extracted gradebook smoke")
+    def test_gradebook_from_relocated_zip(self):
+        src = Path(__file__).resolve().parents[2]
+        compiler = Path(os.environ["DUR_TEST_COMPILER"]).resolve(strict=True)
+        executable = "dur-next.exe" if os.name == "nt" else "dur-next"
+        names = {*GRADEBOOK_FILES_215, GRADEBOOK_RUNNER_215}
+        self.assertTrue(names <= set(DEV_215_FILES))
+        files = {executable: compiler, **{n: src / n for n in names}}
+        archive = self.root / "sample.zip"
+        make_archive(archive, files, "pkg", executable)
+        dest = self.root / "relocated sample"
+        extract(archive, dest, {"pkg/" + name for name in files})
+        env = dict(os.environ, CARGO_NET_OFFLINE="true")
+        sans = dict(env, PATH=str(self.root / "no-tools"))
+        pkg = dest / "pkg"
+        verify_gradebook(pkg, pkg / executable, self.root, env, sans)
+        (pkg / GRADEBOOK_215 / "scale.dur").unlink()
+        with self.assertRaises(RuntimeError):
+            verify_gradebook(pkg, pkg / executable, self.root, env, sans)
 
     @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER to exercise an actual ZIP")
     def test_editor_and_compiler_from_relocated_zip(self):

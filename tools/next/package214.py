@@ -29,8 +29,12 @@ EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215
                 "examples/borrowed-receivers215.dur",
                 "examples/projected-record-loans215.dur")
 TYPED_TEXT_215 = "examples/typed_text215.dur"
+GRADEBOOK_215 = "examples/gradebook215"
+GRADEBOOK_RUNNER_215 = "tools/release/gradebook215.py"
+GRADEBOOK_FILES_215 = tuple(f"{GRADEBOOK_215}/{name}" for name in
+                           ("README.md", "dur.project", "main.dur", "scale.dur"))
 DEV_215_FILES = (
-    TYPED_TEXT_215,
+    TYPED_TEXT_215, *GRADEBOOK_FILES_215, GRADEBOOK_RUNNER_215,
     "docs/adr/0127-utf8-byte-validation.md",
     "docs/adr/0130-string-unicode-escapes.md",
     "docs/adr/0201-source-syntax-ranges.md",
@@ -113,6 +117,14 @@ def extract(path, destination, expected):
                 file.chmod(stat.S_IMODE(entry.external_attr >> 16))
 
 
+def verify_gradebook(folder, cli, work, env, sans):
+    # Both the project and its driver come from the extracted archive.
+    check([cli, "package", "check", folder / GRADEBOOK_215], work, sans, "OK")
+    check([sys.executable, "-I", "-B", folder / GRADEBOOK_RUNNER_215, "--compiler", cli],
+          work, env, '{"package_checks": 2, "passed": true, "runtime_cases": 46, "stable_release_verified": false}',
+          timeout=600)
+
+
 def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
     cli = folder / executable
     env = {k: v for k, v in os.environ.items()
@@ -180,6 +192,7 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
         check([text_out, "bytes", "A🦀", "é"], work, sans, "7")
         check([text_out, "scalars", "A🦀", "é"], work, sans, "3")
     if version == "2.1.5-dev":
+        verify_gradebook(folder, cli, work, env, sans)
         typed_text = folder / TYPED_TEXT_215
         check([cli, "check", typed_text], work, sans, "OK")
         check([cli, "run", typed_text], work, env, "42", timeout=600)

@@ -5,61 +5,6 @@ const MAX_FORMATTED_SOURCE: usize = 65_536;
 const INDENT: usize = 4;
 const MAX_INDENT_DEPTH: usize = 64;
 
-#[derive(Clone, Copy)]
-struct Comment {
-    start: usize,
-    end: usize,
-    block: bool,
-}
-
-fn comments(source: &str) -> Vec<Comment> {
-    // The real lexer already checked quoting, comment closure and UTF-8.
-    // These intervals only shield bytes from a layout-only transformation.
-    let bytes = source.as_bytes();
-    let mut ranges = Vec::new();
-    let mut i = 0;
-    while let Some(&head) = bytes.get(i) {
-        if matches!(head, b'"' | b'\'') {
-            i += 1;
-            while let Some(&byte) = bytes.get(i) {
-                i += 1;
-                if byte == head {
-                    break;
-                }
-                if byte == b'\\' {
-                    i += 1;
-                }
-            }
-        } else if bytes.get(i..i + 2) == Some(b"//") {
-            let start = i;
-            i += 2;
-            while bytes.get(i).is_some_and(|&b| b != b'\n') {
-                i += 1;
-            }
-            ranges.push(Comment {
-                start,
-                end: i,
-                block: false,
-            });
-        } else if bytes.get(i..i + 2) == Some(b"/*") {
-            let start = i;
-            i += 2;
-            while i < bytes.len() && bytes.get(i..i + 2) != Some(b"*/") {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            ranges.push(Comment {
-                start,
-                end: i,
-                block: true,
-            });
-        } else {
-            i += 1;
-        }
-    }
-    ranges
-}
-
 fn verify_tokens(
     original: &str,
     before: &[FormatToken],
@@ -85,8 +30,7 @@ fn whitespace(c: char) -> bool {
 /// Format indentation and trailing whitespace outside comments and literals.
 /// Never creates or overwrites a file; lexical bytes and adjacency must match.
 pub fn format_source(source: &str) -> Result<String, String> {
-    let before = format_tokens(source)?;
-    let protected = comments(source);
+    let (before, protected) = format_tokens(source)?;
     let mut token_index = 0;
     let mut comment_index = 0;
     let mut level = 0usize;
@@ -151,11 +95,10 @@ pub fn format_source(source: &str) -> Result<String, String> {
         }
         start = end;
     }
-    let after = format_tokens(&out)?;
+    let (after, new_comments) = format_tokens(&out)?;
     if !verify_tokens(source, &before, &out, &after) {
         return Err("fmt: refusing to change source tokens or operator adjacency".into());
     }
-    let new_comments = comments(&out);
     if !protected
         .iter()
         .zip(&new_comments)

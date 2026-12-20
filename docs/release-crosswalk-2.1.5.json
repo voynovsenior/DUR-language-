@@ -13,7 +13,7 @@
           "ordinary-values-draft",
           "portable-text-draft"
         ],
-        "remaining": "Complete lexical grammar, comment and documentation boundaries, exact invalid input."
+        "remaining": "Finish the full lexical grammar, document whether doc comments attach to declarations, and cover remaining invalid tokens and limits."
       },
       {
         "topic": "Types",

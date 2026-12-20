@@ -2223,6 +2223,60 @@
         "stage": "load",
         "message": "main.dur: byte 21: integer literal out of uint128 range"
       }
+    },
+    {
+      "id": "line-comment-stops-at-lf-not-cr-or-unicode-separator",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){// ignored\rreturn 0;\u2028return 1;\r\nreturn 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "block-ends-at-first-close-and-doc-comment-at-eof",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){/* outer /* not nested */char slash='/';if(slash=='/'){return 42;}return 0;}/// EOF  \t"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "vertical-tab-is-not-source-whitespace",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int\u000bmain(){return 42;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 3: unsupported character"
+      }
+    },
+    {
+      "id": "unterminated-block-offset-after-unicode-doc-line",
+      "rule": "DUR-SCALAR-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/// π и текст\r\nint main(){return 42;}/* открытый"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 44: unterminated block comment"
+      }
     }
   ]
 }

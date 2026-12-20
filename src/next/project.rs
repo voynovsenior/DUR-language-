@@ -24,36 +24,16 @@ struct Header<'a> {
     pos: usize,
 }
 
-fn name_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_'
-}
-fn name_cont(b: u8) -> bool {
-    name_start(b) || b.is_ascii_digit()
-}
-
 impl<'a> Header<'a> {
     fn rest(&self) -> &[u8] {
         &self.src.as_bytes()[self.pos..]
     }
     fn trivia(&mut self) -> Result<(), parse::SyntaxError> {
         loop {
-            let at = self.pos;
             if self.rest().first().is_some_and(u8::is_ascii_whitespace) {
                 self.pos += 1;
-            } else if self.rest().starts_with(b"//") {
-                self.pos += self
-                    .rest()
-                    .iter()
-                    .position(|&b| b == b'\n')
-                    .unwrap_or(self.rest().len());
-            } else if self.rest().starts_with(b"/*") {
-                self.pos += 2;
-                let n = self
-                    .rest()
-                    .windows(2)
-                    .position(|w| w == b"*/")
-                    .ok_or_else(|| parse::error(at, "unterminated block comment"))?;
-                self.pos += n + 2;
+            } else if let Some(range) = parse::comment_at(self.src.as_bytes(), self.pos)? {
+                self.pos = range.end;
             } else {
                 return Ok(());
             }
@@ -61,7 +41,7 @@ impl<'a> Header<'a> {
     }
     fn keyword(&mut self, word: &[u8]) -> bool {
         if self.rest().starts_with(word)
-            && !self.rest().get(word.len()).is_some_and(|&b| name_cont(b))
+            && !self.rest().get(word.len()).is_some_and(|&b| parse::continue_name(b))
         {
             self.pos += word.len();
             true
@@ -74,11 +54,11 @@ impl<'a> Header<'a> {
         loop {
             self.trivia()?;
             let at = self.pos;
-            if !self.rest().first().is_some_and(|&b| name_start(b)) {
+            if !self.rest().first().is_some_and(|&b| parse::start_name(b)) {
                 return Err(parse::error(at, "expected an ASCII module path component"));
             }
             self.pos += 1;
-            while self.rest().first().is_some_and(|&b| name_cont(b)) {
+            while self.rest().first().is_some_and(|&b| parse::continue_name(b)) {
                 self.pos += 1;
             }
             if self.pos - at > MAX_PATH_COMPONENT || parts.len() >= MAX_PATH_PARTS {

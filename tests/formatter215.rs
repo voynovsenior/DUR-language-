@@ -98,3 +98,94 @@ fn cli_formats_without_overwriting_and_check_mode_detects_changes() {
     assert!(verified.status.success(), "{verified:?}");
     assert!(verified.stdout.is_empty() && verified.stderr.is_empty());
 }
+
+#[test]
+fn scoped_headers_bodies_and_formatter_share_exact_comment_boundaries() {
+    let dir = Temp::new();
+    let source = dir.0.join("main.dur");
+    fs::create_dir(dir.0.join("lib")).unwrap();
+    fs::write(
+        dir.0.join("lib/math.dur"),
+        "module/* imported */lib.math;pub int value(){return 21;}",
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("dur.project"),
+        "name=comment_probe\nversion=1.0.0\nentry=main.dur\n",
+    )
+    .unwrap();
+    let program = concat!(
+        "  /// лексика  \t\r\n",
+        "// still comment\rimport ignored;\u{2028}still ignored\r\n",
+        "  module/**/app /* outer /* not nested */ scoped; \r\n",
+        "  import lib/* dot */.// split on LF, not CR\rignored\r\n",
+        "      math;   \r\n",
+        "  int main(){\r\n",
+        "    mut int n=lib.math.value(); \r\n",
+        "    n/* not an operator */<<=1;\r\n",
+        "    char slash='/'; string literal=\"/*not docs*/  \";\r\n",
+        "    return n;   \r\n",
+        "  }  \r\n",
+        "  /// EOF docs  \t"
+    );
+    let formatted = format_source(program).unwrap();
+    assert!(formatted.contains("// split on LF, not CR\rignored\r\n"));
+    assert!(formatted.contains("/* outer /* not nested */"));
+    assert!(formatted.contains("\"/*not docs*/  \""));
+    assert!(formatted.ends_with("/// EOF docs  \t"));
+    assert_eq!(format_source(&formatted).unwrap(), formatted);
+    let check = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .current_dir(&dir.0)
+            .env("PATH", dir.0.join("empty-tools"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for text in [program, &formatted] {
+        fs::write(&source, text).unwrap();
+        for args in [
+            &["check-json", "main.dur"][..],
+            &["package", "check-json", "."][..],
+        ] {
+            let out = check(args);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(
+                out.stdout, b"{\"ok\":true,\"diagnostic\":null}\n",
+                "{out:?}"
+            );
+            assert!(out.stderr.is_empty(), "{out:?}");
+        }
+    }
+
+    for text in [
+        "/// предисловие\r\n/* EOF",
+        "module app;\r\nimport lib./* EOF",
+        "int main(){\r\n    char c='я'; /* EOF",
+    ] {
+        let start = text.find("/*").unwrap();
+        let fmt_error = format_source(text).unwrap_err();
+        assert_eq!(
+            fmt_error,
+            format!("byte {start}: unterminated block comment")
+        );
+        fs::write(&source, text).unwrap();
+        for args in [
+            &["check-json", "main.dur"][..],
+            &["package", "check-json", "."][..],
+        ] {
+            let out = check(args);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert!(out.stderr.is_empty(), "{out:?}");
+            let json = String::from_utf8(out.stdout).unwrap();
+            assert!(json.contains(&format!("main.dur: {fmt_error}")), "{json}");
+            assert!(
+                json.contains(&format!(
+                    r#""file":"main.dur","start":{start},"end":{}"#,
+                    start + 1
+                )),
+                "{json}"
+            );
+        }
+    }
+}

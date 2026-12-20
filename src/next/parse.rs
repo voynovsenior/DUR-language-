@@ -64,11 +64,11 @@ pub(super) fn range_slot_role(name: &str) -> Option<&'static str> {
     }
 }
 
-fn start_name(byte: u8) -> bool {
+pub(super) fn start_name(byte: u8) -> bool {
     byte.is_ascii_alphabetic() || byte == b'_'
 }
 
-fn continue_name(byte: u8) -> bool {
+pub(super) fn continue_name(byte: u8) -> bool {
     start_name(byte) || byte.is_ascii_digit()
 }
 
@@ -426,8 +426,42 @@ pub(super) struct FormatToken {
     pub brace: i8,
 }
 
-pub(super) fn format_tokens(source: &str) -> Result<Vec<FormatToken>, String> {
-    Ok(lex(source)
+#[derive(Clone, Copy)]
+pub(super) struct CommentRange {
+    pub start: usize,
+    pub end: usize,
+    pub block: bool,
+}
+
+/// Recognize trivia at a token boundary; quoted tokens are handled by the lexer.
+pub(super) fn comment_at(bytes: &[u8], start: usize) -> Result<Option<CommentRange>, SyntaxError> {
+    let Some(rest) = bytes.get(start..) else {
+        return Ok(None);
+    };
+    let (length, block) = if let Some(after) = rest.strip_prefix(b"//") {
+        (
+            2 + after.iter().position(|&b| b == b'\n').unwrap_or(after.len()),
+            false,
+        )
+    } else if let Some(after) = rest.strip_prefix(b"/*") {
+        let closes = after
+            .windows(2)
+            .position(|pair| pair == b"*/")
+            .ok_or_else(|| error(start, "unterminated block comment"))?;
+        (4 + closes, true)
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(CommentRange {
+        start,
+        end: start + length,
+        block,
+    }))
+}
+
+pub(super) fn format_tokens(source: &str) -> Result<(Vec<FormatToken>, Vec<CommentRange>), String> {
+    let mut comments = Vec::new();
+    let tokens = lex_observed(source, |range| comments.push(range))
         .map_err(|why| why.to_string())?
         .into_iter()
         .filter_map(|item| {
@@ -445,10 +479,18 @@ pub(super) fn format_tokens(source: &str) -> Result<Vec<FormatToken>, String> {
                 brace,
             })
         })
-        .collect())
+        .collect();
+    Ok((tokens, comments))
 }
 
 fn lex(source: &str) -> Result<Vec<Spanned<'_>>, SyntaxError> {
+    lex_observed(source, |_| {})
+}
+
+fn lex_observed(
+    source: &str,
+    mut record_comment: impl FnMut(CommentRange),
+) -> Result<Vec<Spanned<'_>>, SyntaxError> {
     if source.len() > MAX_SOURCE {
         return Err(error(0, "source limit (65536 bytes)"));
     }
@@ -463,23 +505,12 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, SyntaxError> {
             continue;
         }
         let pair = bytes.get(pos..pos + 2);
-        if pair == Some(b"//") {
-            pos += 2;
-            while bytes.get(pos).is_some_and(|b| *b != b'\n') {
-                pos += 1;
+        if matches!(pair, Some(b"//" | b"/*")) {
+            if let Some(range) = comment_at(bytes, pos)? {
+                pos = range.end;
+                record_comment(range);
+                continue;
             }
-            continue;
-        }
-        if pair == Some(b"/*") {
-            pos += 2;
-            while pos < bytes.len() && bytes.get(pos..pos + 2) != Some(b"*/") {
-                pos += 1;
-            }
-            if pos == bytes.len() {
-                return Err(error(start, "unterminated block comment"));
-            }
-            pos += 2;
-            continue;
         }
         if tokens.len() == MAX_TOKENS {
             return Err(error(start, "token limit (10000)"));

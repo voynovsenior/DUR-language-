@@ -26,7 +26,10 @@ checked at the destination width.
 
 An explicitly typed, whole fixed-array initializer or assignment supplies
 the same context separately to each literal-containing element expression.
-All elements evaluate in source order before an indexing operation.
+Grouping parentheses around the entire literal preserve that context and
+still count toward the normal expression nesting limit. They do not turn
+an index or other projection into an array literal. All elements evaluate
+in source order before an indexing operation.
 
 ### `DUR-NUMCTX-INDEXEDSTORE`
 

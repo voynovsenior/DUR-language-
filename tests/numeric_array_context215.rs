@@ -122,3 +122,27 @@ fn explicit_array_context_covers_simple_and_compound_indexed_stores() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn parenthesized_whole_array_literals_preserve_context_and_depth_limits() {
+    let source = "int main(){mut uint8[1] a=(([21+21]));a=([2*21]);uint8 n=42;if(a[0]==n){return 42;}return 0;}";
+    assert!(
+        durc::next::check(source).is_ok(),
+        "{:?}",
+        durc::next::check(source)
+    );
+    let scalar = "int main(){uint8[1] a=([21+21])[0];return 0;}";
+    let rejected = durc::next::check(scalar).expect_err(scalar);
+    assert!(rejected.contains("initializer a"), "{rejected}");
+
+    let nested = |n: usize| {
+        format!(
+            "int main(){{uint8[1] a={} [42] {}; return 0;}}",
+            "(".repeat(n),
+            ")".repeat(n)
+        )
+    };
+    assert!(durc::next::check(&nested(62)).is_ok());
+    let rejected = durc::next::check(&nested(63)).expect_err("depth limit");
+    assert!(rejected.contains("expression nesting limit"), "{rejected}");
+}

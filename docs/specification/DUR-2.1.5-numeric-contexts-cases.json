@@ -280,6 +280,30 @@
         "stdout": "",
         "stderr": "DUR: execution trap: index out of bounds\n"
       }
+    },
+    {
+      "id": "whole-array-parentheses-retain-return-context",
+      "rule": "DUR-NUMCTX-EXPRESSION",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "uint8[1] f(){return (([20+22]));}int main(){uint8[1] a=f();return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "whole-array-parentheses-retain-store-context",
+      "rule": "DUR-NUMCTX-EXPRESSION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut uint8[1] a=(( [21+21] ));a=([2*21]);uint8 n=42;if(a[0]==n){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
     }
   ]
 }

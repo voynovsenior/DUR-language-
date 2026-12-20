@@ -720,35 +720,53 @@ impl<'a> Parser<'a> {
         Ok(Some(Measured::leaf(expr)))
     }
 
-    fn array_ends_before(&self, end: Token<'a>) -> bool {
-        if self.peek() != Token::Sym("[") {
-            return false;
+    fn array_literal_parentheses(&self) -> Option<usize> {
+        let start = self.pos;
+        let mut literal = start;
+        while self.token_at(literal) == Token::Sym("(") {
+            literal += 1;
         }
+        if self.token_at(literal) != Token::Sym("[") {
+            return None;
+        }
+        let wrappers = literal - start;
         let mut depth = 1usize;
-        for (i, spanned) in self.tokens.iter().enumerate().skip(self.pos + 1) {
+        for (i, spanned) in self.tokens.iter().enumerate().skip(literal + 1) {
             match spanned.token {
                 Token::Sym("[") => depth += 1,
                 Token::Sym("]") => {
                     depth -= 1;
                     if depth == 0 {
-                        return self.token_at(i + 1) == end;
+                        let after = i + 1;
+                        return ((after..after + wrappers)
+                            .all(|at| self.token_at(at) == Token::Sym(")"))
+                            && self.token_at(after + wrappers) == Token::Sym(";"))
+                            .then_some(wrappers);
                     }
                 }
                 _ => {}
             }
         }
-        false
+        None
     }
 
     fn contextual_value(&mut self, integer: Option<(ContextNumeric, bool)>) -> Result<Expr, String> {
-        match integer {
-            Some((kind, false)) => Ok(self.expr_with_numeric_context(1, 0, Some(kind))?.expr),
-            Some((kind, true)) if self.array_ends_before(Token::Sym(";")) => {
-                let byte = self.take().byte;
-                Ok(self.array_literal(byte, 0, Some(kind))?.expr)
-            }
-            _ => Ok(self.expr(1, 0)?.expr),
+        if let Some((kind, false)) = integer {
+            return Ok(self.expr_with_numeric_context(1, 0, Some(kind))?.expr);
         }
+        if let Some((kind, true)) = integer {
+            if let Some(wrappers) = self.array_literal_parentheses() {
+                self.guard_depth(wrappers, "expression")?;
+                self.pos += wrappers;
+                let byte = self.take().byte;
+                let value = self.array_literal(byte, wrappers, Some(kind))?.expr;
+                for _ in 0..wrappers {
+                    self.sym(")")?;
+                }
+                return Ok(value);
+            }
+        }
+        Ok(self.expr(1, 0)?.expr)
     }
 
     fn cursor(&self) -> Spanned<'a> {

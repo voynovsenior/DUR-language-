@@ -1832,3 +1832,34 @@ fn contextual_uint_literals_preserve_full_width_and_reject_bad_contexts() {
         assert!(String::from_utf8_lossy(&rejected.stderr).contains(expected),"{rejected:?} {source}");
     }
 }
+
+#[test]
+fn grouping_preserves_standalone_procedure_calls_but_not_value_discard() {
+    let dir = Temp::new();
+    let src = dir.0.join("main.dur");
+    fs::write(
+        dir.0.join("helper.dur"),
+        "module helper;pub void add(mut ref int x){*x=*x+1;}",
+    ).unwrap();
+    fs::write(
+        &src,
+        "module app scoped;import helper;int main(){mut int x=41;((helper.add(mut ref x)));return x;}",
+    ).unwrap();
+    let out = cli("run", None, &src);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+
+    for (body, reason) in [
+        ("((value()));", "standalone procedure call"),
+        ("(value() + 1);", "expected standalone function call"),
+        ("(1,2);", "expected standalone function call"),
+        ("(touch(42));", "argument"),
+    ] {
+        fs::write(&src, format!(
+            "int value(){{return 42;}} void touch(bool b){{}} int main(){{{body}return 0;}}"
+        )).unwrap();
+        let bad = cli("check-json", None, &src);
+        assert_eq!(bad.status.code(), Some(1), "{body}: {bad:?}");
+        assert!(String::from_utf8_lossy(&bad.stdout).contains(reason), "{body}: {bad:?}");
+    }
+}

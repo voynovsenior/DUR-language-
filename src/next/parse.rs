@@ -2139,14 +2139,16 @@ impl<'a> Parser<'a> {
             });
         }
 
-        // A name followed by a call delimiter may be a procedure
-        // statement. Qualified named type declarations still fall back
-        // to the declaration grammar when the tentative expression fails.
-        if matches!(self.peek(), Token::Name(name) if !reserved(name))
-            && matches!(self.next_token(), Token::Sym("(" | "." | ":"))
+        // A grouped expression cannot introduce a type declaration. Grouping
+        // does not change whether the final expression is a procedure call.
+        // Qualified names remain ambiguous with named type declarations.
+        let grouped = self.peek() == Token::Sym("(");
+        if grouped
+            || (matches!(self.peek(), Token::Name(name) if !reserved(name))
+                && matches!(self.next_token(), Token::Sym("(" | "." | ":")))
         {
             let at = self.pos;
-            let immediate = self.next_token() == Token::Sym("(");
+            let unambiguous = grouped || self.next_token() == Token::Sym("(");
             match self.expr(1, 0) {
                 Ok(Measured {
                     expr: expr @ Expr::Call(..),
@@ -2155,8 +2157,8 @@ impl<'a> Parser<'a> {
                     self.sym(";")?;
                     return Ok(Stmt::CallStatement(expr));
                 }
-                Err(message) if immediate => return Err(message),
-                Ok(_) if immediate => return Err(self.fail("expected standalone function call")),
+                Err(message) if unambiguous => return Err(message),
+                Ok(_) if unambiguous => return Err(self.fail("expected standalone function call")),
                 _ => self.pos = at,
             }
         }

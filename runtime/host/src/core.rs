@@ -180,22 +180,13 @@ pub fn bytes_len(value: Bytes) -> i64 {
     with_bytes(value, |data| data.len() as i64)
 }
 
-fn index(index: i64) -> usize {
-    usize::try_from(index).unwrap_or_else(|_| trap("bytes index out of bounds"))
-}
-
 pub fn bytes_get(value: Bytes, at: i64) -> i64 {
-    with_bytes(value, |data| match data.get(index(at)) {
-        Some(&byte) => i64::from(byte),
-        None => trap("bytes index out of bounds"),
-    })
+    bytes_get_raw(value, at).unwrap_or_else(|| trap("bytes index out of bounds"))
 }
 
 pub fn bytes_slice(value: Bytes, start: i64, end: i64) -> Bytes {
-    let copied = with_bytes(value, |data| match data.get(index(start)..index(end)) {
-        Some(slice) => slice.to_vec(),
-        None => trap("bytes slice out of bounds"),
-    });
+    let copied = bytes_slice_raw(value, start, end)
+        .unwrap_or_else(|| trap("bytes slice out of bounds"));
     make_bytes(copied)
 }
 

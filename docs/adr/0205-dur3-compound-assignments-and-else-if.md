@@ -17,3 +17,10 @@ source nesting limit as its explicitly nested equivalent.
 There are no new bytecode instructions, state slots, or fuel prices.
 Overflow, zero division and fuel exhaustion still roll back the entire
 transaction. The older portable source commands do not acquire either form.
+
+The development oracle `tools/release/dur3_shorthand_oracle215.py`
+compares the two source forms' bytes and checks signed arithmetic with
+independent Python integers on native Linux x64 and ARM64. It asserts
+expected fuel exhaustion, true arithmetic traps, unmodified inputs and
+exact successful output snapshots. This is development evidence, not a
+stable acceptance receipt.

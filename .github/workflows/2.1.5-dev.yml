@@ -93,6 +93,11 @@ jobs:
         run: python3 -B tools/release/integer_cast_matrix215.py --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare scalar operator grouping with an independent model
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/integer_precedence_oracle215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Compare ordinary compile-time integer operations against a separate model
         if: runner.os == 'Linux'
         run: python3 -B tools/release/integer_width_oracle215.py --compiler target/release/dur-next --constants --seed 732

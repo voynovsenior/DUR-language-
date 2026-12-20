@@ -27,7 +27,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | fmt [--check] FILE.dur | fmt --stdin | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | emit-direct-c11 FILE.dur | build-direct-c11 FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-batch-json FILE.dur [FILE.dur ...] | check-session FILE.dur | fmt [--check] FILE.dur | fmt --stdin | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | emit-direct-c11 FILE.dur | build-direct-c11 FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -169,6 +169,31 @@ fn check_session(
         output.flush()?;
     }
     unreachable!("request limit exits loop")
+}
+
+const MAX_CHECK_BATCH_ENTRIES: usize = 32;
+
+fn check_batch_json(entries: &[OsString], output: &mut impl Write) -> io::Result<bool> {
+    if !(1..=MAX_CHECK_BATCH_ENTRIES).contains(&entries.len()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "check-batch-json requires 1..=32 entry files",
+        ));
+    }
+    let mut reports = Vec::with_capacity(entries.len());
+    let mut accepted = true;
+    for entry in entries {
+        let (report, success) = durc::next::check_json_file(Path::new(entry));
+        reports.push(report);
+        accepted &= success;
+    }
+    writeln!(
+        output,
+        "{{\"schema\":1,\"ok\":{accepted},\"reports\":[{}]}}",
+        reports.join(",")
+    )?;
+    output.flush()?;
+    Ok(accepted)
 }
 
 fn format_input(input: impl Read) -> Result<(String, String), Box<dyn Error>> {
@@ -678,6 +703,11 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
             let (report, good) = durc::next::check_json_file(Path::new(file));
             println!("{report}");
             if !good {
+                process::exit(1);
+            }
+        }
+        [cmd, entries @ ..] if cmd == "check-batch-json" => {
+            if !check_batch_json(entries, &mut io::stdout().lock())? {
                 process::exit(1);
             }
         }

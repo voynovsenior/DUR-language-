@@ -1713,12 +1713,15 @@ impl<'a> Parser<'a> {
         let ty = match self.take().token {
             Token::Name("int" | "int64") => Type::Int,
             Token::Name("bool") => Type::Bool,
-            _ => return Err(error(start, "const local type must be int, int64 or bool")),
+            Token::Name(name) if NarrowInt::from_source(name).is_some() => {
+                Type::Narrow(NarrowInt::from_source(name).expect("narrow integer spelling"))
+            }
+            _ => return Err(error(start, "const local type must be int, int64 or bool, or a supported narrow integer")),
         };
         let name = self.name()?;
         self.sym("=")?;
         let at = self.cursor().byte;
-        let expr = self.expr(1, 0)?.expr;
+        let expr = self.contextual_value(numeric_context(&ty))?;
         self.sym(";")?;
         let resolver = |ident: &str| {
             self.binding_scopes

@@ -5,12 +5,13 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import tempfile
 import threading
 import time
 
-from bench import measurement
+from bench import digest, measurement
 from edit_workload215 import ENTRY, PROVIDER, make_corpus, no_toolchain, unique, write_revision
 
 
@@ -66,10 +67,43 @@ class Client:
 
 
 STAGES = ("unchanged", "local_body_edit", "stale_signature", "fix_consumer")
+LARGE_WORKERS = 49
+LARGE_STATEMENTS_PER_FILE = 2_000
 
 
-def run(compiler, modules, samples, directory):
-    base, body, signature = make_corpus(modules)[0]
+def make_large_corpus():
+    """100,000 real assignment lines within the existing project limits."""
+    files = {}
+    main = ["module app scoped;", "import settings;"]
+    calls = ["int main(){", "mut int total=0;"]
+    for index in range(LARGE_WORKERS):
+        name = f"worker_{index:02}"
+        main.append(f"import {name};")
+        calls.append(f"total+={name}.score();")
+        statement = (f"a+={index % 9 + 1};\n").encode("ascii")
+        files[f"{name}.dur"] = (f"module {name};\npub int score(){{\nmut int a=0;\n".encode("ascii")
+                                + statement * LARGE_STATEMENTS_PER_FILE
+                                + b"return a;\n}\n")
+    entry = ("\n".join(main + calls) + "\nreturn settings.bias(total);\n}\n").encode("ascii")
+    header = b"module settings;\npub int bias(int n){\nmut int a=n;\n"
+    body_code = b"a+=1;\n" * LARGE_STATEMENTS_PER_FILE
+    tail = b"return a;\n}\n"
+    files[ENTRY] = entry
+    files[PROVIDER] = header + body_code + tail
+    edited = body_code.replace(b"a+=1;", b"a+=2;", 1)
+    body = {**files, PROVIDER: header + edited + tail}
+    signature_header = header.replace(b"bias(int n)", b"bias(int n,int delta)")
+    signature = {**body,
+                 PROVIDER: signature_header + edited + b"return a+delta;\n}\n",
+                 ENTRY: entry.replace(b"settings.bias(total)", b"settings.bias(total,3)")}
+    return files, body, signature
+
+
+def run(compiler, modules, samples, directory, *, large=False, commit=None):
+    if commit is not None and not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise ValueError("--compiler-commit requires a full lowercase commit SHA")
+    identity = {"sha256": digest(compiler), "operator_reported_commit": commit}
+    base, body, signature = make_large_corpus() if large else make_corpus(modules)[0]
     stale = {**body, PROVIDER: signature[PROVIDER]}
     stages = dict(zip(STAGES, (base, body, stale, signature)))
     env = no_toolchain(directory / "no-external-tools", os.environ)
@@ -105,6 +139,11 @@ def run(compiler, modules, samples, directory):
                 expected_ok = label != "stale_signature"
                 if warm[1] != cold[1] or warm[1]["ok"] is not expected_ok:
                     raise ValueError(f"{label}: stale/incorrect report: {warm!r} vs {cold!r}")
+                diagnostic = warm[1].get("diagnostic")
+                if not expected_ok and (not isinstance(diagnostic, dict)
+                        or diagnostic.get("stage") != "type"
+                        or "expected 2, found 1" not in diagnostic.get("message", "")):
+                    raise ValueError(f"{label}: expected the stale consumer arity diagnostic: {warm[1]!r}")
                 if (warm[2]["misses"], warm[2]["hits"], warm[2]["files"]) != (delta, files-delta, files):
                     raise ValueError(f"{label}: unexpectedly reused or rechecked syntax: {warm[2]!r}")
                 for key, value in (("fresh", cold[0]), ("session", warm[0])):
@@ -112,10 +151,14 @@ def run(compiler, modules, samples, directory):
                 caches[label] = warm[2]
     finally:
         client.close()
+    if digest(compiler) != identity["sha256"]:
+        raise ValueError("measured compiler changed during the run")
     return {
         "schema": "dur-check-session-measurement/1",
+        "compiler": {**identity, "version": version.stdout.decode("ascii").strip()},
         "modules": files,
-        "workers": modules,
+        "workers": LARGE_WORKERS if large else modules,
+        **({"fixture": "100k-assignment-lines", "assignment_lines": 100_000} if large else {}),
         "source_bytes": sum(map(len, base.values())),
         "source_lines": sum(data.count(b"\n") for data in base.values()),
         "samples": samples,
@@ -132,14 +175,19 @@ def run(compiler, modules, samples, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
-    parser.add_argument("--modules", type=int, default=24)
+    parser.add_argument("--compiler-commit", help="operator-reported exact commit of the compiler")
+    fixture = parser.add_mutually_exclusive_group()
+    fixture.add_argument("--modules", type=int)
+    fixture.add_argument("--large", action="store_true", help="check 100,000 assignment lines in 51 files")
     parser.add_argument("--samples", type=int, default=20)
     args = parser.parse_args()
-    if not (4 <= args.modules <= 32 and 3 <= args.samples <= 41):
+    modules = 24 if args.modules is None else args.modules
+    if not (4 <= modules <= 32 and 3 <= args.samples <= 41):
         parser.error("modules must be 4..32 and samples 3..41")
     try:
         with tempfile.TemporaryDirectory(prefix="dur-215-check-session-") as tmp:
-            report = run(args.compiler.resolve(strict=True), args.modules, args.samples, Path(tmp))
+            report = run(args.compiler.resolve(strict=True), modules, args.samples, Path(tmp),
+                         large=args.large, commit=args.compiler_commit)
         print(json.dumps(report, sort_keys=True))
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         print(json.dumps({"error": str(err), "stable_release_verified": False}, sort_keys=True))

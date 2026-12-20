@@ -27,6 +27,16 @@ jobs:
         run: python3 tools/perf/transaction214.py --dur target/release/dur --compiler-commit "$GITHUB_SHA" --samples 21 --output dur3-perf.json
       - name: Measure verified scoped project checks before and after edits
         run: python3 tools/perf/edit_workload215.py --compiler target/release/dur-next --compiler-commit "$GITHUB_SHA" --samples 21 --output dur-edit-perf.json
+      - name: Observe 100,000 assignment lines through the persistent checker
+        if: github.ref == 'refs/heads/dev/dur-2.1.5-readiness'
+        run: python3 tools/perf/check_session215.py --compiler target/release/dur-next --compiler-commit "$GITHUB_SHA" --large --samples 11 > dur-check-session-large.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.ref == 'refs/heads/dev/dur-2.1.5-readiness'
+        with:
+          name: DUR-dev-check-session-large-linux-${{ github.run_attempt }}
+          path: dur-check-session-large.json
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: DUR-dev-perf-linux-${{ github.run_attempt }}

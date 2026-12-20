@@ -222,6 +222,22 @@ rejection, and checks reuse counters before reporting timings.
 This local comparison includes fresh-process startup and excludes the
 one-time session startup; it is not a release regression threshold.
 
+For a separate large, check-only workload:
+
+```sh
+python3 tools/perf/check_session215.py --compiler target/release/dur-next --large --samples 11
+```
+
+The large fixture contains 100,000 assignment lines in 51 scoped files, not
+padding or comments. It edits one statement in the provider, removes the
+consumer's compatibility by changing provider arity, then fixes the client.
+Every warm check must agree with the fresh CLI (including the exact stale
+consumer error). The fixture requires a single syntax-cache miss at every
+edit and no misses on an unchanged request. It does not measure native
+code generation or claim general incremental type-checking or a verified
+release performance budget. The dev performance workflow retains its
+observations separately.
+
 ### Direct scalar native backends
 
 ```sh

@@ -754,6 +754,64 @@
         "stdout": "",
         "stderr": "DUR: arithmetic trap: division by zero\n"
       }
+    },
+    {
+      "id": "array-projection-512-valid-index",
+      "rule": "DUR-ARRAY-PROJECTION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int edge(int[64] a,int i){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int over(int[64] a,int i,int[1] spare){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int main(){return edge([6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6],0);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "array-projection-512-bounds-trap",
+      "rule": "DUR-ARRAY-PROJECTION",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int edge(int[64] a,int i){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int over(int[64] a,int i,int[1] spare){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int main(){return edge([6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6],64);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: execution trap: index out of bounds\n"
+      }
+    },
+    {
+      "id": "array-projection-513-valid-index",
+      "rule": "DUR-ARRAY-PROJECTION",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int edge(int[64] a,int i){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int over(int[64] a,int i,int[1] spare){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int main(){return over([6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6],0,[0]);}",
+        "dur.project": "name=projection\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "array-projection-513-bounds-trap",
+      "rule": "DUR-ARRAY-PROJECTION",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "main.dur": "int edge(int[64] a,int i){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int over(int[64] a,int i,int[1] spare){return a[i]+a[0]+a[0]+a[0]+a[0]+a[0]+a[0];} int main(){return over([6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6],64,[0]);}",
+        "dur.project": "name=projection\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: execution trap: index out of bounds\n"
+      }
     }
   ]
 }

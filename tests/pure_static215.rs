@@ -155,3 +155,36 @@ fn dormant_defaults_cannot_hide_undeclared_calls_wrong_arity_or_direct_effects()
     );
     dir.fail("check", "type mismatch");
 }
+
+#[test]
+fn dormant_pure_defaults_check_declared_exclusive_receiver_edges() {
+    let dir = Project::new();
+    let reader = "trait Reader{static int take(mut ref Self x);}
+                  impl Reader for int{static int take(mut ref int x){return *x;}}";
+    // The effect is determined solely by Reader::take's signature, not by whether
+    // Route has an implementation, or whether the selected Reader body mutates x.
+    for extra in ["", "impl Route for int{static int calc(int n){return n;}}"] {
+        dir.put("main.dur", &format!(
+            "trait Route{{pure static int calc(Self n){{mut int x=42;
+             if(false){{return Reader::int::take(mut ref x);}}return x;}}}}
+             {reader} {extra} int main(){{return 42;}}"
+        ));
+        dir.fail("check", "Reader::take -> exclusive reference parameter");
+        dir.fail("check-json", "DUR-E-TYPE");
+        dir.fail("emit-rust", "Reader::take -> exclusive reference parameter");
+    }
+    for (contract, borrow, mutability) in [("pure ", "ref", ""), ("", "mut ref", "mut ")] {
+        dir.put("main.dur", &format!(
+            "trait Reader{{static int take({borrow} Self x);}}
+             impl Reader for int{{static int take({borrow} int x){{return *x;}}}}
+             trait Route{{{contract}static int calc(Self n){{{mutability}int x=42;
+             return Reader::int::take({borrow} x);}}}}
+             impl Route for int{{}} int main(){{return Route::int::calc(0);}}"
+        ));
+        let out = dir.cli("check", false);
+        assert!(out.status.success(), "{out:?}");
+        let out = dir.cli("run", true);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+}

@@ -156,3 +156,26 @@ fn missing_ambiguous_malformed_or_wrong_exact_projections_fail_closed() {
     );
     dir.check("public declaration exposes private trait");
 }
+
+#[test]
+fn recursive_copy_tuple_positions_normalize_exact_concrete_members() {
+    let dir = Project::new();
+    let definitions = "trait Value{type Out;}
+        impl Value for int{type Out=bool;}
+        impl Value for bool{type Out=int;}";
+    let program = format!("{definitions}
+        Tuple<<int as Value>::Out,Tuple<<bool as Value>::Out>> pair(){{
+            return (true,(42,));
+        }}
+        int read(Tuple<bool,Tuple<<bool as Value>::Out>> arg){{
+            Tuple<<bool as Value>::Out> inner = arg.1;
+            if(arg.0){{return inner.0;}}return 0;
+        }}
+        int main(){{return read(pair());}}");
+    dir.put("main.dur", &program);
+    dir.run_42();
+    dir.put("main.dur", &program.replace("return (true,(42,));", "return (true,(false,));"));
+    dir.check("type mismatch");
+    dir.put("main.dur", &program.replace("<bool as Value>::Out", "<float64 as Value>::Out"));
+    dir.check("no linked impl of Value for float64");
+}

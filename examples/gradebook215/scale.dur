@@ -1,0 +1,20 @@
+module scale;
+
+// One grade, no rounding: an incomplete course has no grade points yet.
+pub pure Result<Option<int>, int> parse(string grade) {
+    if (text_eq(grade, "I")) {
+        return Result<Option<int>, int>::Ok(Option<int>::None);
+    }
+    int value = points(grade);
+    if (value < 0) { return Result<Option<int>, int>::Err(2); }
+    return Result<Option<int>, int>::Ok(Option<int>::Some(value));
+}
+
+pure int points(string grade) {
+    if (text_eq(grade, "A")) { return 4; }
+    if (text_eq(grade, "B")) { return 3; }
+    if (text_eq(grade, "C")) { return 2; }
+    if (text_eq(grade, "D")) { return 1; }
+    if (text_eq(grade, "F")) { return 0; }
+    return -1;
+}

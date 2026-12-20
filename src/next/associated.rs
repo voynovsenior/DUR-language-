@@ -164,6 +164,16 @@ pub(super) fn check_default_calls(
                     context()
                 ));
             }
+            // This effect belongs to the declared parameter boundary itself:
+            // no Self instantiation or inspection of the selected body is needed.
+            if signature.pure
+                && matches!(method.params.first(), Some((StaticType::SelfRef(true), _)))
+            {
+                return Err(format!(
+                    "pure {} has external effect: {owner}::{member} -> exclusive reference parameter",
+                    context()
+                ));
+            }
         }
         if signature.pure {
             if let Some(effect) = super::builtins::resolve(name).and_then(|b| b.external_effect) {
@@ -428,6 +438,11 @@ impl<'a> Projections<'a> {
                 }
             }
             Type::RecordRef(name, _) => self.resolve_nominal(name)?,
+            Type::Tuple(items) => {
+                for item in items {
+                    self.resolve_type(item)?;
+                }
+            }
             Type::Array(inner, _) | Type::Option(inner) => self.resolve_type(inner)?,
             Type::Result(ok, err) => {
                 self.resolve_type(ok)?;

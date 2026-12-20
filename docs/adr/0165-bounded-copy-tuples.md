@@ -16,3 +16,8 @@ type nesting follows the existing bounded standard type limit.
 Ordinary native lowering uses checked Rust tuple values. This slice does
 not admit affine members, tuple ownership patterns, tuple fields as
 borrowable places, tuple equality, FFI layout or deterministic VM support.
+
+Ordinary concrete associated projections (ADR 0108) in a tuple annotation
+normalize to their unique linked scalar type before checking the tuple's
+Copy shape, including inside nested tuple positions. This adds no cast
+and does not weaken scope, coherence, or payload limits.

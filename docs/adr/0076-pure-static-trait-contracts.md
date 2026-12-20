@@ -26,7 +26,9 @@ Even a dormant default (no inheriting implementation) must refer to declared
 static members with the exact argument count, including calls inside dead
 branches and to forward declarations. Names refer to the declaring trait,
 not to its supertraits. A dormant pure default cannot directly call a
-known external-effect intrinsic. The checker still does not fabricate a
+known external-effect intrinsic or directly call a declared static method with
+an exclusive receiver. The latter is a signature-level effect under ADR 0058,
+even for a read-only implementation. The checker still does not fabricate a
 scalar instantiation: argument and result types, existence of a concrete
 implementation, and indirect effects are checked for each inherited body,
 not for every hypothetical type/override.

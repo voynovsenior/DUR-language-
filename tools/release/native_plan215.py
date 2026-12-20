@@ -43,11 +43,12 @@ def fixtures(raw, known_rules):
 
 def source(family):
     if family == "array":
-        # One 64-cell parameter and seven 64-cell materialized reads.
-        # The eighth read crosses the limit without invalidating the source.
-        exact = "+".join(["a[0]"] * 7)
-        return (f"int edge(int[64] a){{return {exact};}}\n"
-                f"int over(int[64] a){{return {exact}+a[0];}}\n"
+        # Match the runtime witnesses: seven 64-cell reads plus the single
+        # 64-cell array parameter = 512. Add an otherwise unused one-cell
+        # array parameter for 513; the expression and dynamic index stay equal.
+        exact = "+".join(["a[i]"] + ["a[0]"] * 6)
+        return (f"int edge(int[64] a,int i){{return {exact};}}\n"
+                f"int over(int[64] a,int i,int[1] spare){{return {exact};}}\n"
                 "int main(){return 42;}\n")
 
     # Two 32-cell parameter slots and seven pairs of 32-cell materialized

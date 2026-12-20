@@ -92,6 +92,13 @@ inclusive. An over-limit function falls back to the checked AST rather
 than rejecting the program; other functions can still use verified IR.
 This is not a host stack/RSS bound or a change to runtime ticks.
 
+Paired runtime fixtures use a 64-cell parameter and seven full-array reads
+for exactly 512 projected cells. An otherwise identical helper adds one unused
+one-cell array parameter for 513 cells. Both accept the source; a valid
+index returns 42 on both paths, and index 64 produces the same bounds trap
+and no standard output on both paths. The trap is an execution observation,
+not a source rejection for exceeding the renderer budget.
+
 The stable-format fixtures exercise the source and package CLI, including
 exact type/load diagnostics with an empty PATH and real debug/speed
 binaries. Run `python3 tools/release/native_draft215.py --tranche scalar-arrays --compiler /path/to/dur-next`.

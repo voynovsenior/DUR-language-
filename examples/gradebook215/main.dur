@@ -1,0 +1,30 @@
+module gradebook scoped;
+import scale;
+
+int main() {
+    match (arg_count()) {
+        Option::None => { return -1; },
+        Option::Some(n) => {
+            mut int sum = 0;
+            mut int completed = 0;
+            for (int i in 0..n) {
+                match (arg_text(i)) {
+                    Option::None => { return -1; },
+                    Option::Some(grade) => {
+                        match (scale.parse(grade)) {
+                            Result::Err(code) => { return -code; },
+                            Result::Ok(value) => {
+                                match (value) {
+                                    Option::None => {},
+                                    Option::Some(p) => { sum += p; completed += 1; },
+                                }
+                            },
+                        }
+                    },
+                }
+            }
+            if (completed == 0) { return -3; }
+            return 100 * sum / completed;
+        },
+    }
+}

@@ -326,6 +326,76 @@ fn c_harness_links_and_matches_native_with_scoped_traps() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "requires an x64 MSVC developer prompt; run with --include-ignored"
+)]
+fn flat_import_exports_and_traps_work_from_a_standalone_c_caller() {
+    let dir = Fixture::new();
+    fs::create_dir(dir.0.join("lib")).unwrap();
+    let imported = dir.put(
+        "lib/math.dur",
+        "module lib.math; int quotient(int a, int b) { return a / b; }",
+    );
+    let entry = dir.put(
+        "entry.dur",
+        "import lib.math; int answer(int n) { return quotient(n, 2); } int main() { return 7; }",
+    );
+    let lib = dir.0.join("published library");
+    success(
+        dur()
+            .arg("build-c")
+            .arg(&entry)
+            .arg("project")
+            .arg(&lib)
+            .output()
+            .unwrap(),
+    );
+    // Moving the published outputs and removing the sources must not break C linkage.
+    let moved = dir.0.join("standalone client inputs");
+    fs::rename(&lib, &moved).unwrap();
+    fs::remove_file(imported).unwrap();
+    let missing = dur()
+        .arg("build-c")
+        .arg(&entry)
+        .arg("project")
+        .arg(&lib)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert!(missing.stdout.is_empty(), "{missing:?}");
+    let missing_path = Path::new("lib").join("math.dur");
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains(missing_path.to_str().unwrap()),
+        "{missing:?}"
+    );
+    assert!(!lib.exists(), "failed build published a partial library");
+    fs::remove_file(entry).unwrap();
+    let harness = dir.put(
+        "caller.c",
+        r#"#include "dur_abi_v1_project.h"
+#include <stdio.h>
+int main(void) {
+    dur_abi_v1_result direct = dur_abi_v1_project_quotient(-43, 2);
+    dur_abi_v1_result trap = dur_abi_v1_project_quotient(84, 0);
+    dur_abi_v1_result via_entry = dur_abi_v1_project_answer(84);
+    if (direct.status != DUR_ABI_V1_OK || direct.value != -21 ||
+        trap.status != DUR_ABI_V1_ARITHMETIC || trap.value != 0 ||
+        via_entry.status != DUR_ABI_V1_OK || via_entry.value != 42) return 1;
+    puts("flat imports: OK");
+    return 0;
+}
+"#,
+    );
+    let exe = dir.0.join(format!("client{}", env::consts::EXE_SUFFIX));
+    link_c_caller(&moved, &harness, &exe, "dur_abi_v1_project");
+    assert_eq!(
+        success(Command::new(exe).output().unwrap()).trim(),
+        "flat imports: OK"
+    );
+}
+
+#[test]
 fn a_library_does_not_need_a_cli_entry_and_never_overwrites() {
     let dir = Fixture::new();
     let src = dir.put("lib.dur", "bool positive(int a){return a > 0;}");

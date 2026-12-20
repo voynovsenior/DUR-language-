@@ -110,6 +110,13 @@ int main(void) {
   locally from an x64 Native Tools terminal, use
   `cargo test --locked --release --test c_abi -- --include-ignored`.
 
+The two-file flat-import test builds one archive with a local imported function
+and an entry-file wrapper, then moves the artifact directory and removes the DUR
+sources before compiling and running a C caller. It checks both exports, trap
+status and recovery, and that rebuilding with a missing import publishes no
+new archive. This is not separate module compilation or linking multiple Rust
+runtimes; each claimed target still needs its own native run.
+
 The targets and response-file mechanism follow the
 [Rust macOS target documentation](https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html)
 [Microsoft x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention),

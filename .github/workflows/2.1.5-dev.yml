@@ -93,6 +93,11 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/typed_inventory215.py --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare scoped sparse inventory with an independent model
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/sparse_inventory215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Exercise local editor diagnostics over stdio
         run: ${{ matrix.python }} -B tools/lsp/test_dur_lsp.py
         env:
@@ -139,6 +144,13 @@ jobs:
       - name: Exercise exact ordinary numeric loans and named return origins
         if: runner.os == 'Linux'
         run: python3 -B tools/release/native_draft215.py --tranche numeric-loans --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Verify ordinary numeric-context and integer-map semantics
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B tools/release/native_draft215.py --tranche numeric-contexts --compiler target/release/dur-next
+          python3 -B tools/release/native_draft215.py --tranche int-map --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Exercise concrete generic enums and exhaustive matches

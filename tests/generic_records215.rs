@@ -119,7 +119,7 @@ fn rejects_bad_templates_arguments_and_cross_instance_assignments() {
         ),
         (
             "struct X<T>{T a;} int main(){ X<Bytes> p = X<int>{a:1}; return 0; }",
-            "arguments must be int",
+            "arguments must be ordinary scalars",
         ),
         (
             "struct X<T>{T a;} int main(){ X<int,bool> p = X<int>{a:1}; return 0; }",

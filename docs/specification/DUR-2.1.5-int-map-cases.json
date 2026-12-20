@@ -1,0 +1,107 @@
+{
+  "schema": "int-map-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-IMAP-SNAPSHOT": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ],
+    "DUR-IMAP-LIMITS": [
+      "check-accept",
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "signed-boundary-keys",
+      "rule": "DUR-IMAP-SNAPSHOT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){IntMap a=int_map_new();IntMap b=int_map_set(a,-9223372036854775808,42);return int_map_len(b);}"
+      },
+      "expected": null
+    },
+    {
+      "id": "key-types-are-not-implicitly-converted",
+      "rule": "DUR-IMAP-SNAPSHOT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){IntMap a=int_map_new();IntMap b=int_map_set(a,true,42);return int_map_len(b);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in int_map_set argument 2: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "updating-a-branch-does-not-rewrite-older-handles",
+      "rule": "DUR-IMAP-SNAPSHOT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){IntMap a=int_map_new();IntMap b=int_map_set(a,-1,42);IntMap c=int_map_remove(b,-1);if(int_map_len(a)!=0||int_map_len(c)!=0){return 0;}match(int_map_get(b,-1)){Option::Some(x)=>{return x;},Option::None=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "limits-are-runtime-not-static-loop-policy",
+      "rule": "DUR-IMAP-LIMITS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut IntMap m=int_map_new();for(int index in 0..1025){m=int_map_set(m,index,index);}return int_map_len(m);}"
+      },
+      "expected": null
+    },
+    {
+      "id": "exactly-1024-entries-succeed",
+      "rule": "DUR-IMAP-LIMITS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut IntMap m=int_map_new();for(int index in 0..1024){m=int_map_set(m,index,index);}return int_map_len(m);}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "1024\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "1025th-entry-stops-before-publication",
+      "rule": "DUR-IMAP-LIMITS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut IntMap m=int_map_new();for(int index in 0..1025){m=int_map_set(m,index,index);}return int_map_len(m);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: int map entry limit\n"
+      }
+    },
+    {
+      "id": "many-rewrites-exhaust-history-with-one-key",
+      "rule": "DUR-IMAP-LIMITS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut IntMap m=int_map_new();for(int index in 0..3000){m=int_map_set(m,0,index);}return int_map_len(m);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: int map history limit\n"
+      }
+    }
+  ]
+}

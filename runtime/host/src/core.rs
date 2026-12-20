@@ -295,6 +295,58 @@ pub(crate) fn decimal_text_to_int_raw(value: Text) -> Option<i64> {
     })
 }
 
+const TEXT_COMPOSITION_BUDGET: usize = 32 << 20;
+thread_local! {
+    static TEXT_WORK_LEFT: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(TEXT_COMPOSITION_BUDGET)
+    };
+}
+
+fn text_pair_charge(left: &str, right: &str) -> usize {
+    let both = left.len().checked_add(right.len())
+        .unwrap_or_else(|| trap("text operation size overflow"));
+    TEXT_WORK_LEFT.with(|fuel| {
+        let remaining = fuel.get().checked_sub(both.max(1))
+            .unwrap_or_else(|| trap("text operation byte budget"));
+        fuel.set(remaining);
+    });
+    both
+}
+
+pub fn text_concat(left: Text, right: Text) -> Text {
+    let data = with_text(left, |left| with_text(right, |right| {
+        let len = text_pair_charge(left, right);
+        bounded(len);
+        let mut data = String::with_capacity(len);
+        data.push_str(left);
+        data.push_str(right);
+        data
+    }));
+    make_text(data)
+}
+
+pub fn text_find(value: Text, pattern: Text) -> Option<i64> {
+    with_text(value, |value| with_text(pattern, |pattern| {
+        text_pair_charge(value, pattern);
+        let byte = value.find(pattern)?;
+        Some(value[..byte].chars().count() as i64)
+    }))
+}
+
+pub fn text_starts_with(value: Text, prefix: Text) -> bool {
+    with_text(value, |value| with_text(prefix, |prefix| {
+        text_pair_charge(value, prefix);
+        value.starts_with(prefix)
+    }))
+}
+
+pub fn text_ends_with(value: Text, suffix: Text) -> bool {
+    with_text(value, |value| with_text(suffix, |suffix| {
+        text_pair_charge(value, suffix);
+        value.ends_with(suffix)
+    }))
+}
+
 pub fn text_eq(left: Text, right: Text) -> bool {
     with_text(left, |left| with_text(right, |right| left == right))
 }
@@ -741,5 +793,22 @@ mod tests {
                 "{case}: {err}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod text_composition_tests {
+    use super::*;
+
+    #[test]
+    fn exact_scalar_search_preserves_normalization_and_matches_empty_pattern() {
+        let left = text_literal("A🦀");
+        let text = text_concat(left, text_literal("e\u{301}"));
+        assert_eq!(read_text(left), "A🦀");
+        assert_eq!(text_find(text, text_literal("e\u{301}")), Some(2));
+        assert_eq!(text_find(text, text_literal("é")), None);
+        assert_eq!(text_find(text, text_literal("")), Some(0));
+        assert!(text_starts_with(text, text_literal("A🦀")));
+        assert!(text_ends_with(text, text_literal("\u{301}")));
     }
 }

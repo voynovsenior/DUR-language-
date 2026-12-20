@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -75,7 +76,16 @@ def main():
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as err:
         print(json.dumps({**state, "passed": False, "error": str(err)}, sort_keys=True))
         return 2
-    print(json.dumps({**state, "passed": True, "witnesses": result}, sort_keys=True))
+    telemetry = {}
+    if os.name == "posix" and sys.platform == "linux":
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        telemetry = {
+            "peak_child_rss_kib": usage.ru_maxrss,
+            "total_child_cpu_us": round((usage.ru_utime + usage.ru_stime) * 1_000_000),
+        }
+    print(json.dumps({**state, "passed": True, "witnesses": result, "telemetry": telemetry}, sort_keys=True))
     return 0
 
 

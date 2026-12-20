@@ -213,6 +213,10 @@ pub fn resolve(name: &str) -> Option<Builtin> {
             BytesResult,
         ),
         "text_eq" => (None, "dur_host::text_eq", &[Text, Text], Bool),
+        "text_concat" => (None, "dur_host::text_concat", &[Text, Text], Text),
+        "text_find" => (None, "dur_host::text_find", &[Text, Text], Type::Option(Box::new(Int))),
+        "text_starts_with" => (None, "dur_host::text_starts_with", &[Text, Text], Bool),
+        "text_ends_with" => (None, "dur_host::text_ends_with", &[Text, Text], Bool),
         "print_text" => (
             Some("console output (print_text)"),
             "dur_host::print_text",

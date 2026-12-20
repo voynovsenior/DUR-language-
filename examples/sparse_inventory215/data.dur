@@ -1,0 +1,5 @@
+module data;
+
+pub BytesResult read(StorageReadCap authority) {
+    return storage_read_with(authority, "inventory");
+}

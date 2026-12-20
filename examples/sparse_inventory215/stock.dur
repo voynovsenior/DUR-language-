@@ -1,0 +1,49 @@
+module stock;
+
+pub struct Snapshot {
+    IntMap stock;
+    int units;
+}
+
+pub Result<Snapshot,int> replay(Bytes raw) {
+    int len = bytes_len(raw);
+    if (len < 3) { return Result<Snapshot,int>::Err(31); }
+    int rows = bytes_get(raw, 2);
+    if (bytes_get(raw, 0) != 73 || bytes_get(raw, 1) != 50 || rows > 64 || len != 3+rows*10) {
+        return Result<Snapshot,int>::Err(31);
+    }
+    mut IntMap current = int_map_new();
+    mut int units = 0;
+    for (int row in 0..rows) {
+        int base = 3 + row*10;
+        int kind = bytes_get(raw, base);
+        int amount = bytes_get(raw, base+9);
+        if (amount == 0) { return Result<Snapshot,int>::Err(32); }
+        IntResult parsed = try_i64_from_be(bytes_slice(raw, base+1, base+9));
+        if (!int_result_ok(parsed)) { return Result<Snapshot,int>::Err(31); }
+        int key = int_result_or(parsed, 0);
+        mut int prior = 0;
+        match (int_map_get(current, key)) {
+            Option::Some(value) => { prior = value; },
+            Option::None => {}
+        }
+        if (kind == 0) {
+            current = int_map_set(current, key, prior+amount);
+            units += amount;
+        } else {
+            if (kind != 1) { return Result<Snapshot,int>::Err(33); }
+            if (amount > prior) { return Result<Snapshot,int>::Err(34); }
+            units -= amount;
+            if (amount == prior) {
+                current = int_map_remove(current, key);
+            } else {
+                current = int_map_set(current, key, prior-amount);
+            }
+        }
+    }
+    return Result<Snapshot,int>::Ok(Snapshot{stock:current,units:units});
+}
+
+pub int summary(Snapshot s) {
+    return s.units*1000 + int_map_len(s.stock);
+}

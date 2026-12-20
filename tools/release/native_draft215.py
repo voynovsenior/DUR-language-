@@ -25,9 +25,11 @@ TRANCHES = {
     "shallow-scalar-sums": r"DUR-ISUM-[A-Z]+",
     "ordinary-values": r"DUR-VALUES-[A-Z]+",
     "numeric-loans": r"DUR-NUMREF-[A-Z]+",
+    "numeric-contexts": r"DUR-NUMCTX-[A-Z]+",
+    "int-map": r"DUR-IMAP-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
-EXECUTION = {"portable-text": "host-runtime"}
+EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime"}
 
 
 def tranche(key, doc, definition):

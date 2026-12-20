@@ -42,3 +42,41 @@ fn bounded_int_map_preserves_branches_and_checks_key_types() {
     assert!(result.stderr.is_empty(), "{result:?}");
     assert_eq!(String::from_utf8_lossy(&result.stdout).replace("\r\n","\n"),"42\n");
 }
+
+#[test]
+fn map_entry_and_retained_history_limits_trap_separately() {
+    let dir = temp_dir::reserve("dur-map-quotas");
+    let cli = env!("CARGO_BIN_EXE_dur-next");
+    let mut cases = Vec::new();
+    for (stem, upper, key, expected) in [
+        ("entries", 1025, "index", "int map entry limit"),
+        ("history", 3000, "0", "int map history limit"),
+    ] {
+        let src = dir.join(format!("{stem}.dur"));
+        let exe = dir.join(if cfg!(windows) { format!("{stem}.exe") } else { stem.into() });
+        let source = format!(
+            "int main(){{mut IntMap m=int_map_new();for(int index in 0..{upper}){{m=int_map_set(m,{key},index);}}return int_map_len(m);}}"
+        );
+        assert!(check(&source).is_ok(), "{:?}", check(&source));
+        fs::write(&src, source).unwrap();
+        cases.push((src, exe, expected));
+    }
+    let mut command = Command::new(cli);
+    command.args(["build-batch", "--profile", "speed"]);
+    for (src, exe, _) in &cases {
+        command.arg(src).arg(exe);
+    }
+    let built = command.output().unwrap();
+    assert!(built.status.success(), "{built:?}");
+    assert!(built.stderr.is_empty(), "{built:?}");
+    for (_, exe, marker) in cases {
+        let ran = Command::new(exe).output().unwrap();
+        assert_eq!(ran.status.code(), Some(1), "{ran:?}");
+        assert!(ran.stdout.is_empty(), "{ran:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stderr).replace("\r\n", "\n"),
+            format!("DUR runtime error: {marker}\n")
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

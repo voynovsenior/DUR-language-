@@ -469,7 +469,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "bad: cannot infer type parameter T: it must appear directly or within Option/Result in a formal parameter"
+        "message": "bad: cannot infer type parameter T: it must appear directly or within Option/Result/Tuple in a formal parameter"
       }
     },
     {

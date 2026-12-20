@@ -1,0 +1,119 @@
+{
+  "schema": "numeric-contexts-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-NUMCTX-LOCAL": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-NUMCTX-REF": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "shadowed-int-does-not-inherit-byte-context",
+      "rule": "DUR-NUMCTX-LOCAL",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut byte score=0;{mut int score=0;score=256;}score=42;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "byte-context-rejects-one-past-maximum",
+      "rule": "DUR-NUMCTX-LOCAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut byte level=0;level=256;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 34: integer literal out of uint8 range"
+      }
+    },
+    {
+      "id": "no-implicit-conversion-of-typed-rhs",
+      "rule": "DUR-NUMCTX-LOCAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut byte level=0;int x=42;level=x;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in assignment to level: expected Narrow(U8), found Int"
+      }
+    },
+    {
+      "id": "wide-array-and-small-compound-assignment",
+      "rule": "DUR-NUMCTX-LOCAL",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut byte n=39;n+=3;byte want=42;mut uint64[2] x=[0,0];x=[18446744073709551615,42];uint64 top=18446744073709551615;if(n==want&&x[0]==top){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "exclusive-wide-referent-context",
+      "rule": "DUR-NUMCTX-REF",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut uint128 v=0;mut ref uint128 r=mut ref v;*r=340282366920938463463374607431768211455;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "shared-reference-write-stays-invalid",
+      "rule": "DUR-NUMCTX-REF",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut byte n=0;ref byte r=ref n;*r=42;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: dereference assignment requires a mutable scalar reference: r"
+      }
+    },
+    {
+      "id": "source-conflict-check-is-unchanged",
+      "rule": "DUR-NUMCTX-REF",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut uint64 n=0;mut ref uint64 r=mut ref n;n=2;uint64 seen=*r;return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'n'"
+      }
+    },
+    {
+      "id": "binary32-mutable-reference-assignment",
+      "rule": "DUR-NUMCTX-REF",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut float32 v=0.0;mut ref float32 r=mut ref v;*r=42.0;float32 target=42.0;if(*r==target){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "schema": "wide-float-casts-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-WFLOAT-CAST": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "explicit-float-to-int128-is-admitted",
+      "rule": "DUR-WFLOAT-CAST",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 v=42.0;Result<int128,CastError> n=cast<int128>(v);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "implicit-int128-to-float-is-rejected",
+      "rule": "DUR-WFLOAT-CAST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int128 v=42;float64 result=v;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer result: expected Float, found Wide(I128)"
+      }
+    },
+    {
+      "id": "unsigned128-high-float-does-not-saturate",
+      "rule": "DUR-WFLOAT-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 v=340282366920938463463374607431768211456.0;match(cast<uint128>(v)){Result::Ok(_)=>{return 0;},Result::Err(e)=>{if(e==CastError::OutOfRange){return 42;}return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "signed128-minimum-float-is-exact",
+      "rule": "DUR-WFLOAT-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 v=-170141183460469231731687303715884105728.0;int128 expected=-170141183460469231731687303715884105728;match(cast<int128>(v)){Result::Ok(n)=>{if(n==expected){return 42;}return 0;},Result::Err(_)=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

@@ -39,12 +39,15 @@ TRANCHES = {
     "integer-ranges": r"DUR-INTRANGE-[A-Z]+",
     "unsigned-float-casts": r"DUR-UFLOAT-[A-Z]+",
     "narrow-float-casts": r"DUR-NFLOAT-[A-Z]+",
+    "wide-float-casts": r"DUR-WFLOAT-[A-Z]+",
+    "u256-float-casts": r"DUR-U256FLOAT-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime",
              "fixed-integer-bytes": "host-runtime", "vector-prefixes": "host-runtime",
              "storage-metadata": "host-runtime", "process-arguments": "host-runtime",
-             "uleb128": "host-runtime", "recoverable-json": "host-runtime"}
+             "uleb128": "host-runtime", "recoverable-json": "host-runtime",
+             "u256-float-casts": "host-runtime"}
 
 
 def tranche(key, doc, definition):

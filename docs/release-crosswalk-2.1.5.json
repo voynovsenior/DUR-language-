@@ -27,6 +27,8 @@
           "ordinary-constants-draft",
           "unsigned-float-casts-draft",
           "narrow-float-casts-draft",
+          "wide-float-casts-draft",
+          "u256-float-casts-draft",
           "scalar-arrays-draft",
           "standard-sums-draft",
           "int-map-draft"

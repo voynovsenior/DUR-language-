@@ -1016,6 +1016,31 @@ dur_narrow_float_casts!(i32, i64; f32, f64);
 dur_narrow_float_casts!(u8, u64; f32, f64);
 dur_narrow_float_casts!(u16, u64; f32, f64);
 dur_narrow_float_casts!(u32, u64; f32, f64);
+// The exclusive upper limits are powers of two, not rounded MAX values.
+const DUR_TWO127: f64 = (1u128 << 127) as f64;
+const DUR_TWO128: f64 = 2.0 * DUR_TWO127;
+macro_rules! dur_wide_float_casts {
+    ($integer:ty, $min:expr, $excluded_max:expr; $($float:ty),+) => { $(
+        impl DurCast<$integer> for $float {
+            fn dur_cast(self) -> Result<$integer, DurCastError> {
+                let whole = f64::from(self).trunc();
+                if ($min..$excluded_max).contains(&whole) { Ok(whole as $integer) }
+                else { Err(DurCastError::OutOfRange) }
+            }
+        }
+        impl DurCast<$float> for $integer {
+            fn dur_cast(self) -> Result<$float, DurCastError> {
+                let candidate = self as $float;
+                match <$float as DurCast<$integer>>::dur_cast(candidate) {
+                    Ok(back) if back == self => Ok(candidate),
+                    _ => Err(DurCastError::OutOfRange),
+                }
+            }
+        }
+    )+ };
+}
+dur_wide_float_casts!(i128, -DUR_TWO127, DUR_TWO127; f32, f64);
+dur_wide_float_casts!(u128, 0.0, DUR_TWO128; f32, f64);
 impl DurCast<char> for i64 { fn dur_cast(self) -> Result<char, DurCastError> {
     u32::try_from(self).ok().and_then(char::from_u32).ok_or(DurCastError::OutOfRange)
 } }
@@ -1438,4 +1463,28 @@ dur_int_casts!(u64;DurUint256);
 dur_int_casts!(i128;DurUint256);
 dur_int_casts!(u128;DurUint256);
 dur_int_casts!(DurUint256;i8,u8,i16,u16,i32,u32,i64,u64,i128,u128,DurUint256);
+// The upstream conversion saturates. Guard the mathematical domain first.
+impl DurCast<DurUint256> for f64 { fn dur_cast(self) -> Result<DurUint256, DurCastError> {
+    const TWO256: f64 = DUR_TWO128 * DUR_TWO128;
+    let whole = self.trunc();
+    if (0.0..TWO256).contains(&whole) { Ok(ethnum::AsU256::as_u256(whole)) }
+    else { Err(DurCastError::OutOfRange) }
+} }
+impl DurCast<DurUint256> for f32 { fn dur_cast(self) -> Result<DurUint256, DurCastError> {
+    <f64 as DurCast<DurUint256>>::dur_cast(f64::from(self))
+} }
+macro_rules! dur_u256_to_float {
+    ($($float:ty),+) => { $(
+        impl DurCast<$float> for DurUint256 {
+            fn dur_cast(self) -> Result<$float, DurCastError> {
+                let candidate = <$float>::from(self);
+                match <$float as DurCast<DurUint256>>::dur_cast(candidate) {
+                    Ok(back) if back == self => Ok(candidate),
+                    _ => Err(DurCastError::OutOfRange),
+                }
+            }
+        }
+    )+ };
+}
+dur_u256_to_float!(f32, f64);
 "#;

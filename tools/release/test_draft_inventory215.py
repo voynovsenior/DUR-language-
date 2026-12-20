@@ -46,6 +46,13 @@ class DraftInventory(unittest.TestCase):
         self.assertTrue(any(c.get("checks_primary_and_related_range") for c in indexed))
         self.assertTrue(any(c.get("command") for c in indexed))
         self.assertTrue(any(c.get("portable_requests", 0) > 1 for c in indexed))
+        tx = [c for c in indexed if "portable_request_outcomes" in c]
+        self.assertTrue(tx)
+        self.assertEqual({step["outcome"] for case in tx for step in case["portable_request_outcomes"]},
+                         {"committed", "rolled_back", "request-rejected"})
+        for case in tx:
+            self.assertEqual([x["index"] for x in case["portable_request_outcomes"]],
+                             list(range(case["portable_requests"])))
 
     def test_assertion_coverage_keeps_runtime_traps_distinct_from_acceptance(self):
         self.assertEqual(audit.primary_outcome({"expected": {"exit": 1}}, "native-run"), "trapped")
@@ -65,8 +72,34 @@ class DraftInventory(unittest.TestCase):
         self.assertNotIn("DUR-ISUM-COPY", evidence["no_negative_witness"])
         self.assertNotIn("DUR-PARRAY-COPY", evidence["no_negative_witness"])
         self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_negative_witness"])
+        for rule in ("DUR-ARRAY-ADMISSION", "DUR-RECORD-ADMISSION", "DUR-ISUM-ADMISSION"):
+            self.assertIn(rule, evidence["no_negative_witness"])
+            self.assertIn(rule, evidence["rules_with_paired_profile_rejection"])
+            self.assertNotIn(rule, evidence["no_primary_negative_or_paired_profile_rejection"])
+        self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_primary_negative_or_paired_profile_rejection"])
+        self.assertIn("DUR-TRANSACTION-ROLLBACK", evidence["no_negative_witness"])
+        self.assertIn("DUR-TRANSACTION-ROLLBACK", evidence["rules_with_negative_transaction_observation"])
+        self.assertNotIn("DUR-TRANSACTION-ROLLBACK", evidence["no_indexed_negative_assertion"])
+        self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_indexed_negative_assertion"])
+        self.assertNotIn("paired_profile_witnesses", result)
+
         for row in result["profiles"]:
             self.assertNotIn("witnesses_by_rule", row)
+
+    def test_paired_profile_witnesses_only_link_existing_draft_rules(self):
+        commit = subprocess.check_output(
+            ["git", "-C", str(spec.ROOT), "rev-parse", "HEAD"], text=True
+        ).strip()
+        result = audit.inventory(spec.ROOT, commit, include_witnesses=True)
+        paired = result["paired_profile_witnesses"]
+        self.assertEqual(paired["fixtures_path"], audit.partition.FIXTURE_PATH)
+        array = paired["witnesses_by_rule"]["DUR-ARRAY-ADMISSION"]
+        self.assertEqual([row["id"] for row in array], ["ordinary-array", "unused-array-parameter"])
+        self.assertTrue(all(row["ordinary"] == "accepted" and row["deterministic"] == "rejected"
+                            for row in array))
+        with self.assertRaisesRegex(ValueError, "unknown draft rule"):
+            audit.paired_profile_links([{"id": "missing", "draft_rule": "DUR-FAKE-RULE",
+                                         "profile_rejection": "deterministic profile: reason"}], set())
 
     def test_refnames_and_abbreviations_are_not_frozen_commit_inputs(self):
         for value in ("HEAD", "1234567", "f" * 41):

@@ -24,7 +24,8 @@
       "files": {
         "main.dur": "int main(){int[2] x=[20,22];return x[0]+x[1];}"
       },
-      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Array(Int, 2)"
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Array(Int, 2)",
+      "draft_rule": "DUR-ARRAY-ADMISSION"
     },
     {
       "id": "ordinary-record",
@@ -32,7 +33,8 @@
       "files": {
         "main.dur": "struct R{int a;}int main(){return 42;}"
       },
-      "profile_rejection": "deterministic profile: struct declarations are not allowed"
+      "profile_rejection": "deterministic profile: struct declarations are not allowed",
+      "draft_rule": "DUR-RECORD-ADMISSION"
     },
     {
       "id": "ordinary-enum",
@@ -48,7 +50,8 @@
       "files": {
         "main.dur": "int main(){Option<int> item=Option<int>::Some(42);match(item){Option::Some(x)=>{return x;},Option::None=>{return 0;}}}"
       },
-      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Option(Int)"
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Option(Int)",
+      "draft_rule": "DUR-ISUM-ADMISSION"
     },
     {
       "id": "ordinary-unsigned64",
@@ -226,7 +229,26 @@
       "files": {
         "main.dur": "int main(){Option<string> p=try_portable_path_join(\"a\",\"b\");return 42;}"
       },
-      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Option(Text)"
+      "profile_rejection": "deterministic profile: main: binding type must use int or bool, found Option(Text)",
+      "draft_rule": "DUR-TEXT-PATH"
+    },
+    {
+      "id": "unused-array-parameter",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(int[2] x){return x[0];}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: parameter type must use int or bool, found Array(Int, 2)",
+      "draft_rule": "DUR-ARRAY-ADMISSION"
+    },
+    {
+      "id": "unused-scalar-sum-return",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<int> unused(){return Option<int>::None;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: return type must use int or bool, found Option(Int)",
+      "draft_rule": "DUR-ISUM-ADMISSION"
     }
   ]
 }

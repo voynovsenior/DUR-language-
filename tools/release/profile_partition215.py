@@ -12,7 +12,8 @@ import preflight214 as p
 import spec_matrix as checker
 import stable_spec215 as spec
 
-FIXTURE = spec.ROOT / "docs/specification/DUR-2.1.5-profile-partition-observations.json"
+FIXTURE_PATH = "docs/specification/DUR-2.1.5-profile-partition-observations.json"
+FIXTURE = spec.ROOT / FIXTURE_PATH
 
 
 def fixtures(raw):
@@ -23,12 +24,20 @@ def fixtures(raw):
            "expected a bounded partial profile partition")
     unique = set()
     for row in doc["cases"]:
-        p.fields(row, ("id", "entry", "files", "profile_rejection"), "profile observation")
+        keys = ("id", "entry", "files", "profile_rejection")
+        if type(row) is dict and "draft_rule" in row:
+            keys += ("draft_rule",)
+        p.fields(row, keys, "profile observation")
         name, why = row["id"], row["profile_rejection"]
         p.need(type(name) is str and bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name))
                and name not in unique
                and (why is None or type(why) is str and why.startswith("deterministic profile: ")
                     and len(why) <= 300), "invalid case id or deterministic diagnostic")
+        if "draft_rule" in row:
+            rule = row["draft_rule"]
+            p.need(why is not None and type(rule) is str
+                   and re.fullmatch(r"DUR-[A-Z]+(?:-[A-Z]+)+", rule) is not None,
+                   f"{name}: a draft rule link needs a specific profile rejection")
         unique.add(name)
         spec.validate_files(row["files"], row["entry"], name)
     p.need(any(case["profile_rejection"] is None for case in doc["cases"])

@@ -12,6 +12,7 @@ import module_interfaces215 as interfaces
 import named_ownership215 as ownership
 import native_draft215 as native
 import preflight214 as p
+import profile_partition215 as partition
 import stable_spec215 as spec
 
 DOCS = "docs/specification"
@@ -38,26 +39,55 @@ def primary_outcome(case, operation):
     return "executed" if case["expected"]["exit"] == 0 else "trapped"
 
 
+def transaction_step_outcomes(steps):
+    return [{"index": index,
+             "outcome": "request-rejected" if step["error"] is not None else step["receipt"]["outcome"]}
+            for index, step in enumerate(steps)]
+
+
 def coverage_report(profiles):
     taxonomy = ("accepted", "rejected", "executed", "trapped")
     grouped = {kind: [] for kind in taxonomy}
     no_positive, no_negative = [], []
+    transaction_negative = []
     for profile in profiles:
         for rule, cases in profile["witnesses_by_rule"].items():
             outcomes = {case["asserted_outcome"] for case in cases}
             for kind in taxonomy:
                 if kind in outcomes:
                     grouped[kind].append(rule)
+            if any(case.get("legacy_source_checks")
+                   or any(step["outcome"] in {"request-rejected", "rolled_back"}
+                          for step in case.get("portable_request_outcomes", ()))
+                   for case in cases):
+                transaction_negative.append(rule)
             if not outcomes & {"accepted", "executed"}:
                 no_positive.append(rule)
             if not outcomes & {"rejected", "trapped"}:
                 no_negative.append(rule)
     return {
-        "classification": "declared primary outcomes only; not observed results or normative requirements",
+        "classification": "declared primary outcomes and separately named supplemental assertions; not observed results or normative requirements",
         "rules_by_outcome": {kind: sorted(rules) for kind, rules in grouped.items()},
         "no_positive_witness": sorted(no_positive),
         "no_negative_witness": sorted(no_negative),
+        "rules_with_negative_transaction_observation": sorted(transaction_negative),
     }
+
+
+def paired_profile_links(cases, rule_ids):
+    """Keep a profile rejection separate from an ordinary compile rejection."""
+    links = {}
+    for case in cases:
+        rule = case.get("draft_rule")
+        if rule is None:
+            continue
+        p.need(rule in rule_ids, f"{case['id']}: profile fixture links an unknown draft rule: {rule}")
+        links.setdefault(rule, []).append({
+            "id": case["id"], "ordinary": "accepted", "deterministic": "rejected",
+            "expected_message": case["profile_rejection"],
+        })
+    return {rule: sorted(witnesses, key=lambda row: row["id"])
+            for rule, witnesses in sorted(links.items())}
 
 
 def describe(key, cases, definition, include_witnesses=False):
@@ -92,7 +122,8 @@ def describe(key, cases, definition, include_witnesses=False):
                 witness["command"] = case["args"][0]
             if key == "dur3-source-args":
                 witness.update({"portable_requests": len(case["steps"]),
-                                "legacy_source_checks": sorted(case["legacy"])})
+                                "legacy_source_checks": sorted(case["legacy"]),
+                                "portable_request_outcomes": transaction_step_outcomes(case["steps"])})
             by_rule[case["rule"]].append(witness)
         p.need(all(by_rule.values()), "draft rule without an indexed witness")
         stem = f"{DOCS}/{PREFIX}{key}"
@@ -138,8 +169,21 @@ def inventory(repo, commit, include_witnesses=False, include_coverage=False):
               "complete": False, "executed": False, "publish_allowed": False,
               "distinct_draft_rules": len(identities),
               "draft_cases": sum(row["cases"] for row in rows), "profiles": rows}
+    # Validate rule links even for compact inventory and crosswalk callers.
+    profile_rows = partition.fixtures(p.blob(repo, commit, partition.FIXTURE_PATH))
+    profile_links = paired_profile_links(profile_rows, identities)
+    if include_witnesses:
+        result["paired_profile_witnesses"] = {
+            "fixtures_path": partition.FIXTURE_PATH, "witnesses_by_rule": profile_links}
     if include_coverage:
-        result["assertion_coverage"] = coverage_report(rows)
+        coverage = coverage_report(rows)
+        coverage["rules_with_paired_profile_rejection"] = sorted(profile_links)
+        coverage["no_primary_negative_or_paired_profile_rejection"] = sorted(
+            set(coverage["no_negative_witness"]) - profile_links.keys())
+        coverage["no_indexed_negative_assertion"] = sorted(
+            set(coverage["no_primary_negative_or_paired_profile_rejection"])
+            - set(coverage["rules_with_negative_transaction_observation"]))
+        result["assertion_coverage"] = coverage
     if include_coverage and not include_witnesses:
         for row in rows:
             for field in ("witnesses_by_rule", "fixtures_path", "rules_path"):

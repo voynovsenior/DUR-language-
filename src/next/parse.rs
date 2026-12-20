@@ -1267,7 +1267,36 @@ impl<'a> Parser<'a> {
         let mut static_methods = Vec::new();
         let mut associated_types = Vec::new();
         while self.peek() != Token::Eof {
-            let public = self.scoped_exports.is_some() && self.accept(Token::Name("pub"));
+            // A scoped function may carry one visibility modifier and one
+            // purity modifier, in either order. Never reinterpret visibility
+            // in a legacy flat module, where exports are not enforced.
+            let mut visibility = None;
+            let mut pure = false;
+            loop {
+                match self.peek() {
+                    Token::Name(word @ ("pub" | "private")) if self.scoped_exports.is_some() => {
+                        if visibility.is_some() {
+                            return Err(self.fail("duplicate or conflicting visibility modifier"));
+                        }
+                        visibility = Some(word);
+                        self.take();
+                    }
+                    Token::Name("pure") => {
+                        if pure {
+                            return Err(self.fail("duplicate pure modifier"));
+                        }
+                        pure = true;
+                        self.take();
+                    }
+                    _ => break,
+                }
+            }
+            if (pure || visibility == Some("private"))
+                && matches!(self.peek(), Token::Name("impl" | "trait" | "struct" | "enum"))
+            {
+                return Err(self.fail("pure and explicit private modifiers require a function"));
+            }
+            let public = visibility == Some("pub");
             if public && self.peek() == Token::Name("impl") {
                 return Err(self.fail("trait implementations cannot be declared pub"));
             }
@@ -1431,7 +1460,6 @@ impl<'a> Parser<'a> {
                     fields,
                 });
             } else {
-                let pure = self.accept(Token::Name("pure"));
                 let result_start = self.pos;
                 self.allows_concrete_projection = true;
                 self.saw_concrete_projection = false;

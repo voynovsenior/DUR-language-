@@ -6,6 +6,7 @@ from pathlib import Path
 
 import dur3_source_draft215 as tx
 import preflight214 as p
+import review_executable215 as executable_input
 import stable_spec215 as spec
 
 
@@ -38,7 +39,7 @@ def check_binding(repo, commit, supplied):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--commit", required=True)
+    parser.add_argument("--commit", required=True, help="exact source of fixtures, not a binary build attestation")
     parser.add_argument("--repo", type=Path, default=spec.ROOT)
     parser.add_argument("--review", type=Path, required=True, help="output of freeze_review215.py --full")
     parser.add_argument("--dur", type=Path, required=True)
@@ -47,8 +48,10 @@ def main():
         report = p.parse(p.read(args.review, 64 * 1024 * 1024))
         p.need(report["commit"] == args.commit, "review is for another commit")
         rows = check_binding(args.repo, args.commit, report["transaction_review"])
-        result = tx.execute(args.dur.resolve(strict=True), rows)
-        print(json.dumps({"commit": args.commit, "profile": tx.PROFILE, "cases": len(rows),
+        with executable_input.snapshot(args.dur) as (executable, sha256):
+            result = tx.execute(executable, rows)
+        print(json.dumps({"commit": args.commit, "fixture_commit": args.commit,
+                          "executable_sha256": sha256, "executable_commit_verified": False, "profile": tx.PROFILE, "cases": len(rows),
                           "executed": True, "normative": False, "publish_allowed": False, **result}, sort_keys=True))
     except spec.ERRORS as err:
         parser.exit(2, f"transaction replay refused: {err}\n")

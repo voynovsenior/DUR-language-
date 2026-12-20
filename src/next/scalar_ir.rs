@@ -1239,6 +1239,15 @@ impl Builder<'_> {
             // aggregate semantics. Straight scalar tuple expressions use the
             // independently verified operand stack, not this helper.
             Expr::Tuple(_) | Expr::TupleIndex(..) => Err(TUPLE_AST_ONLY.into()),
+            Expr::Try(operand) => {
+                let Ty::Sum(sum) = self.tagged_expr_type(operand)? else {
+                    return Err("IR propagation requires a standard scalar sum".into());
+                };
+                // On the success edge the expression is its unwrapped value;
+                // Exit::Try independently checks the enclosing residual type.
+                sum.payload(sum.success_case())
+                    .ok_or_else(|| "IR propagation success requires a payload".into())
+            }
             Expr::ArrayGet(array, _) => {
                 let Ty::Array(atom, _) = self.tagged_expr_type(array)? else {
                     return Err("IR array_get requires a scalar array".into());

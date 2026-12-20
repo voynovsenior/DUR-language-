@@ -96,6 +96,42 @@ fn cli_compiles_and_runs_private_helpers_and_same_names_in_different_modules() {
 }
 
 #[test]
+fn scoped_function_modifiers_are_unordered_but_unique() {
+    let f = Fixture::new();
+    let main = "module app scoped; import lib.sum; int main() { return lib.sum.answer(); }";
+    for (private, public) in [
+        ("pure", "pub pure"),
+        ("private pure", "pure pub"),
+        ("pure private", "pub pure"),
+    ] {
+        f.put("lib/sum.dur", &format!(
+            "module lib.sum; {private} int helper() {{ return 42; }} {public} int answer() {{ return helper(); }}"
+        ));
+        let entry = f.entry(main);
+        assert!(cli("check", &entry).status.success());
+        let output = cli("run", &entry);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"42\n");
+        f.rejects("module app scoped; import lib.sum; int main() { return lib.sum.helper(); }",
+                  "function 'lib.sum.helper' is private");
+    }
+    for mods in ["pub private", "private pub", "pub pure pub", "private private"] {
+        f.rejects(&format!("module app scoped; {mods} int x() {{ return 1; }} int main() {{ return 0; }}"),
+                  "duplicate or conflicting visibility modifier");
+    }
+    f.rejects("module app scoped; pure pure int main(){ return 0; }", "duplicate pure modifier");
+    f.rejects("module app scoped; pure struct S { int x; } int main(){ return 0; }",
+              "modifiers require a function");
+    f.rejects(
+        r#"module app scoped; pure private int hidden(){ return print_text("x"); } int main(){return 0;}"#,
+        "console output (print_text)",
+    );
+    let entry = f.entry("module app scoped; private int main(){ return 0; }");
+    assert!(cli("check", &entry).status.success());
+    assert!(!f.check("private int main(){ return 42; }").status.success());
+}
+
+#[test]
 fn rejects_private_unqualified_and_guessed_internal_calls() {
     let f = Fixture::new();
     f.put(

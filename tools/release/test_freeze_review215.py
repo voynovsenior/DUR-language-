@@ -1,7 +1,14 @@
 """Non-normative fixture assembly must not silently lose provenance or narrow obligations."""
 import copy
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import json
 import unittest
+from unittest.mock import patch
 
 import freeze_review215 as f
 
@@ -90,6 +97,48 @@ class FreezeReviewTests(unittest.TestCase):
                 step[field] = True
             with self.subTest(field=field), self.assertRaises(ValueError):
                 f.transaction_review.check_binding(self.root, self.head, altered)
+
+    def test_executable_snapshot_is_bounded_and_independent_of_original(self):
+        helper = f.interface_review.executable_input
+        with tempfile.TemporaryDirectory() as work:
+            binary = Path(work) / "dur"
+            binary.write_bytes(b"first bytes")
+            with helper.snapshot(binary) as (snapshot, digest):
+                binary.write_bytes(b"changed bytes")
+                self.assertEqual(snapshot.read_bytes(), b"first bytes")
+                self.assertEqual(digest, hashlib.sha256(b"first bytes").hexdigest())
+            self.assertFalse(snapshot.exists())
+            with patch.object(helper.p, "MAX_ZIP", 8), self.assertRaises(ValueError):
+                with helper.snapshot(binary):
+                    self.fail("attempted to execute an oversized snapshot")
+
+    @unittest.skipUnless(os.environ.get("DUR_REVIEW_OLDER_BIN_DIR"), "set to an older real dev binary pair")
+    def test_real_replays_keep_fixture_commit_separate_from_older_binaries(self):
+        older = Path(os.environ["DUR_REVIEW_OLDER_BIN_DIR"]).resolve(strict=True)
+        suffix = ".exe" if os.name == "nt" else ""
+        with tempfile.TemporaryDirectory() as work:
+            report = Path(work) / "review.json"
+            report.write_text(json.dumps(self.r, sort_keys=True), encoding="utf-8")
+            for adapter, flag, name, cases in (
+                (f.interface_review, "--compiler", "dur-next", self.r["module_interface_cases"]),
+                (f.transaction_review, "--dur", "dur", self.r["transaction_cases"]),
+            ):
+                with self.subTest(adapter=adapter.__name__):
+                    binary = older / (name + suffix)
+                    p = subprocess.run(
+                        [sys.executable, "-B", adapter.__file__, "--repo", self.root,
+                         "--commit", self.head, "--review", report, flag, binary],
+                        capture_output=True, timeout=120,
+                    )
+                    self.assertEqual((p.returncode, p.stderr), (0, b""))
+                    result = json.loads(p.stdout)
+                    self.assertEqual(result["commit"], self.head)
+                    self.assertEqual(result["fixture_commit"], self.head)
+                    self.assertEqual(result["executable_sha256"], hashlib.sha256(binary.read_bytes()).hexdigest())
+                    self.assertIs(result["executable_commit_verified"], False)
+                    self.assertIs(result["executed"], True)
+                    self.assertIs(result["publish_allowed"], False)
+                    self.assertEqual(result["cases"], cases)
 
     def test_explicit_profile_admission_remains_positive_on_both_sides(self):
         rows = [r for r in self.r["fixture_declarations"] if

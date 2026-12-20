@@ -31,8 +31,11 @@ command follows the same rules using the manifest entry.
   its exact dotted path, without `scoped`. A plain `module app;` or
   an entry with no module declaration still selects legacy flat linking.
 * In scoped mode, `pub` exports only the named function. An unprefixed
-  function is private. A local call uses the bare name; a cross-file
-  call must use the exact directly imported module path and a public
+  function is private. An explicit `private` on a scoped function means the
+  same as omitting visibility. One `pure` and one visibility modifier may
+  appear in either order; repeated or conflicting modifiers are errors.
+  Flat modules still reject explicit visibility. A local call uses the bare
+  name; a cross-file call must use the exact directly imported module path and a public
   function, such as `lib.math.answer()`. Imports do not re-export their
   dependencies. No aliases, wildcard or relative imports are added.
 * Scoped function names may repeat in different files; duplicate function

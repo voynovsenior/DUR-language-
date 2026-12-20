@@ -5,7 +5,7 @@
     {
       "id": "language.spec-conformance",
       "status": "blocked",
-      "reason": "The draft index connects 163 declared rules to 922 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants and integer-width ranges, explicitly contextual runtime arithmetic and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
+      "reason": "The exact candidate's draft index connects declared rules to development witnesses; the inventory tool reports the counts for that tree. Checked ordinary widths through uint256, exact scalar compile-time constants and integer-width ranges, explicitly contextual runtime arithmetic and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
       "evidence": []
     },
     {
@@ -53,19 +53,19 @@
     {
       "id": "compiler.deterministic-vm",
       "status": "blocked",
-      "reason": "DUR2 has bounded replay vectors and DUR3 adds local transactional state, framed batch rollback, and short-circuit signed source conditions. Development wire tests are not a full state and capability ABI or evidence for an exact stable release.",
+      "reason": "DUR2 has bounded replay vectors and DUR3 adds local transactional state, framed batch rollback, and short-circuit signed source conditions with metered unconditional loop blocks. Development wire tests are not a full state and capability ABI or evidence for an exact stable release.",
       "evidence": []
     },
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority, bounded file-length metadata, process arguments, recoverable JSON and canonical unsigned LEB128 alongside exact-width byte and decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
+      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority, bounded file-length metadata, process arguments, recoverable JSON and UTF-8 conversion, and canonical unsigned LEB128 alongside exact-width byte and decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
       "evidence": []
     },
     {
       "id": "tooling.compatibility",
       "status": "blocked",
-      "reason": "Toolchain-free diagnostics, local syntax reuse, layout-only formatter, batch checking and execution, wire migration and incremental LSP edits with unsaved entry diagnostics and formatting have development checks. Complete IDE/debug/tooling contracts and exact stable clean-install compatibility remain unverified.",
+      "reason": "Toolchain-free diagnostics with imported syntax locations, local exact-report reuse, layout-only formatter, batch checking and execution, wire migration and incremental LSP edits with unsaved entry diagnostics and formatting have development checks. Complete IDE/debug/tooling contracts and exact stable clean-install compatibility remain unverified.",
       "evidence": []
     },
     {
@@ -95,7 +95,7 @@
     {
       "id": "compiler.performance-regression",
       "status": "blocked",
-      "reason": "The local check session reuses immutable syntax and reports identical fresh diagnostics for edited inputs. Paired development workloads observe timings without approving thresholds. Full incremental semantic/codegen performance and independently reviewed dedicated-runner budgets remain absent.",
+      "reason": "The local check session can reuse a checked report after validating unchanged sources and import policy, and reports identical fresh diagnostics for edited inputs. Paired development workloads observe timings without approving thresholds. Full incremental semantic/codegen performance and independently reviewed dedicated-runner budgets remain absent.",
       "evidence": []
     },
     {

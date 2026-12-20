@@ -238,6 +238,50 @@ pub fn check_json_file(entry: &Path) -> (String, bool) {
     diagnostics::check_report(check_file_with_stage(entry))
 }
 
+/// Observe the actual ordinary native renderer choices without emitting or building.
+pub fn plan_native_json_file(entry: &Path) -> (String, bool) {
+    native_plan(project::load_diagnostic(entry).map_err(project::LoadError::diagnostic))
+}
+
+/// Observe the same native renderer choices through an ordinary package entry.
+pub fn plan_native_json_package(directory: &Path) -> (String, bool) {
+    native_plan(
+        package_entry(directory)
+            .map_err(|message| Stage::Project.failure(message))
+            .and_then(|entry| project::load_diagnostic(&entry).map_err(project::LoadError::diagnostic)),
+    )
+}
+
+fn native_plan(input: Result<ast::Program, Failure>) -> (String, bool) {
+    let plan = input.and_then(|mut program| {
+        check_program(&mut program)?;
+        let decisions = scalar_ir::plan_general(&program)
+            .map_err(|message| Stage::NativeIr.failure(message))?;
+        let mut functions = String::from("[");
+        for (index, (function, decision)) in program.functions.iter().zip(decisions).enumerate() {
+            if index != 0 {
+                functions.push(',');
+            }
+            functions.push_str(r#"{"name":"#);
+            diagnostics::append_json_string(&mut functions, &function.name);
+            if let Some(reason) = decision.reason() {
+                functions.push_str(r#","lowering":"checked-ast","reason":"#);
+                diagnostics::append_json_string(&mut functions, reason);
+                functions.push('}');
+            } else {
+                functions.push_str(r#","lowering":"verified-ir","reason":null}"#);
+            }
+        }
+        functions.push(']');
+        Ok(functions)
+    });
+    let (report, functions, ok) = match plan {
+        Ok(functions) => (diagnostics::check_report(Ok(())).0, functions, true),
+        Err(failure) => (diagnostics::check_report(Err(failure)).0, "null".to_owned(), false),
+    };
+    (format!(r#"{{"schema":1,"report":{report},"functions":{functions}}}"#), ok)
+}
+
 /// Observe the three ordinary checking phases without generating code.
 pub fn check_metrics_json(entry: &Path) -> (String, bool) {
     use std::time::Instant;

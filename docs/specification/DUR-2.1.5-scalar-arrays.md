@@ -90,3 +90,8 @@ actual renderer selection across all 15 distinct scalar item types (both
 `int` and `int64` spell the same type), negative deterministic admissions, and
 debug/speed/size execution against forced checked-AST witnesses.
 Neither is release authorization.
+
+The `plan-native-json` development command exposes the actual renderer
+choice without emitting code or calling the host toolchain. An
+`aggregate-projection-limit` observation means fallback, not refusal
+of ordinary source checking.

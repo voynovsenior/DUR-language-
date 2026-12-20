@@ -12,6 +12,7 @@ pub(super) enum Stage {
     Type,
     Ownership,
     Profile,
+    NativeIr,
 }
 
 impl Stage {
@@ -22,6 +23,7 @@ impl Stage {
             Self::Type => ("type", "DUR-E-TYPE"),
             Self::Ownership => ("ownership", "DUR-E-OWNERSHIP"),
             Self::Profile => ("profile", "DUR-E-PROFILE"),
+            Self::NativeIr => ("native-ir", "DUR-E-NATIVE-IR"),
         }
     }
 
@@ -131,7 +133,7 @@ fn append_range(out: &mut String, file: &str, range: TextRange) {
     write!(out, r#","start":{},"end":{}}}"#, range.start, range.end).unwrap();
 }
 
-fn append_json_string(out: &mut String, message: &str) {
+pub(super) fn append_json_string(out: &mut String, message: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push('"');
     for ch in message.chars() {

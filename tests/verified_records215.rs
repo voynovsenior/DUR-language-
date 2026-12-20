@@ -119,6 +119,21 @@ fn nested_and_mixed_aggregate_sums_select_at_512_fall_back_at_513() {
     assert!(!projects(&rendered, "child_one_over"));
     assert!(projects(&rendered, "mixed_exact"));
     assert!(!projects(&rendered, "mixed_one_over"));
+    let plan = d.cli(&["plan-native-json", "main.dur"], true);
+    assert!(plan.status.success(), "{plan:?}");
+    assert!(plan.stderr.is_empty(), "{plan:?}");
+    let json = String::from_utf8(plan.stdout).unwrap();
+    for family in ["child", "mixed"] {
+        assert!(
+            json.contains(&format!(
+                r#"{{"name":"{family}_exact","lowering":"verified-ir","reason":null}}"#
+            )),
+            "{json}"
+        );
+        assert!(json.contains(&format!(
+            r#"{{"name":"{family}_one_over","lowering":"checked-ast","reason":"aggregate-projection-limit"}}"#
+        )), "{json}");
+    }
     d.native_42_in_all_profiles();
 }
 

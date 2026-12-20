@@ -75,3 +75,8 @@ debug/speed executions through both source and package entry points.
 `cargo test --locked --test verified_records215` also proves actual renderer
 selection at both sides of the 512-cell boundary and checks explicit
 deterministic rejection. Neither is evidence of full stable acceptance.
+
+The `plan-native-json` development command exposes the actual renderer
+choice without emitting code or calling the host toolchain. An
+`aggregate-projection-limit` observation means fallback, not refusal
+of ordinary source checking.

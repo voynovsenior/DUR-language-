@@ -721,6 +721,47 @@ pub(super) fn compile_general(p: &Program) -> R<GeneralScalars<'_>> {
 }
 
 fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>> {
+    compile_general_observed(p, work, |_, _| {})
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum NativeDecision {
+    Verified,
+    Signature,
+    Body,
+    Tuple,
+    Aggregate,
+    Work,
+}
+
+impl NativeDecision {
+    pub(super) const fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Verified => None,
+            Self::Signature => Some("unsupported-signature"),
+            Self::Body => Some("unsupported-body"),
+            Self::Tuple => Some("unsupported-tuple"),
+            Self::Aggregate => Some("aggregate-projection-limit"),
+            Self::Work => Some("verifier-work-limit"),
+        }
+    }
+}
+
+pub(super) fn plan_general(p: &Program) -> R<Vec<NativeDecision>> {
+    plan_general_with_budget(p, MAX_VERIFY_WORK)
+}
+
+fn plan_general_with_budget(p: &Program, work: usize) -> R<Vec<NativeDecision>> {
+    let mut plan = vec![NativeDecision::Work; p.functions.len()];
+    compile_general_observed(p, work, |index, decision| plan[index] = decision)?;
+    Ok(plan)
+}
+
+fn compile_general_observed(
+    p: &Program,
+    work: usize,
+    mut note: impl FnMut(usize, NativeDecision),
+) -> R<GeneralScalars<'_>> {
     let mode = Mode::Native;
     let mut result = GeneralScalars {
         ids: BTreeMap::new(),
@@ -729,11 +770,12 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
         verified: BTreeMap::new(),
         records: RecordTable::from_program(p),
     };
-    for function in &p.functions {
+    for (index, function) in p.functions.iter().enumerate() {
         if !function.type_params.is_empty()
             || !function.type_bounds.is_empty()
             || function.return_borrow.is_some()
         {
+            note(index, NativeDecision::Signature);
             continue;
         }
         let params = function
@@ -748,11 +790,13 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
             result.ids.insert(&function.name, id);
             result.names.push(super::emit::function(&function.name));
             result.signatures.push(Signature { params, ret });
+        } else {
+            note(index, NativeDecision::Signature);
         }
     }
 
     let mut budget = VerifyBudget(work);
-    for function in &p.functions {
+    for (index, function) in p.functions.iter().enumerate() {
         let Some(&id) = result.ids.get(function.name.as_str()) else {
             continue;
         };
@@ -761,6 +805,7 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
             |name| result.ids.contains_key(name),
             |name| result.records.ids.contains_key(name),
         ) {
+            note(index, NativeDecision::Body);
             continue;
         }
         match lower_and_verify(
@@ -774,12 +819,13 @@ fn compile_general_with_budget(p: &Program, work: usize) -> R<GeneralScalars<'_>
         ) {
             Ok(body) if body.fits_aggregate_projection(&result.signatures, &result.records) => {
                 result.verified.insert(id, body);
+                note(index, NativeDecision::Verified);
             }
-            Ok(_) => {} // A wider aggregate-copy frame keeps the checked AST.
+            Ok(_) => note(index, NativeDecision::Aggregate),
             Err(VerifyError::WorkLimit) => break,
             // The checked AST admits nested and standard-wrapper tuples; they
             // are not representable in this intentionally flat IR.
-            Err(VerifyError::TupleNeedsAst) => {}
+            Err(VerifyError::TupleNeedsAst) => note(index, NativeDecision::Tuple),
             Err(error) => {
                 return Err(format!(
                     "scalar control flow: {}: {}",
@@ -2352,6 +2398,10 @@ mod tests {
         )
         .unwrap();
         // One block, one visit, and two ops consumes exactly four units.
+        assert_eq!(
+            plan_general_with_budget(&p, 4).unwrap(),
+            vec![NativeDecision::Verified, NativeDecision::Work, NativeDecision::Work]
+        );
         let scalars = compile_general_with_budget(&p, 4).unwrap();
         let mut out = String::new();
         assert!(scalars.emit_function(&mut out, "first"));

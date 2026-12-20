@@ -273,6 +273,33 @@ fn projection_budget_accounts_for_literals_calls_and_branch_stack_values() {
     for name in ["literal_fallback", "call_fallback", "stack_fallback"] {
         assert!(!projects(&generated, name), "{name}");
     }
+    let planned = d.cli(&["plan-native-json", "main.dur"], true);
+    assert!(planned.status.success(), "{planned:?}");
+    assert!(planned.stderr.is_empty(), "{planned:?}");
+    let report = String::from_utf8(planned.stdout).unwrap();
+    for (name, lowering, reason) in [
+        ("literal_exact", "verified-ir", "null"),
+        (
+            "literal_fallback",
+            "checked-ast",
+            "\"aggregate-projection-limit\"",
+        ),
+        ("call_exact", "verified-ir", "null"),
+        (
+            "call_fallback",
+            "checked-ast",
+            "\"aggregate-projection-limit\"",
+        ),
+        ("stack_exact", "verified-ir", "null"),
+        (
+            "stack_fallback",
+            "checked-ast",
+            "\"aggregate-projection-limit\"",
+        ),
+    ] {
+        let expected = format!(r#"{{"name":"{name}","lowering":"{lowering}","reason":{reason}}}"#);
+        assert!(report.contains(&expected), "{expected} in {report}");
+    }
     for profile in ["debug", "speed", "size"] {
         let out = d.cli(&["run", "--profile", profile, "main.dur"], false);
         assert!(out.status.success(), "{out:?}");

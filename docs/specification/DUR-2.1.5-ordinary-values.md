@@ -46,3 +46,10 @@ or comment trivia are allowed inside a floating token. These lexical
 rules precede target-width selection. The finite binary64 admission
 check and binary32 contextual rounding are separate from this grammar.
 See [ADR 0212](../adr/0212-width-neutral-floating-literal-syntax.md).
+
+An independent spelling check transcribes the [2.1.5 grammar extension](DUR-2.1.5-ordinary-floating.ebnf)
+to an ASCII regular expression, submits generated positive and negative
+tokens in both ordinary widths, and checks width-dependent finite controls
+separately. Run `python3 tools/release/floating_token_oracle215.py --compiler /path/to/dur-next`.
+It runs the checker with no toolchain in PATH and does not infer a stable
+floating-point rule from a successful probe.

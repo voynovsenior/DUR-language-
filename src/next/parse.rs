@@ -817,6 +817,23 @@ impl<'a> Parser<'a> {
         self.expect(Token::Sym(sym), &format!("'{sym}'"))
     }
 
+    fn finish_qualification(&mut self) -> Result<(), SyntaxError> {
+        // Keep the existing two lexer entries and their budget, but a
+        // qualification delimiter cannot be assembled across source trivia.
+        let first = self.tokens[self.pos - 1];
+        debug_assert_eq!(first.token, Token::Sym(":"));
+        let second = self.cursor();
+        if second.token == Token::Sym(":") && first.end != second.byte {
+            return Err(error(second.byte, "qualification '::' must use adjacent colons"));
+        }
+        self.sym(":")
+    }
+
+    fn qualification(&mut self) -> Result<(), SyntaxError> {
+        self.sym(":")?;
+        self.finish_qualification()
+    }
+
     fn name(&mut self) -> Result<String, SyntaxError> {
         let spanned = self.take();
         match spanned.token {
@@ -911,8 +928,7 @@ impl<'a> Parser<'a> {
         self.expect(Token::Name("as"), "'as' in associated type projection")?;
         let owner = self.scoped_name()?;
         self.sym(">")?;
-        self.sym(":")?;
-        self.sym(":")?;
+        self.qualification()?;
         let member = self.name()?;
         if let Some(tag) = concrete {
             if !self.allows_concrete_projection {
@@ -1616,8 +1632,7 @@ impl<'a> Parser<'a> {
             } else {
                 enum_name
             };
-            p.sym(":")?;
-            p.sym(":")?;
+            p.qualification()?;
             let variant = p.name()?;
             let bindings = if p.accept(Token::Sym("(")) {
                 p.separated(MAX_PAYLOADS, ")", "match bindings", false, Self::name)?
@@ -1650,7 +1665,7 @@ impl<'a> Parser<'a> {
         }
         if allow_self && self.accept(Token::Name("Self")) {
             if self.accept(Token::Sym(":")) {
-                self.sym(":")?;
+                self.finish_qualification()?;
                 return Ok(StaticType::Associated(self.name()?));
             }
             return Ok(StaticType::SelfType);
@@ -2318,8 +2333,7 @@ impl<'a> Parser<'a> {
                 )?
             }
             Token::Name("CastError") => {
-                self.sym(":")?;
-                self.sym(":")?;
+                self.qualification()?;
                 self.expect(Token::Name("OutOfRange"), "'OutOfRange' cast error")?;
                 Measured::leaf(Expr::CastError)
             }
@@ -2562,8 +2576,7 @@ impl<'a> Parser<'a> {
     ) -> Result<Measured, SyntaxError> {
         if matches!(name, "Option" | "Result") {
             let ty = self.standard_type(name, 0)?;
-            self.sym(":")?;
-            self.sym(":")?;
+            self.qualification()?;
             let variant = self.name()?;
             let mut depth = 1;
             let args = if self.accept(Token::Sym("(")) {
@@ -2586,7 +2599,7 @@ impl<'a> Parser<'a> {
             }
             let name = self.nominal_application(name)?;
             if self.accept(Token::Sym(":")) {
-                self.sym(":")?;
+                self.finish_qualification()?;
                 let tag = self.name()?;
                 return self.user_variant(name, tag, byte, recursion);
             }
@@ -2600,7 +2613,7 @@ impl<'a> Parser<'a> {
         let name = applied.as_deref().unwrap_or(name);
         let qualified;
         let name = if self.accept(Token::Sym(":")) {
-            self.sym(":")?;
+            self.finish_qualification()?;
             if self.peek() == Token::Sym("<") {
                 if self.in_default {
                     return Err(
@@ -2634,7 +2647,7 @@ impl<'a> Parser<'a> {
                     }
                     return self.user_variant(name.into(), variant, byte, recursion);
                 }
-                self.sym(":")?;
+                self.finish_qualification()?;
                 let method = self.name()?;
                 qualified = match ty {
                     None => format!("@{name}::auto::{method}"),

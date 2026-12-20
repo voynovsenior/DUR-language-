@@ -51,9 +51,22 @@ def cases():
             nested = "" if index + 1 == count else f"import p{index + 1};"
             files[f"p{index}.dur"] = f"module p{index}; {nested} int f{index}(){{return {index};}}".encode()
         yield f"imports-{count}", files, diagnostic
-    for count, diagnostic in [(63, None), (64, "expression tree depth limit")]:
-        source = ("int main(){return 1" + "+1" * count + ";}").encode()
-        yield f"expression-nodes-{count + 1}", {"main.dur": source}, diagnostic
+    for count in (63, 64):
+        source = ("/* π */ int main(){return 1" + "+1" * count + ";}").encode()
+        diagnostic = None if count == 63 else ("expression tree depth limit", source.rindex(b"+"))
+        yield f"expression-height-{count + 1}", {"main.dur": source}, diagnostic
+    for count in (63, 64):
+        # Grouping consumes parser recursion without increasing tree height.
+        prefix = ("/* π */ int main(){return " + "(" * count).encode()
+        source = prefix + b"1" + b")" * count + b";}"
+        diagnostic = None if count == 63 else ("expression nesting limit", len(prefix))
+        yield f"parser-expression-nesting-{count}", {"main.dur": source}, diagnostic
+    balanced = "1"
+    for _ in range(9):
+        balanced = f"({balanced}+{balanced})"
+    yield "balanced-expression-1023-nodes", {
+        "main.dur": f"int main(){{return {balanced};}}".encode(),
+    }, None
     for count, diagnostic in [(64, None), (65, "project file limit")]:
         sources = {f"m{index}.dur": b"" for index in range(1, count)}
         header = "".join(f"import m{index};" for index in range(1, count))

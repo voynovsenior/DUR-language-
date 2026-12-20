@@ -22,6 +22,9 @@ struct Binding {
     mutable: bool,
 }
 
+pub(super) type CallEdges<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
+type DirectEffects<'a> = BTreeMap<&'a str, &'static str>;
+
 struct Checker<'a> {
     structs: BTreeMap<&'a str, &'a StructDef>,
     record_layouts: BTreeMap<&'a str, RecordLayout>,
@@ -38,8 +41,8 @@ struct Checker<'a> {
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     current: Option<&'a Function>,
     located_type_failure: RefCell<Option<(String, PrimaryLocation)>>,
-    calls: RefCell<BTreeSet<(&'a str, &'a str)>>,
-    external_effects: RefCell<BTreeMap<&'a str, &'static str>>,
+    calls: Option<RefCell<BTreeSet<&'a str>>>,
+    external_effects: Option<RefCell<DirectEffects<'a>>>,
     instance_calls: RefCell<InstanceCalls<'a>>,
     inferred_locals: super::inference::Types,
     loops: usize,
@@ -770,13 +773,13 @@ impl<'a> Checker<'a> {
                 let want = resolve(formal)?;
                 require(&self.expr(arg)?, &want, &format!("{name} argument {label}"))?;
             }
-            if let Some(caller) = self.current {
+            if let Some(calls) = &self.calls {
                 for tag in ScalarPlace::ALL.map(ScalarPlace::source_type) {
                     if let Some(target) = self
                         .funcs
                         .get(format!("@{owner}::{tag}::{method}").as_str())
                     {
-                        self.calls.borrow_mut().insert((&caller.name, &target.name));
+                        calls.borrow_mut().insert(&target.name);
                     }
                 }
             }
@@ -795,8 +798,8 @@ impl<'a> Checker<'a> {
             .get(target.as_str())
             .ok_or_else(|| format!("{name}: no implementation for receiver {receiver:?}"))?;
         require(&receiver, &f.params[0].0, &format!("{name} receiver"))?;
-        if let Some(caller) = self.current {
-            self.calls.borrow_mut().insert((&caller.name, &f.name));
+        if let Some(calls) = &self.calls {
+            calls.borrow_mut().insert(&f.name);
         }
         for (arg, (formal, label)) in args[1..].iter().zip(&f.params[1..]) {
             require(
@@ -826,11 +829,10 @@ impl<'a> Checker<'a> {
                     "{name}: explicit type arguments require a generic function"
                 ));
             }
-            if let (Some(f), Some(effect)) = (self.current, builtin.external_effect) {
-                self.external_effects
-                    .borrow_mut()
-                    .entry(&f.name)
-                    .or_insert(effect);
+            if let (Some(f), Some(effect), Some(effects)) =
+                (self.current, builtin.external_effect, &self.external_effects)
+            {
+                effects.borrow_mut().entry(&f.name).or_insert(effect);
             }
             if args.len() != builtin.args.len() {
                 return Err(format!(
@@ -855,8 +857,8 @@ impl<'a> Checker<'a> {
                 args.len()
             ));
         }
-        if let Some(caller) = self.current {
-            self.calls.borrow_mut().insert((&caller.name, &f.name));
+        if let Some(calls) = &self.calls {
+            calls.borrow_mut().insert(&f.name);
         }
         let mut inferred = BTreeMap::<&str, Type>::new();
         if let Some(signature) = explicit {
@@ -1551,7 +1553,7 @@ impl<'a> Checker<'a> {
 /// Reject strongly-connected call components that contain a generic function.
 /// Ordinary recursive functions stay legal. Both DFS passes use explicit
 /// stacks so a long valid chain cannot overflow the compiler's call stack.
-fn reject_generic_cycles(p: &Program, edges: &BTreeSet<(&str, &str)>) -> Result<(), String> {
+fn reject_generic_cycles(p: &Program, edges: &CallEdges<'_>) -> Result<(), String> {
     if p.functions.iter().all(|f| f.type_params.is_empty()) {
         return Ok(());
     }
@@ -1565,11 +1567,14 @@ fn reject_generic_cycles(p: &Program, edges: &BTreeSet<(&str, &str)>) -> Result<
     let mut next = vec![Vec::new(); n];
     let mut prev = vec![Vec::new(); n];
     let mut self_edge = vec![false; n];
-    for &(from, to) in edges {
-        let (a, b) = (ids[from], ids[to]);
-        next[a].push(b);
-        prev[b].push(a);
-        self_edge[a] |= a == b;
+    for (&from, targets) in edges {
+        let a = ids[from];
+        for &to in targets {
+            let b = ids[to];
+            next[a].push(b);
+            prev[b].push(a);
+            self_edge[a] |= a == b;
+        }
     }
     let mut seen = vec![false; n];
     let mut order = Vec::with_capacity(n);
@@ -1766,8 +1771,8 @@ pub(super) fn infer_types(
         scopes: Vec::new(),
         current: None,
         located_type_failure: RefCell::default(),
-        calls: RefCell::default(),
-        external_effects: RefCell::default(),
+        calls: None,
+        external_effects: None,
         instance_calls: RefCell::default(),
         inferred_locals: BTreeMap::new(),
         loops: 0,
@@ -1995,6 +2000,11 @@ pub(super) fn infer_types(
     if entry.ret != Type::Int || !entry.params.is_empty() {
         return Err("entry point must be int main() or int64 main()".into());
     }
+    let check_effects = !pure_methods.is_empty() || p.functions.iter().any(|f| f.pure);
+    let check_cycles = p.functions.iter().any(|f| !f.type_params.is_empty());
+    c.calls = (check_effects || check_cycles).then(RefCell::default);
+    c.external_effects = check_effects.then(RefCell::default);
+    let mut edges = CallEdges::new();
     for f in &p.functions {
         c.located_type_failure.get_mut().take();
         (|| {
@@ -2156,10 +2166,17 @@ pub(super) fn infer_types(
             }
             format!("{}: {msg}", f.name)
         })?;
+        if let Some(calls) = &mut c.calls {
+            let targets = calls.get_mut();
+            if !targets.is_empty() {
+                edges.insert(f.name.as_str(), std::mem::take(targets));
+            }
+        }
     }
-    let calls = c.calls.into_inner();
-    reject_generic_cycles(p, &calls)?;
-    super::effects::check(p, &calls, c.external_effects.into_inner(), &pure_methods)?;
+    reject_generic_cycles(p, &edges)?;
+    if let Some(effects) = c.external_effects {
+        super::effects::check(p, &edges, effects.into_inner(), &pure_methods)?;
+    }
     bound_instances(p, &c.instance_calls.into_inner())?;
     Ok(c.inferred_locals)
 }
@@ -2185,8 +2202,8 @@ mod tests {
             scopes: vec![BTreeMap::new()],
             current: None,
             located_type_failure: RefCell::default(),
-            calls: RefCell::default(),
-            external_effects: RefCell::default(),
+            calls: None,
+            external_effects: None,
             instance_calls: RefCell::default(),
             inferred_locals: BTreeMap::new(),
             loops: 0,
@@ -2341,8 +2358,8 @@ mod tests {
                         scopes: vec![BTreeMap::new()],
                         current: None,
                         located_type_failure: RefCell::default(),
-                        calls: RefCell::default(),
-                        external_effects: RefCell::default(),
+                        calls: None,
+                        external_effects: None,
                         instance_calls: RefCell::default(),
                         inferred_locals: BTreeMap::new(),
                         loops: 0,

@@ -83,7 +83,7 @@
     {
       "id": "safety.resource-limits",
       "status": "blocked",
-      "reason": "Eleven source-byte, token, nesting, file-count, project-size and import boundary pairs observe boundaries including multibyte comment trivia. Verifier and host collections have explicit counters, not a proof of whole-profile worst-case CPU time, memory or native resource enforcement.",
+      "reason": "Twelve source, token, depth, file, project-size and import pairs test exact boundaries. A shallow 1,023-node expression separates height and grouping limits from total AST size. Verifier and host collections have explicit counters, not a proof of whole-profile worst-case CPU time, memory or native resource enforcement.",
       "evidence": []
     },
     {

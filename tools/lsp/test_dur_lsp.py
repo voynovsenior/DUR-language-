@@ -295,5 +295,83 @@ class BridgeTest(unittest.TestCase):
                         p.wait()
 
 
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_dependency_pulls_use_the_current_entry_graph(self):
+        compiler = os.environ["DUR_TEST_COMPILER"]
+        script = Path(__file__).with_name("dur_lsp.py").absolute()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            entry = root / "main.dur"
+            dependency = root / "values.dur"
+            saved = "import values; int main(){return answer();}"
+            clean = "int main(){return 42;}"
+            broken = ("module values;\r\nint id(int n){return n;}\r\n"
+                      "/* café 🦀 */ int answer(){return id /* gap */ ();}")
+            entry.write_bytes(saved.encode())
+            dependency.write_bytes(broken.encode("utf-8"))
+            uri = entry.as_uri()
+            dep_uri = dependency.as_uri()
+            with subprocess.Popen([sys.executable, "-B", script, "--entry", entry, "--compiler", compiler],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+                try:
+                    emit(p.stdin, method="initialize", id=1,
+                         params={"capabilities": {"textDocument": {"diagnostic": {}}}})
+                    self.assertIn("diagnosticProvider", read_packet(p.stdout)["result"]["capabilities"])
+
+                    def pull(ident, doc_uri):
+                        emit(p.stdin, method="textDocument/diagnostic", id=ident,
+                             params={"textDocument": {"uri": doc_uri}})
+                        packet = read_packet(p.stdout)
+                        self.assertEqual(packet["id"], ident)
+                        return packet["result"]["items"]
+
+                    [original] = pull(2, dep_uri)
+                    line = broken.split("\r\n")[-1]
+                    column = len(line[:line.rindex("id")].encode("utf-16-le")) // 2
+                    self.assertEqual(original["range"], {
+                        "start": {"line": 2, "character": column},
+                        "end": {"line": 2, "character": column + 2},
+                    })
+                    self.assertEqual(original["code"], "DUR-E-TYPE")
+
+                    # Unsaved dependency edits must not replace the only
+                    # supported overlay, even when that dependency is queried.
+                    emit(p.stdin, method="textDocument/didOpen",
+                         params={"textDocument": {"uri": dep_uri, "version": 1,
+                                                  "text": "module values;int answer(){return 42;}"}})
+                    self.assertEqual(pull(3, dep_uri), [original])
+                    emit(p.stdin, method="textDocument/didOpen",
+                         params={"textDocument": {"uri": uri, "version": 1, "text": clean}})
+                    self.assertEqual(pull(4, uri), [])
+                    self.assertEqual(pull(5, dep_uri), [])
+
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 2},
+                                 "contentChanges": [{"text": saved}]})
+                    self.assertEqual(pull(6, dep_uri), [original])
+                    [forwarded] = pull(7, uri)
+                    self.assertEqual(forwarded["relatedInformation"][0]["location"],
+                                     {"uri": dep_uri, "range": original["range"]})
+
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 3},
+                                 "contentChanges": [{"text": clean}]})
+                    self.assertEqual(pull(8, dep_uri), [])
+                    emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": uri}})
+                    self.assertEqual(pull(9, dep_uri), [original])
+                    self.assertEqual(entry.read_bytes(), saved.encode())
+                    self.assertEqual(dependency.read_bytes(), broken.encode("utf-8"))
+
+                    emit(p.stdin, method="shutdown", id=10)
+                    self.assertIsNone(read_packet(p.stdout)["result"])
+                    emit(p.stdin, method="exit")
+                    self.assertEqual(p.wait(timeout=10), 0)
+                    self.assertEqual(p.stderr.read(), b"")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
+
+
 if __name__ == "__main__":
     unittest.main()

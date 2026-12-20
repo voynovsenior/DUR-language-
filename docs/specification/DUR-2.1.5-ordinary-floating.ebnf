@@ -1,0 +1,12 @@
+(* Development draft extension to specifications/GRAMMAR.ebnf:
+   ordinary primary expressions also include float_literal.
+   Decimal floating tokens are distinguished from integers by a nonempty
+   fraction or exponent. No whitespace, trivia or separators inside a token.
+   A range's ".." is not a fractional point. A leading "-" belongs to
+   unary syntax; only the exponent's sign is part of the numeric token.
+   Width, finite-value admission and rounding are separate from spelling.
+   decimal_digit is inherited unchanged from the original grammar. *)
+float_literal = decimal_digits, (fraction, [ exponent ] | exponent) ;
+fraction = ".", decimal_digits ;
+exponent = ("e" | "E"), [ "+" | "-" ], decimal_digits ;
+decimal_digits = decimal_digit, { decimal_digit } ;

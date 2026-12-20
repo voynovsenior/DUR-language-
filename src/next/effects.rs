@@ -1,10 +1,11 @@
 //! Check opt-in purity on the resolved, fully type-checked call graph.
 use super::ast::{Function, Program};
+use super::check::CallEdges;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, VecDeque};
 
 pub(super) fn check<'a>(
     program: &'a Program,
-    calls: &BTreeSet<(&'a str, &'a str)>,
+    calls: &CallEdges<'a>,
     mut direct: BTreeMap<&'a str, &'static str>,
     pure_methods: &BTreeSet<&'a str>,
 ) -> Result<(), String> {
@@ -23,8 +24,10 @@ pub(super) fn check<'a>(
         return Ok(());
     }
     let mut callers = BTreeMap::<_, Vec<_>>::new();
-    for &(from, to) in calls {
-        callers.entry(to).or_default().push(from);
+    for (&from, targets) in calls {
+        for &to in targets {
+            callers.entry(to).or_default().push(from);
+        }
     }
 
     // One iterative multi-source BFS. Each function is queued once, even

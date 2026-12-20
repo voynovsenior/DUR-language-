@@ -344,6 +344,7 @@ def serve(incoming, outgoing, checker, entry, root):
     initialized, stopping, last = False, False, None
     pull = formatting = False
     documents = {}
+    entry_snapshot_key = None
     while True:
         packet = read_packet(incoming)
         if packet is None:
@@ -389,6 +390,8 @@ def serve(incoming, outgoing, checker, entry, root):
                 continue
             if method == "textDocument/didClose":
                 documents.pop(uri, None)
+                if uri == entry_snapshot_key:
+                    entry_snapshot_key = None
                 continue
             if document_path(uri, root) is None:
                 continue
@@ -409,7 +412,9 @@ def serve(incoming, outgoing, checker, entry, root):
             if path is None:
                 emit(outgoing, id=identity, error={"code": -32602, "message": "Not a local DUR source"})
                 continue
-            snapshot = documents.get(uri) if path == entry else None
+            # A pull is a view of one current entry graph, even if the
+            # requested file is a dependency and reads its text from disk.
+            snapshot = documents.get(entry_snapshot_key)
             if snapshot is not None and snapshot[1] is None:
                 emit(outgoing, id=identity, error={"code": -32602, "message": "No current local DUR text buffer"})
                 continue
@@ -462,6 +467,8 @@ def serve(incoming, outgoing, checker, entry, root):
                     previous = documents.get(uri)
                     if previous is None or version > previous[0]:
                         documents[uri] = (version, text if valid_text(text) else None)
+                        if path == entry:
+                            entry_snapshot_key = uri
             if pull:
                 continue
             try:

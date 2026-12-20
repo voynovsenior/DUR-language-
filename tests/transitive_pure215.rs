@@ -115,3 +115,23 @@ fn purity_does_not_change_runtime_authority_or_relax_deterministic_check() {
     dir.verify("check", true, "OK");
     dir.verify("check-deterministic", false, "deterministic profile:");
 }
+
+#[test]
+fn duplicate_edges_and_source_order_preserve_the_same_shortest_purity_witness() {
+    let dir = Project::new();
+    for expression in ["last()+first()+last()", "first()+last()+first()"] {
+        dir.put(
+            "main.dur",
+            &format!(
+                "int last(){{return sink();}} int sink(){{return print_text(\"x\");}}
+                 int first(){{return sink();}}
+                 pure int start(){{return {expression};}} int main(){{return 42;}}"
+            ),
+        );
+        dir.verify(
+            "check-json",
+            false,
+            "start -> first -> sink -> console output (print_text)",
+        );
+    }
+}

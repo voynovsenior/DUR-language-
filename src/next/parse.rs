@@ -1571,7 +1571,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn bool_match_statement(&mut self, value: Expr, depth: usize) -> Result<Stmt, SyntaxError> {
+    fn bool_match_statement(&mut self, value: Expr, cond_range: TextRange, depth: usize) -> Result<Stmt, SyntaxError> {
         let mut yes = None;
         let mut no = None;
         let at = self.cursor().byte;
@@ -1606,14 +1606,14 @@ impl<'a> Parser<'a> {
         let (Some(yes), Some(no)) = (yes, no) else {
             return Err(error(at, "Boolean match must cover true and false"));
         };
-        Ok(Stmt::If { cond: value, yes, no })
+        Ok(Stmt::If { cond: value, cond_range, yes, no })
     }
 
     fn match_statement(&mut self, depth: usize) -> Result<Stmt, SyntaxError> {
-        let value = self.condition()?;
+        let (value, range) = self.condition()?;
         self.sym("{")?;
         if matches!(self.peek(), Token::Name("true" | "false")) {
-            return self.bool_match_statement(value, depth);
+            return self.bool_match_statement(value, range, depth);
         }
         let arms = self.separated(MAX_VARIANTS, "}", "match arms", true, |p| {
             if p.peek() == Token::Name("_") && p.next_token() == Token::Sym("=>") {
@@ -1845,16 +1845,18 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn condition(&mut self) -> Result<Expr, SyntaxError> {
+    fn condition(&mut self) -> Result<(Expr, TextRange), SyntaxError> {
         self.sym("(")?;
+        let start = self.cursor().byte;
         let cond = self.expr(1, 0)?.expr;
+        let range = self.range_since(start);
         self.sym(")")?;
-        Ok(cond)
+        Ok((cond, range))
     }
 
     fn if_after_keyword(&mut self, depth: usize) -> Result<Stmt, SyntaxError> {
         self.guard_depth(depth, "if")?;
-        let cond = self.condition()?;
+        let (cond, cond_range) = self.condition()?;
         let yes = self.block(depth + 1)?;
         let no = if self.accept(Token::Name("else")) {
             if self.accept(Token::Name("if")) {
@@ -1865,7 +1867,7 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
-        Ok(Stmt::If { cond, yes, no })
+        Ok(Stmt::If { cond, cond_range, yes, no })
     }
 
     fn looks_like_field_assignment(&self) -> bool {
@@ -1964,7 +1966,7 @@ impl<'a> Parser<'a> {
                 value: bound,
                 initializer_range: bound_range,
             },
-            Stmt::While { cond, body },
+            Stmt::While { cond, cond_range: TextRange::default(), body },
         ]))
     }
 
@@ -2002,13 +2004,13 @@ impl<'a> Parser<'a> {
             }
             Token::Name("while") => {
                 self.take();
-                let cond = self.condition()?;
+                let (cond, cond_range) = self.condition()?;
                 let body = self.block(depth + 1)?;
-                return Ok(Stmt::While { cond, body });
+                return Ok(Stmt::While { cond, cond_range, body });
             }
             Token::Name("drop") => {
                 self.take();
-                let value = self.condition()?;
+                let (value, _) = self.condition()?;
                 self.sym(";")?;
                 return Ok(Stmt::Drop(value));
             }
@@ -2936,7 +2938,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                 substitute_calls(index, concrete, tag);
                 substitute_calls(value, concrete, tag);
             }
-            Stmt::If { cond, yes, no } => {
+            Stmt::If { cond, yes, no, .. } => {
                 substitute_calls(cond, concrete, tag);
                 substitute_block(yes, concrete, tag);
                 substitute_block(no, concrete, tag);
@@ -2947,7 +2949,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
                     substitute_block(&mut arm.body, concrete, tag);
                 }
             }
-            Stmt::While { cond, body } => {
+            Stmt::While { cond, body, .. } => {
                 substitute_calls(cond, concrete, tag);
                 substitute_block(body, concrete, tag);
             }

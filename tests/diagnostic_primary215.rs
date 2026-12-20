@@ -399,3 +399,34 @@ fn initializer_and_for_bound_mismatches_locate_original_values() {
     assert!(durc::next::check_json_file(&entry).1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn branch_condition_mismatches_locate_the_written_expression_in_each_snapshot() {
+    let dir = temp_dir::reserve("dur-primary-condition-range");
+    let entry = dir.join("main.dur");
+    let library = dir.join("lib.dur");
+    fs::write(&entry, b"module app scoped;import lib;int main(){return lib.answer();}").unwrap();
+    let valid = b"module lib;pub int answer(){return 42;}";
+    let mut session = durc::next::CheckSession::default();
+    for (body, spelling, reason) in [
+        ("if (/* first */ (21+21) /* last */) {return 1;}return 42;", "(21+21)", "type mismatch in if condition"),
+        ("if(false){}else if(/* first */ (60+1)){}return 42;", "(60+1)", "type mismatch in if condition"),
+        ("while (/* first */ 4 + 0 /* last */) {}return 42;", "4 + 0", "type mismatch in while condition"),
+        ("match (/* first */ (1+2)) {true=>{return 42;},false=>{return 0;}}", "(1+2)", "type mismatch in if condition"),
+        ("while ((unknown)) {}return 42;", "unknown", "unknown variable"),
+    ] {
+        let source = format!("module lib;\r\n/* café 🦀 */ pub int answer(){{{body}}}");
+        let mut frame = format!("DUR-OVERLAY-1\nlib.dur\t{}\n", source.len()).into_bytes();
+        frame.extend_from_slice(source.as_bytes());
+        fs::write(&library, &source).unwrap();
+        let direct = durc::next::check_json_file(&entry);
+        type_span(&direct, "lib.dur", spelling, &source, reason);
+        fs::write(&library, valid).unwrap();
+        assert_eq!(durc::next::check_project_overlays_json(&entry, frame.as_slice()), direct);
+        assert_eq!(session.check_project_overlays_json(&entry, frame.as_slice()).0, direct);
+        assert_eq!(session.check_project_overlays_json(&entry, frame.as_slice()).0, direct);
+        assert_eq!(fs::read(&library).unwrap(), valid);
+    }
+    assert!(durc::next::check_json_file(&entry).1);
+    fs::remove_dir_all(dir).unwrap();
+}

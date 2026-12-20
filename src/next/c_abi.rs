@@ -209,12 +209,12 @@ impl Admission<'_> {
                 }
                 Stmt::Assign { value, .. } | Stmt::Return(value, _) => self.expr(value)?,
                 Stmt::Block(block) | Stmt::Loop(block) => self.block(block)?,
-                Stmt::If { cond, yes, no } => {
+                Stmt::If { cond, yes, no, .. } => {
                     self.expr(cond)?;
                     self.block(yes)?;
                     self.block(no)?;
                 }
-                Stmt::While { cond, body } => {
+                Stmt::While { cond, body, .. } => {
                     self.expr(cond)?;
                     self.block(body)?;
                 }
@@ -772,7 +772,7 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
                 emit_expr(out, e)?;
                 out.push_str(");\n");
             }
-            Stmt::If { cond, yes, no } => {
+            Stmt::If { cond, yes, no, .. } => {
                 out.push_str("if ");
                 emit_expr(out, cond)?;
                 out.push_str(" {\n");
@@ -785,7 +785,7 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
                 }
                 out.push('\n');
             }
-            Stmt::While { cond, body } => {
+            Stmt::While { cond, body, .. } => {
                 out.push_str("while { dur_tick(fuel)?; ");
                 emit_expr(out, cond)?;
                 out.push_str(" } {\n");

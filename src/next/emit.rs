@@ -575,7 +575,7 @@ fn stmt(
                 out.push_str(";\n");
             }
         }
-        Stmt::If { cond, yes, no } => {
+        Stmt::If { cond, yes, no, .. } => {
             out.push_str("if ");
             expr(out, cond, type_params, features);
             out.push(' ');
@@ -634,7 +634,7 @@ fn stmt(
 ",
             );
         }
-        Stmt::While { cond, body } => {
+        Stmt::While { cond, body, .. } => {
             out.push_str("while { dur_tick(); ");
             expr(out, cond, type_params, features);
             out.push_str(" } ");

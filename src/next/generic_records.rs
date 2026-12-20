@@ -285,12 +285,12 @@ impl Requests {
                     self.expr(index);
                     self.expr(value);
                 }
-                Stmt::If { cond, yes, no } => {
+                Stmt::If { cond, yes, no, .. } => {
                     self.expr(cond);
                     self.body(yes);
                     self.body(no);
                 }
-                Stmt::While { cond, body } => {
+                Stmt::While { cond, body, .. } => {
                     self.expr(cond);
                     self.body(body);
                 }

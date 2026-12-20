@@ -593,6 +593,7 @@ pub enum Stmt {
     CallStatement(Expr),
     If {
         cond: Expr,
+        cond_range: TextRange,
         yes: Vec<Stmt>,
         no: Vec<Stmt>,
     },
@@ -602,6 +603,7 @@ pub enum Stmt {
     },
     While {
         cond: Expr,
+        cond_range: TextRange,
         body: Vec<Stmt>,
     },
     Loop(Vec<Stmt>),

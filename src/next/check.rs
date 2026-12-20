@@ -1525,15 +1525,17 @@ impl<'a> Checker<'a> {
                     contract.inspect_err(|message| self.note_type_range(message, *range))?;
                     true
                 }
-                Stmt::If { cond, yes, no } => {
-                    require(&self.expr(cond)?, &Type::Bool, "if condition")?;
+                Stmt::If { cond, cond_range, yes, no } => {
+                    require(&self.expr(cond)?, &Type::Bool, "if condition")
+                        .inspect_err(|message| self.note_type_range(message, *cond_range))?;
                     let a = self.block(yes, returns)?;
                     let b = self.block(no, returns)?;
                     a && b
                 }
                 Stmt::Match { value, arms } => self.check_match(value, arms, returns)?,
-                Stmt::While { cond, body } => {
-                    require(&self.expr(cond)?, &Type::Bool, "while condition")?;
+                Stmt::While { cond, cond_range, body } => {
+                    require(&self.expr(cond)?, &Type::Bool, "while condition")
+                        .inspect_err(|message| self.note_type_range(message, *cond_range))?;
                     self.loops += 1;
                     let result = self.block(body, returns);
                     self.loops -= 1;

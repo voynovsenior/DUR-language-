@@ -106,7 +106,7 @@ impl Profile<'_> {
                     self.expression(index)?;
                     self.expression(value)?;
                 }
-                Stmt::If { cond, yes, no } => {
+                Stmt::If { cond, yes, no, .. } => {
                     self.expression(cond)?;
                     self.body(yes)?;
                     self.body(no)?;
@@ -124,7 +124,7 @@ impl Profile<'_> {
                         self.body(&arm.body)?;
                     }
                 }
-                Stmt::While { cond, body } => {
+                Stmt::While { cond, body, .. } => {
                     self.expression(cond)?;
                     self.body(body)?;
                 }

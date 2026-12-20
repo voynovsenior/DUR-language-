@@ -191,7 +191,7 @@ fn visit_calls(
                 visit_expr_calls(index, visit)?;
                 visit_expr_calls(value, visit)?;
             }
-            Stmt::If { cond, yes, no } => {
+            Stmt::If { cond, yes, no, .. } => {
                 visit_expr_calls(cond, visit)?;
                 visit_calls(yes, visit)?;
                 visit_calls(no, visit)?;
@@ -202,7 +202,7 @@ fn visit_calls(
                     visit_calls(&arm.body, visit)?;
                 }
             }
-            Stmt::While { cond, body } => {
+            Stmt::While { cond, body, .. } => {
                 visit_expr_calls(cond, visit)?;
                 visit_calls(body, visit)?;
             }
@@ -455,7 +455,7 @@ impl<'a> Projections<'a> {
                     self.expr(index)?;
                     self.expr(value)?;
                 }
-                Stmt::If { cond, yes, no } => {
+                Stmt::If { cond, yes, no, .. } => {
                     self.expr(cond)?;
                     self.body(yes)?;
                     self.body(no)?;
@@ -467,7 +467,7 @@ impl<'a> Projections<'a> {
                         self.body(&mut arm.body)?;
                     }
                 }
-                Stmt::While { cond, body } => {
+                Stmt::While { cond, body, .. } => {
                     self.expr(cond)?;
                     self.body(body)?;
                 }

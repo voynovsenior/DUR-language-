@@ -1117,7 +1117,7 @@ impl Builder<'_> {
                     at = self.body(ss, Some(i), loops)?;
                     continue;
                 }
-                Stmt::If { cond, yes, no } => {
+                Stmt::If { cond, yes, no, .. } => {
                     i = self.expr(i, cond)?;
                     let y = self.block();
                     let n = self.block();
@@ -1139,7 +1139,7 @@ impl Builder<'_> {
                     at = self.match_stmt(i, value, arms, loops)?;
                     continue;
                 }
-                Stmt::While { cond, body } => {
+                Stmt::While { cond, body, .. } => {
                     let head = self.block();
                     self.g.blocks[i].exit = Exit::Jump(head);
                     self.g.blocks[head].ops.push(Op::Tick); // Every condition test, even false.

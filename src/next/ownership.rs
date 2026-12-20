@@ -565,7 +565,7 @@ impl<'a> Graph<'a> {
                 self.at.clear();
             }
             Stmt::Block(ss) => self.block(ss)?,
-            Stmt::If { cond, yes, no } => {
+            Stmt::If { cond, yes, no, .. } => {
                 self.expr(cond)?;
                 let start = self.at.clone();
                 self.block(yes)?;
@@ -598,7 +598,7 @@ impl<'a> Graph<'a> {
                 self.at = ends;
                 self.step(Event::Nop)?;
             }
-            Stmt::While { cond, body } => {
+            Stmt::While { cond, body, .. } => {
                 let head = self.step(Event::Nop)?;
                 self.expr(cond)?;
                 let end = self.node(Event::Nop)?;
@@ -873,11 +873,11 @@ fn needed(ss: &[Stmt]) -> bool {
         Stmt::AssignIndex {
             path, index, value, ..
         } => !path.is_empty() || ownership_expr(index) || ownership_expr(value),
-        Stmt::If { cond, yes, no } => ownership_expr(cond) || needed(yes) || needed(no),
+        Stmt::If { cond, yes, no, .. } => ownership_expr(cond) || needed(yes) || needed(no),
         Stmt::Match { value, arms } => {
             ownership_expr(value) || arms.iter().any(|arm| needed(&arm.body))
         }
-        Stmt::While { cond, body } => ownership_expr(cond) || needed(body),
+        Stmt::While { cond, body, .. } => ownership_expr(cond) || needed(body),
         Stmt::Loop(body) => needed(body),
         Stmt::Block(body) => needed(body),
         Stmt::Break | Stmt::Continue => false,

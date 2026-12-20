@@ -42,6 +42,8 @@ expression, or the `return` keyword for a missing value. See
 A binding initializer or an integer range bound of the wrong type can
 highlight that written expression without replacing a more specific
 inner diagnostic. See [ADR 0222](adr/0222-initializer-diagnostic-ranges.md).
+A non-Boolean branch or loop condition can highlight its written
+expression. See [ADR 0225](adr/0225-condition-type-diagnostic-ranges.md).
 A load diagnostic from the lexer, parser or module header can also carry a
 single primary range: one original UTF-8 scalar, or an empty range at end
 of input. These ranges identify the original source, including in an imported

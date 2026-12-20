@@ -543,12 +543,12 @@ impl Resolver<'_> {
                     self.expression(index)?;
                     self.expression(value)?;
                 }
-                Stmt::If { cond, yes, no } => {
+                Stmt::If { cond, yes, no, .. } => {
                     self.expression(cond)?;
                     self.scope(std::iter::empty(), yes)?;
                     self.scope(std::iter::empty(), no)?;
                 }
-                Stmt::While { cond, body } => {
+                Stmt::While { cond, body, .. } => {
                     self.expression(cond)?;
                     self.scope(std::iter::empty(), body)?;
                 }

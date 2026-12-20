@@ -2652,6 +2652,7 @@ impl<'a> Parser<'a> {
         } else {
             name
         };
+        let callee_range = self.range_since(byte);
         if self.accept(Token::Sym("(")) {
             let mut args = Vec::new();
             let mut depth = 1;
@@ -2666,7 +2667,7 @@ impl<'a> Parser<'a> {
                 }
             }
             self.sym(")")?;
-            Measured::new(Expr::Call(name.into(), args), depth, byte)
+            Measured::new(Expr::Call(name.into(), args, callee_range), depth, byte)
         } else if self.accept(Token::Sym("{")) {
             if self.in_default && name == "Self" {
                 return Err(error(
@@ -2920,7 +2921,7 @@ fn substitute_block(body: &mut [Stmt], concrete: &Type, tag: &str) {
 
 fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
     match expr {
-        Expr::Call(name, args) => {
+        Expr::Call(name, args, _) => {
             if let Some((head, tail)) = name.split_once("::Self::") {
                 *name = format!("{head}::{tag}::{tail}");
             }
@@ -3068,8 +3069,8 @@ mod tests {
         assert!(p.functions[3].type_params.is_empty());
         assert!(matches!(&p.functions[3].body[0],
             Stmt::Return(Expr::Binary(Binary::Lt, left, right))
-            if matches!(left.as_ref(), Expr::Call(name, _) if name == "identity")
-                && matches!(right.as_ref(), Expr::Call(name, _) if name == "identity")));
+            if matches!(left.as_ref(), Expr::Call(name, ..) if name == "identity")
+                && matches!(right.as_ref(), Expr::Call(name, ..) if name == "identity")));
         assert!(matches!(
             &p.functions[4].body[0],
             Stmt::Return(Expr::Binary(Binary::And, ..))

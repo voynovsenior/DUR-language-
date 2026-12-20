@@ -243,7 +243,7 @@ impl Requests {
                     self.expr(item);
                 }
             }
-            Expr::Call(_, items) | Expr::Array(items) | Expr::Tuple(items) | Expr::VectorOp(_, items) => {
+            Expr::Call(_, items, _) | Expr::Array(items) | Expr::Tuple(items) | Expr::VectorOp(_, items) => {
                 for item in items {
                     self.expr(item);
                 }

@@ -218,7 +218,7 @@ fn visit_expr_calls(
     visit: &mut impl FnMut(&str, usize) -> Result<(), String>,
 ) -> Result<(), String> {
     match expr {
-        Expr::Call(name, args) => {
+        Expr::Call(name, args, _) => {
             visit(name, args.len())?;
             for arg in args {
                 visit_expr_calls(arg, visit)?;
@@ -509,7 +509,7 @@ impl<'a> Projections<'a> {
                     self.expr(arg)?;
                 }
             }
-            Expr::Call(name, args) => {
+            Expr::Call(name, args, _) => {
                 if let Some((callee, signature)) = explicit_call_parts(name) {
                     let signature = map_call_type_args(signature, |tag, owner, member| {
                         scalar_tag(self.resolve_projection(tag, owner, member)?)

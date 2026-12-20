@@ -32,7 +32,10 @@ The report describes the first failed stage, and the message can give multiple
 errors from that stage. Ownership conflicts can additionally carry optional structured primary and
 related source ranges, with half-open byte offsets in the original file.
 Unresolved locals, invalid field projections and assignments to immutable
-locals can carry a single primary range in a type diagnostic.
+locals can carry a single primary range in a type diagnostic. Named call
+type errors can highlight the written callee without its argument list
+or trailing trivia. An argument diagnostic with its own location keeps that
+more specific range. See [ADR 0213](adr/0213-type-diagnostics-locate-callee.md).
 A load diagnostic from the lexer, parser or module header can also carry a
 single primary range: one original UTF-8 scalar, or an empty range at end
 of input. These ranges identify the original source, including in an imported

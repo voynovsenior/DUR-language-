@@ -658,7 +658,7 @@ pub enum Expr {
     CastError,
     Try(Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
-    Call(String, Vec<Expr>),
+    Call(String, Vec<Expr>, TextRange),
     Record(String, Vec<(String, Expr)>),
     Variant(String, String, Vec<Expr>),
     StdVariant(Type, String, Vec<Expr>),

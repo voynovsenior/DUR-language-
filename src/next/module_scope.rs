@@ -596,7 +596,7 @@ impl Resolver<'_> {
                     self.expression(value)?;
                 }
             }
-            Expr::Call(name, args) => {
+            Expr::Call(name, args, _) => {
                 *name = self.call(name)?;
                 for arg in args {
                     self.expression(arg)?;

@@ -209,7 +209,7 @@ impl Profile<'_> {
                 self.expression(left)?;
                 self.expression(right)
             }
-            Expr::Call(name, args) => {
+            Expr::Call(name, args, _) => {
                 if builtins::Wrapping::for_name(name).is_some() {
                     for arg in args {
                         self.expression(arg)?;

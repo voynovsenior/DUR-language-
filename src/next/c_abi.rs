@@ -171,7 +171,7 @@ impl Admission<'_> {
                 self.expr(a)?;
                 self.expr(b)?;
             }
-            Expr::Call(name, args) => {
+            Expr::Call(name, args, _) => {
                 if builtins::Wrapping::for_name(name).is_some() {
                     for arg in args {
                         self.expr(arg)?;
@@ -667,7 +667,7 @@ fn emit_expr(out: &mut String, e: &Expr) -> Result<(), String> {
             }
             out.push(')');
         }
-        Expr::Call(name, args) => {
+        Expr::Call(name, args, _) => {
             if let Some(operation) = builtins::Wrapping::for_name(name) {
                 write!(out, "{}(", operation.target()).unwrap();
                 for (i, arg) in args.iter().enumerate() {

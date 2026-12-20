@@ -808,6 +808,114 @@ impl<'a> Checker<'a> {
         Ok(f.ret.clone())
     }
 
+    fn call_expr(&self, name: &str, args: &[Expr]) -> Result<Type, String> {
+        if let Some((owner, method)) = inferred_method(name) {
+            return self.inferred_call(owner, method, args);
+        }
+        let (name, explicit) = super::associated::explicit_call_parts(name)
+            .map_or((name, None), |(callee, signature)| (callee, Some(signature)));
+        if name == "main" {
+            return Err("main is the entry point, not a callable function".into());
+        }
+        if self.scopes.iter().rev().any(|s| s.contains_key(name)) {
+            return Err(format!("local binding is not callable: {name}"));
+        }
+        if let Some(builtin) = builtins::resolve(name) {
+            if explicit.is_some() {
+                return Err(format!(
+                    "{name}: explicit type arguments require a generic function"
+                ));
+            }
+            if let (Some(f), Some(effect)) = (self.current, builtin.external_effect) {
+                self.external_effects
+                    .borrow_mut()
+                    .entry(&f.name)
+                    .or_insert(effect);
+            }
+            if args.len() != builtin.args.len() {
+                return Err(format!(
+                    "wrong number of arguments for {name}: expected {}, found {}",
+                    builtin.args.len(),
+                    args.len()
+                ));
+            }
+            for (i, (arg, t)) in args.iter().zip(builtin.args).enumerate() {
+                require(&self.expr(arg)?, t, &format!("{name} argument {}", i + 1))?;
+            }
+            return Ok(builtin.out);
+        }
+        let f = *self
+            .funcs
+            .get(name)
+            .ok_or_else(|| format!("unknown function: {name}"))?;
+        if args.len() != f.params.len() {
+            return Err(format!(
+                "wrong number of arguments for {name}: expected {}, found {}",
+                f.params.len(),
+                args.len()
+            ));
+        }
+        if let Some(caller) = self.current {
+            self.calls.borrow_mut().insert((&caller.name, &f.name));
+        }
+        let mut inferred = BTreeMap::<&str, Type>::new();
+        if let Some(signature) = explicit {
+            if f.type_params.is_empty() {
+                return Err(format!(
+                    "{name}: explicit type arguments require a generic function"
+                ));
+            }
+            let tags = signature.split(',');
+            let count = tags.clone().count();
+            if count != f.type_params.len() {
+                return Err(format!("{name}: wrong number of explicit type arguments: expected {}, found {count}", f.type_params.len()));
+            }
+            for (parameter, tag) in f.type_params.iter().zip(tags) {
+                let ty = super::associated::explicit_scalar(tag).ok_or_else(|| {
+                    format!("{name}: unnormalized explicit type argument")
+                })?;
+                inferred.insert(parameter.as_str(), ty);
+            }
+        }
+        for (arg, (formal, arg_name)) in args.iter().zip(&f.params) {
+            let actual = self.expr(arg)?;
+            let at = format!("{name} argument {arg_name}");
+            infer_argument(formal, &actual, f, self.current, &mut inferred, &at)?;
+        }
+        for (param, marker) in &f.type_bounds {
+            let actual = inferred
+                .get(param.as_str())
+                .ok_or_else(|| format!("{name}: cannot infer bounded parameter {param}"))?;
+            self.prove_bound(actual, marker, &format!("{name} type argument {param}"))?;
+        }
+        for eq in &f.bound_equalities {
+            let actual = inferred.get(eq.parameter.as_str()).ok_or_else(|| {
+                format!("{name}: cannot infer bounded parameter {}", eq.parameter)
+            })?;
+            self.prove_equality(
+                actual,
+                eq,
+                &format!("{name} type argument {}", eq.parameter),
+            )?;
+        }
+        if let Some(owner) = self.current.filter(|_| !f.type_params.is_empty()) {
+            let mut shape = Vec::with_capacity(f.type_params.len());
+            for t in &f.type_params {
+                let arg = inferred
+                    .get(t.as_str())
+                    .and_then(|ty| Argument::from_type(ty, Some(owner)))
+                    .ok_or_else(|| format!("cannot infer type parameter {t} in {name}"))?;
+                shape.push(arg);
+            }
+            self.instance_calls
+                .borrow_mut()
+                .entry(&owner.name)
+                .or_default()
+                .insert((&f.name, shape));
+        }
+        instantiate_result(&f.ret, f, &inferred)
+    }
+
     fn expr(&self, exp: &Expr) -> Result<Type, String> {
         use Binary::*;
         Ok(match exp {
@@ -1058,115 +1166,12 @@ impl<'a> Checker<'a> {
                     Eq | Ne => return Err("equality is only supported for scalar values".into()),
                 }
             }
-            Expr::Call(name, args) => {
-                if let Some((owner, method)) = inferred_method(name) {
-                    return self.inferred_call(owner, method, args);
+            Expr::Call(name, args, range) => self.call_expr(name, args).inspect_err(|message| {
+                // A failed nested argument can already have a more precise range.
+                if self.located_type_failure.borrow().is_none() {
+                    self.note_type_range(message, *range);
                 }
-                let (name, explicit) = super::associated::explicit_call_parts(name)
-                    .map_or((name.as_str(), None), |(callee, signature)| {
-                        (callee, Some(signature))
-                    });
-                if name == "main" {
-                    return Err("main is the entry point, not a callable function".into());
-                }
-                if self.scopes.iter().rev().any(|s| s.contains_key(name)) {
-                    return Err(format!("local binding is not callable: {name}"));
-                }
-                if let Some(builtin) = builtins::resolve(name) {
-                    if explicit.is_some() {
-                        return Err(format!(
-                            "{name}: explicit type arguments require a generic function"
-                        ));
-                    }
-                    if let (Some(f), Some(effect)) = (self.current, builtin.external_effect) {
-                        self.external_effects
-                            .borrow_mut()
-                            .entry(&f.name)
-                            .or_insert(effect);
-                    }
-                    if args.len() != builtin.args.len() {
-                        return Err(format!(
-                            "wrong number of arguments for {name}: expected {}, found {}",
-                            builtin.args.len(),
-                            args.len()
-                        ));
-                    }
-                    for (i, (arg, t)) in args.iter().zip(builtin.args).enumerate() {
-                        require(&self.expr(arg)?, t, &format!("{name} argument {}", i + 1))?;
-                    }
-                    return Ok(builtin.out);
-                }
-                let f = *self
-                    .funcs
-                    .get(name)
-                    .ok_or_else(|| format!("unknown function: {name}"))?;
-                if args.len() != f.params.len() {
-                    return Err(format!(
-                        "wrong number of arguments for {name}: expected {}, found {}",
-                        f.params.len(),
-                        args.len()
-                    ));
-                }
-                if let Some(caller) = self.current {
-                    self.calls.borrow_mut().insert((&caller.name, &f.name));
-                }
-                let mut inferred = BTreeMap::<&str, Type>::new();
-                if let Some(signature) = explicit {
-                    if f.type_params.is_empty() {
-                        return Err(format!(
-                            "{name}: explicit type arguments require a generic function"
-                        ));
-                    }
-                    let tags = signature.split(',');
-                    let count = tags.clone().count();
-                    if count != f.type_params.len() {
-                        return Err(format!("{name}: wrong number of explicit type arguments: expected {}, found {count}", f.type_params.len()));
-                    }
-                    for (parameter, tag) in f.type_params.iter().zip(tags) {
-                        let ty = super::associated::explicit_scalar(tag).ok_or_else(|| {
-                            format!("{name}: unnormalized explicit type argument")
-                        })?;
-                        inferred.insert(parameter.as_str(), ty);
-                    }
-                }
-                for (arg, (formal, arg_name)) in args.iter().zip(&f.params) {
-                    let actual = self.expr(arg)?;
-                    let at = format!("{name} argument {arg_name}");
-                    infer_argument(formal, &actual, f, self.current, &mut inferred, &at)?;
-                }
-                for (param, marker) in &f.type_bounds {
-                    let actual = inferred
-                        .get(param.as_str())
-                        .ok_or_else(|| format!("{name}: cannot infer bounded parameter {param}"))?;
-                    self.prove_bound(actual, marker, &format!("{name} type argument {param}"))?;
-                }
-                for eq in &f.bound_equalities {
-                    let actual = inferred.get(eq.parameter.as_str()).ok_or_else(|| {
-                        format!("{name}: cannot infer bounded parameter {}", eq.parameter)
-                    })?;
-                    self.prove_equality(
-                        actual,
-                        eq,
-                        &format!("{name} type argument {}", eq.parameter),
-                    )?;
-                }
-                if let Some(owner) = self.current.filter(|_| !f.type_params.is_empty()) {
-                    let mut shape = Vec::with_capacity(f.type_params.len());
-                    for t in &f.type_params {
-                        let arg = inferred
-                            .get(t.as_str())
-                            .and_then(|ty| Argument::from_type(ty, Some(owner)))
-                            .ok_or_else(|| format!("cannot infer type parameter {t} in {name}"))?;
-                        shape.push(arg);
-                    }
-                    self.instance_calls
-                        .borrow_mut()
-                        .entry(&owner.name)
-                        .or_default()
-                        .insert((&f.name, shape));
-                }
-                instantiate_result(&f.ret, f, &inferred)?
-            }
+            })?,
             Expr::Variant(name, tag, args) => {
                 let def = self
                     .enums

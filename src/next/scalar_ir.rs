@@ -1090,7 +1090,7 @@ impl Builder<'_> {
                         .push(Op::WriteIndexed(place, bin.is_some()));
                 }
                 Stmt::CallStatement(call) => {
-                    if let Expr::Call(name, args) = call {
+                    if let Expr::Call(name, args, _) = call {
                         if let Some(&callee) = self.ids.get(name.as_str()) {
                             if self.signatures[callee].ret == Ty::Never {
                                 for arg in args {
@@ -1231,7 +1231,7 @@ impl Builder<'_> {
                 };
                 Ok(Ty::Sum(SumShape::Option(atom)))
             }
-            Expr::Call(name, _) => self
+            Expr::Call(name, ..) => self
                 .ids
                 .get(name.as_str())
                 .map(|&id| self.signatures[id].ret)
@@ -1468,7 +1468,7 @@ impl Builder<'_> {
                 i = self.expr(i, r)?;
                 Op::Binary(*op)
             }
-            Expr::Call(n, args) => {
+            Expr::Call(n, args, _) => {
                 for a in args {
                     i = self.expr(i, a)?
                 }

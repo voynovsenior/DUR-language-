@@ -267,7 +267,7 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
                 }
             }
         }
-        Expr::Call(name, args) => {
+        Expr::Call(name, args, _) => {
             let target =
                 if let Some((callee, signature)) = super::associated::explicit_call_parts(name) {
                     let types: Vec<_> = signature

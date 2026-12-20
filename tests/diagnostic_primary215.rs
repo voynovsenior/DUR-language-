@@ -205,3 +205,74 @@ fn syntax_locations_support_overlay_eof_and_leave_non_text_errors_unlocated() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn type_span(report: &(String, bool), file: &str, spelling: &str, source: &str, message: &str) {
+    let start = source.rfind(spelling).unwrap();
+    let end = start + spelling.len();
+    assert!(
+        !report.1 && report.0.contains(r#""code":"DUR-E-TYPE""#) && report.0.contains(message),
+        "{report:?}"
+    );
+    assert!(
+        report.0.contains(&format!(
+            r#""primary":{{"file":"{file}","start":{start},"end":{end}}}"#,
+        )),
+        "{report:?}"
+    );
+    assert!(!report.0.contains("\"related\""), "{report:?}");
+}
+
+#[test]
+fn named_call_errors_locate_the_callee_or_the_more_specific_inner_error() {
+    let dir = temp_dir::reserve("dur-primary-call-range");
+    let file = dir.join("main.dur");
+    let saved = "int main(){return 42;}";
+    fs::write(&file, saved).unwrap();
+    for (call, spelling, message) in [
+        ("ghost /* gap */ ()", "ghost", "unknown function"),
+        ("id /* gap */ ()", "id", "wrong number of arguments"),
+        ("id::<bool> /* gap */ (true)", "id::<bool>", "explicit type arguments"),
+        ("bytes_len(false)", "bytes_len", "argument 1"),
+        ("id(missing)", "missing", "unknown variable"),
+        ("id(ghost())", "ghost", "unknown function"),
+        ("id(false)", "id", "argument n"),
+    ] {
+        let source = format!("/* 🦀 */ int id(int n){{return n;}}\r\nint main(){{return {call};}}");
+        let report = durc::next::check_json_overlay(&file, source.as_bytes());
+        type_span(&report, "main.dur", spelling, &source, message);
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn linked_calls_keep_the_imported_file_and_written_qualified_name() {
+    let dir = temp_dir::reserve("dur-imported-primary-call-range");
+    let entry = dir.join("main.dur");
+    fs::create_dir(dir.join("lib")).unwrap();
+    fs::write(
+        &entry,
+        "module app scoped;import lib.bridge;int main(){return lib.bridge.answer();}",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib/value.dur"),
+        "module lib.value;pub int id(int n){return n;}",
+    )
+    .unwrap();
+    let source = "module lib.bridge;import lib.value;\r\n/* café 🦀 */ pub int answer(){return lib./* middle */value.id /* gap */ ();}";
+    fs::write(dir.join("lib/bridge.dur"), source).unwrap();
+    let direct = durc::next::check_json_file(&entry);
+    type_span(
+        &direct,
+        "lib/bridge.dur",
+        "lib./* middle */value.id",
+        source,
+        "wrong number of arguments",
+    );
+    assert!(!direct.0.contains(&*dir.to_string_lossy()), "{direct:?}");
+    let mut session = durc::next::CheckSession::default();
+    assert_eq!(session.check_json(&entry).0, direct);
+    assert_eq!(session.check_json(&entry).0, direct);
+    fs::remove_dir_all(dir).unwrap();
+}

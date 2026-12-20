@@ -5,11 +5,39 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from dur_lsp import apply_document_changes, document_path, emit, read_packet, source_range
+from dur_lsp import apply_document_changes, document_path, emit, read_packet, source_range, serve, supported_interfaces
 
 
 class BridgeTest(unittest.TestCase):
+    def test_formatting_requires_a_known_cli_interface_version(self):
+        for version in (None, True, 2, 1):
+            values = "{}" if version is None else (
+                '{"format_stdin":' + ("true" if version is True else str(version)) + "}"
+            )
+            output = ('{"schema":1,"protocol":"dur-cli","binary":"dur-next","interfaces":'
+                      + values + "}").encode()
+            fake = SimpleNamespace(returncode=0, stderr=b"", stdout=output)
+            with self.subTest(version=version), patch("dur_lsp.subprocess.run", return_value=fake):
+                self.assertEqual("format_stdin" in supported_interfaces("compiler"), type(version) is int and version == 1)
+
+        incoming, outgoing = io.BytesIO(), io.BytesIO()
+        emit(incoming, method="initialize", id=1, params={})
+        emit(incoming, method="textDocument/formatting", id=2, params={})
+        emit(incoming, method="shutdown", id=3)
+        emit(incoming, method="exit")
+        incoming.seek(0)
+        with patch("dur_lsp.supported_interfaces", return_value=frozenset()):
+            checker = SimpleNamespace(command=["previous-compiler"])
+            self.assertEqual(serve(incoming, outgoing, checker, Path("main.dur"), Path(".")), 0)
+        outgoing.seek(0)
+        caps = read_packet(outgoing)["result"]["capabilities"]
+        self.assertNotIn("documentFormattingProvider", caps)
+        self.assertEqual(read_packet(outgoing)["error"]["code"], -32601)
+        self.assertIsNone(read_packet(outgoing)["result"])
+
     def test_strict_byte_framing_can_read_consecutive_unicode_messages(self):
         stream = io.BytesIO()
         emit(stream, id=1, result="😃")

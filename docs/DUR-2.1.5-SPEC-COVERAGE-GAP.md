@@ -128,3 +128,17 @@ integer widths, including uint256. It compares both exact native values
 and typed OutOfRange results in 603 observations. This does not cover
 floating point conversion, verify the deterministic profile, or make
 the draft stable.
+
+### Formatter round-trips
+
+The development runner tools/release/draft_format_roundtrip215.py checks
+accepted ordinary source and package fixtures from an exact tracked
+commit. With Rust and Cargo absent from PATH it compares the file and stdin
+formatter outputs, stresses first-line indentation, checks the result is
+a fixed point and then asks the compiler to check the formatted program.
+For type and ownership rejections it verifies the diagnostic code and
+message and preserves the selected single-line source bytes. The local
+editor bridge discovers the versioned format_stdin interface before
+advertising formatting, retaining diagnostics for older compilers.
+It does not build or execute the programs, establish a stable editing
+contract or certify complete grammar coverage.

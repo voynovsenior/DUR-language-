@@ -14,7 +14,7 @@ import spec_matrix as checker
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
     "dur-next": {"check_json", "check_primary_range", "check_metrics_json", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
-                 "check_deterministic_json", "package_check_deterministic_json",
+                 "check_deterministic_json", "package_check_deterministic_json", "format_stdin",
                  "c_abi", "c_word_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
     "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text",

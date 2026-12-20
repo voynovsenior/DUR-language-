@@ -287,20 +287,21 @@ def format_document(compiler, source):
     return [{"range": {"start": ZERO, "end": end}, "newText": formatted}]
 
 
-def supports_overlay(compiler):
+def supported_interfaces(compiler):
     try:
         proc = subprocess.run([compiler, "--protocol-json"], stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=IO_SECONDS, check=False)
         if proc.returncode or proc.stderr or len(proc.stdout) > 4096:
-            return False
+            return frozenset()
         info = json.loads(proc.stdout.decode("utf-8"), object_pairs_hook=unique)
-        interfaces = get_object(info, "interfaces")
-        return (type(get_object(info, "schema")) is int and info["schema"] == 1
-                and info.get("protocol") == "dur-cli" and info.get("binary") == "dur-next"
-                and type(get_object(interfaces, "check_overlay_json")) is int
-                and interfaces["check_overlay_json"] == 1)
+        versions = get_object(info, "interfaces")
+        if (type(get_object(info, "schema")) is not int or info["schema"] != 1
+                or info.get("protocol") != "dur-cli" or info.get("binary") != "dur-next"
+                or type(versions) is not dict):
+            return frozenset()
+        return frozenset(key for key, value in versions.items() if type(value) is int and value == 1)
     except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
-        return False
+        return frozenset()
 
 
 def get_object(obj, key):
@@ -340,7 +341,7 @@ def diagnostic(entry, root, report, overlay=None):
 
 def serve(incoming, outgoing, checker, entry, root):
     initialized, stopping, last = False, False, None
-    pull = False
+    pull = formatting = False
     documents = {}
     while True:
         packet = read_packet(incoming)
@@ -357,12 +358,15 @@ def serve(incoming, outgoing, checker, entry, root):
             initialized = True
             client = get_object(packet.get("params"), "capabilities")
             requests = get_object(get_object(client, "textDocument"), "diagnostic")
-            pull = type(requests) is dict and supports_overlay(checker.command[0])
+            interfaces = supported_interfaces(checker.command[0])
+            pull = type(requests) is dict and "check_overlay_json" in interfaces
+            formatting = "format_stdin" in interfaces
             capabilities = {
                 "positionEncoding": "utf-16",
                 "textDocumentSync": {"openClose": True, "change": 2, "save": True},
-                "documentFormattingProvider": True,
             }
+            if formatting:
+                capabilities["documentFormattingProvider"] = True
             if pull:
                 capabilities["diagnosticProvider"] = {"interFileDependencies": True,
                                                       "workspaceDiagnostics": False}
@@ -430,7 +434,7 @@ def serve(incoming, outgoing, checker, entry, root):
                 emit(outgoing, id=identity, result={"kind": "full", "items": items})
             except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
                 emit(outgoing, id=identity, error={"code": -32603, "message": "DUR checker could not finish"})
-        elif initialized and not stopping and wants_reply and method == "textDocument/formatting":
+        elif initialized and not stopping and wants_reply and formatting and method == "textDocument/formatting":
             params = packet.get("params")
             doc = params.get("textDocument") if type(params) is dict else None
             uri = doc.get("uri") if type(doc) is dict else None

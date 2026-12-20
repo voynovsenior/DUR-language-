@@ -134,6 +134,9 @@ jobs:
         run: python3 -B tools/release/wide_float_oracle215.py --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Check formatter round-trips on the accepted draft program corpus
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/draft_format_roundtrip215.py --compiler target/release/dur-next --commit "${{ github.sha }}"
       - name: Compare ordinary and deterministic source admission without host tools
         run: ${{ matrix.python }} -B tools/release/profile_partition215.py --compiler ${{ matrix.binary }}
       - name: Observe compile-only source and import resource edges

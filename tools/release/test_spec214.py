@@ -60,6 +60,25 @@ class SuiteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s.legacy.validate_diagnostic_fields(bad)
 
+    def test_load_location_is_a_single_scalar_or_eof_and_never_a_loan(self):
+        for start, end in [(0, 1), (12, 16), (65536, 65536)]:
+            s.legacy.validate_diagnostic_fields(
+                dict(severity="error", message="syntax error", stage="load",
+                     code="DUR-E-LOAD", primary=dict(file="nested/body.dur", start=start, end=end)),
+                "load",
+            )
+        at = dict(file="main.dur", start=20, end=24)
+        good = dict(severity="error", message="syntax error", stage="load",
+                    code="DUR-E-LOAD", primary=at)
+        for bad in (dict(good, related=at),
+                    dict(good, primary=dict(at, end=25)),
+                    dict(good, primary=dict(at, start=25)),
+                    dict(good, primary=dict(at, start=True)),
+                    dict(good, primary=dict(at, file="../main.dur")),
+                    dict(good, stage="profile", code="DUR-E-PROFILE")):
+            with self.assertRaises(ValueError):
+                s.legacy.validate_diagnostic_fields(bad)
+
     def test_fixture_ids_cannot_be_counted_twice(self):
         groups = s.legacy.matrix(s.legacy.MANIFEST, s.ROOT)
         doc = s.RULE_DOC.read_text(encoding="utf-8")

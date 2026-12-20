@@ -114,13 +114,14 @@ def document_path(uri, root):
         return None
 
 
-def source_range(entry, root, value, overlay=None):
+def source_range(entry, root, value, overlay=None, *, syntax=False):
     if type(value) is not dict or set(value) != {"file", "start", "end"}:
         return None
     name, lo, hi = value["file"], value["start"], value["end"]
     if (not isinstance(name, str) or not name or Path(name).is_absolute()
             or "\\" in name or ":" in name or any(x in (".", "..", "") for x in name.split("/"))
-            or type(lo) is not int or type(hi) is not int or not 0 <= lo < hi <= MAX_SOURCE):
+            or type(lo) is not int or type(hi) is not int or not 0 <= lo <= hi <= MAX_SOURCE
+            or (hi - lo > 4 if syntax else lo == hi)):
         return None
     try:
         path = local_regular(entry.parent / name, root)
@@ -131,7 +132,7 @@ def source_range(entry, root, value, overlay=None):
         else:
             with path.open("rb") as stream:
                 data = stream.read(MAX_SOURCE + 1)
-        if len(data) > MAX_SOURCE or hi > len(data):
+        if len(data) > MAX_SOURCE or hi > len(data) or (lo == hi and hi != len(data)):
             return None
 
         def position(offset):
@@ -326,7 +327,7 @@ def diagnostic(entry, root, report, overlay=None):
     if type(known) is not dict or not isinstance(known.get("message"), str):
         raise ValueError("invalid checker diagnostic")
     code = known.get("code")
-    primary = source_range(entry, root, known.get("primary"), overlay)
+    primary = source_range(entry, root, known.get("primary"), overlay, syntax=code == "DUR-E-LOAD")
     related = source_range(entry, root, known.get("related"), overlay)
     uri, span = primary if primary else (entry.as_uri(), {"start": ZERO, "end": ZERO})
     item = {"range": span, "severity": 1, "source": "DUR", "message": known["message"][:8192]}

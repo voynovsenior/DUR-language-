@@ -215,7 +215,8 @@ fn compile_provider(entry: &Path) -> Result<(Interface, Program), String> {
     if !module_path(&module) {
         return Err("invalid standalone interface module path".into());
     }
-    let (mut program, exports) = parse::parse_unlinked_scoped(&body)?;
+    let (mut program, exports) =
+        parse::parse_unlinked_scoped(&body).map_err(|why| why.to_string())?;
     if program.functions.iter().any(|f| f.name == "main") {
         return Err("standalone interface provider cannot declare main".into());
     }

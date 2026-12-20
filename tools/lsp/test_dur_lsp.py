@@ -265,8 +265,26 @@ class BridgeTest(unittest.TestCase):
                     self.assertEqual(name_error["range"], {"start": {"line": 0, "character": at},
                                                             "end": {"line": 0, "character": at + 7}})
                     self.assertNotIn("relatedInformation", name_error)
+                    syntax = "/* 😃 */ int main(){return 😃;}"
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 4},
+                                 "contentChanges": [{"text": syntax}]})
+                    [lex_error] = pull(5)["items"]
+                    at = len(syntax[:syntax.rindex("😃")].encode("utf-16-le")) // 2
+                    self.assertEqual(lex_error["code"], "DUR-E-LOAD")
+                    self.assertEqual(lex_error["range"], {"start": {"line": 0, "character": at},
+                                                           "end": {"line": 0, "character": at + 2}})
+                    self.assertNotIn("relatedInformation", lex_error)
+                    unfinished = "/* 😃 */ int main(){\r\n    return 42;"
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 5},
+                                 "contentChanges": [{"text": unfinished}]})
+                    [eof_error] = pull(6)["items"]
+                    at = {"line": 1, "character": len("    return 42;")}
+                    self.assertEqual(eof_error["code"], "DUR-E-LOAD")
+                    self.assertEqual(eof_error["range"], {"start": at, "end": at})
                     self.assertEqual(source.read_bytes(), saved)
-                    emit(p.stdin, method="shutdown", id=5)
+                    emit(p.stdin, method="shutdown", id=7)
                     self.assertIsNone(read_packet(p.stdout)["result"])
                     emit(p.stdin, method="exit")
                     self.assertEqual(p.wait(timeout=10), 0)

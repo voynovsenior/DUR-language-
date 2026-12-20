@@ -227,7 +227,7 @@ def validate_diagnostic_fields(report, require_stage=None):
         need(stage == "ownership" and type(report["message"]) is str
              and "DUR-O002:" in report["message"], "paired locations require an ownership conflict")
     elif primary:
-        need(stage == "type", "a single location requires a type diagnostic")
+        need(stage in ("load", "type"), "a single location requires a load or type diagnostic")
     locations = ("primary", "related") if related else ("primary",) if primary else ()
     for key in locations:
         span = report[key]
@@ -237,7 +237,8 @@ def validate_diagnostic_fields(report, require_stage=None):
              and "\\" not in source and ":" not in source and source.isprintable()
              and all(part not in ("", ".", "..") for part in source.split("/")),
              "diagnostic location must be project-relative DUR source")
-        need(type(start) is int and type(end) is int and 0 <= start < end <= 65536,
+        need(type(start) is int and type(end) is int and 0 <= start <= end <= 65536
+             and (end - start <= 4 if stage == "load" else start < end),
              "invalid UTF-8 byte range")
     if related:
         need(report["primary"]["file"] == report["related"]["file"],

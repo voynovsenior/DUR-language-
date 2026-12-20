@@ -116,7 +116,7 @@ fn verified_deterministic_program(
 }
 
 fn check_deterministic_file_with_stage(entry: &Path) -> Result<(), Failure> {
-    let mut program = project::load(entry).map_err(|message| Stage::Load.failure(message))?;
+    let mut program = project::load_diagnostic(entry).map_err(project::LoadError::diagnostic)?;
     verified_deterministic_program(&mut program).map(|_| ())
 }
 
@@ -141,7 +141,7 @@ pub fn check_file(entry: &Path) -> Result<(), String> {
 }
 
 fn check_file_with_stage(entry: &Path) -> Result<(), Failure> {
-    let mut program = project::load(entry).map_err(|message| Stage::Load.failure(message))?;
+    let mut program = project::load_diagnostic(entry).map_err(project::LoadError::diagnostic)?;
     check_program(&mut program)
 }
 
@@ -161,7 +161,7 @@ impl CheckSession {
     pub fn check_json(&mut self, entry: &Path) -> ((String, bool), CheckCacheStats) {
         let (program, stats) = project::load_cached(entry, &mut self.syntax);
         let result = program
-            .map_err(|message| Stage::Load.failure(message))
+            .map_err(project::LoadError::diagnostic)
             .and_then(|mut program| check_program(&mut program));
         (diagnostics::check_report(result), stats)
     }
@@ -232,7 +232,7 @@ pub fn check_metrics_json(entry: &Path) -> (String, bool) {
     use std::time::Instant;
 
     let start = Instant::now();
-    let loaded = project::load(entry).map_err(|why| Stage::Load.failure(why));
+    let loaded = project::load_diagnostic(entry).map_err(project::LoadError::diagnostic);
     let load_ns = start.elapsed().as_nanos();
     let mut type_ns = None;
     let mut ownership_ns = None;
@@ -281,7 +281,7 @@ pub fn check_json_overlay(entry: &Path, input: impl std::io::Read) -> (String, b
             ))
         })?;
         let mut program =
-            project::load_overlay(entry, text).map_err(|error| Stage::Load.failure(error))?;
+            project::load_overlay(entry, text).map_err(project::LoadError::diagnostic)?;
         check_program(&mut program)
     })();
     diagnostics::check_report(result)

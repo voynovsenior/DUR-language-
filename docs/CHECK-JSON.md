@@ -33,9 +33,12 @@ errors from that stage. Ownership conflicts can additionally carry optional stru
 related source ranges, with half-open byte offsets in the original file.
 Unresolved locals, invalid field projections and assignments to immutable
 locals can carry a single primary range in a type diagnostic.
-This range identifies the original spelling, including in an imported file
-or in a supplied entry overlay. These fields do not constitute full parser
-recovery or per-rule diagnostics.
+A load diagnostic from the lexer, parser or module header can also carry a
+single primary range: one original UTF-8 scalar, or an empty range at end
+of input. These ranges identify the original source, including in an imported
+file or in a supplied entry overlay. I/O and malformed UTF-8 do not acquire a
+guessed range. See [ADR 0201](adr/0201-source-syntax-ranges.md).
+These fields do not constitute full parser recovery or per-rule diagnostics.
 Older DUR Next builds do not supply the two
 added fields.
 

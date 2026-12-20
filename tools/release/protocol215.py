@@ -94,6 +94,43 @@ def check_utf8_inputs(compiler, folder, env):
     manifest.write_bytes(manifest_bytes)
 
 
+def check_syntax_locations(compiler, folder, env):
+    """Check original UTF-8 positions and exact toolchain-free protocol parity."""
+    entry = folder / "main.dur"
+    leaf = folder / "syntax.dur"
+    saved = entry.read_bytes()
+    good = "import syntax; int main(){return 42;}".encode("utf-8")
+    direct = ["check-json", entry]
+    try:
+        for bad, marker, path in (
+                ("/* café 🦀 */ int main(){return @;}", "@", entry),
+                ("/* café 🦀 */ int main(){return 42;", "", entry),
+                ("module syntax;\r\nint helper(){return €;}", "€", leaf),
+                ("module /* café */ 😃;", "😃", leaf)):
+            entry.write_bytes(good)
+            source = bad.encode("utf-8")
+            path.write_bytes(source)
+            report = checker.parse(run(compiler, direct, folder, env, code=1))
+            issue = report["diagnostic"]
+            checker.validate_diagnostic_fields(issue, "load")
+            token = marker.encode("utf-8")
+            start = source.index(token) if token else len(source)
+            checker.need(report["ok"] is False and issue["primary"] ==
+                         {"file": path.name, "start": start, "end": start + len(token)},
+                         f"wrong source location for {path.name}")
+            for args in (["package", "check-json", folder],
+                         ["check-deterministic-json", entry]):
+                checker.need(checker.parse(run(compiler, args, folder, env, code=1)) == report,
+                             "syntax error changed between check interfaces")
+            timed = checker.parse(run(compiler, ["check-metrics-json", entry], folder, env, code=1))
+            checker.need(timed["report"] == report and timed["timings"]["type_ns"] is None
+                         and timed["timings"]["ownership_ns"] is None,
+                         "syntax error was lost or passed load in metrics")
+    finally:
+        entry.write_bytes(saved)
+        leaf.unlink(missing_ok=True)
+
+
 def check_batch_diagnostics(compiler, folder, env):
     """Compare every batch entry with the same shipped standalone interface."""
     accepted = folder / "entrée 🦀.dur"
@@ -241,6 +278,7 @@ def verify(compiler, vm, suite):
         checker.need(issue["primary"] == {"file": "main.dur", "start": missing, "end": missing+7},
                      "wrong structured byte location for unresolved value")
         check_utf8_inputs(compiler, folder, env)
+        check_syntax_locations(compiler, folder, env)
         check_batch_diagnostics(compiler, folder, env)
         check_overlay_diagnostics(compiler, folder, env)
         check_deterministic_diagnostics(compiler, folder, env)

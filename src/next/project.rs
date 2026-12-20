@@ -1,11 +1,17 @@
 //! Project-local imports with opt-in scoped function linking. Compile from
 //! a trusted, stable directory; portable std path checks are not an OS sandbox.
-use super::{ast::Program, import_graph::ImportGraph, module_scope, parse};
+use super::{
+    ast::{Program, TextRange},
+    diagnostics::{Failure, PrimaryLocation, Stage},
+    import_graph::ImportGraph,
+    module_scope, parse,
+};
 use module_scope::{MAX_PATH_COMPONENT, MAX_PATH_PARTS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 const MAX_FILES: usize = 64;
 const MAX_DEPTH: usize = 16; // Including the entry file.
@@ -29,7 +35,7 @@ impl<'a> Header<'a> {
     fn rest(&self) -> &[u8] {
         &self.src.as_bytes()[self.pos..]
     }
-    fn trivia(&mut self) -> Result<(), String> {
+    fn trivia(&mut self) -> Result<(), parse::SyntaxError> {
         loop {
             let at = self.pos;
             if self.rest().first().is_some_and(u8::is_ascii_whitespace) {
@@ -46,7 +52,7 @@ impl<'a> Header<'a> {
                     .rest()
                     .windows(2)
                     .position(|w| w == b"*/")
-                    .ok_or_else(|| format!("byte {at}: unterminated block comment"))?;
+                    .ok_or_else(|| parse::error(at, "unterminated block comment"))?;
                 self.pos += n + 2;
             } else {
                 return Ok(());
@@ -63,22 +69,20 @@ impl<'a> Header<'a> {
             false
         }
     }
-    fn path(&mut self, allow_scoped: bool) -> Result<(String, bool), String> {
+    fn path(&mut self, allow_scoped: bool) -> Result<(String, bool), parse::SyntaxError> {
         let mut parts = Vec::new();
         loop {
             self.trivia()?;
             let at = self.pos;
             if !self.rest().first().is_some_and(|&b| name_start(b)) {
-                return Err(format!(
-                    "byte {at}: expected an ASCII module path component"
-                ));
+                return Err(parse::error(at, "expected an ASCII module path component"));
             }
             self.pos += 1;
             while self.rest().first().is_some_and(|&b| name_cont(b)) {
                 self.pos += 1;
             }
             if self.pos - at > MAX_PATH_COMPONENT || parts.len() >= MAX_PATH_PARTS {
-                return Err(format!("byte {at}: module path too long"));
+                return Err(parse::error(at, "module path too long"));
             }
             let part = &self.src[at..self.pos];
             // Windows resolves these names as devices even with an extension.
@@ -90,7 +94,7 @@ impl<'a> Header<'a> {
                         .is_some_and(|s| s.len() == 1 && s.as_bytes()[0].is_ascii_digit())
                 });
             if device {
-                return Err(format!("byte {at}: device name not allowed in module path"));
+                return Err(parse::error(at, "device name not allowed in module path"));
             }
             parts.push(part);
             self.trivia()?;
@@ -103,15 +107,15 @@ impl<'a> Header<'a> {
                 _ if allow_scoped && self.keyword(b"scoped") => {
                     self.trivia()?;
                     if !self.rest().starts_with(b";") {
-                        return Err(format!("byte {}: expected ';' after scoped", self.pos));
+                        return Err(parse::error(self.pos, "expected ';' after scoped"));
                     }
                     self.pos += 1;
                     return Ok((parts.join("."), true));
                 }
                 _ => {
-                    return Err(format!(
-                        "byte {}: expected '.' or ';' in module header",
-                        self.pos
+                    return Err(parse::error(
+                        self.pos,
+                        "expected '.' or ';' in module header",
                     ));
                 }
             }
@@ -122,11 +126,11 @@ impl<'a> Header<'a> {
 struct Source {
     module: Option<String>,
     scoped: bool,
-    body: String,
+    body_start: usize,
     imports: Vec<(usize, String)>,
 }
-fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
-    let mut h = Header { src: &src, pos: 0 };
+fn source(src: &str, expected: Option<&str>) -> Result<Source, parse::SyntaxError> {
+    let mut h = Header { src, pos: 0 };
     let mut imports = Vec::new();
     let mut module = None;
     let mut scoped = false;
@@ -136,15 +140,17 @@ fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
         let at = h.pos;
         if h.keyword(b"module") {
             if module.is_some() || !imports.is_empty() {
-                return Err(format!(
-                    "byte {at}: module declaration must appear once, before imports"
+                return Err(parse::error(
+                    at,
+                    "module declaration must appear once, before imports",
                 ));
             }
             let (name, opt_in) = h.path(true)?;
             if let Some(expected) = expected {
                 if expected != name {
-                    return Err(format!(
-                        "byte {at}: module '{name}' does not match import '{expected}'"
+                    return Err(parse::error(
+                        at,
+                        format!("module '{name}' does not match import '{expected}'"),
                     ));
                 }
             }
@@ -152,7 +158,10 @@ fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
             scoped = opt_in;
         } else if h.keyword(b"import") {
             if imports.len() >= MAX_IMPORTS {
-                return Err(format!("byte {at}: import limit ({MAX_IMPORTS} per file)"));
+                return Err(parse::error(
+                    at,
+                    format!("import limit ({MAX_IMPORTS} per file)"),
+                ));
             }
             imports.push((at, h.path(false)?.0));
         } else {
@@ -160,28 +169,30 @@ fn source(src: String, expected: Option<&str>) -> Result<Source, String> {
         }
         end = h.pos;
     }
-    let body = if end > 0 {
-        // Preserve original byte offsets and CRLF even for non-ASCII comments.
-        let mut bytes = src.into_bytes();
-        for b in &mut bytes[..end] {
-            if !matches!(*b, b'\r' | b'\n') {
-                *b = b' ';
-            }
-        }
-        String::from_utf8(bytes).map_err(|_| "invalid header encoding".to_string())?
-    } else {
-        src
-    };
     Ok(Source {
         module,
         scoped,
-        body,
+        body_start: end,
         imports,
     })
 }
 
+fn mask_header(src: String, end: usize) -> Result<String, String> {
+    if end == 0 {
+        return Ok(src);
+    }
+    // Preserve original byte offsets and CRLF even for non-ASCII comments.
+    let mut bytes = src.into_bytes();
+    for byte in &mut bytes[..end] {
+        if !matches!(*byte, b'\r' | b'\n') {
+            *byte = b' ';
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| "invalid header encoding".to_owned())
+}
+
 pub(super) fn interface_provider_source(src: String) -> Result<(String, String), String> {
-    let parsed = source(src, None)?;
+    let parsed = source(&src, None).map_err(|why| why.to_string())?;
     if parsed.scoped || !parsed.imports.is_empty() {
         return Err(
             "standalone interface provider requires an ordinary module header and no imports"
@@ -191,7 +202,7 @@ pub(super) fn interface_provider_source(src: String) -> Result<(String, String),
     let module = parsed
         .module
         .ok_or("standalone interface provider requires a module header")?;
-    Ok((module, parsed.body))
+    Ok((module, mask_header(src, parsed.body_start)?))
 }
 
 pub(super) fn redirect(m: &fs::Metadata) -> bool {
@@ -232,12 +243,71 @@ pub struct CheckCacheStats {
     pub retained_source_bytes: usize,
 }
 
-fn parse_body(src: &str, scoped: bool) -> Result<(Program, BTreeSet<String>), String> {
-    if scoped {
+pub(super) struct LoadError {
+    message: String,
+    primary: Option<PrimaryLocation>,
+}
+
+impl LoadError {
+    fn syntax(file: &Path, text: &str, error: parse::SyntaxError) -> Self {
+        let mut start = error.byte.min(text.len());
+        while !text.is_char_boundary(start) {
+            start -= 1;
+        }
+        let end = start + text[start..].chars().next().map_or(0, char::len_utf8);
+        Self {
+            message: format!("{}: {error}", file.display()),
+            primary: Some(PrimaryLocation {
+                file: display_source_name(file),
+                range: TextRange::from_offsets(start, end),
+            }),
+        }
+    }
+
+    fn import_context(mut self, parent: &Path, byte: usize, import: &str) -> Self {
+        self.message = format!(
+            "{}: byte {byte}: import {import}: {}",
+            parent.display(),
+            self.message
+        );
+        self
+    }
+
+    pub(super) fn diagnostic(self) -> Failure {
+        let mut failure = Stage::Load.failure(self.message);
+        failure.primary = self.primary;
+        failure
+    }
+}
+
+impl From<String> for LoadError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            primary: None,
+        }
+    }
+}
+
+fn display_source_name(file: &Path) -> Arc<str> {
+    file.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+        .into()
+}
+
+fn parse_body(
+    file: &Path,
+    src: &str,
+    scoped: bool,
+) -> Result<(Program, BTreeSet<String>), LoadError> {
+    let result = if scoped {
         parse::parse_unlinked_scoped(src)
     } else {
         parse::parse_unlinked(src).map(|p| (p, BTreeSet::new()))
-    }
+    };
+    result.map_err(|why| LoadError::syntax(file, src, why))
 }
 
 impl ParseCache {
@@ -273,7 +343,7 @@ impl ParseCache {
         file: &Path,
         text: String,
         scoped: bool,
-    ) -> Result<(Program, BTreeSet<String>), String> {
+    ) -> Result<(Program, BTreeSet<String>), LoadError> {
         self.used.insert(file.to_owned());
         if let Some(entry) = self.entries.get(file) {
             if entry.scoped == scoped && entry.text == text {
@@ -283,7 +353,7 @@ impl ParseCache {
         }
         self.stats.misses += 1;
         self.remove(file);
-        let (program, exports) = parse_body(&text, scoped)?;
+        let (program, exports) = parse_body(file, &text, scoped)?;
         while self.entries.len() >= MAX_FILES || self.bytes + text.len() > PROJECT_BYTES {
             let Some(stale) = self
                 .entries
@@ -351,12 +421,12 @@ impl Project<'_> {
         }
         Ok(path)
     }
-    fn visit(&mut self, rel: &Path, expected: Option<&str>) -> Result<usize, String> {
+    fn visit(&mut self, rel: &Path, expected: Option<&str>) -> Result<usize, LoadError> {
         let here = rel.display();
         let depth = self.active.len();
         if let Some(&height) = self.heights.get(rel) {
             if depth + height > MAX_DEPTH {
-                return Err(format!("{here}: import depth limit ({MAX_DEPTH})"));
+                return Err(format!("{here}: import depth limit ({MAX_DEPTH})").into());
             }
             return Ok(height);
         }
@@ -367,13 +437,13 @@ impl Project<'_> {
                 .chain(std::iter::once(here.to_string()))
                 .collect::<Vec<_>>()
                 .join(" -> ");
-            return Err(format!("import cycle: {chain}"));
+            return Err(format!("import cycle: {chain}").into());
         }
         if depth >= MAX_DEPTH {
-            return Err(format!("{here}: import depth limit ({MAX_DEPTH})"));
+            return Err(format!("{here}: import depth limit ({MAX_DEPTH})").into());
         }
         if self.files >= MAX_FILES {
-            return Err(format!("{here}: project file limit ({MAX_FILES})"));
+            return Err(format!("{here}: project file limit ({MAX_FILES})").into());
         }
         let limit = FILE_BYTES.min(PROJECT_BYTES - self.bytes);
         let too_large =
@@ -386,12 +456,12 @@ impl Project<'_> {
         let src = if let Some(text) = entry_overlay {
             self.resolve(rel).map_err(|e| format!("{here}: {e}"))?;
             if text.len() > limit {
-                return Err(too_large());
+                return Err(too_large().into());
             }
             text
         } else if let Some(text) = expected.and_then(|name| self.interface_sources.remove(name)) {
             if text.len() > limit {
-                return Err(too_large());
+                return Err(too_large().into());
             }
             text
         } else {
@@ -399,17 +469,17 @@ impl Project<'_> {
             let file = fs::File::open(&path).map_err(|e| format!("{here}: {e}"))?;
             let metadata = file.metadata().map_err(|e| format!("{here}: {e}"))?;
             if !metadata.is_file() {
-                return Err(format!("{here}: expected a regular source file"));
+                return Err(format!("{here}: expected a regular source file").into());
             }
             if metadata.len() > limit as u64 {
-                return Err(too_large());
+                return Err(too_large().into());
             }
             let mut bytes = Vec::new();
             file.take(limit as u64 + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|e| format!("{here}: {e}"))?;
             if bytes.len() > limit {
-                return Err(too_large());
+                return Err(too_large().into());
             }
             String::from_utf8(bytes).map_err(|e| {
                 format!(
@@ -420,29 +490,28 @@ impl Project<'_> {
         };
         self.bytes += src.len();
         self.files += 1;
-        let parsed = source(src, expected).map_err(|e| format!("{here}: {e}"))?;
+        let parsed = source(&src, expected).map_err(|why| LoadError::syntax(rel, &src, why))?;
         let entry = expected.is_none();
         if entry {
             self.scoped = parsed.scoped;
             if self.interface_mode && !self.scoped {
-                return Err(format!(
-                    "{here}: separate interfaces require a scoped entry module"
-                ));
+                return Err(
+                    format!("{here}: separate interfaces require a scoped entry module").into(),
+                );
             }
             if self.graph.is_some() && !self.scoped {
                 return Err(format!(
                     "{here}: locked package imports require a scoped entry module"
-                ));
+                )
+                .into());
             }
             if self.scoped {
                 if let Some(command) = self.c_abi {
-                    return Err(format!("{here}: {command} does not support scoped modules"));
+                    return Err(format!("{here}: {command} does not support scoped modules").into());
                 }
             }
         } else if parsed.scoped {
-            return Err(format!(
-                "{here}: only the entry module can declare scoped mode"
-            ));
+            return Err(format!("{here}: only the entry module can declare scoped mode").into());
         }
         let scoped_name = if self.scoped {
             let name = parsed.module.ok_or_else(|| {
@@ -454,24 +523,18 @@ impl Project<'_> {
                 .flat_map(|path| path.split('.'))
                 .all(parse::scoped_identifier)
             {
-                return Err(format!("{here}: reserved identifier in scoped module path"));
+                return Err(format!("{here}: reserved identifier in scoped module path").into());
             }
             Some(name)
         } else {
             None
         };
-        let body = parsed.body;
+        let body = mask_header(src, parsed.body_start).map_err(|why| format!("{here}: {why}"))?;
         let (mut program, exports) = match self.cache.as_deref_mut() {
             Some(cache) => cache.parse(rel, body, self.scoped),
-            None => parse_body(&body, self.scoped),
-        }
-        .map_err(|e| format!("{here}: {e}"))?;
-        let source_file: std::sync::Arc<str> = rel
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/")
-            .into();
+            None => parse_body(rel, &body, self.scoped),
+        }?;
+        let source_file = display_source_name(rel);
         for function in &mut program.functions {
             function.source_file = Some(source_file.clone());
         }
@@ -490,7 +553,7 @@ impl Project<'_> {
             child.set_extension("dur");
             let h = self
                 .visit(&child, Some(import))
-                .map_err(|e| format!("{here}: byte {byte}: import {import}: {e}"))?;
+                .map_err(|why| why.import_context(rel, *byte, import))?;
             height = height.max(1 + h);
         }
         self.active.pop();
@@ -527,10 +590,14 @@ impl Project<'_> {
 /// Parse each source at its original offsets and link declarations, in import
 /// order, before invoking the existing whole-program semantic checker.
 pub(super) fn load(entry: &Path) -> Result<Program, String> {
+    load_diagnostic(entry).map_err(|why| why.message)
+}
+
+pub(super) fn load_diagnostic(entry: &Path) -> Result<Program, LoadError> {
     load_project(entry, None, BTreeMap::new(), None, None)
 }
 
-pub(super) fn load_overlay(entry: &Path, text: String) -> Result<Program, String> {
+pub(super) fn load_overlay(entry: &Path, text: String) -> Result<Program, LoadError> {
     load_project(entry, None, BTreeMap::new(), None, Some(text))
 }
 
@@ -538,17 +605,17 @@ pub(super) fn load_with_interfaces(
     entry: &Path,
     sources: BTreeMap<String, String>,
 ) -> Result<Program, String> {
-    load_project(entry, None, sources, None, None)
+    load_project(entry, None, sources, None, None).map_err(|why| why.message)
 }
 
 pub(super) fn load_for_c_abi(entry: &Path, command: &'static str) -> Result<Program, String> {
-    load_project(entry, Some(command), BTreeMap::new(), None, None)
+    load_project(entry, Some(command), BTreeMap::new(), None, None).map_err(|why| why.message)
 }
 
 pub(super) fn load_cached(
     entry: &Path,
     cache: &mut ParseCache,
-) -> (Result<Program, String>, CheckCacheStats) {
+) -> (Result<Program, LoadError>, CheckCacheStats) {
     cache.stats = CheckCacheStats::default();
     let result = load_project(entry, None, BTreeMap::new(), Some(cache), None);
     cache.finish();
@@ -561,7 +628,7 @@ fn load_project(
     interface_sources: BTreeMap<String, String>,
     mut cache: Option<&mut ParseCache>,
     entry_overlay: Option<String>,
-) -> Result<Program, String> {
+) -> Result<Program, LoadError> {
     let name = entry
         .file_name()
         .ok_or_else(|| format!("{}: expected source filename", entry.display()))?;
@@ -604,7 +671,7 @@ fn load_project(
     };
     project.visit(Path::new(name), None)?;
     if let Some(unused) = project.interface_sources.keys().next() {
-        return Err(format!("unused separate interface binding for {unused}"));
+        return Err(format!("unused separate interface binding for {unused}").into());
     }
     let mut program = if project.scoped {
         module_scope::link(project.units, project.program)?

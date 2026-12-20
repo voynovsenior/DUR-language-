@@ -30,8 +30,23 @@ struct Spanned<'a> {
     end: usize,
 }
 
-fn error(byte: usize, context: impl std::fmt::Display) -> String {
-    format!("byte {byte}: {context}")
+#[derive(Debug)]
+pub(super) struct SyntaxError {
+    pub byte: usize,
+    context: String,
+}
+
+impl std::fmt::Display for SyntaxError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "byte {}: {}", self.byte, self.context)
+    }
+}
+
+pub(super) fn error(byte: usize, context: impl std::fmt::Display) -> SyntaxError {
+    SyntaxError {
+        byte,
+        context: context.to_string(),
+    }
 }
 
 // These are manufactured only while lowering a parsed range loop; '@'
@@ -153,7 +168,7 @@ fn quoted_escape(
     at: usize,
     base: usize,
     delimiter: u8,
-) -> Result<(char, usize), String> {
+) -> Result<(char, usize), SyntaxError> {
     let escaped = match bytes.get(at) {
         Some(b'n') => '\n',
         Some(b'r') => '\r',
@@ -209,7 +224,7 @@ fn quoted_escape(
     Ok((escaped, at + 1))
 }
 
-fn text_literal(raw: &str, base: usize) -> Result<String, String> {
+fn text_literal(raw: &str, base: usize) -> Result<String, SyntaxError> {
     let mut out = String::with_capacity(raw.len());
     let bytes = raw.as_bytes();
     let mut copied = 0;
@@ -224,7 +239,7 @@ fn text_literal(raw: &str, base: usize) -> Result<String, String> {
     Ok(out)
 }
 
-fn character(source: &str, start: usize) -> Result<(char, usize), String> {
+fn character(source: &str, start: usize) -> Result<(char, usize), SyntaxError> {
     let payload = start + 1;
     let bytes = source.as_bytes();
     let (scalar, end) = match bytes.get(payload) {
@@ -264,7 +279,7 @@ fn integer_digits(
     bytes: &[u8],
     start: usize,
     radix: u64,
-) -> Result<(usize, Option<usize>), String> {
+) -> Result<(usize, Option<usize>), SyntaxError> {
     let mut end = start;
     let mut first_separator = None;
     while let Some(&byte) = bytes.get(end) {
@@ -288,7 +303,7 @@ fn integer_digits(
     Ok((end, first_separator))
 }
 
-fn integer_token(raw: &[u8], start: usize, radix: u64) -> Result<Token<'static>, String> {
+fn integer_token(raw: &[u8], start: usize, radix: u64) -> Result<Token<'static>, SyntaxError> {
     use ethnum::U256;
     let limit = u128::from(i64::MIN.unsigned_abs());
     let mut value = 0u128;
@@ -323,7 +338,7 @@ fn integer_token(raw: &[u8], start: usize, radix: u64) -> Result<Token<'static>,
 
 // A numeric token starts with an ASCII digit. Only the exponent may
 // contain a sign: unary minus remains an expression operator.
-fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), String> {
+fn number(source: &str, start: usize) -> Result<(Token<'_>, usize), SyntaxError> {
     let bytes = source.as_bytes();
     let radix = match bytes.get(start..start + 2) {
         Some(b"0b") => 2,
@@ -412,20 +427,28 @@ pub(super) struct FormatToken {
 }
 
 pub(super) fn format_tokens(source: &str) -> Result<Vec<FormatToken>, String> {
-    Ok(lex(source)?.into_iter().filter_map(|item| {
-        if item.token == Token::Eof {
-            return None;
-        }
-        let brace = match item.token {
-            Token::Sym("{") => 1,
-            Token::Sym("}") => -1,
-            _ => 0,
-        };
-        Some(FormatToken { start: item.byte, end: item.end, brace })
-    }).collect())
+    Ok(lex(source)
+        .map_err(|why| why.to_string())?
+        .into_iter()
+        .filter_map(|item| {
+            if item.token == Token::Eof {
+                return None;
+            }
+            let brace = match item.token {
+                Token::Sym("{") => 1,
+                Token::Sym("}") => -1,
+                _ => 0,
+            };
+            Some(FormatToken {
+                start: item.byte,
+                end: item.end,
+                brace,
+            })
+        })
+        .collect())
 }
 
-fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
+fn lex(source: &str) -> Result<Vec<Spanned<'_>>, SyntaxError> {
     if source.len() > MAX_SOURCE {
         return Err(error(0, "source limit (65536 bytes)"));
     }
@@ -598,7 +621,7 @@ struct Measured {
 }
 
 impl Measured {
-    fn new(expr: Expr, depth: usize, byte: usize) -> Result<Self, String> {
+    fn new(expr: Expr, depth: usize, byte: usize) -> Result<Self, SyntaxError> {
         if depth > MAX_DEPTH {
             return Err(error(byte, "expression tree depth limit (64)"));
         }
@@ -643,7 +666,7 @@ impl<'a> Parser<'a> {
         &mut self,
         kind: ContextNumeric,
         recursion: usize,
-    ) -> Result<Option<Measured>, String> {
+    ) -> Result<Option<Measured>, SyntaxError> {
         let start = self.pos;
         let mut literal = start;
         while self.token_at(literal) == Token::Sym("(") {
@@ -750,7 +773,10 @@ impl<'a> Parser<'a> {
         None
     }
 
-    fn contextual_value(&mut self, integer: Option<(ContextNumeric, bool)>) -> Result<Expr, String> {
+    fn contextual_value(
+        &mut self,
+        integer: Option<(ContextNumeric, bool)>,
+    ) -> Result<Expr, SyntaxError> {
         if let Some((kind, false)) = integer {
             return Ok(self.expr_with_numeric_context(1, 0, Some(kind))?.expr);
         }
@@ -796,7 +822,7 @@ impl<'a> Parser<'a> {
         spanned
     }
 
-    fn fail(&self, message: impl std::fmt::Display) -> String {
+    fn fail(&self, message: impl std::fmt::Display) -> SyntaxError {
         error(self.cursor().byte, message)
     }
 
@@ -809,7 +835,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn expect(&mut self, token: Token<'_>, what: &str) -> Result<(), String> {
+    fn expect(&mut self, token: Token<'_>, what: &str) -> Result<(), SyntaxError> {
         if self.accept(token) {
             Ok(())
         } else {
@@ -817,11 +843,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn sym(&mut self, sym: &str) -> Result<(), String> {
+    fn sym(&mut self, sym: &str) -> Result<(), SyntaxError> {
         self.expect(Token::Sym(sym), &format!("'{sym}'"))
     }
 
-    fn name(&mut self) -> Result<String, String> {
+    fn name(&mut self) -> Result<String, SyntaxError> {
         let spanned = self.take();
         match spanned.token {
             Token::Name(name) if !reserved(name) => Ok(name.into()),
@@ -835,7 +861,7 @@ impl<'a> Parser<'a> {
 
     /// A named type or match head. Dotted names are opt-in and may
     /// contain up to MAX_PATH_PARTS module components plus a member.
-    fn scoped_name(&mut self) -> Result<String, String> {
+    fn scoped_name(&mut self) -> Result<String, SyntaxError> {
         let first = self.name()?;
         if self.scoped_exports.is_none() || self.peek() != Token::Sym(".") {
             return Ok(first);
@@ -853,11 +879,11 @@ impl<'a> Parser<'a> {
         Ok(parts.join("."))
     }
 
-    fn ty(&mut self) -> Result<Type, String> {
+    fn ty(&mut self) -> Result<Type, SyntaxError> {
         self.ty_at(0)
     }
 
-    fn standard_type(&mut self, name: &str, depth: usize) -> Result<Type, String> {
+    fn standard_type(&mut self, name: &str, depth: usize) -> Result<Type, SyntaxError> {
         if depth >= MAX_STANDARD_TYPE_DEPTH {
             return Err(self.fail(format!(
                 "standard type nesting limit ({MAX_STANDARD_TYPE_DEPTH})"
@@ -875,7 +901,7 @@ impl<'a> Parser<'a> {
         Ok(ty)
     }
 
-    fn nominal_type_name(&mut self) -> Result<String, String> {
+    fn nominal_type_name(&mut self) -> Result<String, SyntaxError> {
         let name = self.scoped_name()?;
         if self.peek() == Token::Sym("<") {
             self.nominal_application(&name)
@@ -884,7 +910,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn reference_type(&mut self, exclusive: bool) -> Result<Type, String> {
+    fn reference_type(&mut self, exclusive: bool) -> Result<Type, SyntaxError> {
         let target = match self.peek() {
             Token::Name("Bytes") => Referent::Bytes,
             Token::Name(name) => {
@@ -900,7 +926,7 @@ impl<'a> Parser<'a> {
         Ok(Type::reference_to(target, exclusive))
     }
 
-    fn projected_type(&mut self) -> Result<Type, String> {
+    fn projected_type(&mut self) -> Result<Type, SyntaxError> {
         let at = self.take().byte; // '<'
         let concrete = match self.peek() {
             Token::Name(name) => ScalarPlace::from_source(name).map(ScalarPlace::source_type),
@@ -956,7 +982,7 @@ impl<'a> Parser<'a> {
         Ok(proof.ty.clone())
     }
 
-    fn vector_element(&mut self) -> Result<VectorElement, String> {
+    fn vector_element(&mut self) -> Result<VectorElement, SyntaxError> {
         self.sym("<")?;
         let item = self.take();
         let kind = match item.token {
@@ -974,8 +1000,11 @@ impl<'a> Parser<'a> {
         Ok(kind)
     }
 
-    fn ty_at(&mut self, depth: usize) -> Result<Type, String> {
-        let wide = match self.peek() { Token::Name(word) => WideInt::from_source(word), _ => None };
+    fn ty_at(&mut self, depth: usize) -> Result<Type, SyntaxError> {
+        let wide = match self.peek() {
+            Token::Name(word) => WideInt::from_source(word),
+            _ => None,
+        };
         let narrow = match self.peek() {
             Token::Name(word) => NarrowInt::from_source(word),
             _ => None,
@@ -1065,7 +1094,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn nominal_application(&mut self, name: &str) -> Result<String, String> {
+    fn nominal_application(&mut self, name: &str) -> Result<String, SyntaxError> {
         let (signature, pending) = self.scalar_type_arguments(
             generic_records::MAX_PARAMS,
             "maximum two generic type arguments",
@@ -1081,7 +1110,7 @@ impl<'a> Parser<'a> {
         &mut self,
         maximum: usize,
         limit: &str,
-    ) -> Result<(String, bool), String> {
+    ) -> Result<(String, bool), SyntaxError> {
         self.sym("<")?;
         use std::borrow::Cow;
         let mut args = Vec::new();
@@ -1165,7 +1194,7 @@ impl<'a> Parser<'a> {
         false
     }
 
-    fn type_params(&mut self) -> Result<TypeParameters, String> {
+    fn type_params(&mut self) -> Result<TypeParameters, SyntaxError> {
         let mut params = TypeParameters::default();
         if !self.accept(Token::Sym("<")) {
             return Ok(params);
@@ -1229,7 +1258,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn trait_list(&mut self, label: &str) -> Result<Vec<String>, String> {
+    fn trait_list(&mut self, label: &str) -> Result<Vec<String>, SyntaxError> {
         let mut traits = Vec::new();
         loop {
             if traits.len() == MAX_DIRECT_TRAIT_OBLIGATIONS {
@@ -1242,7 +1271,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn program(&mut self) -> Result<Program, String> {
+    fn program(&mut self) -> Result<Program, SyntaxError> {
         let mut structs = Vec::new();
         let mut enums = Vec::new();
         let mut functions = Vec::new();
@@ -1506,8 +1535,8 @@ impl<'a> Parser<'a> {
         stop: &str,
         label: &str,
         trailing: bool,
-        mut parse: impl FnMut(&mut Self) -> Result<T, String>,
-    ) -> Result<Vec<T>, String> {
+        mut parse: impl FnMut(&mut Self) -> Result<T, SyntaxError>,
+    ) -> Result<Vec<T>, SyntaxError> {
         let mut result = Vec::new();
         loop {
             if result.len() >= limit {
@@ -1525,7 +1554,7 @@ impl<'a> Parser<'a> {
         Ok(result)
     }
 
-    fn enumeration(&mut self) -> Result<EnumDef, String> {
+    fn enumeration(&mut self) -> Result<EnumDef, SyntaxError> {
         let name = self.name()?;
         let TypeParameters {
             names: type_params,
@@ -1556,7 +1585,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn bool_match_statement(&mut self, value: Expr, depth: usize) -> Result<Stmt, String> {
+    fn bool_match_statement(&mut self, value: Expr, depth: usize) -> Result<Stmt, SyntaxError> {
         let mut yes = None;
         let mut no = None;
         let at = self.cursor().byte;
@@ -1594,7 +1623,7 @@ impl<'a> Parser<'a> {
         Ok(Stmt::If { cond: value, yes, no })
     }
 
-    fn match_statement(&mut self, depth: usize) -> Result<Stmt, String> {
+    fn match_statement(&mut self, depth: usize) -> Result<Stmt, SyntaxError> {
         let value = self.condition()?;
         self.sym("{")?;
         if matches!(self.peek(), Token::Name("true" | "false")) {
@@ -1642,7 +1671,7 @@ impl<'a> Parser<'a> {
         allow_self: bool,
         receiver: bool,
         error: &str,
-    ) -> Result<StaticType, String> {
+    ) -> Result<StaticType, SyntaxError> {
         if allow_self && receiver && matches!(self.peek(), Token::Name("ref" | "mut")) {
             let exclusive = self.accept(Token::Name("mut"));
             self.expect(Token::Name("ref"), "'ref' in borrowed static receiver")?;
@@ -1664,7 +1693,7 @@ impl<'a> Parser<'a> {
         Ok(StaticType::Concrete(ty))
     }
 
-    fn static_signature(&mut self, allow_self: bool) -> Result<ParsedMethod, String> {
+    fn static_signature(&mut self, allow_self: bool) -> Result<ParsedMethod, SyntaxError> {
         let ret = self.static_type(allow_self, false, "unsupported static method result type")?;
         let method = self.name()?;
         self.sym("(")?;
@@ -1699,14 +1728,14 @@ impl<'a> Parser<'a> {
         Ok((ret, method, params))
     }
 
-    fn guard_depth(&self, depth: usize, what: &str) -> Result<(), String> {
+    fn guard_depth(&self, depth: usize, what: &str) -> Result<(), SyntaxError> {
         if depth >= MAX_DEPTH {
             return Err(self.fail(format!("{what} nesting limit (64)")));
         }
         Ok(())
     }
 
-    fn block(&mut self, depth: usize) -> Result<Vec<Stmt>, String> {
+    fn block(&mut self, depth: usize) -> Result<Vec<Stmt>, SyntaxError> {
         self.block_with_bindings(depth, std::iter::empty())
     }
 
@@ -1714,7 +1743,7 @@ impl<'a> Parser<'a> {
         &mut self,
         depth: usize,
         bindings: impl IntoIterator<Item = (&'b str, Option<&'b Type>)>,
-    ) -> Result<Vec<Stmt>, String> {
+    ) -> Result<Vec<Stmt>, SyntaxError> {
         self.guard_depth(depth, "block")?;
         self.sym("{")?;
         if self.track_bindings {
@@ -1756,17 +1785,23 @@ impl<'a> Parser<'a> {
             .unwrap_or_default()
     }
 
-    fn static_method_body(&mut self, params: &[(StaticType, String)]) -> Result<Vec<Stmt>, String> {
-        self.block_with_bindings(0, params.iter().map(|(ty, name)| {
-            let ty = match ty {
-                StaticType::Concrete(ty) => Some(ty),
-                _ => None,
-            };
-            (name.as_str(), ty)
-        }))
+    fn static_method_body(
+        &mut self,
+        params: &[(StaticType, String)],
+    ) -> Result<Vec<Stmt>, SyntaxError> {
+        self.block_with_bindings(
+            0,
+            params.iter().map(|(ty, name)| {
+                let ty = match ty {
+                    StaticType::Concrete(ty) => Some(ty),
+                    _ => None,
+                };
+                (name.as_str(), ty)
+            }),
+        )
     }
 
-    fn constant_statement(&mut self) -> Result<Stmt, String> {
+    fn constant_statement(&mut self) -> Result<Stmt, SyntaxError> {
         let start = self.cursor().byte;
         let explicit_type = match self.take().token {
             Token::Name("auto") => None,
@@ -1823,14 +1858,14 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn condition(&mut self) -> Result<Expr, String> {
+    fn condition(&mut self) -> Result<Expr, SyntaxError> {
         self.sym("(")?;
         let cond = self.expr(1, 0)?.expr;
         self.sym(")")?;
         Ok(cond)
     }
 
-    fn if_after_keyword(&mut self, depth: usize) -> Result<Stmt, String> {
+    fn if_after_keyword(&mut self, depth: usize) -> Result<Stmt, SyntaxError> {
         self.guard_depth(depth, "if")?;
         let cond = self.condition()?;
         let yes = self.block(depth + 1)?;
@@ -1854,7 +1889,7 @@ impl<'a> Parser<'a> {
             .is_some()
     }
 
-    fn ownership_path(&mut self, error: &str) -> Result<Vec<String>, String> {
+    fn ownership_path(&mut self, error: &str) -> Result<Vec<String>, SyntaxError> {
         let mut path = Vec::new();
         while self.accept(Token::Sym(".")) {
             if path.len() == MAX_RECORD_DEPTH {
@@ -1865,7 +1900,7 @@ impl<'a> Parser<'a> {
         Ok(path)
     }
 
-    fn range_for(&mut self, depth: usize, at: usize) -> Result<Stmt, String> {
+    fn range_for(&mut self, depth: usize, at: usize) -> Result<Stmt, SyntaxError> {
         self.sym("(")?;
         let at_ty = self.cursor();
         let kind = match self.take().token {
@@ -1939,7 +1974,7 @@ impl<'a> Parser<'a> {
         ]))
     }
 
-    fn statement(&mut self, depth: usize) -> Result<Stmt, String> {
+    fn statement(&mut self, depth: usize) -> Result<Stmt, SyntaxError> {
         match self.peek() {
             Token::Sym("{") => return Ok(Stmt::Block(self.block(depth + 1)?)),
             Token::Name("if") => {
@@ -2117,7 +2152,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn ownership_operand(&mut self) -> Result<String, String> {
+    fn ownership_operand(&mut self) -> Result<String, SyntaxError> {
         let name = self.name()?;
         if matches!(self.peek(), Token::Sym("." | "[" | "(" | "{")) {
             return Err(self.fail("ownership expression requires a bare local identifier"));
@@ -2125,7 +2160,7 @@ impl<'a> Parser<'a> {
         Ok(name)
     }
 
-    fn borrow_operand(&mut self, start: usize, exclusive: bool) -> Result<Expr, String> {
+    fn borrow_operand(&mut self, start: usize, exclusive: bool) -> Result<Expr, SyntaxError> {
         let root = self.name()?;
         let path = self.ownership_path("record borrow path exceeds the 8-field limit")?;
         if matches!(self.peek(), Token::Sym("[" | "(" | "{")) {
@@ -2144,7 +2179,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn expr(&mut self, min: u8, recursion: usize) -> Result<Measured, String> {
+    fn expr(&mut self, min: u8, recursion: usize) -> Result<Measured, SyntaxError> {
         self.expr_with_numeric_context(min, recursion, None)
     }
 
@@ -2153,7 +2188,7 @@ impl<'a> Parser<'a> {
         min: u8,
         recursion: usize,
         context: Option<ContextNumeric>,
-    ) -> Result<Measured, String> {
+    ) -> Result<Measured, SyntaxError> {
         self.guard_depth(recursion, "expression")?;
         let start = self.cursor();
         let contextual = match context {
@@ -2232,7 +2267,7 @@ impl<'a> Parser<'a> {
         start: Spanned<'a>,
         recursion: usize,
         context: Option<ContextNumeric>,
-    ) -> Result<Measured, String> {
+    ) -> Result<Measured, SyntaxError> {
         Ok(match start.token {
             Token::Int(value) => Measured::leaf(Expr::Int(value)),
             Token::IntMinMagnitude | Token::UIntMagnitude(_) | Token::WideMagnitude(_) | Token::Uint256Magnitude(_) | Token::IntegerTooLarge => {
@@ -2397,7 +2432,7 @@ impl<'a> Parser<'a> {
         byte: usize,
         recursion: usize,
         context: Option<ContextNumeric>,
-    ) -> Result<Measured, String> {
+    ) -> Result<Measured, SyntaxError> {
         let first = self.expr_with_numeric_context(1, recursion + 1, context)?;
         if !self.accept(Token::Sym(",")) {
             self.sym(")")?;
@@ -2420,7 +2455,12 @@ impl<'a> Parser<'a> {
         Measured::new(Expr::Tuple(items), depth, byte)
     }
 
-    fn array_literal(&mut self, byte: usize, recursion: usize, integer: Option<ContextNumeric>) -> Result<Measured, String> {
+    fn array_literal(
+        &mut self,
+        byte: usize,
+        recursion: usize,
+        integer: Option<ContextNumeric>,
+    ) -> Result<Measured, SyntaxError> {
         let mut items = Vec::new();
         let mut depth = 1;
         if self.peek() == Token::Sym("]") {
@@ -2486,7 +2526,7 @@ impl<'a> Parser<'a> {
     // Recognize a dotted namespace path only when the following token
     // starts a function call, enum constructor, or record literal.
     // Otherwise leave member access to the ordinary postfix parser.
-    fn scoped_expr_name(&mut self, first: &str) -> Result<Option<String>, String> {
+    fn scoped_expr_name(&mut self, first: &str) -> Result<Option<String>, SyntaxError> {
         if self.scoped_exports.is_none() || self.peek() != Token::Sym(".") {
             return Ok(None);
         }
@@ -2530,7 +2570,7 @@ impl<'a> Parser<'a> {
         variant: String,
         byte: usize,
         recursion: usize,
-    ) -> Result<Measured, String> {
+    ) -> Result<Measured, SyntaxError> {
         let mut depth = 1;
         let args = if self.accept(Token::Sym("(")) {
             self.separated(MAX_PAYLOADS, ")", "enum payload arguments", false, |p| {
@@ -2549,7 +2589,7 @@ impl<'a> Parser<'a> {
         name: &str,
         byte: usize,
         recursion: usize,
-    ) -> Result<Measured, String> {
+    ) -> Result<Measured, SyntaxError> {
         if matches!(name, "Option" | "Result") {
             let ty = self.standard_type(name, 0)?;
             self.sym(":")?;
@@ -2727,7 +2767,7 @@ fn assignment(token: Token<'_>) -> Option<AssignOp> {
 }
 
 pub fn parse(source: &str) -> Result<Program, String> {
-    let mut program = parse_unlinked(source)?;
+    let mut program = parse_unlinked(source).map_err(|why| why.to_string())?;
     materialize_defaults(&mut program);
     super::associated::normalize_projections(&mut program)?;
     generic_records::materialize(&mut program)?;
@@ -2745,7 +2785,7 @@ fn tokens_need_numeric_bindings(tokens: &[Spanned<'_>]) -> bool {
     })
 }
 
-pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
+pub(super) fn parse_unlinked(source: &str) -> Result<Program, SyntaxError> {
     let tokens = lex(source)?;
     Parser {
         track_bindings: source.contains("const") || tokens_need_numeric_bindings(&tokens),
@@ -2768,7 +2808,9 @@ pub(super) fn scoped_identifier(name: &str) -> bool {
     !reserved(name) && name.len() <= super::module_scope::MAX_PATH_COMPONENT
 }
 
-pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<String>), String> {
+pub(super) fn parse_unlinked_scoped(
+    source: &str,
+) -> Result<(Program, BTreeSet<String>), SyntaxError> {
     let tokens = lex(source)?;
     let mut parser = Parser {
         track_bindings: source.contains("const") || tokens_need_numeric_bindings(&tokens),
@@ -3342,7 +3384,7 @@ mod tests {
                 "byte 8: expected '}' after Unicode escape digits",
             ),
         ] {
-            assert_eq!(lex(src).unwrap_err(), expected, "{src}");
+            assert_eq!(lex(src).unwrap_err().to_string(), expected, "{src}");
         }
     }
 
@@ -3390,7 +3432,7 @@ mod tests {
             ("0x1.2", "byte 3: prefixed float literals are not supported"),
             ("0B1", "byte 1: numeric suffixes are not supported"),
         ] {
-            assert_eq!(lex(src).unwrap_err(), expected, "{src}");
+            assert_eq!(lex(src).unwrap_err().to_string(), expected, "{src}");
         }
         let mut long = "0b".to_string();
         long.extend(std::iter::repeat_n('0', MAX_SOURCE - 3));

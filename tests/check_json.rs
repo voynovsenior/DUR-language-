@@ -100,7 +100,8 @@ fn rejected(out: Output, stage: &str, code: &str, message_hint: &str) {
     assert_eq!(doc.lines().count(), 1, "{doc}");
     assert!(
         doc.starts_with(r#"{"ok":false,"diagnostic":{"severity":"error","message":"#)
-            && doc.ends_with(&format!(",\"stage\":\"{stage}\",\"code\":\"{code}\"}}}}\n")),
+            && doc.contains(&format!(",\"stage\":\"{stage}\",\"code\":\"{code}\""))
+            && doc.ends_with("}}\n"),
         "{doc}",
     );
     assert!(doc.contains(message_hint), "{doc}");
@@ -269,7 +270,7 @@ fn imported_method_ranges_keep_original_relative_file_and_offsets() {
 }
 
 #[test]
-fn location_metadata_preserves_package_parity_and_omits_non_conflicts() {
+fn location_metadata_preserves_package_parity_for_syntax_and_ownership() {
     let dir = Fixture::new();
     dir.put(
         "dur.project",
@@ -280,10 +281,15 @@ fn location_metadata_preserves_package_parity_and_omits_non_conflicts() {
     let syntax = check_without_tools(&dir, "check-json", &entry);
     let doc = String::from_utf8_lossy(&syntax.stdout);
     assert_eq!(syntax.status.code(), Some(1), "{doc}");
+    let mark = source.rfind(';').unwrap();
     assert!(
-        !doc.contains("\"primary\"") && !doc.contains("\"related\""),
+        doc.contains(&format!(
+            r#""primary":{{"file":"main.dur","start":{mark},"end":{}}}"#,
+            mark + 1
+        )) && !doc.contains("\"related\""),
         "{doc}"
     );
+    assert_eq!(syntax.stdout, dir.check_package().stdout);
     let source = "int main(){mut int n=42; mut ref int p=mut ref n; return n+*p;}";
     let entry = dir.put("main.dur", source);
     let single = check_without_tools(&dir, "check-json", &entry);

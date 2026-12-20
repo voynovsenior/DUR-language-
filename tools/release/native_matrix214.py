@@ -17,6 +17,14 @@ from stable_pipeline215 import VERSION_CHOICES, target
 def frozen_identity(repo, commit, tree, *, version=p.VERSION):
     release = target(version)
     identity = native.source_identity(repo, commit, tree, version=version)
+    if version == "2.1.5":
+        # Use the same tracked six-operation contract as the stable-spec
+        # producer. It also checks that the linked cases exist before CI
+        # starts four native jobs and eight independently rebuilt lanes.
+        import stable_spec215 as spec
+        specification_identity, _, _ = spec.tracked(repo, commit, tree)
+        p.need(identity == specification_identity, "native/specification candidate identity mismatch")
+        return identity
     # Subsequent host builds should not consume an invalid/partial operation inventory.
     # This is only a shape check: it does not show the rules are semantically complete.
     inventory = p.parse(p.blob(repo, commit, release.normative))

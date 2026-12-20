@@ -83,7 +83,7 @@
     {
       "id": "safety.resource-limits",
       "status": "blocked",
-      "reason": "Eight source-byte, token, nesting, file-count, project-size and import boundary pairs have measured development observations. Verifier and host collections have explicit counters, not a proof of whole-profile worst-case CPU time, memory or native resource enforcement.",
+      "reason": "Eleven source-byte, token, nesting, file-count, project-size and import boundary pairs observe boundaries including multibyte comment trivia. Verifier and host collections have explicit counters, not a proof of whole-profile worst-case CPU time, memory or native resource enforcement.",
       "evidence": []
     },
     {

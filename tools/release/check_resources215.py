@@ -20,6 +20,28 @@ def cases():
         source = ("int main(){mut int x=0;" + ("mut " if extra else "")
                   + "int y=0;" + "x=x;" * 2495 + "return x;}").encode()
         yield f"tokens-{10_000 + int(extra)}", {"main.dur": source}, "token limit" if extra else None
+    for count, diagnostic in [(65_536, None), (65_537, "source byte limit")]:
+        prefix = b"int main(){return 42;}\n/*"
+        unit = "π🙂".encode()
+        units, remainder = divmod(count - len(prefix) - 2, len(unit))
+        source = prefix + unit * units + b" " * remainder + b"*/"
+        assert len(source) == count and len(source.decode("utf-8")) < 65_536
+        yield f"utf8-comment-bytes-{count}", {"main.dur": source}, diagnostic
+    for extra in (False, True):
+        # The comment contains syntax-like bytes and a multibyte scalar,
+        # but none count as tokens. The final '}' is token 10,001 when
+        # the additional 'mut' is present.
+        source = ("int main(){mut int x=0;" + ("mut " if extra else "")
+                  + "int y=0;" + "/* {π} */x=x;" * 2495 + "return x;}").encode()
+        failure = ("token limit", len(source) - 1) if extra else None
+        yield f"tokens-amid-comment-trivia-{10_000 + int(extra)}", {"main.dur": source}, failure
+    for count, failure in [(128, None), (129, "import limit")]:
+        one = "import/**/existing;/* π */".encode()
+        data = one * count + b"int main(){return 42;}"
+        diagnostic = None if failure is None else (failure, len(one) * (count - 1))
+        yield f"imports-amid-comment-trivia-{count}", {
+            "main.dur": data, "existing.dur": b"",
+        }, diagnostic
     for count, diagnostic in [(63, None), (64, "block nesting limit")]:
         source = ("int main(){" + "{" * count + "}" * count + "return 42;}").encode()
         yield f"blocks-{count}", {"main.dur": source}, diagnostic
@@ -78,6 +100,9 @@ def run(compiler, workspace):
             if error.read(1) or len(raw) > 65_536:
                 raise ValueError(f"{name}: invalid compiler output")
         actual = json.loads(raw)
+        primary_start = None
+        if isinstance(diagnostic, tuple):
+            diagnostic, primary_start = diagnostic
         if diagnostic is None:
             if ret.returncode != 0 or actual != {"ok": True, "diagnostic": None}:
                 raise ValueError(f"{name}: accepted boundary did not pass: {actual!r}")
@@ -85,6 +110,10 @@ def run(compiler, workspace):
               or actual["diagnostic"]["stage"] != "load"
               or diagnostic not in actual["diagnostic"]["message"]):
             raise ValueError(f"{name}: wrong boundary diagnostic: {actual!r}")
+        elif primary_start is not None:
+            primary = {"file": "main.dur", "start": primary_start, "end": primary_start + 1}
+            if actual["diagnostic"].get("primary") != primary:
+                raise ValueError(f"{name}: wrong boundary byte range: {actual!r}")
         observations.append({"case": name, "accepted": diagnostic is None, "wall_us": count})
     return observations
 

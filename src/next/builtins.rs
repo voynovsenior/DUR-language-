@@ -12,27 +12,42 @@ pub struct Builtin {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Wrapping {
+pub(super) enum WrappingOp {
     Add,
     Sub,
     Mul,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Wrapping {
+    pub(super) op: WrappingOp,
+    pub(super) unsigned: bool,
+}
+
 impl Wrapping {
     pub(super) fn for_name(name: &str) -> Option<Self> {
-        match name {
-            "wrapping_add" => Some(Self::Add),
-            "wrapping_sub" => Some(Self::Sub),
-            "wrapping_mul" => Some(Self::Mul),
-            _ => None,
-        }
+        use WrappingOp::*;
+        let (op, unsigned) = match name {
+            "wrapping_add" => (Add, false),
+            "wrapping_sub" => (Sub, false),
+            "wrapping_mul" => (Mul, false),
+            "u64_wrapping_add" => (Add, true),
+            "u64_wrapping_sub" => (Sub, true),
+            "u64_wrapping_mul" => (Mul, true),
+            _ => return None,
+        };
+        Some(Self { op, unsigned })
     }
 
     pub(super) fn target(self) -> &'static str {
-        match self {
-            Self::Add => "i64::wrapping_add",
-            Self::Sub => "i64::wrapping_sub",
-            Self::Mul => "i64::wrapping_mul",
+        use WrappingOp::*;
+        match (self.op, self.unsigned) {
+            (Add, false) => "i64::wrapping_add",
+            (Sub, false) => "i64::wrapping_sub",
+            (Mul, false) => "i64::wrapping_mul",
+            (Add, true) => "u64::wrapping_add",
+            (Sub, true) => "u64::wrapping_sub",
+            (Mul, true) => "u64::wrapping_mul",
         }
     }
 }
@@ -40,11 +55,16 @@ impl Wrapping {
 pub fn resolve(name: &str) -> Option<Builtin> {
     type Signature = (Option<&'static str>, &'static str, &'static [Type], Type);
     if let Some(operation) = Wrapping::for_name(name) {
+        let (args, out): (&'static [Type], Type) = if operation.unsigned {
+            (&[Type::UInt, Type::UInt], Type::UInt)
+        } else {
+            (&[Int, Int], Int)
+        };
         return Some(Builtin {
             external_effect: None,
             rust: operation.target(),
-            args: &[Int, Int],
-            out: Int,
+            args,
+            out,
         });
     }
     let (external_effect, rust, args, out): Signature = match name {

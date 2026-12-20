@@ -2,7 +2,7 @@
 //! Unsigned word slots avoid C signed-overflow and signed-shift behavior.
 use super::{
     Binary, Exit, Id, LinkedFunction, Op, R, Signature, Ty, Unary, VerifiedFunction,
-    VerifiedProgram, Wrapping,
+    VerifiedProgram, WrappingOp,
 };
 use std::fmt::Write as _;
 
@@ -200,10 +200,10 @@ fn emitted_op(
         Op::Wrapping(op) => {
             let right = pop(depth)?;
             let left = pop(depth)?;
-            let sym = match op {
-                Wrapping::Add => "+",
-                Wrapping::Sub => "-",
-                Wrapping::Mul => "*",
+            let sym = match op.op {
+                WrappingOp::Add => "+",
+                WrappingOp::Sub => "-",
+                WrappingOp::Mul => "*",
             };
             push(out, depth, format_args!("s[{left}] {sym} s[{right}]"))?;
         }

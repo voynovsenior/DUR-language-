@@ -210,7 +210,7 @@ impl Profile<'_> {
                 self.expression(right)
             }
             Expr::Call(name, args, _) => {
-                if builtins::Wrapping::for_name(name).is_some() {
+                if builtins::Wrapping::for_name(name).is_some_and(|op| self.native || !op.unsigned) {
                     for arg in args {
                         self.expression(arg)?;
                     }

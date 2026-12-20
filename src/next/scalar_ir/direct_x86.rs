@@ -1,7 +1,7 @@
 //! Restricted GNU x86-64 SysV lowering. The checked IR is the only input.
 use super::{
     Binary, Exit, Id, LinkedFunction, Op, R, Signature, Ty, Unary, VerifiedFunction,
-    VerifiedProgram, Wrapping,
+    VerifiedProgram, WrappingOp,
 };
 use std::fmt::Write as _;
 
@@ -165,10 +165,10 @@ impl Frame<'_> {
             Op::Wrapping(op) => {
                 self.pop("%rcx")?;
                 self.pop("%rax")?;
-                self.out.push_str(match op {
-                    Wrapping::Add => "  addq %rcx, %rax\n",
-                    Wrapping::Sub => "  subq %rcx, %rax\n",
-                    Wrapping::Mul => "  imulq %rcx, %rax\n",
+                self.out.push_str(match op.op {
+                    WrappingOp::Add => "  addq %rcx, %rax\n",
+                    WrappingOp::Sub => "  subq %rcx, %rax\n",
+                    WrappingOp::Mul => "  imulq %rcx, %rax\n",
                 });
                 self.push("%rax")?;
             }

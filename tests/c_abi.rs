@@ -604,6 +604,13 @@ fn native_word_abi_preserves_unsigned_range_signed_bits_and_failure_status() {
         "word source.dur",
         r#"
         uint64 add_words(uint64 a, uint64 b) { return a+b; }
+        uint64 wrap_add(uint64 a, uint64 b) { return u64_wrapping_add(a,b); }
+        uint64 wrap_sub(uint64 a, uint64 b) { return u64_wrapping_sub(a,b); }
+        uint64 wrap_mul(uint64 a, uint64 b) { return u64_wrapping_mul(a,b); }
+        uint64 wrap_checked(uint64 a, uint64 b) {
+            uint64 one=1;
+            return u64_wrapping_add(a/b,b+one);
+        }
         uint64 range_count(uint64 start, uint64 end) {
             mut uint64 count=0;
             const uint64 one=1;
@@ -670,6 +677,10 @@ fn native_word_abi_preserves_unsigned_range_signed_bits_and_failure_status() {
             assert(r.status == DUR_WORD_ABI_V1_FUEL && r.value == 0);
             r = dur_word_abi_v1_mixed_div_words(UINT64_MAX, 0);
             assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_wrap_checked(UINT64_MAX, 0);
+            assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
+            r = dur_word_abi_v1_mixed_wrap_checked(UINT64_MAX, UINT64_MAX);
+            assert(r.status == DUR_WORD_ABI_V1_ARITHMETIC && r.value == 0);
             r = dur_word_abi_v1_mixed_shift_left(1, 63);
             assert(r.status == DUR_WORD_ABI_V1_OK && r.value == (UINT64_C(1) << 63));
             r = dur_word_abi_v1_mixed_shift_left(2, 63);
@@ -701,6 +712,12 @@ fn native_word_abi_preserves_unsigned_range_signed_bits_and_failure_status() {
             for (size_t i = 0; i < sizeof(edge) / sizeof(edge[0]); ++i) {
                 for (size_t j = 0; j < sizeof(edge) / sizeof(edge[0]); ++j) {
                     const uint64_t x = edge[i], y = edge[j];
+                    r = dur_word_abi_v1_mixed_wrap_add(x, y);
+                    assert(r.status == 0 && r.value == x + y);
+                    r = dur_word_abi_v1_mixed_wrap_sub(x, y);
+                    assert(r.status == 0 && r.value == x - y);
+                    r = dur_word_abi_v1_mixed_wrap_mul(x, y);
+                    assert(r.status == 0 && r.value == x * y);
                     r = dur_word_abi_v1_mixed_add_words(x, y);
                     if (y <= UINT64_MAX - x) { assert(r.status == 0 && r.value == x + y); }
                     else { assert(r.status == 1 && r.value == 0); }

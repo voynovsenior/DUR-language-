@@ -6,7 +6,7 @@ use super::ast::{
     Stmt, StructDef, Type, Unary, WideInt, MAX_RECORD_CELLS, MAX_RECORD_DEPTH, MAX_RECORD_FIELDS,
     MAX_TUPLE_ITEMS,
 };
-use super::builtins::Wrapping;
+use super::builtins::{Wrapping, WrappingOp};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod direct_c;
@@ -1853,10 +1853,12 @@ fn verify(
                     pop(&mut stack, input)?;
                     stack.push(output);
                 }
-                Op::Wrapping(_) => {
-                    pop(&mut stack, Ty::Int)?;
-                    pop(&mut stack, Ty::Int)?;
-                    stack.push(Ty::Int);
+                Op::Wrapping(operation) => {
+                    let ty = if operation.unsigned { Ty::UInt } else { Ty::Int };
+                    ty.check_mode(mode, "wrapping arithmetic", records)?;
+                    pop(&mut stack, ty)?;
+                    pop(&mut stack, ty)?;
+                    stack.push(ty);
                 }
                 Op::MakeArray(len) => {
                     if mode == Mode::Deterministic {
@@ -2208,6 +2210,40 @@ mod tests {
         )
         .map(|_| ())
         .map_err(VerifyError::diagnostic)
+    }
+
+    #[test]
+    fn wrapping_verifier_uses_the_same_exact_word_type_for_both_operands_and_result() {
+        let run = |op, mode, left, right, ret| {
+            verify(
+                &Graph {
+                    record_writes: RecordWrites::default(),
+                    locals: vec![],
+                    blocks: vec![block(vec![Op::Tick, left, right, Op::Wrapping(op)], Exit::Return)],
+                },
+                &Signature { params: vec![], ret },
+                &[],
+                &RecordTable::default(),
+                mode,
+                &mut VerifyBudget(MAX_VERIFY_WORK),
+            )
+            .map(|_| ())
+            .map_err(VerifyError::diagnostic)
+        };
+        for op in [WrappingOp::Add, WrappingOp::Sub, WrappingOp::Mul] {
+            let unsigned = Wrapping { op, unsigned: true };
+            let signed = Wrapping { op, unsigned: false };
+            assert!(run(unsigned, Mode::Native, Op::UInt(u64::MAX), Op::UInt(1), Ty::UInt).is_ok());
+            assert!(run(signed, Mode::Deterministic, Op::Int(i64::MAX), Op::Int(1), Ty::Int).is_ok());
+            for (left, right) in [(Op::Int(0), Op::UInt(1)), (Op::UInt(0), Op::Int(1))] {
+                assert!(run(unsigned, Mode::Native, left, right, Ty::UInt)
+                    .unwrap_err().contains("expected UInt on stack"));
+            }
+            assert!(run(unsigned, Mode::Native, Op::UInt(0), Op::UInt(1), Ty::Int)
+                .unwrap_err().contains("expected Int on stack"));
+            assert!(run(unsigned, Mode::Deterministic, Op::Int(0), Op::Int(1), Ty::Int)
+                .unwrap_err().contains("UInt wrapping arithmetic"));
+        }
     }
 
     #[test]

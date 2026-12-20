@@ -172,7 +172,10 @@ impl Admission<'_> {
                 self.expr(b)?;
             }
             Expr::Call(name, args, _) => {
-                if builtins::Wrapping::for_name(name).is_some() {
+                if let Some(operation) = builtins::Wrapping::for_name(name) {
+                    if operation.unsigned && !self.word {
+                        return Err(unavailable("unsigned wrapping outside word mode"));
+                    }
                     for arg in args {
                         self.expr(arg)?;
                     }

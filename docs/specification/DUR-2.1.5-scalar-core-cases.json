@@ -20,7 +20,8 @@
       "native-run"
     ],
     "DUR-SCALAR-ARITHMETIC": [
-      "native-run"
+      "native-run",
+      "check-reject"
     ],
     "DUR-SCALAR-BINDING": [
       "native-run",
@@ -1908,6 +1909,61 @@
         "exit": 1,
         "stdout": "",
         "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "uint64-explicit-wrapping-boundaries",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const uint64 z=0;const uint64 one=1;const uint64 two=2;const uint64 maximum=18446744073709551615;const uint64 high=9223372036854775808;if(u64_wrapping_add(maximum,one)!=z||u64_wrapping_sub(z,one)!=maximum||u64_wrapping_mul(high,two)!=z){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uint64-explicit-wrapping-keeps-operand-traps",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 z=0;uint64 n=1;uint64 m=18446744073709551615;uint64 value=u64_wrapping_add(n/z,m+n);return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "uint64-ordinary-addition-still-checked",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 one=1;uint64 m=18446744073709551615;uint64 value=m+one;return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "uint64-wrapping-rejects-signed-operand",
+      "rule": "DUR-SCALAR-ARITHMETIC",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 n=1;uint64 value=u64_wrapping_add(42,n);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in u64_wrapping_add argument 1: expected UInt, found Int"
       }
     },
     {

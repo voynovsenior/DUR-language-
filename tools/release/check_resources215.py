@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real compiler resource boundaries without a compiler toolchain on PATH."""
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,11 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+@dataclass(frozen=True)
+class TypedFailure:
+    message: str
 
 
 def cases():
@@ -88,6 +94,34 @@ def cases():
         sources["large16.dur"] = b" "
         assert sum(map(len, sources.values())) == count
         yield f"project-bytes-{count}", sources, diagnostic
+    # Independently vary one declaration dimension at a time. Every
+    # source below stays well under the byte, token and expression caps.
+    prefix = "/* π 🦀 */ "
+    entry = "int main(){return 42;}"
+    for count in (32, 33):
+        declaration = "struct Record {" + "".join(f"int f{i};" for i in range(count)) + "}"
+        source = (prefix + declaration + entry).encode()
+        diagnostic = None if count == 32 else TypedFailure("structure Record exceeds 32 fields")
+        yield f"record-field-count-{count}", {"main.dur": source}, diagnostic
+        variants = "enum Tag {" + ",".join(f"V{i}" for i in range(count)) + "}"
+        source = (prefix + variants + entry).encode()
+        diagnostic = None if count == 32 else ("too many enum variants (max 32)", source.index(b"V32"))
+        yield f"enum-variant-count-{count}", {"main.dur": source}, diagnostic
+    for extra in (False, True):
+        size = 256 + int(extra)
+        fields = "Grain a;Grain b;Grain c;Grain d;" + ("bool extra;" if extra else "")
+        source = (prefix + "struct Grain {int[64] data;} struct Record {" + fields + "}" + entry).encode()
+        diagnostic = TypedFailure("structure Record exceeds 256 transitive scalar cells") if extra else None
+        yield f"record-transitive-cell-count-{size}", {"main.dur": source}, diagnostic
+    for count in (8, 9):
+        types = ["int"] * min(count, 8) + (["bool"] if count == 9 else [])
+        source = (prefix + "enum Packet {Data(" + ",".join(types) + ")}" + entry).encode()
+        diagnostic = None if count == 8 else ("too many enum payload types (max 8)", source.index(b"bool"))
+        yield f"enum-payload-count-{count}", {"main.dur": source}, diagnostic
+        items = ["1"] * min(count, 8) + (["2"] if count == 9 else [])
+        source = (prefix + "int main(){auto value=(" + ",".join(items) + ");return value.0;}").encode()
+        diagnostic = None if count == 8 else ("tuple literal exceeds 8 items", source.index(b"2"))
+        yield f"tuple-literal-item-count-{count}", {"main.dur": source}, diagnostic
 
 
 def run(compiler, workspace):
@@ -113,14 +147,18 @@ def run(compiler, workspace):
             if error.read(1) or len(raw) > 65_536:
                 raise ValueError(f"{name}: invalid compiler output")
         actual = json.loads(raw)
+        stage = "load"
         primary_start = None
-        if isinstance(diagnostic, tuple):
+        if isinstance(diagnostic, TypedFailure):
+            stage, diagnostic = "type", diagnostic.message
+        elif isinstance(diagnostic, tuple):
             diagnostic, primary_start = diagnostic
         if diagnostic is None:
             if ret.returncode != 0 or actual != {"ok": True, "diagnostic": None}:
                 raise ValueError(f"{name}: accepted boundary did not pass: {actual!r}")
         elif (ret.returncode != 1 or actual.get("ok") is not False
-              or actual["diagnostic"]["stage"] != "load"
+              or actual["diagnostic"]["stage"] != stage
+              or actual["diagnostic"]["code"] != "DUR-E-" + stage.upper()
               or diagnostic not in actual["diagnostic"]["message"]):
             raise ValueError(f"{name}: wrong boundary diagnostic: {actual!r}")
         elif primary_start is not None:

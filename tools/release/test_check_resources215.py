@@ -64,5 +64,43 @@ class SourceResourceFixtures(unittest.TestCase):
         self.assertIsNone(failure)
 
 
+    def test_declaration_counts_vary_only_the_named_dimension(self):
+        for limit in (32, 33):
+            source, failure = self.items[f"record-field-count-{limit}"]
+            self.assertEqual(len(re.findall(rb"int f[0-9]+;", source["main.dur"])), limit)
+            if limit == 33:
+                self.assertIsInstance(failure, resource.TypedFailure)
+            else:
+                self.assertIsNone(failure)
+            source, failure = self.items[f"enum-variant-count-{limit}"]
+            variants = list(re.finditer(rb"\bV[0-9]+\b", source["main.dur"]))
+            self.assertEqual(len(variants), limit)
+            self.assertEqual(failure, None if limit == 32 else
+                             ("too many enum variants (max 32)", variants[-1].start()))
+
+        for size in (256, 257):
+            source, failure = self.items[f"record-transitive-cell-count-{size}"]
+            data = source["main.dur"]
+            child_width, = re.findall(rb"int\[([0-9]+)\] data;", data)
+            members = len(re.findall(rb"Grain [a-z];", data))
+            self.assertEqual(int(child_width) * members + data.count(b"bool extra;"), size)
+            self.assertEqual(members, 4)
+            self.assertEqual(isinstance(failure, resource.TypedFailure), size == 257)
+
+        for count in (8, 9):
+            files, failure = self.items[f"enum-payload-count-{count}"]
+            data = files["main.dur"]
+            payload = re.search(rb"Data\(([^)]+)\)", data)
+            self.assertEqual(len(payload[1].split(b",")), count)
+            self.assertEqual(failure, None if count == 8 else
+                             ("too many enum payload types (max 8)", payload.end(1) - 4))
+            files, failure = self.items[f"tuple-literal-item-count-{count}"]
+            data = files["main.dur"]
+            sequence = re.search(rb"value=\(([^)]+)\)", data)
+            self.assertEqual(len(sequence[1].split(b",")), count)
+            self.assertEqual(failure, None if count == 8 else
+                             ("tuple literal exceeds 8 items", sequence.end(1) - 1))
+
+
 if __name__ == "__main__":
     unittest.main()

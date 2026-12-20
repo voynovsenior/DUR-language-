@@ -15,8 +15,16 @@ direct-import edges with multibyte comments and syntax-like trivia.
 The two token/declaration errors must identify the exact first byte
 beyond their respective counts. The fixtures are validated independently
 of compiler output to ensure their intended counts.
+Five further pairs separate syntax list limits from semantic layout
+limits: 32 record fields, 32 enum variants, 8 enum payload types, 8
+tuple literal items, and 256 transitive scalar cells in nested records.
+Each pair changes only one count and stays below the other budgets.
+Parser rejections locate the first excess token even with multibyte
+leading comments. Semantic rejections retain their type stage and code
+rather than inventing a source location.
+
 The ten-second timeout is a test deadline, not a release budget. Recorded
 wall times are observations. Linux also records total child CPU time and
 the largest child peak RSS for the series, including process startup.
-These twenty-five cases do not prove whole-profile
+These thirty-five cases do not prove whole-profile
 worst-case resource use and do not close a stable release gate.

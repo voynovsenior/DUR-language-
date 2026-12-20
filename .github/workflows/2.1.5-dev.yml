@@ -294,6 +294,10 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche boolean-match --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Observe raw byte comparison, search and work boundaries
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche byte-composition --batch-host --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Execute native fixed-width binary codec cases
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche fixed-integer-bytes --batch-host --compiler ${{ matrix.binary }}
         env:

@@ -234,6 +234,12 @@ pub fn resolve(name: &str) -> Option<Builtin> {
             &[Bytes, Int, Int],
             BytesResult,
         ),
+        "bytes_eq" => (None, "dur_host::bytes_eq", &[Bytes, Bytes], Bool),
+        "bytes_starts_with" => (None, "dur_host::bytes_starts_with", &[Bytes, Bytes], Bool),
+        "bytes_ends_with" => (None, "dur_host::bytes_ends_with", &[Bytes, Bytes], Bool),
+        "bytes_find" => (
+            None, "dur_host::bytes_find", &[Bytes, Bytes], Type::Option(Box::new(Int)),
+        ),
         "bytes_concat" => (None, "dur_host::bytes_concat", &[Bytes, Bytes], Bytes),
         "bytes_from_hex" => (None, "dur_host::bytes_from_hex", &[Text], Bytes),
         "bytes_to_hex" => (None, "dur_host::bytes_to_hex", &[Bytes], Text),

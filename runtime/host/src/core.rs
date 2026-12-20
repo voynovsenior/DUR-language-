@@ -209,6 +209,80 @@ pub(crate) fn bytes_slice_raw(value: Bytes, start: i64, end: i64) -> Option<Vec<
     with_bytes(value, |data| data.get(start..end).map(<[u8]>::to_vec))
 }
 
+const BYTE_COMPOSITION_BUDGET: usize = 32 << 20;
+thread_local! {
+    static BYTE_WORK_LEFT: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(BYTE_COMPOSITION_BUDGET)
+    };
+}
+
+fn with_byte_pair<R>(left: Bytes, right: Bytes, f: impl FnOnce(&[u8], &[u8]) -> R) -> R {
+    with_bytes(left, |left| with_bytes(right, |right| {
+        // Both immutable input values were already bounded to BLOB_LIMIT.
+        let charge = (left.len() + right.len()).max(1);
+        BYTE_WORK_LEFT.with(|fuel| {
+            let remaining = fuel.get().checked_sub(charge)
+                .unwrap_or_else(|| trap("byte operation work budget"));
+            fuel.set(remaining);
+        });
+        f(left, right)
+    }))
+}
+
+pub fn bytes_eq(left: Bytes, right: Bytes) -> bool {
+    with_byte_pair(left, right, |left, right| left == right)
+}
+
+pub fn bytes_starts_with(value: Bytes, prefix: Bytes) -> bool {
+    with_byte_pair(value, prefix, <[u8]>::starts_with)
+}
+
+pub fn bytes_ends_with(value: Bytes, suffix: Bytes) -> bool {
+    with_byte_pair(value, suffix, <[u8]>::ends_with)
+}
+
+pub fn bytes_find(value: Bytes, pattern: Bytes) -> Option<i64> {
+    with_byte_pair(value, pattern, |value, pattern| {
+        first_byte_match(value, pattern).map(|offset| offset as i64)
+    })
+}
+
+fn first_byte_match(value: &[u8], pattern: &[u8]) -> Option<usize> {
+    match pattern.len() {
+        0 => return Some(0),
+        1 => return value.iter().position(|byte| *byte == pattern[0]),
+        size if size > value.len() => return None,
+        size if size == value.len() => return (value == pattern).then_some(0),
+        _ => {}
+    }
+    // Longest matching prefix at each pattern offset. BLOB_LIMIT bounds
+    // all entries to u32 and the entire temporary table to four MiB.
+    let mut prefix = vec![0u32; pattern.len()];
+    let mut matched = 0;
+    for (i, &byte) in pattern.iter().enumerate().skip(1) {
+        while matched != 0 && pattern[matched] != byte {
+            matched = prefix[matched - 1] as usize;
+        }
+        if pattern[matched] == byte {
+            matched += 1;
+        }
+        prefix[i] = matched as u32;
+    }
+    matched = 0;
+    for (i, &byte) in value.iter().enumerate() {
+        while matched != 0 && pattern[matched] != byte {
+            matched = prefix[matched - 1] as usize;
+        }
+        if pattern[matched] == byte {
+            matched += 1;
+            if matched == pattern.len() {
+                return Some(i + 1 - matched);
+            }
+        }
+    }
+    None
+}
+
 pub fn bytes_concat(left: Bytes, right: Bytes) -> Bytes {
     let copied = with_bytes(left, |left| {
         with_bytes(right, |right| {
@@ -902,6 +976,64 @@ pub fn ed25519_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> bo
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn raw_byte_search_matches_naive_oracle_and_near_limit_prefixes() {
+        fn words(up_to: u32) -> Vec<Vec<u8>> {
+            (0..=up_to).flat_map(|len| (0..3usize.pow(len)).map(move |mut n| {
+                (0..len).map(|_| {
+                    let byte = [0, 0x80, 0xff][n % 3];
+                    n /= 3;
+                    byte
+                }).collect()
+            })).collect()
+        }
+        let patterns = words(4);
+        for value in words(5) {
+            for pattern in &patterns {
+                let naive = if pattern.is_empty() {
+                    Some(0)
+                } else {
+                    value.windows(pattern.len()).position(|window| window == pattern)
+                };
+                assert_eq!(first_byte_match(&value, pattern), naive, "{value:?}, {pattern:?}");
+            }
+        }
+
+        let mut value = vec![0x80; BLOB_LIMIT];
+        let mut pattern = vec![0x80; BLOB_LIMIT / 2];
+        pattern[BLOB_LIMIT / 2 - 1] = 0xfe;
+        assert_eq!(first_byte_match(&value, &pattern), None);
+        value[BLOB_LIMIT - 1] = 0xfe;
+        assert_eq!(first_byte_match(&value, &pattern), Some(BLOB_LIMIT / 2));
+    }
+
+    #[test]
+    fn raw_byte_helpers_spend_budget_without_allocating_arena_values() {
+        let empty = make_bytes(Vec::new());
+        let binary = make_bytes(vec![0xff, 0, 0xff, 0, 0xfe]);
+        let needle = make_bytes(vec![0xff, 0]);
+        let suffix = make_bytes(vec![0xff, 0, 0xfe]);
+        let absent = make_bytes(vec![0xfe, 0x80]);
+        let before = BYTE_WORK_LEFT.with(std::cell::Cell::get);
+        let arena_before = ARENA.with(|arena| {
+            let arena = arena.borrow();
+            (arena.items.len(), arena.charge)
+        });
+        assert!(bytes_eq(binary, binary));
+        assert!(!bytes_eq(binary, suffix));
+        assert!(bytes_starts_with(binary, needle));
+        assert!(bytes_ends_with(binary, suffix));
+        assert_eq!(bytes_find(binary, needle), Some(0));
+        assert_eq!(bytes_find(binary, suffix), Some(2));
+        assert_eq!(bytes_find(binary, absent), None);
+        assert_eq!(bytes_find(empty, empty), Some(0));
+        assert_eq!(BYTE_WORK_LEFT.with(std::cell::Cell::get), before - 56);
+        assert_eq!(ARENA.with(|arena| {
+            let arena = arena.borrow();
+            (arena.items.len(), arena.charge)
+        }), arena_before);
+    }
 
     #[test]
     fn portable_path_boundaries_exact_text_and_no_allocation_on_error() {

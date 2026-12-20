@@ -17,6 +17,7 @@ TRANCHES = {
     "generic-enums": r"DUR-GENUM-[A-Z]+",
     "scoped-modules": r"DUR-SCOPE-[A-Z]+",
     "portable-text": r"DUR-TEXT-[A-Z]+",
+    "byte-composition": r"DUR-BYTECOMP-[A-Z]+",
     "standard-sums": r"DUR-SUM-[A-Z]+",
     "scalar-arrays": r"DUR-ARRAY-[A-Z]+",
     "trait-receivers": r"DUR-RECEIVER-[A-Z]+",
@@ -45,7 +46,7 @@ TRANCHES = {
     "u256-float-casts": r"DUR-U256FLOAT-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
-EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime",
+EXECUTION = {"portable-text": "host-runtime", "byte-composition": "host-runtime", "int-map": "host-runtime",
              "int-vector-lookups": "host-runtime",
              "fixed-integer-bytes": "host-runtime", "vector-prefixes": "host-runtime",
              "storage-metadata": "host-runtime", "process-arguments": "host-runtime",

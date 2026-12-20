@@ -154,6 +154,7 @@
         ],
         "draft_profiles": [
           "portable-text-draft",
+          "byte-composition-draft",
           "fixed-integer-bytes-draft",
           "uleb128-draft",
           "recoverable-json-draft",

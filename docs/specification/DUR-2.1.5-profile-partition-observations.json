@@ -294,6 +294,16 @@
       },
       "profile_rejection": "deterministic profile: main: host/runtime call 'try_decimal_text_to_uint256' is not allowed",
       "draft_rule": "DUR-TEXT-WIDEDECIMAL"
+    },
+    {
+      "id": "raw-byte-comparison-is-hosted",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){if(bytes_eq(bytes_from_hex(\"80\"),bytes_from_hex(\"80\"))){return 42;}return 0;}",
+        "dur.project": "name=host_bytes\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "profile_rejection": "deterministic profile: main: host/runtime call 'bytes_eq' is not allowed",
+      "draft_rule": "DUR-BYTECOMP-COMPARE"
     }
   ]
 }

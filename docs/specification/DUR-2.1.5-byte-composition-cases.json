@@ -1,0 +1,127 @@
+{
+  "schema": "byte-composition-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-BYTECOMP-COMPARE": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ],
+    "DUR-BYTECOMP-SEARCH": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ],
+    "DUR-BYTECOMP-BUDGET": [
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "raw-byte-comparison-admits-pure-function",
+      "rule": "DUR-BYTECOMP-COMPARE",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "pure bool raw(Bytes a,Bytes b){return bytes_eq(a,b);}\nint main(){Bytes a=bytes_from_hex(\"ff0080ff\"); Bytes b=bytes_from_hex(\"ff\"); Bytes empty=bytes_from_hex(\"\");\nif(raw(a,a)&&!raw(a,b)&&bytes_starts_with(a,b)&&bytes_ends_with(a,b)&&bytes_starts_with(a,empty)&&bytes_ends_with(a,empty)){return 42;}return 0;}",
+        "dur.project": "name=byte_comp\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "raw-byte-search-admits-exact-signature",
+      "rule": "DUR-BYTECOMP-SEARCH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<int> raw(Bytes data,Bytes pattern){return bytes_find(data,pattern);}\nint main(){Bytes data=bytes_from_hex(\"ff00ff00feff00fe\"); Bytes pair=bytes_from_hex(\"ff00fe\"); Bytes empty=bytes_from_hex(\"\");\nmatch(raw(data,pair)){Option::Some(x)=>{if(x!=2){return 0;}},Option::None=>{return 0;}}\nmatch(raw(data,empty)){Option::Some(x)=>{if(x!=0){return 0;}},Option::None=>{return 0;}}\nmatch(raw(data,bytes_from_hex(\"ff8183\"))){Option::Some(x)=>{return x;},Option::None=>{return 42;}}}"
+      },
+      "expected": null
+    },
+    {
+      "id": "raw-byte-comparison-requires-bytes",
+      "rule": "DUR-BYTECOMP-COMPARE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){if(bytes_eq(bytes_from_hex(\"\"),\"\")){return 1;}return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in bytes_eq argument 2: expected Bytes, found Text"
+      }
+    },
+    {
+      "id": "raw-byte-search-requires-bytes",
+      "rule": "DUR-BYTECOMP-SEARCH",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){Option<int> hit=bytes_find(\"\",bytes_from_hex(\"80\"));return 42;}",
+        "dur.project": "name=byte_comp\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in bytes_find argument 1: expected Bytes, found Text"
+      }
+    },
+    {
+      "id": "raw-byte-prefix-suffix-equality",
+      "rule": "DUR-BYTECOMP-COMPARE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool raw(Bytes a,Bytes b){return bytes_eq(a,b);}\nint main(){Bytes a=bytes_from_hex(\"ff0080ff\"); Bytes b=bytes_from_hex(\"ff\"); Bytes empty=bytes_from_hex(\"\");\nif(raw(a,a)&&!raw(a,b)&&bytes_starts_with(a,b)&&bytes_ends_with(a,b)&&bytes_starts_with(a,empty)&&bytes_ends_with(a,empty)){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "raw-byte-first-offset-empty-and-miss",
+      "rule": "DUR-BYTECOMP-SEARCH",
+      "operation": "host-runtime",
+      "entry": "package",
+      "files": {
+        "main.dur": "pure Option<int> raw(Bytes data,Bytes pattern){return bytes_find(data,pattern);}\nint main(){Bytes data=bytes_from_hex(\"ff00ff00feff00fe\"); Bytes pair=bytes_from_hex(\"ff00fe\"); Bytes empty=bytes_from_hex(\"\");\nmatch(raw(data,pair)){Option::Some(x)=>{if(x!=2){return 0;}},Option::None=>{return 0;}}\nmatch(raw(data,empty)){Option::Some(x)=>{if(x!=0){return 0;}},Option::None=>{return 0;}}\nmatch(raw(data,bytes_from_hex(\"ff8183\"))){Option::Some(x)=>{return x;},Option::None=>{return 42;}}}",
+        "dur.project": "name=byte_comp\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "raw-byte-budget-just-exhausted",
+      "rule": "DUR-BYTECOMP-BUDGET",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut Bytes data=bytes_from_hex(\"ff\");\nfor(int k in 0..20){data=bytes_concat(data,data);}\nfor(int k in 0..16){if(!bytes_eq(data,data)){return 0;}}\nif(text_starts_with(\"inventory\",\"in\")){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "raw-byte-budget-one-call-over",
+      "rule": "DUR-BYTECOMP-BUDGET",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut Bytes data=bytes_from_hex(\"ff\");\nfor(int k in 0..20){data=bytes_concat(data,data);}\nfor(int k in 0..17){if(!bytes_eq(data,data)){return 0;}}\nif(text_starts_with(\"inventory\",\"in\")){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: byte operation work budget\n"
+      }
+    }
+  ]
+}

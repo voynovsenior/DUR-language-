@@ -219,3 +219,45 @@ fn overlay_session_refuses_oversized_or_truncated_outer_frames() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn identical_session_buffers_cannot_reuse_a_revoked_locked_import() {
+    let root = temp_dir::reserve("dur-project-overlay-session-policy");
+    let entry = root.join("main.dur");
+    let vendor = root.join("vendor/provider");
+    fs::create_dir_all(&vendor).unwrap();
+    let provider = vendor.join("api.dur");
+    let saved = b"module app scoped;int main(){return false;}";
+    let saved_provider = b"module vendor.provider.api;pub int answer(){return 0;}";
+    fs::write(&entry, saved).unwrap();
+    fs::write(&provider, saved_provider).unwrap();
+    let policy = root.join("dur.imports.v1");
+    let allowed = b"DUR-IMPORTS-1\napp\napp provider\nprovider\n";
+    fs::write(&policy, allowed).unwrap();
+    let buffers = frame(&[
+        ("main.dur",
+         b"module app scoped;import vendor.provider.api;int main(){return vendor.provider.api.answer();}"),
+        ("vendor/provider/api.dur",
+         b"module vendor.provider.api;pub int answer(){return 42;}"),
+    ]);
+    let mut session = durc::next::CheckSession::default();
+    let first = session.check_project_overlays_json(&entry, buffers.as_slice());
+    assert!(first.0.1);
+    let unchanged = session.check_project_overlays_json(&entry, buffers.as_slice());
+    assert_eq!(unchanged.0, first.0);
+    assert_eq!(unchanged.1.hits, 2);
+    assert_eq!(unchanged.1.misses, 0);
+
+    fs::write(&policy, b"DUR-IMPORTS-1\napp\napp relay\nprovider\nrelay provider\n").unwrap();
+    let denied = session.check_project_overlays_json(&entry, buffers.as_slice());
+    assert!(!denied.0.1 && denied.0.0.contains("locked import requires a direct dependency"), "{denied:?}");
+    assert_eq!(
+        denied.0,
+        durc::next::check_project_overlays_json(&entry, buffers.as_slice()),
+    );
+    fs::write(&policy, allowed).unwrap();
+    assert_eq!(session.check_project_overlays_json(&entry, buffers.as_slice()).0, first.0);
+    assert_eq!(fs::read(&entry).unwrap(), saved);
+    assert_eq!(fs::read(&provider).unwrap(), saved_provider);
+    fs::remove_dir_all(root).unwrap();
+}

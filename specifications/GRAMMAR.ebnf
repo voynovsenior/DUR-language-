@@ -21,7 +21,11 @@ conditional = "if", "(", expression, ")", block, [ "else", (block | conditional)
 while = "while", "(", expression, ")", block ;
 for = "for", "(", type, identifier, "in", expression, "..", expression, ")", block ;
 loop = "loop", block ;
-match = "match", "(", expression, ")", "{", match-arm, { ",", match-arm }, [ "," ], "}" ;
+match = "match", "(", expression, ")", "{", ( boolean-arms | match-arm, { ",", match-arm } ), [ "," ], "}" ;
+(* ADR 0186: a Boolean match covers a bool exactly once per value. Only a
+   second arm can take the remaining value with "_"; no payloads or guards. *)
+boolean-arms = "true", "=>", block, ",", ( "false" | "_" ), "=>", block
+             | "false", "=>", block, ",", ( "true" | "_" ), "=>", block ;
 match-arm = ( "_" | path, [ "<", type, { ",", type }, ">" ], "::", identifier,
               [ "(", binding-pattern, { ",", binding-pattern }, ")" ] ), "=>", block ;
 binding-pattern = "_" | identifier ;

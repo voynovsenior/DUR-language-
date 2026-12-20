@@ -698,6 +698,50 @@
         "stage": "load",
         "message": "lib.dur: Wrapper.item field: public declaration exposes private type 'Hidden'"
       }
+    },
+    {
+      "id": "scoped-explicit-private-data-local-runtime",
+      "rule": "DUR-SCOPE-DATA",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=module_fixture\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped; import lib; int main(){return lib.read();}",
+        "lib.dur": "module lib; private struct Hidden{int n;} private enum Tag{Value(int)} pub int read(){Hidden h=Hidden{n:39};Tag t=Tag::Value(3);match(t){Tag::Value(n)=>{return h.n+n;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-explicit-private-record-in-public-payload",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; private struct Hidden{int n;} pub enum Wrapper{Item(Hidden)}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: Wrapper::Item payload: public declaration exposes private type 'Hidden'"
+      }
+    },
+    {
+      "id": "scoped-explicit-private-enum-in-public-field",
+      "rule": "DUR-SCOPE-EXPOSURE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 0;}",
+        "lib.dur": "module lib; private enum Hidden{Flag(bool)} pub struct Wrapper{Hidden item;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: Wrapper.item field: public declaration exposes private type 'Hidden'"
+      }
     }
   ]
 }

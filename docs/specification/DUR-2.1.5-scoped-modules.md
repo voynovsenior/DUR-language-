@@ -64,7 +64,10 @@ A record or enum outside its defining module is accessible only if
 public and directly imported. The rule applies to type annotations,
 nested standard type arguments, record literals, enum constructors and
 match patterns. Public record fields and public enum variants are
-available through their enclosing declaration. A data type's nominal
+available through their enclosing declaration. An explicit `private struct` or
+`private enum` in scoped code has the same visibility as an unmodified
+declaration: it can be used inside the defining module, but cannot appear
+in a public field or variant payload. A data type's nominal
 identity includes its defining module, even if an equally named type
 has an identical field or variant list elsewhere.
 

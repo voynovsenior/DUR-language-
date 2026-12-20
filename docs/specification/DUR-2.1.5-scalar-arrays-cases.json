@@ -613,6 +613,49 @@
       }
     },
     {
+      "id": "array-get-first-operand-trap-wins",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> unused=array_get([1/0],9223372036854775807+1);return 77;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "array-get-index-trap-is-not-absence",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=scalar_arrays\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "int main(){Option<int> unused=array_get([42],9223372036854775807+1);return 77;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
+    },
+    {
+      "id": "array-get-absent-preserves-both-operand-effects",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int[1] first(mut ref int seen){*seen=*seen*10+1;return [77];}int second(mut ref int seen){*seen=*seen*10+2;return -1;}int main(){mut int seen=0;Option<int> found=array_get(first(mut ref seen),second(mut ref seen));match(found){Option::Some(x)=>{return -x;},Option::None=>{return seen;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "12\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "array-get-rejects-nonarray",
       "rule": "DUR-ARRAY-GET",
       "operation": "check-reject",

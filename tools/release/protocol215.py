@@ -13,7 +13,7 @@ import spec_matrix as checker
 
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
-    "dur-next": {"check_json", "check_batch_json", "package_check_json", "deterministic_native",
+    "dur-next": {"check_json", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
                  "c_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
     "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text",
@@ -135,6 +135,33 @@ def check_batch_diagnostics(compiler, folder, env):
                  "oversized batch was not rejected before checking any files")
 
 
+def check_overlay_diagnostics(compiler, folder, env):
+    entry = folder / "draft entrée.dur"
+    saved = b"int main(){return false;}\n"
+    entry.write_bytes(saved)
+    accepted = b"int main(){return 42;}"
+    bad = b"// invalid \xff\n"
+
+    def overlay(source, code):
+        proc = subprocess.run([compiler, "check-overlay-json", entry], input=source, cwd=folder,
+                              env=env, capture_output=True, timeout=15, check=False)
+        checker.need(proc.returncode == code and not proc.stderr and len(proc.stdout) <= 65536,
+                     "unexpected overlay exit or response")
+        checker.need(entry.read_bytes() == saved, "overlay modified saved source")
+        return checker.parse(proc.stdout.decode("utf-8"))
+
+    checker.need(overlay(accepted, 0) == {"ok": True, "diagnostic": None},
+                 "valid unsaved source did not supersede the saved diagnostic")
+    expected = checker.parse(run(compiler, ["check-json", entry], folder, env, code=1))
+    checker.need(overlay(saved, 1) == expected, "saved source and overlay diagnostics disagree")
+    for source, message in ((bad, "byte 11: invalid UTF-8"),
+                            (b" " * 65537, "source byte limit (65536)")):
+        report = overlay(source, 1)
+        checker.need(report["ok"] is False, "invalid overlay accepted")
+        checker.validate_diagnostic_fields(report["diagnostic"], "load")
+        checker.need(message in report["diagnostic"]["message"], "overlay byte error mismatch")
+
+
 def verify(compiler, vm, suite):
     compiler, vm = compiler.resolve(strict=True), vm.resolve(strict=True)
     env = {k: v for k, v in os.environ.items() if k.upper() not in
@@ -161,6 +188,7 @@ def verify(compiler, vm, suite):
             checker.validate_diagnostic_fields(info["diagnostic"], "type")
         check_utf8_inputs(compiler, folder, env)
         check_batch_diagnostics(compiler, folder, env)
+        check_overlay_diagnostics(compiler, folder, env)
         provider = folder / "provider.dur"
         provider.write_bytes(b"module lib.math; pub pure int answer(int x){return x+1;}\n")
         contract = "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int"

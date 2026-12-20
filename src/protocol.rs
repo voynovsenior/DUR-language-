@@ -15,7 +15,7 @@ pub fn describe(tool: CliTool) -> String {
             "dur-next",
             crate::SUITE_VERSION,
             concat!(
-                r#"{"check_json":1,"check_batch_json":1,"package_check_json":1,"deterministic_native":1,"#,
+                r#"{"check_json":1,"check_batch_json":1,"check_overlay_json":1,"package_check_json":1,"deterministic_native":1,"#,
                 r#""c_abi":1,"c_record_abi":1,"freestanding_scalar":1,"#,
                 r#""scalar_interfaces":1,"provider_object":1,"provider_consumer_set":1,"build_batch":1}"#
             ),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local saved-project diagnostics and bounded editor-buffer formatting."""
+"""Local project diagnostics and bounded unsaved entry checking/formatting."""
 import argparse
 import json
 import os
@@ -17,10 +17,12 @@ MAX_LINE = 1024
 MAX_HEADERS = 16
 MAX_SOURCE = 65_536
 MAX_DOCUMENTS = 16
+MAX_DOCUMENT_CHANGES = 32
 MAX_CHECK_REPLY = 256 * 1024
 IO_SECONDS = 20
 
 ZERO = {"line": 0, "character": 0}
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
 CODES = {"DUR-E-PROJECT", "DUR-E-LOAD", "DUR-E-TYPE", "DUR-E-OWNERSHIP"}
 
 
@@ -112,7 +114,7 @@ def document_path(uri, root):
         return None
 
 
-def source_range(entry, root, value):
+def source_range(entry, root, value, overlay=None):
     if type(value) is not dict or set(value) != {"file", "start", "end"}:
         return None
     name, lo, hi = value["file"], value["start"], value["end"]
@@ -124,15 +126,19 @@ def source_range(entry, root, value):
         path = local_regular(entry.parent / name, root)
         if path is None:
             return None
-        with path.open("rb") as stream:
-            data = stream.read(MAX_SOURCE + 1)
+        if overlay is not None and path == entry:
+            data = overlay
+        else:
+            with path.open("rb") as stream:
+                data = stream.read(MAX_SOURCE + 1)
         if len(data) > MAX_SOURCE or hi > len(data):
             return None
 
         def position(offset):
-            prefix = data[:offset].decode("utf-8")
-            rest = prefix.rsplit("\n", 1)[-1]
-            return {"line": prefix.count("\n"), "character": len(rest.encode("utf-16-le")) // 2}
+            if 0 < offset < len(data) and data[offset - 1:offset + 1] == b"\r\n":
+                raise ValueError("diagnostic endpoint bisects CRLF")
+            lines = LINE_BREAK.split(data[:offset].decode("utf-8"))
+            return {"line": len(lines) - 1, "character": utf16_units(lines[-1])}
 
         return path.as_uri(), {"start": position(lo), "end": position(hi)}
     except (OSError, ValueError, UnicodeError):
@@ -205,6 +211,68 @@ def valid_text(value):
         return False
 
 
+def utf16_units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def offset_from_position(source, position):
+    if type(position) is not dict or set(position) != {"line", "character"}:
+        raise ValueError("invalid editor position")
+    line, character = position["line"], position["character"]
+    if (type(line) is not int or type(character) is not int
+            or not 0 <= line <= len(source) or not 0 <= character <= MAX_SOURCE):
+        raise ValueError("invalid editor position")
+    start = current = 0
+    finish = len(source)
+    for separator in LINE_BREAK.finditer(source):
+        if current == line:
+            finish = separator.start()
+            break
+        start = separator.end()
+        current += 1
+    if current != line:
+        raise ValueError("editor line is outside the buffer")
+    units = 0
+    for cursor in range(start, finish):
+        if units == character:
+            return cursor
+        units += 2 if ord(source[cursor]) > 0xFFFF else 1
+        if character < units:
+            break
+    if units == character:
+        return finish
+    raise ValueError("editor position is outside the line or splits a surrogate pair")
+
+
+def apply_document_changes(source, changes):
+    if type(changes) is not list or not 1 <= len(changes) <= MAX_DOCUMENT_CHANGES:
+        raise ValueError("invalid editor change count")
+    for change in changes:
+        if type(change) is not dict or not valid_text(change.get("text")):
+            raise ValueError("invalid document text")
+        text = change["text"]
+        fields = set(change)
+        if fields == {"text"}:
+            source = text
+            continue
+        if (source is None or fields not in ({"range", "text"}, {"range", "rangeLength", "text"})
+                or type(change["range"]) is not dict or set(change["range"]) != {"start", "end"}):
+            raise ValueError("invalid ranged editor change")
+        position = change["range"]
+        start = offset_from_position(source, position["start"])
+        end = offset_from_position(source, position["end"])
+        if start > end:
+            raise ValueError("reversed editor range")
+        if "rangeLength" in change:
+            length = change["rangeLength"]
+            if type(length) is not int or length != utf16_units(source[start:end]):
+                raise ValueError("editor range length does not match buffer")
+        source = source[:start] + text + source[end:]
+        if not valid_text(source):
+            raise ValueError("editor buffer byte limit")
+    return source
+
+
 def format_document(compiler, source):
     env = {**os.environ, "CARGO_NET_OFFLINE": "true"}
     result = subprocess.run([compiler, "fmt", "--stdin"], input=source.encode("utf-8"),
@@ -214,20 +282,51 @@ def format_document(compiler, source):
     formatted = result.stdout.decode("utf-8")
     if formatted == source:
         return []
-    last = re.split(r"\r\n|\r|\n", source)
-    end = {"line": len(last) - 1, "character": len(last[-1].encode("utf-16-le")) // 2}
+    last = LINE_BREAK.split(source)
+    end = {"line": len(last) - 1, "character": utf16_units(last[-1])}
     return [{"range": {"start": ZERO, "end": end}, "newText": formatted}]
 
 
-def diagnostic(entry, root, report):
+def supports_overlay(compiler):
+    try:
+        proc = subprocess.run([compiler, "--protocol-json"], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=IO_SECONDS, check=False)
+        if proc.returncode or proc.stderr or len(proc.stdout) > 4096:
+            return False
+        info = json.loads(proc.stdout.decode("utf-8"), object_pairs_hook=unique)
+        interfaces = get_object(info, "interfaces")
+        return (type(get_object(info, "schema")) is int and info["schema"] == 1
+                and info.get("protocol") == "dur-cli" and info.get("binary") == "dur-next"
+                and type(get_object(interfaces, "check_overlay_json")) is int
+                and interfaces["check_overlay_json"] == 1)
+    except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+        return False
+
+
+def get_object(obj, key):
+    return obj.get(key) if type(obj) is dict else None
+
+
+def check_overlay(compiler, entry, source):
+    proc = subprocess.run([compiler, "check-overlay-json", entry], input=source,
+                          capture_output=True, timeout=IO_SECONDS, check=False)
+    if proc.returncode not in (0, 1) or proc.stderr or len(proc.stdout) > MAX_CHECK_REPLY:
+        raise ValueError("invalid overlay response")
+    report = json.loads(proc.stdout.decode("utf-8"), object_pairs_hook=unique)
+    if get_object(report, "ok") is not (proc.returncode == 0):
+        raise ValueError("invalid overlay report")
+    return report
+
+
+def diagnostic(entry, root, report, overlay=None):
     if report["ok"]:
         return None
     known = report.get("diagnostic")
     if type(known) is not dict or not isinstance(known.get("message"), str):
         raise ValueError("invalid checker diagnostic")
     code = known.get("code")
-    primary = source_range(entry, root, known.get("primary"))
-    related = source_range(entry, root, known.get("related"))
+    primary = source_range(entry, root, known.get("primary"), overlay)
+    related = source_range(entry, root, known.get("related"), overlay)
     uri, span = primary if primary else (entry.as_uri(), {"start": ZERO, "end": ZERO})
     item = {"range": span, "severity": 1, "source": "DUR", "message": known["message"][:8192]}
     if isinstance(code, str) and code in CODES:
@@ -241,6 +340,7 @@ def diagnostic(entry, root, report):
 
 def serve(incoming, outgoing, checker, entry, root):
     initialized, stopping, last = False, False, None
+    pull = False
     documents = {}
     while True:
         packet = read_packet(incoming)
@@ -255,12 +355,19 @@ def serve(incoming, outgoing, checker, entry, root):
             return 0 if stopping else 1
         if method == "initialize" and wants_reply and not initialized:
             initialized = True
+            client = get_object(packet.get("params"), "capabilities")
+            requests = get_object(get_object(client, "textDocument"), "diagnostic")
+            pull = type(requests) is dict and supports_overlay(checker.command[0])
+            capabilities = {
+                "positionEncoding": "utf-16",
+                "textDocumentSync": {"openClose": True, "change": 2, "save": True},
+                "documentFormattingProvider": True,
+            }
+            if pull:
+                capabilities["diagnosticProvider"] = {"interFileDependencies": True,
+                                                      "workspaceDiagnostics": False}
             emit(outgoing, id=identity, result={
-                "capabilities": {
-                    "positionEncoding": "utf-16",
-                    "textDocumentSync": {"openClose": True, "change": 1, "save": True},
-                    "documentFormattingProvider": True,
-                },
+                "capabilities": capabilities,
                 "serverInfo": {"name": "DUR local diagnostics", "version": "2.1.5-dev"},
             })
         elif method == "shutdown" and wants_reply and initialized:
@@ -284,13 +391,45 @@ def serve(incoming, outgoing, checker, entry, root):
             changes = params.get("contentChanges")
             if type(version) is not int or version <= documents[uri][0]:
                 continue
-            if (type(changes) is list and len(changes) == 1 and type(changes[0]) is dict
-                    and set(changes[0]) == {"text"} and valid_text(changes[0]["text"])):
-                documents[uri] = (version, changes[0]["text"])
-            else:
+            try:
+                text = apply_document_changes(documents[uri][1], changes)
+            except ValueError:
                 # A newer unrepresentable change invalidates the previously
                 # tracked snapshot rather than formatting stale contents.
-                documents[uri] = (version, None)
+                text = None
+            documents[uri] = (version, text)
+        elif initialized and not stopping and wants_reply and pull and method == "textDocument/diagnostic":
+            uri = get_object(get_object(packet.get("params"), "textDocument"), "uri")
+            path = document_path(uri, root)
+            if path is None:
+                emit(outgoing, id=identity, error={"code": -32602, "message": "Not a local DUR source"})
+                continue
+            snapshot = documents.get(uri) if path == entry else None
+            if snapshot is not None and snapshot[1] is None:
+                emit(outgoing, id=identity, error={"code": -32602, "message": "No current local DUR text buffer"})
+                continue
+            try:
+                overlay = snapshot[1].encode("utf-8") if snapshot is not None else None
+                report = (check_overlay(checker.command[0], entry, overlay)
+                          if overlay is not None else checker.check())
+                current = diagnostic(entry, root, report, overlay)
+                items = []
+                if current is not None:
+                    owner, item = current
+                    if owner == path.as_uri():
+                        items.append(item)
+                    elif path == entry:
+                        # Keep valid coordinates from a different source out
+                        # of this entry's own coordinate space.
+                        items.append({**item, "range": {"start": ZERO, "end": ZERO},
+                            "relatedInformation": [
+                                {"location": {"uri": owner, "range": item["range"]},
+                                 "message": "Diagnostic in imported source"},
+                                *item.get("relatedInformation", []),
+                            ]})
+                emit(outgoing, id=identity, result={"kind": "full", "items": items})
+            except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+                emit(outgoing, id=identity, error={"code": -32603, "message": "DUR checker could not finish"})
         elif initialized and not stopping and wants_reply and method == "textDocument/formatting":
             params = packet.get("params")
             doc = params.get("textDocument") if type(params) is dict else None
@@ -318,6 +457,8 @@ def serve(incoming, outgoing, checker, entry, root):
                     previous = documents.get(uri)
                     if previous is None or version > previous[0]:
                         documents[uri] = (version, text if valid_text(text) else None)
+            if pull:
+                continue
             try:
                 current = diagnostic(entry, root, checker.check())
             except ValueError:

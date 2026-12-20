@@ -65,7 +65,7 @@
     {
       "id": "tooling.compatibility",
       "status": "blocked",
-      "reason": "Toolchain-free diagnostics, local syntax reuse, layout-only formatter, batch checking and execution, wire migration and LSP diagnostics/formatting have development checks. Complete IDE/debug/tooling contracts and exact stable clean-install compatibility remain unverified.",
+      "reason": "Toolchain-free diagnostics, local syntax reuse, layout-only formatter, batch checking and execution, wire migration and incremental LSP edits with unsaved entry diagnostics and formatting have development checks. Complete IDE/debug/tooling contracts and exact stable clean-install compatibility remain unverified.",
       "evidence": []
     },
     {

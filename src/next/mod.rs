@@ -181,6 +181,35 @@ pub fn check_json_file(entry: &Path) -> (String, bool) {
     diagnostics::check_report(check_file_with_stage(entry))
 }
 
+/// Check one in-memory entry using the ordinary local project and diagnostic rules.
+/// Existing imports are read by the normal loader; no source files are modified.
+pub fn check_json_overlay(entry: &Path, input: impl std::io::Read) -> (String, bool) {
+    use std::io::Read as _;
+    let result = (|| {
+        let mut bytes = Vec::new();
+        input
+            .take(project::FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| Stage::Load.failure(format!("entry overlay: {error}")))?;
+        if bytes.len() > project::FILE_BYTES {
+            return Err(Stage::Load.failure(format!(
+                "entry overlay: source byte limit ({})",
+                project::FILE_BYTES
+            )));
+        }
+        let text = String::from_utf8(bytes).map_err(|error| {
+            Stage::Load.failure(format!(
+                "entry overlay: byte {}: invalid UTF-8",
+                error.utf8_error().valid_up_to()
+            ))
+        })?;
+        let mut program =
+            project::load_overlay(entry, text).map_err(|error| Stage::Load.failure(error))?;
+        check_program(&mut program)
+    })();
+    diagnostics::check_report(result)
+}
+
 /// Validate a local DUR package and report failures at the stage that raised them.
 pub fn check_json_package(directory: &Path) -> (String, bool) {
     diagnostics::check_report(

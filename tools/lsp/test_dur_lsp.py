@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from dur_lsp import document_path, emit, read_packet, source_range
+from dur_lsp import apply_document_changes, document_path, emit, read_packet, source_range
 
 
 class BridgeTest(unittest.TestCase):
@@ -25,6 +25,37 @@ class BridgeTest(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 read_packet(io.BytesIO(data))
 
+    def test_ordered_utf16_edits_and_bounded_invalid_sequences(self):
+        def span(a, b, text, **fields):
+            return dict(range={"start": dict(line=a[0], character=a[1]),
+                               "end": dict(line=b[0], character=b[1])},
+                        text=text, **fields)
+
+        source = "a😃b\r\ncd\re\n"
+        self.assertEqual(apply_document_changes(source, [
+            span((0, 1), (0, 3), "Ω", rangeLength=2),
+            span((0, 3), (1, 1), "-"),
+            span((2, 0), (2, 0), "z"),
+        ]), "aΩb-d\re\nz")
+        self.assertEqual(apply_document_changes(None, [{"text": source}]), source)
+        self.assertEqual(len(apply_document_changes("x" * 65_534,
+            [span((0, 0), (0, 0), "Ω")]).encode("utf-8")), 65_536)
+        for changes in (
+            [],
+            [{"text": ""}] * 33,
+            [span((0, 2), (0, 3), "!")],
+            [span((0, 1), (0, 3), "Ω", rangeLength=1)],
+            [span((0, 4), (0, 5), "")],
+            [span((2, 0), (1, 0), "")],
+            [span((4, 0), (4, 0), "")],
+            [span((True, 0), (True, 0), "")],
+            [{"text": "x" * 65_535}, span((0, 0), (0, 0), "Ω")],
+        ):
+            with self.subTest(change_count=len(changes)), self.assertRaises(ValueError):
+                apply_document_changes(source, changes)
+        with self.assertRaises(ValueError):
+            apply_document_changes(None, [span((0, 0), (0, 0), "a")])
+
     def test_utf16_range_and_workspace_boundary(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work).resolve()
@@ -41,6 +72,14 @@ class BridgeTest(unittest.TestCase):
                                 "end": {"line": 0, "character": 18}}))
             self.assertIsNone(source_range(entry, root, {"file": "../main.dur", "start": 0, "end": 1}))
             self.assertIsNone(source_range(entry, root, {"file": "main.dur", "start": 4, "end": 5}))
+            data = "a\r😃b\r\nc\n".encode("utf-8")
+            entry.write_bytes(data)
+            self.assertEqual(source_range(entry, root, {"file": "main.dur",
+                "start": data.index(b"b"), "end": data.index(b"c")}),
+                (entry.as_uri(), {"start": {"line": 1, "character": 2},
+                                  "end": {"line": 2, "character": 0}}))
+            self.assertIsNone(source_range(entry, root, {"file": "main.dur",
+                "start": data.index(b"b"), "end": data.index(b"\r\n") + 1}))
 
     @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
     def test_real_stdio_bridge_reports_ownership_ranges_then_clears(self):
@@ -97,14 +136,21 @@ class BridgeTest(unittest.TestCase):
                     emit(p.stdin, method="initialize", id=1, params={})
                     init = read_packet(p.stdout)["result"]["capabilities"]
                     self.assertTrue(init["documentFormattingProvider"])
-                    self.assertEqual(init["textDocumentSync"]["change"], 1)
+                    self.assertEqual(init["textDocumentSync"]["change"], 2)
                     emit(p.stdin, method="textDocument/didOpen",
                          params={"textDocument": {"uri": uri, "version": 1, "text": "int main(){return 1;}"}})
                     self.assertEqual(read_packet(p.stdout)["params"]["diagnostics"], [])
                     wanted = "int main(){\nreturn 42;\n} /* 😃 */"
                     emit(p.stdin, method="textDocument/didChange",
                          params={"textDocument": {"uri": uri, "version": 2},
-                                 "contentChanges": [{"text": wanted}]})
+                                 "contentChanges": [
+                                     {"range": {"start": {"line": 0, "character": 11},
+                                                "end": {"line": 0, "character": 21}},
+                                      "text": "\nreturn 24;\n} /* 😃 */"},
+                                     {"range": {"start": {"line": 1, "character": 7},
+                                                "end": {"line": 1, "character": 9}},
+                                      "rangeLength": 2, "text": "42"},
+                                 ]})
                     emit(p.stdin, method="textDocument/didChange",
                          params={"textDocument": {"uri": uri, "version": 1},
                                  "contentChanges": [{"text": "int main(){return 99;}"}]})
@@ -124,9 +170,65 @@ class BridgeTest(unittest.TestCase):
                          params={"textDocument": {"uri": uri, "version": 3},
                                  "contentChanges": [{"text": "x" * 65_537}]})
                     self.assertEqual(formatting(3)["error"]["code"], -32602)
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 4},
+                                 "contentChanges": [{"text": wanted.replace("42", "7")}]})
+                    self.assertIn("return 7", formatting(4)["result"][0]["newText"])
                     emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": uri}})
-                    self.assertEqual(formatting(4)["error"]["code"], -32602)
-                    emit(p.stdin, method="shutdown", id=5)
+                    self.assertEqual(formatting(5)["error"]["code"], -32602)
+                    emit(p.stdin, method="shutdown", id=6)
+                    self.assertIsNone(read_packet(p.stdout)["result"])
+                    emit(p.stdin, method="exit")
+                    self.assertEqual(p.wait(timeout=10), 0)
+                    self.assertEqual(p.stderr.read(), b"")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
+
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_pull_diagnostics_check_unsaved_entry_and_recover_after_edit(self):
+        compiler = os.environ["DUR_TEST_COMPILER"]
+        script = Path(__file__).with_name("dur_lsp.py").absolute()
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work).resolve() / "main.dur"
+            saved = b"int main(){return 42;}"
+            source.write_bytes(saved)
+            uri = source.as_uri()
+            bad = "/* 😃 */ int main(){mut int v=42;mut ref int hold=mut ref v;return v+*hold;}"
+            with subprocess.Popen([sys.executable, "-B", script, "--entry", source, "--compiler", compiler],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+                try:
+                    emit(p.stdin, method="initialize", id=1,
+                         params={"capabilities": {"textDocument": {"diagnostic": {}}}})
+                    response = read_packet(p.stdout)["result"]["capabilities"]
+                    self.assertEqual(response["diagnosticProvider"],
+                                     {"interFileDependencies": True, "workspaceDiagnostics": False})
+                    emit(p.stdin, method="textDocument/didOpen",
+                         params={"textDocument": {"uri": uri, "version": 1, "text": bad}})
+
+                    def pull(ident):
+                        emit(p.stdin, method="textDocument/diagnostic", id=ident,
+                             params={"textDocument": {"uri": uri}})
+                        packet = read_packet(p.stdout)
+                        self.assertEqual(packet["id"], ident)
+                        return packet["result"]
+
+                    first = pull(2)
+                    self.assertEqual(first["kind"], "full")
+                    [conflict] = first["items"]
+                    begin = len(bad[:bad.index("v+*hold")].encode("utf-16-le")) // 2
+                    self.assertEqual(conflict["code"], "DUR-E-OWNERSHIP")
+                    self.assertEqual(conflict["range"]["start"], {"line": 0, "character": begin})
+                    self.assertEqual(conflict["relatedInformation"][0]["location"]["uri"], uri)
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{
+                             "range": {"start": {"line": 0, "character": begin},
+                                       "end": {"line": 0, "character": begin + 2}},
+                             "text": ""}]})
+                    self.assertEqual(pull(3), {"kind": "full", "items": []})
+                    self.assertEqual(source.read_bytes(), saved)
+                    emit(p.stdin, method="shutdown", id=4)
                     self.assertIsNone(read_packet(p.stdout)["result"])
                     emit(p.stdin, method="exit")
                     self.assertEqual(p.wait(timeout=10), 0)

@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_FILES: usize = 64;
 const MAX_DEPTH: usize = 16; // Including the entry file.
-const FILE_BYTES: usize = 65_536;
+pub(super) const FILE_BYTES: usize = 65_536;
 const PROJECT_BYTES: usize = 1_048_576;
 const MAX_IMPORTS: usize = 128; // Per source file.
 
@@ -311,6 +311,7 @@ impl ParseCache {
 
 struct Project<'a> {
     cache: Option<&'a mut ParseCache>,
+    entry_overlay: Option<String>,
     root: PathBuf,
     graph: Option<ImportGraph>,
     interface_mode: bool,
@@ -377,8 +378,18 @@ impl Project<'_> {
         let limit = FILE_BYTES.min(PROJECT_BYTES - self.bytes);
         let too_large =
             || format!("{here}: source byte limit ({FILE_BYTES}/file, {PROJECT_BYTES}/project)");
-        let src = if let Some(text) = expected.and_then(|name| self.interface_sources.remove(name))
-        {
+        let entry_overlay = if expected.is_none() {
+            self.entry_overlay.take()
+        } else {
+            None
+        };
+        let src = if let Some(text) = entry_overlay {
+            self.resolve(rel).map_err(|e| format!("{here}: {e}"))?;
+            if text.len() > limit {
+                return Err(too_large());
+            }
+            text
+        } else if let Some(text) = expected.and_then(|name| self.interface_sources.remove(name)) {
             if text.len() > limit {
                 return Err(too_large());
             }
@@ -516,18 +527,22 @@ impl Project<'_> {
 /// Parse each source at its original offsets and link declarations, in import
 /// order, before invoking the existing whole-program semantic checker.
 pub(super) fn load(entry: &Path) -> Result<Program, String> {
-    load_project(entry, None, BTreeMap::new(), None)
+    load_project(entry, None, BTreeMap::new(), None, None)
+}
+
+pub(super) fn load_overlay(entry: &Path, text: String) -> Result<Program, String> {
+    load_project(entry, None, BTreeMap::new(), None, Some(text))
 }
 
 pub(super) fn load_with_interfaces(
     entry: &Path,
     sources: BTreeMap<String, String>,
 ) -> Result<Program, String> {
-    load_project(entry, None, sources, None)
+    load_project(entry, None, sources, None, None)
 }
 
 pub(super) fn load_for_c_abi(entry: &Path, command: &'static str) -> Result<Program, String> {
-    load_project(entry, Some(command), BTreeMap::new(), None)
+    load_project(entry, Some(command), BTreeMap::new(), None, None)
 }
 
 pub(super) fn load_cached(
@@ -535,7 +550,7 @@ pub(super) fn load_cached(
     cache: &mut ParseCache,
 ) -> (Result<Program, String>, CheckCacheStats) {
     cache.stats = CheckCacheStats::default();
-    let result = load_project(entry, None, BTreeMap::new(), Some(cache));
+    let result = load_project(entry, None, BTreeMap::new(), Some(cache), None);
     cache.finish();
     (result, cache.stats)
 }
@@ -545,6 +560,7 @@ fn load_project(
     c_abi: Option<&'static str>,
     interface_sources: BTreeMap<String, String>,
     mut cache: Option<&mut ParseCache>,
+    entry_overlay: Option<String>,
 ) -> Result<Program, String> {
     let name = entry
         .file_name()
@@ -561,6 +577,7 @@ fn load_project(
     }
     let mut project = Project {
         cache,
+        entry_overlay,
         graph: ImportGraph::load(&root)?,
         interface_mode: !interface_sources.is_empty(),
         interface_sources,

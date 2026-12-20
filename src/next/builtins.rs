@@ -247,6 +247,18 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "text_find" => (None, "dur_host::text_find", &[Text, Text], Type::Option(Box::new(Int))),
         "text_starts_with" => (None, "dur_host::text_starts_with", &[Text, Text], Bool),
         "text_ends_with" => (None, "dur_host::text_ends_with", &[Text, Text], Bool),
+        "arg_count" => (
+            Some("process arguments (arg_count)"),
+            "dur_host::cap_io::arg_count",
+            &[],
+            Type::Option(Box::new(Int)),
+        ),
+        "arg_text" => (
+            Some("process arguments (arg_text)"),
+            "dur_host::cap_io::arg_text",
+            &[Int],
+            Type::Option(Box::new(Text)),
+        ),
         "print_text" => (
             Some("console output (print_text)"),
             "dur_host::print_text",
@@ -260,6 +272,15 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "json_get_text" => (None, "dur_host::json_get_text", &[Json, Text], Text),
         "json_encode" => (None, "dur_host::json_encode", &[Json], Text),
         "json_decode" => (None, "dur_host::json_decode", &[Text], Json),
+        "try_json_decode" => (
+            None, "dur_host::try_json_decode", &[Text], Type::Option(Box::new(Json)),
+        ),
+        "try_json_get_int" => (
+            None, "dur_host::try_json_get_int", &[Json, Text], Type::Option(Box::new(Int)),
+        ),
+        "try_json_get_text" => (
+            None, "dur_host::try_json_get_text", &[Json, Text], Type::Option(Box::new(Text)),
+        ),
         "sha256" => (None, "dur_host::sha256", &[Bytes], Bytes),
         "ed25519_verify" => (
             None,

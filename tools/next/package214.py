@@ -30,6 +30,9 @@ EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215
 WAREHOUSE_215 = "examples/warehouse215"
 WAREHOUSE_215_FILES = tuple(f"{WAREHOUSE_215}/{name}" for name in
                             ("README.md", "dur.project", "main.dur", "lib/stock.dur"))
+COUNT_TEXT_215 = "examples/count_text215"
+COUNT_TEXT_215_FILES = tuple(f"{COUNT_TEXT_215}/{name}" for name in
+                             ("README.md", "dur.project", "main.dur", "measure.dur"))
 SEPARATE_INTERFACE_215 = "examples/separate-interface215"
 SEPARATE_INTERFACE_215_FILES = tuple(f"{SEPARATE_INTERFACE_215}/{name}" for name in
                                      ("README.md", "provider/math.dur", "consumer/main.dur", "expected.duri"))
@@ -145,6 +148,15 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
             built_output = run([output], work, sans)
             if built_output.returncode != 0 or built_output.stdout != "35\n" or built_output.stderr:
                 raise ValueError(f"warehouse {profile} returned unexpected result: {built_output!r}")
+        text_cli = folder / COUNT_TEXT_215
+        check([cli, "package", "check", text_cli], work, sans, "OK")
+        text_out = work / f"count-text{'.exe' if os.name == 'nt' else ''}"
+        built = run([cli, "package", "build", "--profile", "speed", text_cli, text_out],
+                    work, env, timeout=600)
+        if built.returncode != 0 or not text_out.is_file():
+            raise ValueError(f"archive text counter build failed: {built!r}")
+        check([text_out, "bytes", "A🦀", "é"], work, sans, "7")
+        check([text_out, "scalars", "A🦀", "é"], work, sans, "3")
     check([cli, "check", folder / "examples/byte-loop-return214.dur"], work, sans, "OK")
     check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
@@ -415,7 +427,7 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
         sources["README-RU.md"] = ROOT / "tools/next/README-215-ZIP-RU.md"
         sources["docs/stability-gates-2.1.5.json"] = ROOT / "docs/stability-gates-2.1.5.json"
         sources["docs/DUR-2.1.5-READINESS-RU.md"] = ROOT / "docs/DUR-2.1.5-READINESS-RU.md"
-        for name in (*EXAMPLES_215, *WAREHOUSE_215_FILES, *SEPARATE_INTERFACE_215_FILES, "docs/adr/0044-scalar-trait-associated-types.md",
+        for name in (*EXAMPLES_215, *WAREHOUSE_215_FILES, *COUNT_TEXT_215_FILES, *SEPARATE_INTERFACE_215_FILES, "docs/adr/0044-scalar-trait-associated-types.md",
                      "docs/adr/0045-ownership-diagnostic-ranges.md",
                      "docs/adr/0046-signed-minimum-literal.md",
                      "docs/adr/0047-concrete-generic-records.md",
@@ -462,6 +474,8 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/adr/0187-exact-integer-widths-in-local-ranges.md",
                      "docs/adr/0188-bounded-typed-vector-prefixes.md",
                      "docs/adr/0189-structured-type-error-primary-ranges.md",
+                     "docs/adr/0195-bounded-process-arguments.md",
+                     "docs/adr/0196-recoverable-hosted-json.md",
                      "docs/specification/DUR-2.1.5-ordinary-control.ebnf",
                      "tools/lsp/dur_lsp.py",
                      "tools/workspace/dur_resolve.py",

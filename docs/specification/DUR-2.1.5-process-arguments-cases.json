@@ -1,0 +1,64 @@
+{
+  "schema": "process-arguments-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-ARGV-INPUT": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "ordinary-argument-view-checks",
+      "rule": "DUR-ARGV-INPUT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<string> text_at(int index){return arg_text(index);}int main(){Option<int> n=arg_count();return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "argument-index-requires-int",
+      "rule": "DUR-ARGV-INPUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<string> a=arg_text(true);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in arg_text argument 1: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "argument-input-not-pure",
+      "rule": "DUR-ARGV-INPUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<string> value(){return arg_text(0);}int main(){return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "pure function value has external effect: value -> process arguments (arg_text)"
+      }
+    },
+    {
+      "id": "empty-invocation-excludes-program-name",
+      "rule": "DUR-ARGV-INPUT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(arg_count()){Option::None=>{return 0;},Option::Some(n)=>{if(n!=0){return 1;}match(arg_text(0)){Option::Some(_)=>{return 2;},Option::None=>{return 42;}}}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

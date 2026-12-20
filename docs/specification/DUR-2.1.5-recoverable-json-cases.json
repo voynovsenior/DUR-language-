@@ -1,0 +1,93 @@
+{
+  "schema": "recoverable-json-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-JSON-INPUT": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ],
+    "DUR-JSON-FIELDS": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "json-input-admits-explicit-text",
+      "rule": "DUR-JSON-INPUT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<Json> parse(string s){return try_json_decode(s);}int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "json-input-does-not-coerce-bytes",
+      "rule": "DUR-JSON-INPUT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<Json> x=try_json_decode(bytes_from_hex(\"7b7d\"));return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_json_decode argument 1: expected Text, found Bytes"
+      }
+    },
+    {
+      "id": "json-input-rejects-trailing-value-recoverably",
+      "rule": "DUR-JSON-INPUT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_json_decode(\"{} []\")){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "json-field-admits-object-and-text-key",
+      "rule": "DUR-JSON-FIELDS",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<int> field(Json x,string name){return try_json_get_int(x,name);}int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "json-field-rejects-integer-key",
+      "rule": "DUR-JSON-FIELDS",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> x=try_json_get_int(json_object(),1);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_json_get_int argument 2: expected Text, found Int"
+      }
+    },
+    {
+      "id": "json-field-refuses-decimal-and-keeps-int64",
+      "rule": "DUR-JSON-FIELDS",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_json_decode(\"{\\\"a\\\":42,\\\"b\\\":42.0}\")){Option::None=>{return 0;},Option::Some(obj)=>{match(try_json_get_int(obj,\"b\")){Option::Some(_)=>{return 0;},Option::None=>{}}match(try_json_get_int(obj,\"a\")){Option::None=>{return 0;},Option::Some(v)=>{return v;}}}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

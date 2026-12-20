@@ -3,12 +3,14 @@ use super::results::{
     bytes_fail, bytes_succeed, int_result_from_io, BytesResult, IntResult, DENIED, INVALID_INPUT, IO, LIMIT,
     NOT_FOUND, TIMEOUT,
 };
-use super::{make_bytes, read_bytes, trap, with_text, Bytes, Text};
+use super::{make_bytes, make_text, read_bytes, trap, with_text, Bytes, Text};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
     fs::{Dir, File, Metadata, OpenOptions},
 };
+use std::cell::{OnceCell, RefCell};
+use std::ffi::OsString;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
@@ -24,6 +26,58 @@ const STORAGE_CALL_LIMIT: usize = 256;
 const TCP_CALL_LIMIT: usize = 64;
 static STORAGE_LEFT: AtomicUsize = AtomicUsize::new(STORAGE_CALL_LIMIT);
 static TCP_LEFT: AtomicUsize = AtomicUsize::new(TCP_CALL_LIMIT);
+
+const ARG_COUNT_LIMIT: usize = 64;
+const ARG_BYTES_LIMIT: usize = 4096;
+const TOTAL_ARG_BYTES_LIMIT: usize = 65_536;
+
+struct Argument {
+    value: String,
+    handle: Option<Text>,
+}
+
+fn capture_arguments(args: impl IntoIterator<Item = OsString>) -> Option<Vec<Argument>> {
+    let mut total = 0usize;
+    let mut result = Vec::new();
+    for arg in args {
+        if result.len() == ARG_COUNT_LIMIT || arg.len() > ARG_BYTES_LIMIT {
+            return None;
+        }
+        let value = arg.into_string().ok()?;
+        total += value.len();
+        if total > TOTAL_ARG_BYTES_LIMIT {
+            return None;
+        }
+        result.push(Argument { value, handle: None });
+    }
+    Some(result)
+}
+
+thread_local! {
+    static ARGUMENTS: OnceCell<Option<RefCell<Vec<Argument>>>> = const { OnceCell::new() };
+}
+
+fn with_arguments<T>(f: impl FnOnce(&RefCell<Vec<Argument>>) -> Option<T>) -> Option<T> {
+    ARGUMENTS.with(|snapshot| {
+        let args = snapshot
+            .get_or_init(|| capture_arguments(std::env::args_os().skip(1)).map(RefCell::new));
+        f(args.as_ref()?)
+    })
+}
+
+pub fn arg_count() -> Option<i64> {
+    with_arguments(|args| Some(args.borrow().len() as i64))
+}
+
+pub fn arg_text(index: i64) -> Option<Text> {
+    let index = usize::try_from(index).ok()?;
+    with_arguments(|args| {
+        let mut args = args.borrow_mut();
+        let arg = args.get_mut(index)?;
+        let handle = *arg.handle.get_or_insert_with(|| make_text(std::mem::take(&mut arg.value)));
+        Some(handle)
+    })
+}
 
 #[derive(Clone, Copy, Debug)]
 struct IoFailure {

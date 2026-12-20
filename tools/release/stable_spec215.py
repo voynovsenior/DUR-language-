@@ -25,7 +25,9 @@ WORKFLOW = ".github/workflows/2.1.5-stable-spec.yml"
 JOB = "Execute exact stable specification"
 OBSERVATION = "spec-observation.json"
 RUST_HOST = r.VARIANTS["Linux-x64"]
-OPERATIONS = frozenset(("check-accept", "check-reject", "native-run", "host-runtime"))
+BASE_OPERATIONS = frozenset(("check-accept", "check-reject", "native-run", "host-runtime"))
+PROFILE_OPERATIONS = frozenset(("profile-accept", "profile-reject"))
+OPERATIONS = BASE_OPERATIONS | PROFILE_OPERATIONS
 MAX_CASES = 4096
 MAX_OUTPUT = 65536
 ERRORS = (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError,
@@ -51,7 +53,7 @@ def operations_for(doc):
                and ops and all(type(o) is str and o in OPERATIONS for o in ops)
                and len(set(ops)) == len(ops), f"invalid stable rule or operations: {rule}")
         coverage.update((rule, op) for op in ops)
-    p.need({op for _, op in coverage} == OPERATIONS, "requires positive, negative, native and host tests")
+    p.need(BASE_OPERATIONS <= {op for _, op in coverage}, "requires positive, negative, native and host tests")
     return coverage
 
 
@@ -98,14 +100,18 @@ def validate_fixture_cases(doc, required):
         observed.add((rule, operation))
         entry, files, expected = (case[k] for k in ("entry", "files", "expected"))
         validate_files(files, entry, ident)
-        if operation == "check-accept":
+        if operation in ("check-accept", "profile-accept"):
             p.need(expected is None, f"{ident}: accepted check must have no diagnostic")
-        elif operation == "check-reject":
+        elif operation in ("check-reject", "profile-reject"):
             p.fields(expected, ("stage", "message"), f"{ident}: expected rejection")
             p.need(type(expected["stage"]) is str and expected["stage"] in checker.DIAGNOSTIC_CODES
                    and checker.valid_string(expected["message"], 4096)
                    and not re.search(r"usage:|toolchain not installed|could not start host", expected["message"], re.I),
                    f"{ident}: requires an exact semantic rejection, not an infrastructure error")
+            if operation == "profile-reject":
+                p.need(expected["stage"] == "profile"
+                       and expected["message"].startswith("deterministic profile: "),
+                       f"{ident}: requires an exact deterministic profile rejection")
         else:
             p.fields(expected, ("exit", "stdout", "stderr"), f"{ident}: expected execution")
             p.need(type(expected["exit"]) is int and expected["exit"] in (0, 1)
@@ -115,6 +121,22 @@ def validate_fixture_cases(doc, required):
                    f"{ident}: invalid runtime observation")
     p.need(observed == required, "one or more mandatory stable rule/operation pairs lack tracked fixtures")
     return cases
+
+
+def require_rule_outcomes(cases):
+    """Stable-only: do not infer scope coverage from aggregate operation counts."""
+    outcomes = {}
+    for case in cases:
+        op = case["operation"]
+        positive = (op in ("check-accept", "profile-accept") or
+                    (op in ("native-run", "host-runtime") and case["expected"]["exit"] == 0))
+        outcomes.setdefault(case["rule"], set()).add(positive)
+    missing = {label: sorted(rule for rule, seen in outcomes.items() if polarity not in seen)
+               for polarity, label in ((True, "accepted"), (False, "rejected or trapped"))}
+    for label, rules in missing.items():
+        article = "an" if label == "accepted" else "a"
+        p.need(not rules, f"stable rules missing {article} {label} witness ({len(rules)}): "
+               + ", ".join(rules[:8]))
 
 
 def tracked(repo, commit, tree):
@@ -128,11 +150,14 @@ def tracked(repo, commit, tree):
         raise ValueError(f"{NORMATIVE}: frozen stable rule inventory is absent or unreadable") from err
     normative = p.parse(frozen)
     required = operations_for(normative)
+    p.need(PROFILE_OPERATIONS <= {op for _, op in required},
+           "requires explicit acceptance and rejection of the deterministic profile")
     try:
         raw = p.blob(repo, commit, FIXTURES)
     except ValueError as err:
         raise ValueError(f"{FIXTURES}: corresponding tracked executable case inventory is required") from err
     cases = validate_fixture_cases(p.parse(raw), required)
+    require_rule_outcomes(cases)
     identity = {"repository": p.REPO, "version": VERSION, "commit": commit, "tree": tree,
                 "normative_sha256": p.digest(frozen)}
     return identity, normative, {"fixtures_sha256": p.digest(raw), "cases": cases}
@@ -198,9 +223,15 @@ def check_native_outcome(binary, folder, env, profile, expected):
 def run_case(compiler, case, folder, env, empty):
     stage_case(case, folder)
     operation, expected = case["operation"], case["expected"]
-    if operation.startswith("check-"):
+    if operation.startswith("check-") or operation in PROFILE_OPERATIONS:
         sandbox = {**env, "PATH": str(empty), "CARGO": str(empty / "cargo"), "RUSTC": str(empty / "rustc")}
-        out = run(case_command(compiler, case, "check-json"), folder, sandbox)
+        if operation in PROFILE_OPERATIONS:
+            ordinary = run(case_command(compiler, case, "check-json"), folder, sandbox)
+            p.need(ordinary.returncode == 0 and not ordinary.stderr
+                   and p.parse(ordinary.stdout) == {"ok": True, "diagnostic": None},
+                   "profile evidence must pass the ordinary checker before comparison")
+        command = "check-deterministic-json" if operation in PROFILE_OPERATIONS else "check-json"
+        out = run(case_command(compiler, case, command), folder, sandbox)
         p.need(not out.stderr, "unexpected checker stderr")
         report = p.parse(out.stdout)
         p.fields(report, ("ok", "diagnostic"), "checker result")

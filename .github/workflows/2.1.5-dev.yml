@@ -102,6 +102,10 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/profile_partition215.py --compiler ${{ matrix.binary }}
       - name: Observe compile-only source and import resource edges
         run: ${{ matrix.python }} -B tools/release/check_resources215.py --compiler ${{ matrix.binary }}
+      - name: Compare the two-module text counter with independent observations
+        run: ${{ matrix.python }} -B tools/release/count_text215.py --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Compare typed inventory reference with its independent model
         run: ${{ matrix.python }} -B tools/release/typed_inventory215.py --compiler ${{ matrix.binary }}
         env:
@@ -185,8 +189,16 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche storage-metadata --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Verify bounded ordinary process arguments
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche process-arguments --batch-host --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Verify canonical unsigned LEB128
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche uleb128 --batch-host --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Verify recoverable JSON input and exact field kinds
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche recoverable-json --batch-host --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Verify typed vector prefixes against native version semantics

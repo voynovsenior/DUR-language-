@@ -444,31 +444,34 @@ pub fn print_text(value: Text) -> i64 {
     0
 }
 
-fn json_charge(value: &Value, depth: usize) -> usize {
+fn json_charge(value: &Value, depth: usize) -> Result<usize, &'static str> {
     if depth >= JSON_DEPTH_LIMIT {
-        trap("JSON nesting limit");
+        return Err("JSON nesting limit");
     }
     let payload = match value {
         Value::String(s) => s.capacity(),
-        Value::Array(values) => values
-            .iter()
-            .fold(values.capacity().saturating_mul(64), |sum, value| {
-                sum.saturating_add(json_charge(value, depth + 1))
-            }),
-        Value::Object(object) => object.iter().fold(0_usize, |sum, (key, value)| {
-            sum.saturating_add(128)
+        Value::Array(values) => values.iter().try_fold(
+            values.capacity().saturating_mul(64),
+            |sum, value| -> Result<_, &'static str> {
+                Ok(sum.saturating_add(json_charge(value, depth + 1)?))
+            },
+        )?,
+        Value::Object(object) => object.iter().try_fold(0_usize, |sum, (key, value)| -> Result<_, &'static str> {
+            Ok(sum.saturating_add(128)
                 .saturating_add(key.capacity())
-                .saturating_add(json_charge(value, depth + 1))
-        }),
+                .saturating_add(json_charge(value, depth + 1)?))
+        })?,
         _ => 0,
     };
     let charge = payload.saturating_add(64);
-    bounded(charge);
-    charge
+    if charge > BLOB_LIMIT {
+        return Err("value exceeds 1 MiB");
+    }
+    Ok(charge)
 }
 
 fn make_json(value: Value) -> Json {
-    let charge = json_charge(&value, 0);
+    let charge = json_charge(&value, 0).unwrap_or_else(|message| trap(message));
     Json(save(Item::Json(value), charge))
 }
 
@@ -534,6 +537,19 @@ pub fn json_get_text(handle: Json, key: Text) -> Text {
             .to_owned()
     });
     make_text(value)
+}
+
+pub fn try_json_get_int(handle: Json, key: Text) -> Option<i64> {
+    with_text(key, |key| with_json(handle, |value| {
+        value.as_object()?.get(key)?.as_i64()
+    }))
+}
+
+pub fn try_json_get_text(handle: Json, key: Text) -> Option<Text> {
+    let text = with_text(key, |key| with_json(handle, |value| {
+        Some(value.as_object()?.get(key)?.as_str()?.to_owned())
+    }));
+    text.map(make_text)
 }
 
 struct BoundedWriter(Vec<u8>);
@@ -679,6 +695,26 @@ pub fn json_decode(value: Text) -> Json {
     make_json(parsed)
 }
 
+const RECOVERABLE_JSON_BUDGET: usize = 16 * BLOB_LIMIT;
+thread_local! {
+    static JSON_WORK_LEFT: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(RECOVERABLE_JSON_BUDGET)
+    };
+}
+
+pub fn try_json_decode(value: Text) -> Option<Json> {
+    let parsed = with_text(value, |data| {
+        JSON_WORK_LEFT.with(|left| {
+            let remain = left.get().checked_sub(data.len().max(1))
+                .unwrap_or_else(|| trap("recoverable JSON byte budget"));
+            left.set(remain);
+        });
+        decoding::parse(data).ok()
+    })?;
+    let charge = json_charge(&parsed, 0).ok()?;
+    Some(Json(save(Item::Json(parsed), charge)))
+}
+
 pub fn sha256(value: Bytes) -> Bytes {
     let hashed = with_bytes(value, |value| Sha256::digest(value).to_vec());
     make_bytes(hashed)
@@ -807,6 +843,35 @@ mod tests {
     }
 
     #[test]
+    fn recoverable_json_leaves_parse_errors_and_absent_values_out_of_the_arena() {
+        let missing = text_literal("missing");
+        let text = text_literal(r#"{"n":42,"s":"yes","float":42.0,"big":9223372036854775808}"#);
+        let object = try_json_decode(text).unwrap();
+        let number = text_literal("n");
+        let word = text_literal("s");
+        let float = text_literal("float");
+        let big = text_literal("big");
+        let duplicate = text_literal(r#"{"a":1,"\u0061":2}"#);
+        let tail = text_literal("{} []");
+        let too_deep = make_text(format!("{}0{}", "[".repeat(64), "]".repeat(64)));
+        let null = try_json_decode(text_literal("null")).unwrap();
+        let initial_handles = ARENA.with(|arena| arena.borrow().items.len());
+        for _ in 0..96 {
+            assert!(try_json_decode(duplicate).is_none());
+            assert!(try_json_decode(tail).is_none());
+            assert!(try_json_decode(too_deep).is_none());
+            assert_eq!(try_json_get_int(object, number), Some(42));
+            assert_eq!(try_json_get_int(object, float), None);
+            assert_eq!(try_json_get_int(object, big), None);
+            assert_eq!(try_json_get_int(null, number), None);
+            assert!(try_json_get_text(object, missing).is_none());
+            assert!(try_json_get_text(object, number).is_none());
+        }
+        assert_eq!(ARENA.with(|arena| arena.borrow().items.len()), initial_handles);
+        assert_eq!(read_text(try_json_get_text(object, word).unwrap()), "yes");
+    }
+
+    #[test]
     fn json_roundtrip_and_persistent_objects() {
         let key = text_literal("items");
         let text_key = text_literal("label");
@@ -921,6 +986,13 @@ mod tests {
                     make_bytes(vec![0; BLOB_LIMIT]);
                 }
             }
+            Ok("recoverable-json-budget") => {
+                let text = make_text(" ".repeat(BLOB_LIMIT));
+                for _ in 0..(RECOVERABLE_JSON_BUDGET / BLOB_LIMIT) {
+                    assert!(try_json_decode(text).is_none());
+                }
+                let _ = try_json_decode(text);
+            }
             Ok("handle-limit") => {
                 for _ in 0..=HANDLE_LIMIT {
                     make_bytes(Vec::new());
@@ -942,6 +1014,7 @@ mod tests {
             ("slice", "slice out of bounds"),
             ("limit", "exceeds 1 MiB"),
             ("handle-limit", "runtime arena limit"),
+            ("recoverable-json-budget", "recoverable JSON byte budget"),
             ("arena-limit", "runtime arena limit"),
         ] {
             let out = Command::new(&exe)

@@ -1,0 +1,27 @@
+module count_text scoped;
+import measure;
+
+int main() {
+    match (arg_count()) {
+        Option::None => { return -1; },
+        Option::Some(n) => {
+            if (n == 0) { return -2; }
+            match (arg_text(0)) {
+                Option::None => { return -1; },
+                Option::Some(mode) => {
+                    if (!text_eq(mode, "bytes") && !text_eq(mode, "scalars")) {
+                        return -2;
+                    }
+                    mut int total = 0;
+                    for (int i in 1..n) {
+                        match (arg_text(i)) {
+                            Option::None => { return -1; },
+                            Option::Some(value) => { total += measure.count(mode, value); }
+                        }
+                    }
+                    return total;
+                }
+            }
+        }
+    }
+}

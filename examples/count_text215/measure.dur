@@ -1,0 +1,6 @@
+module measure;
+
+pub pure int count(string mode, string input) {
+    if (text_eq(mode, "bytes")) { return text_len(input); }
+    return text_scalar_count(input);
+}

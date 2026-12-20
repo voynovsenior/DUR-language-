@@ -16,7 +16,8 @@ import stable_spec_receipt215 as receipt
 
 NORMATIVE = {"schema": 1, "version": s.VERSION, "rules": {
     "DUR-TEST-SCALAR": ["check-accept", "check-reject", "native-run"],
-    "DUR-TEST-HOST": ["host-runtime"],
+    "DUR-TEST-HOST": ["check-reject", "host-runtime"],
+    "DUR-TEST-PROFILE": ["profile-accept", "profile-reject"],
 }}
 CASES = {"schema": 1, "version": s.VERSION, "cases": [
     {"id": "test-check-accept", "rule": "DUR-TEST-SCALAR", "operation": "check-accept", "entry": "source",
@@ -27,6 +28,18 @@ CASES = {"schema": 1, "version": s.VERSION, "cases": [
     {"id": "test-native-trap", "rule": "DUR-TEST-SCALAR", "operation": "native-run", "entry": "source",
      "files": {"main.dur": "int main() { return 1 / 0; }"},
      "expected": {"exit": 1, "stdout": "", "stderr": "DUR: arithmetic trap: division by zero\n"}},
+    {"id": "test-host-rejected-in-pure-code", "rule": "DUR-TEST-HOST", "operation": "check-reject",
+     "entry": "source",
+     "files": {"main.dur": 'pure int output(){return print_text("fixture");}int main(){return 42;}'},
+     "expected": {"stage": "type", "message":
+                  "pure function output has external effect: output -> console output (print_text)"}},
+    {"id": "test-profile-admits-pure-int", "rule": "DUR-TEST-PROFILE", "operation": "profile-accept",
+     "entry": "source", "files": {"main.dur": "int main(){return 42;}"}, "expected": None},
+    {"id": "test-profile-rejects-floats", "rule": "DUR-TEST-PROFILE", "operation": "profile-reject",
+     "entry": "package", "files": {"main.dur": "int main(){float64 v=2.0;return 42;}",
+                                    "dur.project": "name=test_profile\nversion=1.0.0\nentry=main.dur\n"},
+     "expected": {"stage": "profile", "message":
+                  "deterministic profile: main: binding type must use int or bool, found Float"}},
     {"id": "test-host-runtime", "rule": "DUR-TEST-HOST", "operation": "host-runtime", "entry": "source",
      "files": {"main.dur": 'int main() { int logged = print_text("fixture-host-observable"); return 42; }'},
      "expected": {"exit": 0, "stdout": "fixture-host-observable\n42\n", "stderr": ""}},
@@ -67,13 +80,14 @@ class FakeActions:
 
 
 class StableSpecTests(unittest.TestCase):
-    def repo(self, cases=True, normative=True):
+    def repo(self, cases=True, normative=True, *, rules=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         p.git(root, "init", "-q")
         (root / "README.md").write_text("TEST FIXTURE ONLY\n", encoding="utf-8")
-        for create, rel, obj in ((cases, s.FIXTURES, CASES), (normative, s.NORMATIVE, NORMATIVE)):
+        for create, rel, obj in ((cases, s.FIXTURES, CASES),
+                                 (normative, s.NORMATIVE, NORMATIVE if rules is None else rules)):
             if create:
                 dest = root / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +120,7 @@ class StableSpecTests(unittest.TestCase):
         doc = receipt.finalize(api, identity, info, 37, 2)
         s.validate_receipt(doc, identity, normative, repo=repo)
         self.assertEqual(doc["actions"]["artifact_id"], 98)
-        self.assertEqual(len(doc["results"]), 4)
+        self.assertEqual(len(doc["results"]), 7)
         self.assertFalse(doc["publish_allowed"])
         (repo / s.FIXTURES).write_text("dirty replacement", encoding="utf-8")
         s.validate_receipt(doc, identity, normative, repo=repo)  # reads Git, not mutable checkout
@@ -137,6 +151,56 @@ class StableSpecTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive, negative, native and host"):
             s.operations_for({**NORMATIVE, "rules": {"DUR-NARROW": ["check-accept"]}})
         self.assertEqual(s.contents({"hex": "ff"}), b"\xff")
+
+    def test_stable_requires_per_rule_outcomes_even_when_all_operations_are_present(self):
+        normative = deepcopy(NORMATIVE)
+        cases = deepcopy(CASES)
+        del cases["cases"][3]
+        normative["rules"]["DUR-TEST-HOST"].remove("check-reject")
+        required = s.operations_for(normative)
+        declared = s.validate_fixture_cases(cases, required)
+        with self.assertRaisesRegex(ValueError, "missing a rejected or trapped witness.*DUR-TEST-HOST"):
+            s.require_rule_outcomes(declared)
+
+        cases = deepcopy(CASES)
+        cases["cases"][-1]["expected"] = {
+            "exit": 1, "stdout": "", "stderr": "DUR runtime error: invalid JSON\n"}
+        declared = s.validate_fixture_cases(cases, s.operations_for(NORMATIVE))
+        with self.assertRaisesRegex(ValueError, "missing an accepted witness.*DUR-TEST-HOST"):
+            s.require_rule_outcomes(declared)
+        s.require_rule_outcomes(CASES["cases"])
+
+    def test_frozen_inventory_cannot_omit_the_deterministic_profile(self):
+        normative = deepcopy(NORMATIVE)
+        del normative["rules"]["DUR-TEST-PROFILE"]
+        s.operations_for(normative)  # Ordinary draft policy stays unchanged.
+        repo, commit, tree = self.repo(rules=normative)
+        with self.assertRaisesRegex(ValueError, "requires explicit acceptance and rejection of the deterministic profile"):
+            s.tracked(repo, commit, tree)
+
+    def test_profile_requires_the_deterministic_command_and_a_profile_error(self):
+        declared = deepcopy(CASES)
+        reject = next(row for row in declared["cases"] if row["operation"] == "profile-reject")
+        reject["expected"]["stage"] = "type"
+        with self.assertRaisesRegex(ValueError, "exact deterministic profile rejection"):
+            s.validate_fixture_cases(declared, s.operations_for(NORMATIVE))
+
+        reject = next(row for row in CASES["cases"] if row["operation"] == "profile-reject")
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            with patch.object(s, "run") as run:
+                run.side_effect = [
+                    s.subprocess.CompletedProcess([], 0, b'{"ok":true,"diagnostic":null}', b''),
+                    s.subprocess.CompletedProcess([], 1, json.dumps({"ok": False, "diagnostic": {
+                        "severity": "error", "stage": "profile", "code": "DUR-E-PROFILE",
+                        "message": reject["expected"]["message"]}}).encode(), b''),
+                ]
+                s.run_case("compiler", reject, folder / "case", {}, folder / "tools")
+                self.assertEqual([x.args[0][1:] for x in run.call_args_list],
+                                 [["package", "check-json", "."],
+                                  ["package", "check-deterministic-json", "."]])
+                self.assertTrue(all(x.args[2]["PATH"] == str(folder / "tools")
+                                    for x in run.call_args_list))
 
     def test_provenance_rejects_dirty_attempt_and_invalid_observations(self):
         repo, commit, tree = self.repo()
@@ -172,7 +236,7 @@ class StableSpecTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "test-check-accept: test failure"):
                     s.execute(Path("/not-used"), {"cases": CASES["cases"]}, path, {})
 
-    @unittest.skipUnless(os.environ.get("DUR_SPEC_FIXTURE_CLI"), "set to run four fixtures with a real development CLI")
+    @unittest.skipUnless(os.environ.get("DUR_SPEC_FIXTURE_CLI"), "set to run seven fixtures with a real development CLI")
     def test_real_cli_cases_do_not_imply_stability(self):
         tool = Path(os.environ["DUR_SPEC_FIXTURE_CLI"]).resolve(strict=True)
         with tempfile.TemporaryDirectory() as name:
@@ -180,7 +244,7 @@ class StableSpecTests(unittest.TestCase):
             env.pop("DUR_NET_ADDR", None)
             env.pop("DUR_STORAGE_ROOT", None)
             out = s.execute(tool, {"cases": CASES["cases"]}, Path(name), env)
-        self.assertEqual(len(out), 4)
+        self.assertEqual(len(out), 7)
 
 
 if __name__ == "__main__":

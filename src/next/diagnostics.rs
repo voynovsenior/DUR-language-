@@ -42,10 +42,17 @@ pub(super) struct PrimaryLocation {
     pub range: TextRange,
 }
 
+pub(super) enum RelatedCause {
+    LiveLoan,
+    Move,
+    Declaration,
+}
+
 pub(super) struct PairedLocations {
     pub file: Arc<str>,
     pub primary: TextRange,
     pub related: TextRange,
+    pub cause: RelatedCause,
 }
 
 pub(super) struct Failure {
@@ -58,9 +65,14 @@ pub(super) struct Failure {
 impl Failure {
     pub(super) fn human(mut self) -> String {
         if let Some(locations) = self.locations {
+            let (access_label, cause_label) = match locations.cause {
+                RelatedCause::LiveLoan => ("conflicting access", "live loan"),
+                RelatedCause::Move => ("use after move", "value moved here"),
+                RelatedCause::Declaration => ("use before initialization", "declared without a value"),
+            };
             write!(
                 self.message,
-                "\n{}:{}..{}: conflicting access\n{}:{}..{}: live loan",
+                "\n{}:{}..{}: {access_label}\n{}:{}..{}: {cause_label}",
                 locations.file,
                 locations.primary.start,
                 locations.primary.end,

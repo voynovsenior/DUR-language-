@@ -3,7 +3,7 @@ use super::ast::{
     break_targets_current_loop, AssignOp, Binary, Expr, Function, Program, ScalarPlace, Stmt,
     TextRange, Type,
 };
-use super::diagnostics::PairedLocations;
+use super::diagnostics::{PairedLocations, RelatedCause};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Id = usize;
@@ -470,9 +470,9 @@ impl<'a> Graph<'a> {
                 };
                 self.bind(name, b)
             }
-            Stmt::UninitOwner { name, .. } => {
+            Stmt::UninitOwner { name, binding_range } => {
                 let owner = self.owner(name);
-                self.step(Event::Uninit(owner))?;
+                self.step_at(Event::Uninit(owner), *binding_range)?;
                 self.bind(name, Binding::Owner(owner));
             }
             Stmt::Assign {
@@ -789,7 +789,7 @@ impl<'a> Graph<'a> {
                             self.owners[owner]
                         ),
                         ranges: (n.range.is_known() && loan.range.is_known())
-                            .then_some((n.range, loan.range)),
+                            .then_some((n.range, loan.range, RelatedCause::LiveLoan)),
                     });
                 }
             }
@@ -807,10 +807,10 @@ impl<'a> Graph<'a> {
                 Event::Move(owner) => (owner, Absent::Moved),
                 _ => continue,
             };
-            absence_queue.extend(n.next.iter().map(|&p| (p, owner, why)));
+            absence_queue.extend(n.next.iter().map(|&p| (p, owner, why, i)));
         }
         let mut absent = vec![BTreeSet::<(Id, Absent)>::new(); count];
-        while let Some((i, id, why)) = absence_queue.pop_front() {
+        while let Some((i, id, why, origin)) = absence_queue.pop_front() {
             charge()?;
             let n = &self.nodes[i];
             if matches!(n.ev, Event::Init(v) if self.owners[id].root == self.owners[v].root
@@ -833,9 +833,18 @@ impl<'a> Graph<'a> {
                     Absent::Deferred => "DUR-O006: use before definite initialization",
                     Absent::Moved => "DUR-O001: use after move",
                 };
-                return Err(format!("{reason} of '{}'", self.owners[id]).into());
+                let related = self.nodes[origin].range;
+                let cause = match why {
+                    Absent::Deferred => RelatedCause::Declaration,
+                    Absent::Moved => RelatedCause::Move,
+                };
+                return Err(VerifyError {
+                    message: format!("{reason} of '{}'", self.owners[id]),
+                    ranges: (n.range.is_known() && related.is_known())
+                        .then_some((n.range, related, cause)),
+                });
             }
-            absence_queue.extend(n.next.iter().map(|&p| (p, id, why)));
+            absence_queue.extend(n.next.iter().map(|&p| (p, id, why, origin)));
         }
         Ok(())
     }
@@ -897,7 +906,7 @@ fn needed(ss: &[Stmt]) -> bool {
 }
 struct VerifyError {
     message: String,
-    ranges: Option<(TextRange, TextRange)>,
+    ranges: Option<(TextRange, TextRange, RelatedCause)>,
 }
 
 impl From<String> for VerifyError {
@@ -951,11 +960,12 @@ pub(super) fn check(p: &Program) -> Result<(), OwnershipFailure> {
             .and_then(|g| g.verify())
         {
             if errors.is_empty() {
-                if let (Some((primary, related)), Some(file)) = (error.ranges, &f.source_file) {
+                if let (Some((primary, related, cause)), Some(file)) = (error.ranges, &f.source_file) {
                     locations = Some(PairedLocations {
                         file: file.clone(),
                         primary,
                         related,
+                        cause,
                     });
                 }
             }

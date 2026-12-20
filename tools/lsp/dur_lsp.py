@@ -374,8 +374,11 @@ def diagnostic(entry, root, report, overlay=None, *, project_overlays=None):
     if isinstance(code, str) and code in CODES:
         item["code"] = code
     if primary and related:
+        # Version 1 supplies paired positions but no machine-readable cause
+        # subtype. Do not infer it from human text, which may aggregate errors.
+        label = "Related ownership location" if code == "DUR-E-OWNERSHIP" else "Related source location"
         item["relatedInformation"] = [
-            {"location": {"uri": related[0], "range": related[1]}, "message": "Live loan originates here"}
+            {"location": {"uri": related[0], "range": related[1]}, "message": label}
         ]
     return uri, item
 

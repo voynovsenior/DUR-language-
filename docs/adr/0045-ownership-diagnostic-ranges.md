@@ -26,3 +26,10 @@ An aggregated diagnostic can still list several functions' failures,
 but the locations, if present, refer to the first message only. This
 change does not introduce locations for every compiler error, add
 ownership rules, or widen the determinism and ABI profiles.
+
+Use-after-move (DUR-O001) and use-before-initialization (DUR-O006) also
+report a pair when both ranges are known: the failing access, and one
+reachable move or uninitialized declaration responsible for it. At a join
+the related location is a witness, not a list of all possible causes.
+Origins are carried alongside existing dataflow facts, not added to the
+visited-set key; the analysis budget and accepted programs do not change.

@@ -150,6 +150,26 @@ class BridgeTest(unittest.TestCase):
                                              "end": {"line": 0, "character": unit + 7}})
             self.assertEqual(main.read_text(encoding="utf-8"), clean)
 
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_real_related_ownership_label_covers_move_declaration_and_loan(self):
+        from dur_lsp import check_overlay, diagnostic
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            entry = root / "main.dur"
+            entry.write_text("int main(){return 42;}", encoding="utf-8")
+            for body, subcode in [
+                ('mut own Bytes x;return take(move x);', 'DUR-O006'),
+                ('own Bytes x=own_bytes(bytes_from_hex("01"));int n=take(move x);return take(move x);', 'DUR-O001'),
+                ('mut int x=2;mut ref int hold=mut ref x;return x+*hold;', 'DUR-O002'),
+            ]:
+                raw = ('/* 😃 */ int take(own Bytes v){return 1;} int main(){' + body + '}').encode()
+                report = check_overlay(os.environ["DUR_TEST_COMPILER"], entry, raw)
+                self.assertIn(subcode, report["diagnostic"]["message"])
+                uri, item = diagnostic(entry, root, report, overlay=raw)
+                self.assertEqual(uri, entry.as_uri())
+                self.assertEqual(item["relatedInformation"][0]["message"], "Related ownership location")
+                self.assertNotEqual(item["range"], item["relatedInformation"][0]["location"]["range"])
+
     def test_strict_byte_framing_can_read_consecutive_unicode_messages(self):
         stream = io.BytesIO()
         emit(stream, id=1, result="😃")

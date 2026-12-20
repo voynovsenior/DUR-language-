@@ -416,7 +416,8 @@ fn generated_owner_values_drop_once_on_moves_and_normal_scope_exits() {
         .unwrap();
     assert!(export.status.success(), "{export:?}");
     let path = exported.join("src/main.rs");
-    let original = fs::read_to_string(&path).unwrap();
+    // Preserve the exact constructor check even for an external CRLF checkout.
+    let original = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     let owner = "pub struct OwnBytes(Bytes);";
     assert_eq!(original.matches(owner).count(), 1);
     // Only the separately exported test program receives this observation.

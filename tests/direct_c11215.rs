@@ -12,15 +12,39 @@ impl Temp {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let p = std::env::temp_dir().join(format!("dur-direct-c11-{}-{nonce}", std::process::id()));
-        fs::create_dir(&p).unwrap();
-        Self(p)
+        Self::at(&std::env::temp_dir(), nonce)
+    }
+
+    fn at(root: &std::path::Path, nonce: u128) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        // Parallel tests can see the same clock reading on macOS. The
+        // monotonic sequence separates them, and mkdir reserves each name.
+        for _ in 0..32 {
+            let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = root.join(format!("dur-direct-c11-{}-{nonce}-{serial}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => panic!("could not reserve C11 test directory: {err}"),
+            }
+        }
+        panic!("could not reserve a unique C11 test directory");
     }
 }
 impl Drop for Temp {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn workspaces_are_distinct_even_with_identical_clock_values() {
+    let parent = Temp::new();
+    let left = Temp::at(&parent.0, 0);
+    let right = Temp::at(&parent.0, 0);
+    assert_ne!(left.0, right.0);
+    assert!(left.0.is_dir() && right.0.is_dir());
 }
 
 #[test]

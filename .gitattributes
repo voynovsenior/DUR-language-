@@ -1,2 +1,5 @@
 # Scalar interfaces are byte-canonical and require LF even on Windows.
 *.duri text eol=lf
+
+# The compiler embeds these sources verbatim in generated Rust.
+runtime/host/src/*.rs text eol=lf

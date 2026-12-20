@@ -1,0 +1,135 @@
+{
+  "schema": "uleb128-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-ULEB-CANONICAL": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "uleb128-signatures",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<uint64> f(uint64 n){return try_u64_from_uleb128(u64_to_uleb128(n));}int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "uleb128-encoder-no-implicit-width-conversion",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Bytes b=u64_to_uleb128(42);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in u64_to_uleb128 argument 1: expected UInt, found Int"
+      }
+    },
+    {
+      "id": "uleb128-known-vector",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 v=624485;if(text_eq(bytes_to_hex(u64_to_uleb128(v)),\"e58e26\")){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uleb128-max-roundtrip",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 v=18446744073709551615;match(try_u64_from_uleb128(u64_to_uleb128(v))){Option::Some(x)=>{if(x==v){return 42;}return 0;},Option::None=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uleb128-reject-empty",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_u64_from_uleb128(bytes_from_hex(\"\"))){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uleb128-reject-unterminated",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_u64_from_uleb128(bytes_from_hex(\"80\"))){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uleb128-reject-nonminimal",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_u64_from_uleb128(bytes_from_hex(\"8000\"))){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uleb128-reject-trailing",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_u64_from_uleb128(bytes_from_hex(\"0001\"))){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "uleb128-reject-above-width",
+      "rule": "DUR-ULEB-CANONICAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_u64_from_uleb128(bytes_from_hex(\"ffffffffffffffffff02\"))){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

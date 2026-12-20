@@ -1,8 +1,9 @@
 // Opt-in host capabilities. No ambient file paths or addresses come from DUR.
 use super::results::{
-    bytes_fail, bytes_succeed, BytesResult, DENIED, INVALID_INPUT, IO, LIMIT, NOT_FOUND, TIMEOUT,
+    bytes_fail, bytes_succeed, int_result_from_io, BytesResult, IntResult, DENIED, INVALID_INPUT, IO, LIMIT,
+    NOT_FOUND, TIMEOUT,
 };
-use super::{make_bytes, read_bytes, read_text, trap, Bytes, Text};
+use super::{make_bytes, read_bytes, trap, with_text, Bytes, Text};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
@@ -116,11 +117,12 @@ fn valid_key(key: &str) -> bool {
 }
 
 fn key(text: Text) -> Result<String, IoFailure> {
-    let key = read_text(text);
-    if !valid_key(&key) {
-        return Err(failure(INVALID_INPUT, "invalid storage key"));
-    }
-    Ok(key)
+    with_text(text, |name| {
+        if !valid_key(name) {
+            return Err(failure(INVALID_INPUT, "invalid storage key"));
+        }
+        Ok(name.to_owned())
+    })
 }
 
 fn plain_file(meta: &Metadata) -> bool {
@@ -195,22 +197,30 @@ fn read_storage(text: Text) -> Result<Vec<u8>, IoFailure> {
     read_storage_in(store()?, text)
 }
 
-fn read_storage_in(dir: &Dir, text: Text) -> Result<Vec<u8>, IoFailure> {
-    let file =
-        open_key_in(dir, text)?.ok_or_else(|| failure(NOT_FOUND, "storage key not found"))?;
-    let meta = file
+fn opened_storage_file(dir: &Dir, text: Text) -> Result<File, IoFailure> {
+    open_key_in(dir, text)?.ok_or_else(|| failure(NOT_FOUND, "storage key not found"))
+}
+
+fn bounded_storage_len(file: &File) -> Result<usize, IoFailure> {
+    let len = file
         .metadata()
-        .map_err(|e| fs_error(e, "could not inspect storage file", NOT_FOUND))?;
-    let limit_error = || failure(LIMIT, "storage read exceeds 1 MiB");
-    if meta.len() > MAX_PAYLOAD as u64 {
-        return Err(limit_error());
+        .map_err(|e| fs_error(e, "could not inspect storage file", NOT_FOUND))?
+        .len();
+    if len > MAX_PAYLOAD as u64 {
+        return Err(failure(LIMIT, "storage read exceeds 1 MiB"));
     }
-    let mut data = Vec::with_capacity(meta.len() as usize + 1);
+    Ok(len as usize)
+}
+
+fn read_storage_in(dir: &Dir, text: Text) -> Result<Vec<u8>, IoFailure> {
+    let file = opened_storage_file(dir, text)?;
+    let len = bounded_storage_len(&file)?;
+    let mut data = Vec::with_capacity(len + 1);
     file.take((MAX_PAYLOAD + 1) as u64)
         .read_to_end(&mut data)
         .map_err(|e| fs_error(e, "could not read storage file", NOT_FOUND))?;
     if data.len() > MAX_PAYLOAD {
-        return Err(limit_error());
+        return Err(failure(LIMIT, "storage read exceeds 1 MiB"));
     }
     Ok(data)
 }
@@ -242,6 +252,16 @@ pub fn storage_read_with(capability: StorageReadCap, text: Text) -> BytesResult 
     recover_bytes(
         claim(&STORAGE_LEFT, "storage call limit (256)")
             .and_then(|()| read_storage_in(capability.directory, text)),
+    )
+}
+
+pub fn storage_len_with(capability: StorageReadCap, text: Text) -> IntResult {
+    int_result_from_io(
+        claim(&STORAGE_LEFT, "storage call limit (256)")
+            .and_then(|()| opened_storage_file(capability.directory, text))
+            .and_then(|file| bounded_storage_len(&file))
+            .map(|len| len as i64)
+            .map_err(|failure| failure.code),
     )
 }
 

@@ -642,8 +642,6 @@ impl<'a> Parser<'a> {
     fn contextual_numeric_literal(
         &mut self,
         kind: ContextNumeric,
-        endings: &[Token<'a>],
-        infix_allowed: bool,
         recursion: usize,
     ) -> Result<Option<Measured>, String> {
         let start = self.pos;
@@ -652,7 +650,7 @@ impl<'a> Parser<'a> {
             self.guard_depth(recursion + literal - start + 1, "expression")?;
             literal += 1;
         }
-        let negative = matches!(kind, ContextNumeric::Narrow(_) | ContextNumeric::Wide(_) | ContextNumeric::Uint256 | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
+        let negative = matches!(kind, ContextNumeric::UInt | ContextNumeric::Narrow(_) | ContextNumeric::Wide(_) | ContextNumeric::Uint256 | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
         let digits = literal + usize::from(negative);
         let mut end = digits + 1;
         for _ in start..literal {
@@ -662,7 +660,8 @@ impl<'a> Parser<'a> {
             end += 1;
         }
         let next = self.token_at(end);
-        if !(endings.contains(&next) || infix_allowed && binary(next).is_some()) {
+        let terminator = matches!(next, Token::Sym(";" | ")" | "," | ".." | "]"));
+        if !terminator && binary(next).is_none() {
             return Ok(None);
         }
         if matches!(kind, ContextNumeric::Float32) {
@@ -687,6 +686,7 @@ impl<'a> Parser<'a> {
         };
         let fail = |name| error(self.tokens[digits].byte, format!("integer literal out of {name} range"));
         let expr = match kind {
+            ContextNumeric::UInt if negative => return Err(fail("uint64")),
             ContextNumeric::UInt => Expr::UInt(magnitude.and_then(|m|u64::try_from(m).ok()).ok_or_else(||fail("uint64"))?),
             ContextNumeric::Uint256 => {
                 if negative {
@@ -742,18 +742,13 @@ impl<'a> Parser<'a> {
 
     fn contextual_value(&mut self, integer: Option<(ContextNumeric, bool)>) -> Result<Expr, String> {
         match integer {
-            Some((kind, false)) => {
-                if let Some(value) = self.contextual_numeric_literal(kind, &[Token::Sym(";")], false, 0)? {
-                    return Ok(value.expr);
-                }
-            }
+            Some((kind, false)) => Ok(self.expr_with_numeric_context(1, 0, Some(kind))?.expr),
             Some((kind, true)) if self.array_ends_before(Token::Sym(";")) => {
                 let byte = self.take().byte;
-                return Ok(self.array_literal(byte, 0, Some(kind))?.expr);
+                Ok(self.array_literal(byte, 0, Some(kind))?.expr)
             }
-            _ => {}
+            _ => Ok(self.expr(1, 0)?.expr),
         }
-        Ok(self.expr(1, 0)?.expr)
     }
 
     fn cursor(&self) -> Spanned<'a> {
@@ -2022,7 +2017,14 @@ impl<'a> Parser<'a> {
             let operator = self.take();
             let op = assignment(operator.token)
                 .ok_or_else(|| error(operator.byte, "expected assignment operator"))?;
-            let value = self.expr(1, 0)?.expr;
+            let item_context = if path.is_empty() {
+                self.binding(&name)
+                    .numeric
+                    .and_then(|(kind, array)| array.then_some((kind, false)))
+            } else {
+                None
+            };
+            let value = self.contextual_value(item_context)?;
             self.sym(";")?;
             return Ok(Stmt::AssignIndex {
                 name,
@@ -2137,12 +2139,7 @@ impl<'a> Parser<'a> {
         self.guard_depth(recursion, "expression")?;
         let start = self.cursor();
         let contextual = match context {
-            Some(kind) => self.contextual_numeric_literal(
-                kind,
-                &[Token::Sym(";"), Token::Sym(")"), Token::Sym(","), Token::Sym("..")],
-                true,
-                recursion,
-            )?,
+            Some(kind) => self.contextual_numeric_literal(kind, recursion)?,
             None => None,
         };
         let mut left = if let Some(value) = contextual {
@@ -2415,15 +2412,7 @@ impl<'a> Parser<'a> {
             if items.len() == 64 {
                 return Err(self.fail("array literal length exceeds 64"));
             }
-            let literal = if let Some(kind) = integer {
-                self.contextual_numeric_literal(kind, &[Token::Sym(","), Token::Sym("]")], false, recursion)?
-            } else {
-                None
-            };
-            let item = match literal {
-                Some(value) => value,
-                None => self.expr(1, recursion + 1)?,
-            };
+            let item = self.expr_with_numeric_context(1, recursion + 1, integer)?;
             items.push(item.expr);
             depth = depth.max(item.depth + 1);
             if !self.accept(Token::Sym(",")) || self.peek() == Token::Sym("]") {

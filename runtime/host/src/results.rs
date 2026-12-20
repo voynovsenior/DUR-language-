@@ -32,6 +32,10 @@ pub fn bytes_fail(code: i64) -> BytesResult {
     BytesResult(Err(code))
 }
 
+pub(crate) fn int_result_from_io(value: Result<i64, i64>) -> IntResult {
+    IntResult(value)
+}
+
 pub fn int_result_ok(result: IntResult) -> bool {
     result.0.is_ok()
 }

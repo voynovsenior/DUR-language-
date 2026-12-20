@@ -1,0 +1,64 @@
+{
+  "schema": "storage-metadata-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-STORAGEMETA-LENGTH": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "metadata-requires-existing-read-capability",
+      "rule": "DUR-STORAGEMETA-LENGTH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "IntResult inspect(StorageReadCap cap){return storage_len_with(cap,\"payload\");}int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "metadata-does-not-treat-integer-as-capability",
+      "rule": "DUR-STORAGEMETA-LENGTH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){IntResult size=storage_len_with(1,\"payload\");return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in storage_len_with argument 1: expected StorageReadCap, found Int"
+      }
+    },
+    {
+      "id": "metadata-effect-is-not-pure",
+      "rule": "DUR-STORAGEMETA-LENGTH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure IntResult inspect(StorageReadCap cap){return storage_len_with(cap,\"payload\");}int main(){return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "pure function inspect has external effect: inspect -> storage metadata (storage_len_with)"
+      }
+    },
+    {
+      "id": "metadata-without-grant-does-not-open-storage",
+      "rule": "DUR-STORAGEMETA-LENGTH",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(storage_read_cap()){Option::None=>{return 42;},Option::Some(cap)=>{return int_result_or(storage_len_with(cap,\"payload\"),0);}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

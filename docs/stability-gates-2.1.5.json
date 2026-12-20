@@ -5,7 +5,7 @@
     {
       "id": "language.spec-conformance",
       "status": "blocked",
-      "reason": "The draft index connects 152 declared rules to 868 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants and integer-width ranges, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
+      "reason": "The draft index connects 156 declared rules to 893 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants and integer-width ranges, explicitly contextual runtime arithmetic and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
       "evidence": []
     },
     {
@@ -59,7 +59,7 @@
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority and exact-width signed and unsigned byte and decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
+      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority, bounded file-length metadata and canonical unsigned LEB128 alongside exact-width byte and decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
       "evidence": []
     },
     {
@@ -83,7 +83,7 @@
     {
       "id": "safety.resource-limits",
       "status": "blocked",
-      "reason": "Parser byte, token, nesting and import boundary pairs have measured development observations. Verifier and host collections have explicit counters, not a proof of whole-profile worst-case CPU time, memory or native resource enforcement.",
+      "reason": "Eight source-byte, token, nesting, file-count, project-size and import boundary pairs have measured development observations. Verifier and host collections have explicit counters, not a proof of whole-profile worst-case CPU time, memory or native resource enforcement.",
       "evidence": []
     },
     {

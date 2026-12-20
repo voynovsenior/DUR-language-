@@ -29,6 +29,30 @@ def cases():
             nested = "" if index + 1 == count else f"import p{index + 1};"
             files[f"p{index}.dur"] = f"module p{index}; {nested} int f{index}(){{return {index};}}".encode()
         yield f"imports-{count}", files, diagnostic
+    for count, diagnostic in [(63, None), (64, "expression tree depth limit")]:
+        source = ("int main(){return 1" + "+1" * count + ";}").encode()
+        yield f"expression-nodes-{count + 1}", {"main.dur": source}, diagnostic
+    for count, diagnostic in [(64, None), (65, "project file limit")]:
+        sources = {f"m{index}.dur": b"" for index in range(1, count)}
+        header = "".join(f"import m{index};" for index in range(1, count))
+        sources["main.dur"] = (header + "int main(){return 42;}").encode()
+        yield f"project-files-{count}", sources, diagnostic
+    for count, diagnostic in [(128, None), (129, "import limit")]:
+        header = "import existing;" * count
+        source = (header + "int main(){return 42;}").encode()
+        yield f"direct-import-declarations-{count}", {
+            "main.dur": source, "existing.dur": b"",
+        }, diagnostic
+    for extra, diagnostic in [(0, None), (1, "source byte limit")]:
+        count = 1_048_576 + extra
+        header = "".join(f"import large{index};" for index in range(1, 17))
+        source = (header + "int main(){return 42;}\n//").encode()
+        sources = {"main.dur": source.ljust(65_536 - 1 + extra, b" ")}
+        for index in range(1, 16):
+            sources[f"large{index}.dur"] = b"//".ljust(65_536, b" ")
+        sources["large16.dur"] = b" "
+        assert sum(map(len, sources.values())) == count
+        yield f"project-bytes-{count}", sources, diagnostic
 
 
 def run(compiler, workspace):

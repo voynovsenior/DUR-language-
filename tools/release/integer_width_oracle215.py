@@ -101,7 +101,7 @@ def vectors(signed, bits, rng):
     return out
 
 
-def render(seed, fallback, constants=False):
+def render(seed, fallback, mode="runtime"):
     rng = random.Random(seed)
     declaration = []
     main = ["int main(){"]
@@ -116,9 +116,10 @@ def render(seed, fallback, constants=False):
             declaration.append("if(!(Outside{ok:true,outside:Option<Option<int>>::None}).ok){return 900;}")
         for vector in vectors(signed, bits, rng):
             index = len(all_cases) + 1
-            if constants:
+            if mode != "runtime":
+                qualifier = "const " if mode == "constants" else ""
                 declaration.append(
-                    f"{{const {ty} actual=({vector.left}){vector.operator}({vector.right});"
+                    f"{{{qualifier}{ty} actual=({vector.left}){vector.operator}({vector.right});"
                     f"{ty} expected={vector.value};if(actual!=expected){{return -{index};}}}}"
                 )
             else:
@@ -138,14 +139,14 @@ def invoke(compiler, args, dir_path, env):
                           capture_output=True, timeout=250, check=False)
 
 
-def verify(compiler, root, seed, constants=False):
+def verify(compiler, root, seed, mode="runtime"):
     env = dict(os.environ, CARGO_NET_OFFLINE="true")
     env.pop("DUR_NET_ADDR", None)
     env.pop("DUR_STORAGE_ROOT", None)
     paths = []
     reference = None
     for fallback in (False, True):
-        data, cases = render(seed, fallback, constants)
+        data, cases = render(seed, fallback, mode)
         if reference is not None and cases != reference:
             raise ValueError("the two code paths did not receive identical witnesses")
         reference = cases
@@ -221,8 +222,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True, type=Path)
     parser.add_argument("--seed", type=int, default=215)
-    parser.add_argument("--constants", action="store_true",
-                        help="compare compile-time arithmetic and check traps without a host toolchain")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--constants", action="store_true",
+                       help="compare compile-time arithmetic and check traps without a host toolchain")
+    modes.add_argument("--contextual-literals", action="store_true",
+                       help="compare explicitly typed runtime arithmetic written with contextual literals")
     args = parser.parse_args()
     if not 0 <= args.seed < 2 ** 32:
         parser.error("seed must be uint32")
@@ -231,7 +235,8 @@ def main():
         with tempfile.TemporaryDirectory(prefix="dur-215-widths-") as tmp:
             compiler = args.compiler.resolve(strict=True)
             folder = Path(tmp)
-            state.update(verify(compiler, folder, args.seed, args.constants))
+            mode = "constants" if args.constants else "contextual" if args.contextual_literals else "runtime"
+            state.update(verify(compiler, folder, args.seed, mode))
             if args.constants:
                 state["compile_time_rejections"] = verify_const_traps(compiler, folder)
         state["passed"] = True

@@ -93,11 +93,15 @@ jobs:
         run: python3 -B tools/release/integer_width_oracle215.py --compiler target/release/dur-next --constants --seed 732
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare explicitly contextual arithmetic against a separate model
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/integer_width_oracle215.py --compiler target/release/dur-next --contextual-literals --seed 733
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Compare ordinary and deterministic source admission without host tools
         run: ${{ matrix.python }} -B tools/release/profile_partition215.py --compiler ${{ matrix.binary }}
       - name: Observe compile-only source and import resource edges
-        if: runner.os == 'Linux'
-        run: python3 -B tools/release/check_resources215.py --compiler target/release/dur-next
+        run: ${{ matrix.python }} -B tools/release/check_resources215.py --compiler ${{ matrix.binary }}
       - name: Compare typed inventory reference with its independent model
         run: ${{ matrix.python }} -B tools/release/typed_inventory215.py --compiler ${{ matrix.binary }}
         env:
@@ -175,6 +179,14 @@ jobs:
       - name: Exercise local scoped-module resolution rules
         if: runner.os == 'Linux'
         run: python3 -B tools/release/native_draft215.py --tranche scoped-modules --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Verify explicit storage metadata capability admission
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche storage-metadata --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Verify canonical unsigned LEB128
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche uleb128 --batch-host --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Verify typed vector prefixes against native version semantics

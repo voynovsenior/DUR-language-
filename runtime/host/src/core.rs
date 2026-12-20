@@ -98,7 +98,7 @@ fn with_bytes<R>(handle: Bytes, f: impl FnOnce(&[u8]) -> R) -> R {
     })
 }
 
-fn with_text<R>(handle: Text, f: impl FnOnce(&str) -> R) -> R {
+pub(crate) fn with_text<R>(handle: Text, f: impl FnOnce(&str) -> R) -> R {
     ARENA.with(|arena| {
         let arena = arena.borrow();
         match arena.items.get(handle.0) {
@@ -138,6 +138,42 @@ pub fn try_u64_from_be(bytes: Bytes) -> Option<u64> {
 
 pub fn try_u64_from_le(bytes: Bytes) -> Option<u64> {
     read_bytes_exact_8(bytes).map(u64::from_le_bytes)
+}
+
+const ULEB64_MAX_BYTES: usize = 10;
+
+pub fn u64_to_uleb128(mut value: u64) -> Bytes {
+    let mut buffer = [0u8; ULEB64_MAX_BYTES];
+    for (index, slot) in buffer.iter_mut().enumerate() {
+        let digit = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            *slot = digit;
+            return make_bytes(buffer[..=index].to_vec());
+        }
+        *slot = digit | 0x80;
+    }
+    unreachable!("64 bits fit in ten seven-bit groups")
+}
+
+pub fn try_u64_from_uleb128(value: Bytes) -> Option<u64> {
+    with_bytes(value, |input| {
+        if !(1..=ULEB64_MAX_BYTES).contains(&input.len()) {
+            return None;
+        }
+        let mut result = 0u64;
+        for (index, &byte) in input.iter().enumerate() {
+            let digit = u64::from(byte & 0x7f);
+            if index == ULEB64_MAX_BYTES - 1 && digit > 1 {
+                return None;
+            }
+            result |= digit << (index * 7);
+            if byte & 0x80 == 0 {
+                return (index + 1 == input.len() && (index == 0 || digit != 0)).then_some(result);
+            }
+        }
+        None
+    })
 }
 
 pub fn bytes_len(value: Bytes) -> i64 {
@@ -671,6 +707,45 @@ pub fn ed25519_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> bo
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn canonical_unsigned_leb128_accepts_only_short_complete_values() {
+        let known: &[(&[u8], u64)] = &[
+            (&[0], 0),
+            (&[0x7f], 127),
+            (&[0x80, 1], 128),
+            (&[0xff, 0x7f], 16_383),
+            (&[0x80, 0x80, 1], 16_384),
+            (&[0xe5, 0x8e, 0x26], 624_485),
+            (
+                &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1],
+                u64::MAX,
+            ),
+        ];
+        for &(bytes, value) in known {
+            assert_eq!(read_bytes(u64_to_uleb128(value)), bytes);
+            assert_eq!(
+                try_u64_from_uleb128(make_bytes(bytes.to_vec())),
+                Some(value)
+            );
+        }
+        for bytes in [
+            vec![],
+            vec![0x80],
+            vec![0x80, 0],
+            vec![0, 0],
+            vec![0xff; 10],
+            [vec![0xff; 9], vec![2]].concat(),
+            [vec![0x80; 10], vec![1]].concat(),
+        ] {
+            assert_eq!(try_u64_from_uleb128(make_bytes(bytes)), None);
+        }
+        let mut value = u64::MAX;
+        for _ in 0..128 {
+            assert_eq!(try_u64_from_uleb128(u64_to_uleb128(value)), Some(value));
+            value = value.wrapping_mul(1_000_003).wrapping_add(17);
+        }
+    }
 
     #[test]
     fn unsigned_decimal_encoding_preserves_maximum_and_has_one_canonical_spelling() {

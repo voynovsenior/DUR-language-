@@ -128,6 +128,12 @@ pub fn resolve(name: &str) -> Option<Builtin> {
             &[Type::StorageReadCap, Text],
             BytesResult,
         ),
+        "storage_len_with" => (
+            Some("storage metadata (storage_len_with)"),
+            "dur_host::cap_io::storage_len_with",
+            &[Type::StorageReadCap, Text],
+            IntResult,
+        ),
         "try_store_read" => (
             Some("storage read (try_store_read)"),
             "dur_host::cap_io::try_store_read",
@@ -174,6 +180,10 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         ),
         "i64_to_be" => (None, "dur_host::collections::i64_to_be", &[Int], Bytes),
         "i64_from_be" => (None, "dur_host::collections::i64_from_be", &[Bytes], Int),
+        "u64_to_uleb128" => (None, "dur_host::u64_to_uleb128", &[Type::UInt], Bytes),
+        "try_u64_from_uleb128" => (
+            None, "dur_host::try_u64_from_uleb128", &[Bytes], Type::Option(Box::new(Type::UInt)),
+        ),
         "i64_to_le" => (None, "dur_host::i64_to_le", &[Int], Bytes),
         "i64_from_le" => (None, "dur_host::collections::i64_from_le", &[Bytes], Int),
         "u64_to_be" => (None, "dur_host::u64_to_be", &[Type::UInt], Bytes),

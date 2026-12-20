@@ -12,7 +12,7 @@ mod ownership;
 mod results;
 pub(crate) use core::{
     bytes_get_raw, bytes_slice_raw, decimal_text_to_int_raw, make_bytes, read_bytes, read_bytes_exact_8, read_text,
-    text_scalar_at_raw, text_scalar_slice_raw, trap, Bytes, Text,
+    text_scalar_at_raw, text_scalar_slice_raw, trap, with_text, Bytes, Text,
 };
 #[cfg(test)]
 pub(crate) use core::{int_to_decimal_text, text_literal};

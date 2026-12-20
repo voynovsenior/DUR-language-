@@ -4,7 +4,7 @@ use std::fs;
 use std::process::Command;
 
 #[test]
-fn typed_local_and_dereference_assignments_contextualize_only_literals() {
+fn typed_local_and_dereference_assignments_contextualize_literal_operands() {
     let source = r#"
         uint128 span(mut ref uint128 p){
             *p=340282366920938463463374607431768211455;
@@ -16,7 +16,7 @@ fn typed_local_and_dereference_assignments_contextualize_only_literals() {
             uint128 top=340282366920938463463374607431768211455;
             if(seen!=top){return 0;}
             mut byte score=0;
-            score=39;
+            score=20+19;
             score+=3;
             mut float32 one=0.0;
             one=1.0;
@@ -46,7 +46,7 @@ fn typed_local_and_dereference_assignments_contextualize_only_literals() {
     for (input, message) in [
         ("int main(){mut byte level=0;level=256;return 0;}", "out of uint8 range"),
         ("int main(){mut byte level=0;int x=42;level=x;return 0;}", "type mismatch"),
-        ("int main(){mut byte level=0;level=1+2;return 0;}", "type mismatch"),
+        ("int main(){mut byte level=0;int x=1;level=x+2;return 0;}", "type mismatch"),
         ("int main(){mut byte level=0;ref byte r=ref level;*r=42;return 0;}", "dereference"),
         ("int main(){mut uint64 level=0;mut ref uint64 r=mut ref level;level=2;uint64 n=*r;return 0;}", "DUR-O002"),
     ] {

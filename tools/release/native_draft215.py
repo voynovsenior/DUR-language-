@@ -32,11 +32,14 @@ TRANCHES = {
     "fixed-integer-bytes": r"DUR-INTBYTES-[A-Z]+",
     "boolean-match": r"DUR-BOOLMATCH-[A-Z]+",
     "vector-prefixes": r"DUR-VECPREFIX-[A-Z]+",
+    "storage-metadata": r"DUR-STORAGEMETA-[A-Z]+",
+    "uleb128": r"DUR-ULEB-[A-Z]+",
     "integer-ranges": r"DUR-INTRANGE-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime",
-             "fixed-integer-bytes": "host-runtime", "vector-prefixes": "host-runtime"}
+             "fixed-integer-bytes": "host-runtime", "vector-prefixes": "host-runtime",
+             "storage-metadata": "host-runtime", "uleb128": "host-runtime"}
 
 
 def tranche(key, doc, definition):

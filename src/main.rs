@@ -6,7 +6,7 @@ fn lex(s:&str)->Result<Vec<T>,String>{
  let mut it=s.chars().peekable(); let mut out=Vec::new();
  while let Some(c)=it.next(){
  if c.is_ascii_whitespace(){continue}
- if c=='/' && it.peek()==Some(&'/'){while let Some(x)=it.next(){if x=='\n'{break}}continue}
+ if c=='/' && it.peek()==Some(&'/'){for x in it.by_ref(){if x=='\n'{break}}continue}
  if c.is_ascii_digit(){let mut n=c.to_string();while it.peek().is_some_and(|x|x.is_ascii_digit()){n.push(it.next().ok_or("lexer")?)}out.push(match n.parse::<u64>() { Ok(n) if n == i64::MIN.unsigned_abs() => T::IntMinMagnitude, Ok(n) if n <= i64::MAX as u64 => T::Int(n as i64), _ => return Err("integer out of range".into()) });}
  else if c.is_ascii_alphabetic()||c=='_'{let mut n=c.to_string();while it.peek().is_some_and(|x|x.is_ascii_alphanumeric()||*x=='_'){n.push(it.next().ok_or("lexer")?)}out.push(T::Word(n));}
  else if "{}();=+-*/%".contains(c){out.push(T::Sym(c));}else{return Err(format!("invalid character: {c}"))}
@@ -38,3 +38,13 @@ fn run(s:&str)->Result<i64,String>{if s.len()>65536{return Err("source too large
 fn main(){let result=(||{let p=env::args().nth(1).ok_or("usage: durc FILE.dur")?;let f=fs::File::open(p).map_err(|e|e.to_string())?;use std::io::Read;let mut s=String::new();f.take(65537).read_to_string(&mut s).map_err(|e|e.to_string())?;run(&s)})();match result{Ok(n)=>println!("{n}"),Err(e)=>{eprintln!("DUR: {e}");process::exit(1)}}}
 #[cfg(test)]
 mod tests{use super::*;#[test]fn arithmetic(){assert_eq!(run("int main(){int x=6;return x*7+1;}"),Ok(43));}#[test]fn rejects(){for s in ["int main(){return 1/0;}","int main(){return 9223372036854775807+1;}","int main(){return x;}","int main(){return 1;} garbage"]{assert!(run(s).is_err());}}}
+
+#[cfg(test)]
+mod legacy_comment_tests {
+    use super::*;
+    #[test]
+    fn line_comments_resume_at_next_line_and_keep_division() {
+        assert_eq!(run("int main(){ // comment\nreturn 84/2;} // end"), Ok(42));
+        assert_eq!(run("// head\r\nint main(){return 42;}"), Ok(42));
+    }
+}

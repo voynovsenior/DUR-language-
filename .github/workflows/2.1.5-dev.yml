@@ -195,7 +195,7 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
       - name: Execute the UTF-8 and signed decimal host specification cases
         if: runner.os == 'Linux'
-        run: python3 -B tools/release/native_draft215.py --tranche portable-text --compiler target/release/dur-next
+        run: python3 -B tools/release/native_draft215.py --tranche portable-text --batch-host --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Exercise standard sum types and postfix propagation

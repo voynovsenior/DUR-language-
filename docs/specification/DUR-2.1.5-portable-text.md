@@ -92,13 +92,26 @@ zero, leading zeroes, whitespace, ambiguous Unicode characters, embedded
 NUL, fractional or exponent forms, and any extra bytes. The source integer
 literal grammar is separate from this text parser.
 
+### `DUR-TEXT-UNSIGNEDDECIMAL`
+
+`uint64_to_decimal_text(uint64) -> string` emits the shortest ASCII decimal
+spelling without a sign. `try_decimal_text_to_uint64(string) -> Option<uint64>`
+accepts exactly `0` or `[1-9][0-9]{0,19}` in ASCII, and rejects overflow,
+signs, alternate bases, leading zeroes, and whitespace. The full uint64
+range is available without an intervening signed conversion.
+
 These value operations can be used in a `pure` function. They use the
 hosted value runtime, not a filesystem, network or platform text service.
 Some fixtures use console output outside pure code solely to observe exact
 bytes; this is not a statement that console output is pure.
 
-Run `python3 tools/release/native_draft215.py --tranche portable-text --compiler /path/to/dur-next`.
+Run `python3 tools/release/native_draft215.py --tranche portable-text --batch-host --compiler /path/to/dur-next`.
 The development runner uses the same fixture schema as stable verification.
 It checks exact acceptance and rejection without a compiler toolchain in
 PATH, verifies hosted lowering, and builds and executes actual hosted
 binaries offline using the locked dependencies. It cannot authorize release.
+
+The draft inventory keeps the hosted source fixtures adjacent so a batch can
+reuse only its private pinned Cargo dependency build. Each executable still
+runs independently from its own fixture directory with exact output and
+exit assertions. Package fixtures retain their own ordinary entry checks.

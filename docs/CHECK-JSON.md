@@ -31,7 +31,8 @@ Read fields with a JSON parser rather than matching field order or interpreting
 The report describes the first failed stage, and the message can give multiple
 errors from that stage. Ownership conflicts can additionally carry optional structured primary and
 related source ranges, with half-open byte offsets in the original file.
-Unresolved local values can carry only a primary range in a type diagnostic.
+Unresolved locals, invalid field projections and assignments to immutable
+locals can carry a single primary range in a type diagnostic.
 This range identifies the original spelling, including in an imported file
 or in a supplied entry overlay. These fields do not constitute full parser
 recovery or per-rule diagnostics.
@@ -89,3 +90,12 @@ exit status otherwise match `check-json`.
 The CLI advertises these interfaces separately in `--protocol-json`.
 An older compiler that lacks one of the keys does not implement that
 command's documented development protocol.
+
+## Measuring the frontend
+
+`dur-next check-metrics-json ENTRY.dur` optionally wraps the same diagnostic
+in schema 1 with `load_ns`, `type_ns`, and `ownership_ns` observations.
+A stage that was not reached is null. A stage that completed or reported
+an error has an elapsed monotonic time in nanoseconds. This is a local
+diagnostic profiler, not a stable performance guarantee, and does not
+perform backend code generation.

@@ -131,6 +131,20 @@
         "stdout": "42\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "integer-range-wide-bound-fuel-still-enforced",
+      "rule": "DUR-INTRANGE-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){for(uint64 cursor in 0..18446744073709551615){}return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: execution limit: statement and loop budget exhausted\n"
+      }
     }
   ]
 }

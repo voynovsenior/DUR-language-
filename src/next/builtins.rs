@@ -208,6 +208,10 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "bytes_is_utf8" => (None, "dur_host::bytes_is_utf8", &[Bytes], Bool),
         "bytes_to_utf8" => (None, "dur_host::bytes_to_utf8", &[Bytes], Text),
         "int_to_decimal_text" => (None, "dur_host::int_to_decimal_text", &[Int], Text),
+        "uint64_to_decimal_text" => (None, "dur_host::uint64_to_decimal_text", &[Type::UInt], Text),
+        "try_decimal_text_to_uint64" => (
+            None, "dur_host::try_decimal_text_to_uint64", &[Text], Type::Option(Box::new(Type::UInt)),
+        ),
         "try_decimal_text_to_int" => (
             None,
             "dur_host::results::try_decimal_text_to_int",

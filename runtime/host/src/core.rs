@@ -291,6 +291,27 @@ pub(crate) fn text_scalar_slice_raw(value: Text, start: i64, end: i64) -> Option
     })
 }
 
+pub fn uint64_to_decimal_text(value: u64) -> Text {
+    make_text(value.to_string())
+}
+
+pub fn try_decimal_text_to_uint64(value: Text) -> Option<u64> {
+    with_text(value, |input| {
+        let digits = input.as_bytes();
+        if !(1..=20).contains(&digits.len()) || (digits.len() > 1 && digits[0] == b'0') {
+            return None;
+        }
+        let mut result = 0u64;
+        for &digit in digits {
+            if !digit.is_ascii_digit() {
+                return None;
+            }
+            result = result.checked_mul(10)?.checked_add(u64::from(digit - b'0'))?;
+        }
+        Some(result)
+    })
+}
+
 pub fn int_to_decimal_text(value: i64) -> Text {
     make_text(value.to_string())
 }
@@ -650,6 +671,27 @@ pub fn ed25519_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> bo
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn unsigned_decimal_encoding_preserves_maximum_and_has_one_canonical_spelling() {
+        let mut value = u64::MAX;
+        for _ in 0..256 {
+            let from_model = value.to_string();
+            assert_eq!(try_decimal_text_to_uint64(text_literal(&from_model)), Some(value));
+            assert_eq!(read_text(uint64_to_decimal_text(value)), from_model);
+            value = value.wrapping_mul(1_000_003).wrapping_add(17);
+        }
+        for (text, value) in [("0", 0), ("9223372036854775808", 1u64 << 63),
+                              ("18446744073709551615", u64::MAX)] {
+            assert_eq!(try_decimal_text_to_uint64(text_literal(text)), Some(value));
+        }
+        for invalid in ["", "+1", "-0", "00", "01", " 1", "1 ", "1\n", "1_2", "0x2",
+                        "١", "18446744073709551616", "999999999999999999999"] {
+            assert_eq!(try_decimal_text_to_uint64(text_literal(invalid)), None);
+        }
+        let oversized = text_literal(&"1".repeat(BLOB_LIMIT));
+        assert_eq!(try_decimal_text_to_uint64(oversized), None);
+    }
 
     #[test]
     fn exact_endian_byte_codecs() {

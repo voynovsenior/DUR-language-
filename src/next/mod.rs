@@ -32,7 +32,7 @@ mod scalar_ir;
 use diagnostics::{Failure, Stage};
 use std::path::Path;
 
-fn check_program(program: &mut ast::Program) -> Result<(), Failure> {
+fn check_types(program: &mut ast::Program) -> Result<(), Failure> {
     let mut primary = None;
     let inferred = check::infer_types(program, &mut primary).map_err(|message| {
         let mut failure = Stage::Type.failure(message);
@@ -40,11 +40,20 @@ fn check_program(program: &mut ast::Program) -> Result<(), Failure> {
         failure
     })?;
     inference::apply(program, inferred).map_err(|message| Stage::Type.failure(message))?;
+    Ok(())
+}
+
+fn check_ownership(program: &ast::Program) -> Result<(), Failure> {
     ownership::check(program).map_err(|error| {
         let mut failure = Stage::Ownership.failure(error.message);
         failure.locations = error.locations;
         failure
     })
+}
+
+fn check_program(program: &mut ast::Program) -> Result<(), Failure> {
+    check_types(program)?;
+    check_ownership(program)
 }
 
 /// Parse, resolve and type-check the supported DUR Next subset.
@@ -216,6 +225,37 @@ fn abi_program(entry: &Path, command: &'static str) -> Result<ast::Program, Stri
 /// Render the DUR front-end diagnostic, including checked byte loans.
 pub fn check_json_file(entry: &Path) -> (String, bool) {
     diagnostics::check_report(check_file_with_stage(entry))
+}
+
+/// Observe the three ordinary checking phases without generating code.
+pub fn check_metrics_json(entry: &Path) -> (String, bool) {
+    use std::time::Instant;
+
+    let start = Instant::now();
+    let loaded = project::load(entry).map_err(|why| Stage::Load.failure(why));
+    let load_ns = start.elapsed().as_nanos();
+    let mut type_ns = None;
+    let mut ownership_ns = None;
+    let result = loaded.and_then(|mut program| {
+        let start = Instant::now();
+        let checked = check_types(&mut program);
+        type_ns = Some(start.elapsed().as_nanos());
+        checked?;
+        let start = Instant::now();
+        let owned = check_ownership(&program);
+        ownership_ns = Some(start.elapsed().as_nanos());
+        owned
+    });
+    let decimal = |ns: Option<u128>| ns.map_or_else(|| "null".to_owned(), |ns| ns.to_string());
+    let (report, success) = diagnostics::check_report(result);
+    (
+        format!(
+            "{{\"schema\":1,\"timings\":{{\"load_ns\":{load_ns},\"type_ns\":{},\"ownership_ns\":{}}},\"report\":{report}}}",
+            decimal(type_ns),
+            decimal(ownership_ns)
+        ),
+        success,
+    )
 }
 
 /// Check one in-memory entry using the ordinary local project and diagnostic rules.

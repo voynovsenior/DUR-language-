@@ -70,3 +70,35 @@ fn unresolved_names_have_project_relative_original_utf8_ranges() {
     assert!(!ok && !report.contains("\"primary\""), "{report}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn invalid_projections_and_immutable_writes_show_their_original_expression() {
+    let dir = temp_dir::reserve("dur-type-field-ranges");
+    let file = dir.join("main.dur");
+    for (source, spelling, reason) in [
+        (
+            "/* 🦀 */ struct Inner{int value;}struct Outer{Inner child;}int main(){Outer p=Outer{child:Inner{value:42}};return p.child.missing;}",
+            "p.child.missing",
+            "unknown field Inner.missing",
+        ),
+        (
+            "/* é */ int main(){int not_mutable=0;not_mutable=42;return not_mutable;}",
+            "not_mutable=42",
+            "assignment to immutable binding",
+        ),
+    ] {
+        fs::write(&file, source).unwrap();
+        let (report, good) = durc::next::check_json_file(&file);
+        let start = source.find(spelling).unwrap();
+        let length = spelling.split('=').next().unwrap().len();
+        assert!(!good && report.contains(reason), "{report}");
+        assert!(
+            report.contains(&format!(
+                r#""primary":{{"file":"main.dur","start":{start},"end":{}}}"#,
+                start + length
+            )),
+            "{report}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

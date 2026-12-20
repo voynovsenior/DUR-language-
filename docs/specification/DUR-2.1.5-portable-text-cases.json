@@ -42,6 +42,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-TEXT-UNSIGNEDDECIMAL": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -56,20 +61,6 @@
         "codec.dur": "module codec;\npub pure int measure(string text) {\n    string decimal = int_to_decimal_text(int_result_or(try_decimal_text_to_int(text), 0));\n    Bytes copy = bytes_from_utf8(decimal);\n    IntResult point = try_text_scalar_at(bytes_to_utf8(copy), 0);\n    BytesResult prefix = try_text_scalar_slice_utf8(decimal, 0, 1);\n    if (!text_eq(decimal, text) || !bytes_result_ok(prefix)) { return -1; }\n    return text_len(decimal) + text_scalar_count(decimal) + int_result_or(point, 0);\n}\n"
       },
       "expected": null
-    },
-    {
-      "id": "text-measure-byte-and-scalar-units",
-      "rule": "DUR-TEXT-MEASURE",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "\npure int main() {\n    string input = \"éé🙂🇫🇮\";\n    if (text_len(input) != 17 || text_scalar_count(input) != 6) { return -1; }\n    if (text_len(\"\") != 0 || text_scalar_count(\"\") != 0) { return -2; }\n    string nul = bytes_to_utf8(bytes_from_hex(\"610062\"));\n    if (text_len(nul) != 3 || text_scalar_count(nul) != 3) { return -3; }\n    return 42;\n}\n"
-      },
-      "expected": {
-        "exit": 0,
-        "stdout": "42\n",
-        "stderr": ""
-      }
     },
     {
       "id": "text-measure-raw-bytes",
@@ -95,20 +86,6 @@
       "expected": {
         "stage": "type",
         "message": "main: type mismatch in text_scalar_count argument 1: expected Text, found Bool"
-      }
-    },
-    {
-      "id": "text-index-values-and-invalid-input",
-      "rule": "DUR-TEXT-INDEX",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "\npure bool point(string s, int i, int expected) {\n    IntResult r = try_text_scalar_at(s, i);\n    return int_result_ok(r) && int_result_code(r) == 0 && int_result_or(r, -1) == expected;\n}\npure bool invalid(string s, int i) {\n    IntResult r = try_text_scalar_at(s, i);\n    return !int_result_ok(r) && int_result_code(r) == 1 && int_result_or(r, 19) == 19;\n}\npure int main() {\n    string s = bytes_to_utf8(bytes_from_hex(\"c3a965cc8100f48fbfbfe4b8ad\"));\n    if (!point(s, 0, 233) || !point(s, 1, 101) || !point(s, 2, 769)) { return -1; }\n    if (!point(s, 3, 0) || !point(s, 4, 1114111) || !point(s, 5, 20013)) { return -2; }\n    if (!invalid(s, -1) || !invalid(s, 6) || !invalid(s, 7) || !invalid(\"\", 0)) { return -3; }\n    if (!invalid(s, -9223372036854775808) || !invalid(s, 9223372036854775807)) { return -4; }\n    return 42;\n}\n"
-      },
-      "expected": {
-        "exit": 0,
-        "stdout": "42\n",
-        "stderr": ""
       }
     },
     {
@@ -179,34 +156,6 @@
       }
     },
     {
-      "id": "text-utf8-roundtrip-and-no-normalization",
-      "rule": "DUR-TEXT-UTF",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "\npure int main() {\n    Bytes emoji = bytes_from_utf8(\"é☃🇺🇳\");\n    if (!text_eq(bytes_to_hex(emoji), \"c3a9e29883f09f87baf09f87b3\")) { return -1; }\n    if (!text_eq(bytes_to_utf8(emoji), \"é☃🇺🇳\")) { return -2; }\n    if (text_eq(\"é\", \"é\") || text_eq(\"a\", \"A\")) { return -3; }\n    Bytes nul = bytes_from_hex(\"610062\");\n    if (!text_eq(bytes_to_hex(bytes_from_utf8(bytes_to_utf8(nul))), \"610062\")) { return -4; }\n    return 42;\n}\n"
-      },
-      "expected": {
-        "exit": 0,
-        "stdout": "42\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "text-utf8-invalid-stops-execution",
-      "rule": "DUR-TEXT-UTF",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "\nint main() {\n    int a = print_text(\"before\");\n    string invalid = bytes_to_utf8(bytes_from_hex(\"eda080\"));\n    int b = print_text(\"after\");\n    return a + b + text_len(invalid);\n}\n"
-      },
-      "expected": {
-        "exit": 1,
-        "stdout": "before\n",
-        "stderr": "DUR runtime error: bytes are not valid UTF-8\n"
-      }
-    },
-    {
       "id": "text-decode-rejects-text-argument",
       "rule": "DUR-TEXT-UTF",
       "operation": "check-reject",
@@ -243,20 +192,6 @@
       "expected": {
         "stage": "type",
         "message": "main: type mismatch in text_eq argument 2: expected Text, found Bytes"
-      }
-    },
-    {
-      "id": "text-format-exact-decimal-output",
-      "rule": "DUR-TEXT-FORMAT",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "\nint main() {\n    int a = print_text(int_to_decimal_text(-9223372036854775808));\n    int b = print_text(int_to_decimal_text(9223372036854775807));\n    int c = print_text(int_to_decimal_text(9007199254740993));\n    int d = print_text(int_to_decimal_text(-100));\n    int e = print_text(int_to_decimal_text(0));\n    int f = print_text(int_to_decimal_text(27));\n    return a + b + c + d + e + f + 42;\n}\n"
-      },
-      "expected": {
-        "exit": 0,
-        "stdout": "-9223372036854775808\n9223372036854775807\n9007199254740993\n-100\n0\n27\n42\n",
-        "stderr": ""
       }
     },
     {
@@ -337,20 +272,6 @@
       }
     },
     {
-      "id": "text-validate-entire-byte-value",
-      "rule": "DUR-TEXT-VALIDATE",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "pure bool ok(string hex){return bytes_is_utf8(bytes_from_hex(hex));}\npure int main(){\n if(!ok(\"\") || !ok(\"6100efbbbff48fbfbf\")){return -1;}\n if(ok(\"6180\") || ok(\"c080\") || ok(\"eda080\") || ok(\"61f09f92\") || ok(\"f4908080\")){return -2;}\n Bytes b=bytes_from_hex(\"6100c3a9\");\n if(bytes_is_utf8(b)){return 39 + text_scalar_count(bytes_to_utf8(b));}\n return 0;\n}"
-      },
-      "expected": {
-        "exit": 0,
-        "stdout": "42\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "unicode-escape-scalar-source",
       "rule": "DUR-TEXT-ESCAPE",
       "operation": "check-accept",
@@ -359,20 +280,6 @@
         "main.dur": "pure int main(){ return text_scalar_count(\"\\u{1f642}\\u{0}\"); }"
       },
       "expected": null
-    },
-    {
-      "id": "unicode-escape-exact-runtime",
-      "rule": "DUR-TEXT-ESCAPE",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "pure int main() {\n    string values = \"\\u{000000}\\u{0041}\\u{e9}\\u{1f642}\\u{10ffff}\";\n    string expected = bytes_to_utf8(bytes_from_hex(\"0041c3a9f09f9982f48fbfbf\"));\n    if (!text_eq(values, expected) || text_scalar_count(values) != 5) { return -1; }\n    if (text_eq(\"\\u{65}\\u{301}\", \"\\u{e9}\")) { return -2; }\n    if (!text_eq(\"\\u{22}\\u{5c}\\u{a}\", bytes_to_utf8(bytes_from_hex(\"225c0a\")))) { return -3; }\n    return 42;\n}\n"
-      },
-      "expected": {
-        "exit": 0,
-        "stdout": "42\n",
-        "stderr": ""
-      }
     },
     {
       "id": "unicode-escape-empty",
@@ -476,20 +383,6 @@
       "expected": null
     },
     {
-      "id": "bytes-range-recoverable-fallback-and-values",
-      "rule": "DUR-TEXT-BYTES",
-      "operation": "host-runtime",
-      "entry": "source",
-      "files": {
-        "main.dur": "pure int main() {\n    Bytes raw = bytes_from_hex(\"0080ff2a\");\n    Bytes fallback = bytes_from_hex(\"07\");\n    IntResult last = try_bytes_get(raw, 3);\n    BytesResult middle = try_bytes_slice(raw, 1, 3);\n    if (!int_result_ok(last) || !bytes_result_ok(middle)) { return -1; }\n    if (!text_eq(bytes_to_hex(bytes_result_or(middle, fallback)), \"80ff\")) { return -2; }\n    BytesResult invalid = try_bytes_slice(raw, 4, 3);\n    if (bytes_result_code(invalid) != 1 || bytes_get(bytes_result_or(invalid, fallback), 0) != 7) { return -3; }\n    IntResult missing = try_bytes_get(raw, 4);\n    if (int_result_code(missing) != 1 || int_result_or(missing, -7) != -7) { return -4; }\n    return int_result_or(last, 0);\n}\n"
-      },
-      "expected": {
-        "exit": 0,
-        "stdout": "42\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "bytes-range-get-rejects-text",
       "rule": "DUR-TEXT-BYTES",
       "operation": "check-reject",
@@ -513,6 +406,169 @@
       "expected": {
         "stage": "type",
         "message": "main: type mismatch in try_bytes_slice argument 3: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "unsigned-decimal-typed-max",
+      "rule": "DUR-TEXT-UNSIGNEDDECIMAL",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 v=18446744073709551615;string s=uint64_to_decimal_text(v);Option<uint64> roundtrip=try_decimal_text_to_uint64(s);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "unsigned-decimal-no-signed-coercion",
+      "rule": "DUR-TEXT-UNSIGNEDDECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){string s=uint64_to_decimal_text(42);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in uint64_to_decimal_text argument 1: expected UInt, found Int"
+      }
+    },
+    {
+      "id": "text-measure-byte-and-scalar-units",
+      "rule": "DUR-TEXT-MEASURE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\npure int main() {\n    string input = \"éé🙂🇫🇮\";\n    if (text_len(input) != 17 || text_scalar_count(input) != 6) { return -1; }\n    if (text_len(\"\") != 0 || text_scalar_count(\"\") != 0) { return -2; }\n    string nul = bytes_to_utf8(bytes_from_hex(\"610062\"));\n    if (text_len(nul) != 3 || text_scalar_count(nul) != 3) { return -3; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-index-values-and-invalid-input",
+      "rule": "DUR-TEXT-INDEX",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\npure bool point(string s, int i, int expected) {\n    IntResult r = try_text_scalar_at(s, i);\n    return int_result_ok(r) && int_result_code(r) == 0 && int_result_or(r, -1) == expected;\n}\npure bool invalid(string s, int i) {\n    IntResult r = try_text_scalar_at(s, i);\n    return !int_result_ok(r) && int_result_code(r) == 1 && int_result_or(r, 19) == 19;\n}\npure int main() {\n    string s = bytes_to_utf8(bytes_from_hex(\"c3a965cc8100f48fbfbfe4b8ad\"));\n    if (!point(s, 0, 233) || !point(s, 1, 101) || !point(s, 2, 769)) { return -1; }\n    if (!point(s, 3, 0) || !point(s, 4, 1114111) || !point(s, 5, 20013)) { return -2; }\n    if (!invalid(s, -1) || !invalid(s, 6) || !invalid(s, 7) || !invalid(\"\", 0)) { return -3; }\n    if (!invalid(s, -9223372036854775808) || !invalid(s, 9223372036854775807)) { return -4; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-utf8-roundtrip-and-no-normalization",
+      "rule": "DUR-TEXT-UTF",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\npure int main() {\n    Bytes emoji = bytes_from_utf8(\"é☃🇺🇳\");\n    if (!text_eq(bytes_to_hex(emoji), \"c3a9e29883f09f87baf09f87b3\")) { return -1; }\n    if (!text_eq(bytes_to_utf8(emoji), \"é☃🇺🇳\")) { return -2; }\n    if (text_eq(\"é\", \"é\") || text_eq(\"a\", \"A\")) { return -3; }\n    Bytes nul = bytes_from_hex(\"610062\");\n    if (!text_eq(bytes_to_hex(bytes_from_utf8(bytes_to_utf8(nul))), \"610062\")) { return -4; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-utf8-invalid-stops-execution",
+      "rule": "DUR-TEXT-UTF",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nint main() {\n    int a = print_text(\"before\");\n    string invalid = bytes_to_utf8(bytes_from_hex(\"eda080\"));\n    int b = print_text(\"after\");\n    return a + b + text_len(invalid);\n}\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "before\n",
+        "stderr": "DUR runtime error: bytes are not valid UTF-8\n"
+      }
+    },
+    {
+      "id": "text-format-exact-decimal-output",
+      "rule": "DUR-TEXT-FORMAT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "\nint main() {\n    int a = print_text(int_to_decimal_text(-9223372036854775808));\n    int b = print_text(int_to_decimal_text(9223372036854775807));\n    int c = print_text(int_to_decimal_text(9007199254740993));\n    int d = print_text(int_to_decimal_text(-100));\n    int e = print_text(int_to_decimal_text(0));\n    int f = print_text(int_to_decimal_text(27));\n    return a + b + c + d + e + f + 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "-9223372036854775808\n9223372036854775807\n9007199254740993\n-100\n0\n27\n42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "text-validate-entire-byte-value",
+      "rule": "DUR-TEXT-VALIDATE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool ok(string hex){return bytes_is_utf8(bytes_from_hex(hex));}\npure int main(){\n if(!ok(\"\") || !ok(\"6100efbbbff48fbfbf\")){return -1;}\n if(ok(\"6180\") || ok(\"c080\") || ok(\"eda080\") || ok(\"61f09f92\") || ok(\"f4908080\")){return -2;}\n Bytes b=bytes_from_hex(\"6100c3a9\");\n if(bytes_is_utf8(b)){return 39 + text_scalar_count(bytes_to_utf8(b));}\n return 0;\n}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "unicode-escape-exact-runtime",
+      "rule": "DUR-TEXT-ESCAPE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main() {\n    string values = \"\\u{000000}\\u{0041}\\u{e9}\\u{1f642}\\u{10ffff}\";\n    string expected = bytes_to_utf8(bytes_from_hex(\"0041c3a9f09f9982f48fbfbf\"));\n    if (!text_eq(values, expected) || text_scalar_count(values) != 5) { return -1; }\n    if (text_eq(\"\\u{65}\\u{301}\", \"\\u{e9}\")) { return -2; }\n    if (!text_eq(\"\\u{22}\\u{5c}\\u{a}\", bytes_to_utf8(bytes_from_hex(\"225c0a\")))) { return -3; }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "bytes-range-recoverable-fallback-and-values",
+      "rule": "DUR-TEXT-BYTES",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main() {\n    Bytes raw = bytes_from_hex(\"0080ff2a\");\n    Bytes fallback = bytes_from_hex(\"07\");\n    IntResult last = try_bytes_get(raw, 3);\n    BytesResult middle = try_bytes_slice(raw, 1, 3);\n    if (!int_result_ok(last) || !bytes_result_ok(middle)) { return -1; }\n    if (!text_eq(bytes_to_hex(bytes_result_or(middle, fallback)), \"80ff\")) { return -2; }\n    BytesResult invalid = try_bytes_slice(raw, 4, 3);\n    if (bytes_result_code(invalid) != 1 || bytes_get(bytes_result_or(invalid, fallback), 0) != 7) { return -3; }\n    IntResult missing = try_bytes_get(raw, 4);\n    if (int_result_code(missing) != 1 || int_result_or(missing, -7) != -7) { return -4; }\n    return int_result_or(last, 0);\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "unsigned-decimal-maximum-roundtrip",
+      "rule": "DUR-TEXT-UNSIGNEDDECIMAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 max=18446744073709551615;string s=uint64_to_decimal_text(max);if(!text_eq(s,\"18446744073709551615\")){return 0;}match(try_decimal_text_to_uint64(s)){Option::Some(x)=>{if(x==max){return 42;}return 0;},Option::None=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "unsigned-decimal-rejects-overflow-and-leading-zeroes",
+      "rule": "DUR-TEXT-UNSIGNEDDECIMAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){match(try_decimal_text_to_uint64(\"18446744073709551616\")){Option::Some(_)=>{return 0;},Option::None=>{}}match(try_decimal_text_to_uint64(\"0042\")){Option::Some(_)=>{return 0;},Option::None=>{}}match(try_decimal_text_to_uint64(\"-0\")){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
       }
     }
   ]

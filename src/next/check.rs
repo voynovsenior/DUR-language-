@@ -40,7 +40,7 @@ struct Checker<'a> {
     funcs: BTreeMap<&'a str, &'a Function>,
     scopes: Vec<BTreeMap<&'a str, Binding>>,
     current: Option<&'a Function>,
-    unresolved_use: RefCell<Option<(String, PrimaryLocation)>>,
+    located_type_failure: RefCell<Option<(String, PrimaryLocation)>>,
     calls: RefCell<BTreeSet<(&'a str, &'a str)>>,
     external_effects: RefCell<BTreeMap<&'a str, &'static str>>,
     instance_calls: RefCell<InstanceCalls<'a>>,
@@ -465,23 +465,31 @@ impl<'a> Checker<'a> {
             .ok_or_else(|| format!("unknown variable: {name}"))
     }
 
+    fn note_type_range(&self, message: &str, range: TextRange) {
+        let Some(file) = self.current.and_then(|function| function.source_file.as_ref()) else {
+            return;
+        };
+        if range.is_known()
+            && range.end <= 65_536
+            && file.ends_with(".dur")
+            && !file.contains(['\\', ':'])
+            && !file.chars().any(char::is_control)
+            && file.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+        {
+            *self.located_type_failure.borrow_mut() = Some((
+                message.to_owned(),
+                PrimaryLocation {
+                    file: file.clone(),
+                    range,
+                },
+            ));
+        }
+    }
+
     fn lookup_value(&self, name: &str, range: TextRange) -> Result<&Binding, String> {
         self.lookup(name).inspect_err(|message| {
-            let Some(file) = self.current.and_then(|function| function.source_file.as_ref()) else {
-                return;
-            };
-            if range.is_known()
-                && !name.starts_with('@')
-                && range.end <= 65_536
-                && file.ends_with(".dur")
-                && !file.contains(['\\', ':'])
-                && !file.chars().any(char::is_control)
-                && file.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
-            {
-                *self.unresolved_use.borrow_mut() = Some((
-                    message.clone(),
-                    PrimaryLocation { file: file.clone(), range },
-                ));
+            if !name.starts_with('@') {
+                self.note_type_range(message, range);
             }
         })
     }
@@ -679,9 +687,12 @@ impl<'a> Checker<'a> {
         match expr {
             Expr::Name(name, range) => Ok(self.lookup_value(name, *range)?.ty.clone()),
             // Traversing an affine prefix is not an implicit whole-value read.
-            Expr::Field(object, field, _) => {
+            Expr::Field(object, field, range) => {
                 let owner = self.field_operand_type(object)?;
-                Ok(self.field_type(&owner, field)?.clone())
+                Ok(self
+                    .field_type(&owner, field)
+                    .inspect_err(|message| self.note_type_range(message, *range))?
+                    .clone())
             }
             _ => self.expr(expr),
         }
@@ -1200,10 +1211,12 @@ impl<'a> Checker<'a> {
                 ty
             }
             Expr::Record(name, entries) => self.record_literal(name, entries)?,
-            Expr::Field(object, field, _) => {
+            Expr::Field(object, field, range) => {
                 // Starting at a local place is not a read of the whole record.
                 let ty = self.field_operand_type(object)?;
-                let result = self.field_type(&ty, field)?;
+                let result = self
+                    .field_type(&ty, field)
+                    .inspect_err(|message| self.note_type_range(message, *range))?;
                 if *result == Type::OwnBytes {
                     return Err(format!(
                         "owned Bytes field {field} requires move or an explicit borrow"
@@ -1369,11 +1382,15 @@ impl<'a> Checker<'a> {
                     false
                 }
                 Stmt::Assign {
-                    name, op, value, ..
+                    name, op, value, range
                 } => {
-                    let var = self.lookup(name)?;
+                    let var = self.lookup_value(name, *range)?;
                     if !var.mutable {
-                        return Err(format!("assignment to immutable binding: {name}"));
+                        let message = format!("assignment to immutable binding: {name}");
+                        if !name.starts_with('@') {
+                            self.note_type_range(&message, *range);
+                        }
+                        return Err(message);
                     }
                     if *op != AssignOp::Set {
                         require_compound(*op, &var.ty, "compound assignment")?;
@@ -1746,7 +1763,7 @@ pub(super) fn infer_types(
         funcs: BTreeMap::new(),
         scopes: Vec::new(),
         current: None,
-        unresolved_use: RefCell::default(),
+        located_type_failure: RefCell::default(),
         calls: RefCell::default(),
         external_effects: RefCell::default(),
         instance_calls: RefCell::default(),
@@ -1977,7 +1994,7 @@ pub(super) fn infer_types(
         return Err("entry point must be int main() or int64 main()".into());
     }
     for f in &p.functions {
-        c.unresolved_use.get_mut().take();
+        c.located_type_failure.get_mut().take();
         (|| {
             c.current = Some(f);
             if f.type_params.len() > 8 {
@@ -2130,7 +2147,7 @@ pub(super) fn infer_types(
             Ok(())
         })()
         .map_err(|msg: String| {
-            if let Some((origin, location)) = c.unresolved_use.get_mut().take() {
+            if let Some((origin, location)) = c.located_type_failure.get_mut().take() {
                 if origin == msg {
                     *primary = Some(location);
                 }
@@ -2165,7 +2182,7 @@ mod tests {
             funcs: BTreeMap::new(),
             scopes: vec![BTreeMap::new()],
             current: None,
-            unresolved_use: RefCell::default(),
+            located_type_failure: RefCell::default(),
             calls: RefCell::default(),
             external_effects: RefCell::default(),
             instance_calls: RefCell::default(),
@@ -2321,7 +2338,7 @@ mod tests {
                         funcs: BTreeMap::new(),
                         scopes: vec![BTreeMap::new()],
                         current: None,
-                        unresolved_use: RefCell::default(),
+                        located_type_failure: RefCell::default(),
                         calls: RefCell::default(),
                         external_effects: RefCell::default(),
                         instance_calls: RefCell::default(),

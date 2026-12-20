@@ -62,6 +62,34 @@
         "stdout": "42\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "prefix-no-allocation-cases-succeed-at-version-ceiling",
+      "rule": "DUR-VECPREFIX-PERSIST",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut Vec<int> root=vector_new<int>();for(int i in 0..4096){root=vector_push(root,i);}match(vector_truncate(root,4096)){Option::Some(x)=>{if(vector_len(x)!=4096){return 1;}},Option::None=>{return 2;}}match(vector_truncate(root,0)){Option::Some(x)=>{if(vector_len(x)!=0){return 3;}},Option::None=>{return 4;}}match(vector_truncate(root,4097)){Option::Some(_)=>{return 5;},Option::None=>{}}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "prefix-allocating-version-respects-ceiling",
+      "rule": "DUR-VECPREFIX-PERSIST",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut Vec<int> root=vector_new<int>();for(int i in 0..4096){root=vector_push(root,i);}match(vector_truncate(root,1)){Option::Some(_)=>{return 0;},Option::None=>{return 1;}}}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: int vector version limit\n"
+      }
     }
   ]
 }

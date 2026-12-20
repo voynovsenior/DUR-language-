@@ -53,6 +53,9 @@ class NativeTranches(unittest.TestCase):
             self.assertIn("host-runtime", ops)
             self.assertNotIn("native-run", ops)
         self.assertTrue(any(x["operation"] == "host-runtime" and x["expected"]["exit"] == 1 for x in rows))
+        indexes = [index for index, row in enumerate(rows) if d.eligible_for_host_batch(row)]
+        self.assertGreater(len(indexes), 1)
+        self.assertEqual(indexes, list(range(indexes[0], indexes[-1] + 1)))
         first = next(x for x in rows if x["operation"] == "host-runtime")
         first["operation"] = "native-run"
         doc["rules"][first["rule"]].insert(0, "native-run")

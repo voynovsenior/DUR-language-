@@ -13,7 +13,7 @@ import spec_matrix as checker
 
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
-    "dur-next": {"check_json", "check_primary_range", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
+    "dur-next": {"check_json", "check_primary_range", "check_metrics_json", "check_batch_json", "check_overlay_json", "package_check_json", "deterministic_native",
                  "check_deterministic_json", "package_check_deterministic_json",
                  "c_abi", "c_word_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
@@ -218,6 +218,20 @@ def verify(compiler, vm, suite):
             checker.fields(info, ("ok", "diagnostic"), "check-json response")
             checker.need(info["ok"] is False, "unexpected accepted invalid program")
             checker.validate_diagnostic_fields(info["diagnostic"], "type")
+        rejected = checker.parse(run(compiler, ["check-metrics-json", src], folder, env, code=1))
+        checker.need(rejected["report"]["ok"] is False
+                     and rejected["timings"]["ownership_ns"] is None,
+                     "type rejection unexpectedly reached ownership analysis")
+        checker.validate_diagnostic_fields(rejected["report"]["diagnostic"], "type")
+        src.write_text("int main() { return 42; }", encoding="utf-8")
+        observed = checker.parse(run(compiler, ["check-metrics-json", src], folder, env))
+        checker.fields(observed, ("schema", "timings", "report"), "check phase observation")
+        checker.need(type(observed["schema"]) is int and observed["schema"] == 1
+                     and observed["report"] == {"ok": True, "diagnostic": None},
+                     "wrong successful phase observation")
+        checker.fields(observed["timings"], ("load_ns", "type_ns", "ownership_ns"), "check phase timings")
+        checker.need(all(type(value) is int and value >= 0 for value in observed["timings"].values()),
+                     "missing elapsed phase on successful check")
         spelling = "/* 🦀 */ int main(){return missing;}".encode("utf-8")
         src.write_bytes(spelling)
         missing = spelling.index(b"missing")

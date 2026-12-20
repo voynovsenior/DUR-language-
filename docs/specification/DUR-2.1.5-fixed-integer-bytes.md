@@ -29,3 +29,11 @@ To verify the tracked draft cases on a local compiler, run
 The development-only batch shares private build dependencies for consecutive
 source fixtures. Each executable still runs in its own case directory with
 exact output, exit and checked-error expectations.
+
+The separate independent comparison
+`python3 tools/release/fixed_integer_bytes_oracle215.py --compiler /path/to/dur-next`
+uses Python's integer byte-order semantics for fixed and seeded words,
+and checks recovery and trapping on other lengths. An asymmetric word
+is checked in both orders as decoder input, not just round-tripped
+through two potentially matching implementations. These are development
+observations, not a normative coverage or portability certification.

@@ -273,6 +273,11 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche fixed-integer-bytes --batch-host --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare ordinary fixed-byte integer codecs with an independent model
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/fixed_integer_bytes_oracle215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Execute the UTF-8 and signed decimal host specification cases
         if: runner.os == 'Linux'
         run: python3 -B tools/release/native_draft215.py --tranche portable-text --batch-host --compiler target/release/dur-next

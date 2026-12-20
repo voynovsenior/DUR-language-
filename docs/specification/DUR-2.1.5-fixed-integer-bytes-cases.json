@@ -94,6 +94,20 @@
         "stdout": "",
         "stderr": "DUR runtime error: i64_from_le requires exactly 8 bytes\n"
       }
+    },
+    {
+      "id": "one-asymmetric-word-has-two-exact-endian-interpretations",
+      "rule": "DUR-INTBYTES-ORDER",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Bytes bytes=bytes_from_hex(\"8000000000000000\");int min=-9223372036854775808;uint64 large=9223372036854775808;uint64 small=128;if(i64_from_be(bytes)!=min||i64_from_le(bytes)!=128){return 0;}match(try_u64_from_be(bytes)){Option::Some(x)=>{if(x!=large){return 0;}},Option::None=>{return 0;}}match(try_u64_from_le(bytes)){Option::Some(x)=>{if(x!=small){return 0;}},Option::None=>{return 0;}}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
     }
   ]
 }

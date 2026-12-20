@@ -462,7 +462,7 @@ impl<'a> Graph<'a> {
                 };
                 self.bind(name, b)
             }
-            Stmt::UninitOwner { name } => {
+            Stmt::UninitOwner { name, .. } => {
                 let owner = self.owner(name);
                 self.step(Event::Uninit(owner))?;
                 self.bind(name, Binding::Owner(owner));

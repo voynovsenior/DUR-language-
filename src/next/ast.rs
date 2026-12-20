@@ -557,10 +557,12 @@ pub enum Stmt {
         name: String,
         value: Expr,
         initializer_range: TextRange,
+        binding_range: TextRange,
     },
     /// A named mutable OwnBytes local whose first value is assigned later.
     UninitOwner {
         name: String,
+        binding_range: TextRange,
     },
     Assign {
         name: String,

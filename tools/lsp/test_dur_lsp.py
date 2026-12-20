@@ -434,18 +434,34 @@ class BridgeTest(unittest.TestCase):
                     self.assertEqual(branch_forwarded["relatedInformation"][0]["location"],
                                      {"uri": dep_uri, "range": branch["range"]})
 
+                    duplicate = ("module values;\r\n"
+                                 "/* café 🦀 */ pub int answer(){int total=42;auto total /*second*/ =1;return total;}")
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": dep_uri, "version": 5},
+                                 "contentChanges": [{"text": duplicate}]})
+                    [binding] = pull(13, dep_uri)
+                    line = duplicate.split("\r\n")[-1]
+                    column = len(line[:line.index("total /*second*/")].encode("utf-16-le")) // 2
+                    self.assertEqual(binding["code"], "DUR-E-TYPE")
+                    self.assertIn("duplicate local or parameter", binding["message"])
+                    self.assertEqual(binding["range"], {
+                        "start": {"line": 1, "character": column},
+                        "end": {"line": 1, "character": column + len("total")},
+                    })
+                    self.assertEqual(pull(14, dep_uri), [binding])
+
                     emit(p.stdin, method="textDocument/didChange",
                          params={"textDocument": {"uri": uri, "version": 3},
                                  "contentChanges": [{"text": clean}]})
-                    self.assertEqual(pull(13, dep_uri), [])
+                    self.assertEqual(pull(15, dep_uri), [])
                     emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": uri}})
-                    self.assertEqual(pull(14, dep_uri), [branch])
+                    self.assertEqual(pull(16, dep_uri), [binding])
                     emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": dep_uri}})
-                    self.assertEqual(pull(15, dep_uri), [original])
+                    self.assertEqual(pull(17, dep_uri), [original])
                     self.assertEqual(entry.read_bytes(), saved.encode())
                     self.assertEqual(dependency.read_bytes(), broken.encode("utf-8"))
 
-                    emit(p.stdin, method="shutdown", id=16)
+                    emit(p.stdin, method="shutdown", id=18)
                     self.assertIsNone(read_packet(p.stdout)["result"])
                     emit(p.stdin, method="exit")
                     self.assertEqual(p.wait(timeout=10), 0)

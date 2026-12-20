@@ -1805,7 +1805,9 @@ impl<'a> Parser<'a> {
             }
             _ => return Err(error(start, "const local type must be a supported ordinary scalar")),
         };
+        let name_start = self.cursor().byte;
         let name = self.name()?;
+        let binding_range = self.range_since(name_start);
         self.sym("=")?;
         let at = self.cursor().byte;
         let context = explicit_type.as_ref().and_then(numeric_context).map(|(kind, _)| kind);
@@ -1842,6 +1844,7 @@ impl<'a> Parser<'a> {
             name,
             value: value.expression(),
             initializer_range,
+            binding_range,
         })
     }
 
@@ -1913,7 +1916,9 @@ impl<'a> Parser<'a> {
             Type::Uint256 => Expr::Uint256(0, 1),
             _ => unreachable!("checked integer range"),
         };
+        let name_start = self.cursor().byte;
         let name = self.name()?;
+        let binding_range = self.range_since(name_start);
         self.expect(Token::Name("in"), "'in' after for range binding")?;
         let start = self.cursor().byte;
         let initial = self.expr_with_numeric_context(1, 0, context)?.expr;
@@ -1938,6 +1943,7 @@ impl<'a> Parser<'a> {
             name,
             value: Expr::Name(index.clone(), span),
             initializer_range: TextRange::default(),
+            binding_range,
         });
         body.push(Stmt::Assign {
             name: index.clone(),
@@ -1958,6 +1964,7 @@ impl<'a> Parser<'a> {
                 name: index,
                 value: initial,
                 initializer_range: initial_range,
+                binding_range: TextRange::default(),
             },
             Stmt::Let {
                 mutable: false,
@@ -1965,6 +1972,7 @@ impl<'a> Parser<'a> {
                 name: end,
                 value: bound,
                 initializer_range: bound_range,
+                binding_range: TextRange::default(),
             },
             Stmt::While { cond, cond_range: TextRange::default(), body },
         ]))
@@ -2133,11 +2141,13 @@ impl<'a> Parser<'a> {
         } else {
             self.ty()?
         };
+        let name_start = self.cursor().byte;
         let name = self.name()?;
+        let binding_range = self.range_since(name_start);
         if self.peek() == Token::Sym(";") && mutable && ty == Type::OwnBytes {
             self.sym(";")?;
             self.bind(&name, ParsedBinding::annotated(&ty));
-            return Ok(Stmt::UninitOwner { name });
+            return Ok(Stmt::UninitOwner { name, binding_range });
         }
         self.sym("=")?;
         let value_start = self.cursor().byte;
@@ -2151,6 +2161,7 @@ impl<'a> Parser<'a> {
             name,
             value,
             initializer_range,
+            binding_range,
         })
     }
 

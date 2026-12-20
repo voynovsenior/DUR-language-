@@ -1364,6 +1364,7 @@ impl<'a> Checker<'a> {
                     name,
                     value,
                     initializer_range,
+                    binding_range,
                 } => {
                     if *mutable && matches!(ty, Type::RecordRef(..)) {
                         return Err("record reference bindings cannot be mutable".into());
@@ -1389,11 +1390,13 @@ impl<'a> Checker<'a> {
                         .map_or_else(|| format!("initializer {name}"), str::to_owned);
                     require(&actual, &ty, &at)
                         .inspect_err(|message| self.note_type_range(message, *initializer_range))?;
-                    self.define(name, &ty, *mutable)?;
+                    self.define(name, &ty, *mutable)
+                        .inspect_err(|message| self.note_type_range(message, *binding_range))?;
                     false
                 }
-                Stmt::UninitOwner { name } => {
-                    self.define(name, &Type::OwnBytes, true)?;
+                Stmt::UninitOwner { name, binding_range } => {
+                    self.define(name, &Type::OwnBytes, true)
+                        .inspect_err(|message| self.note_type_range(message, *binding_range))?;
                     false
                 }
                 Stmt::Assign {

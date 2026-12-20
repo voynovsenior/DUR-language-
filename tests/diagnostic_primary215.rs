@@ -430,3 +430,52 @@ fn branch_condition_mismatches_locate_the_written_expression_in_each_snapshot() 
     assert!(durc::next::check_json_file(&entry).1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn rejected_local_declarations_point_to_the_written_identifier() {
+    let dir = temp_dir::reserve("dur-primary-binding");
+    let entry = dir.join("main.dur");
+    let module = dir.join("helpers.dur");
+    fs::write(&entry, "import helpers; int main(){return helper(0);}").unwrap();
+    let accepted = "module helpers; int helper(int n) { { int n=42; return n; } }";
+    fs::write(&module, accepted).unwrap();
+    assert!(durc::next::check_json_file(&entry).1);
+
+    let mut session = durc::next::CheckSession::default();
+    for (local, spelling, reason) in [
+        ("int n /*gap*/ = 42;", "n /*gap*/", "duplicate local or parameter"),
+        ("auto n /*gap*/ = 42;", "n /*gap*/", "duplicate local or parameter"),
+        ("const int n /*gap*/ = 42;", "n /*gap*/", "duplicate local or parameter"),
+        ("mut own Bytes n /*gap*/ ;", "n /*gap*/", "duplicate local or parameter"),
+        ("for(int Label /*gap*/ in 0..1){}", "Label /*gap*/", "binding shadows type name"),
+        ("int n = missing;", "missing", "unknown variable"),
+        ("int n = false;", "false", "type mismatch in initializer"),
+    ] {
+        let source = format!(
+            "module helpers;\r\nstruct Label{{int v;}} /* ⚙️ 🦀 */ int helper(int n){{{local} return n;}}"
+        );
+        let offset = source.find(spelling).unwrap();
+        let token = spelling.split_whitespace().next().unwrap();
+        let assert_diagnostic = |report: &(String, bool)| {
+            assert!(!report.1 && report.0.contains(reason), "{report:?}");
+            assert!(
+                report.0.contains(&format!(
+                    r#""primary":{{"file":"helpers.dur","start":{offset},"end":{}}}"#,
+                    offset + token.len()
+                )),
+                "{report:?}"
+            );
+        };
+        fs::write(&module, &source).unwrap();
+        let direct = durc::next::check_json_file(&entry);
+        assert_diagnostic(&direct);
+        fs::write(&module, accepted).unwrap();
+        let mut frame = format!("DUR-OVERLAY-1\nhelpers.dur\t{}\n", source.len()).into_bytes();
+        frame.extend_from_slice(source.as_bytes());
+        assert_eq!(durc::next::check_project_overlays_json(&entry, frame.as_slice()), direct);
+        assert_eq!(session.check_project_overlays_json(&entry, frame.as_slice()).0, direct);
+        assert_eq!(session.check_project_overlays_json(&entry, frame.as_slice()).0, direct);
+    }
+    assert!(durc::next::check_json_file(&entry).1);
+    fs::remove_dir_all(dir).unwrap();
+}

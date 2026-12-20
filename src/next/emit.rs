@@ -463,7 +463,7 @@ fn stmt(
             }
             out.push_str(";\n");
         }
-        Stmt::UninitOwner { name } => {
+        Stmt::UninitOwner { name, .. } => {
             let item = ty(&Type::OwnBytes, type_params, features);
             writeln!(out, "let mut {}: {item};", local(name)).unwrap();
         }

@@ -1810,14 +1810,20 @@ fn contextual_uint_literals_preserve_full_width_and_reject_bad_contexts() {
     let rendered=String::from_utf8(code.stdout).unwrap();
     assert!(rendered.contains("18446744073709551615u64"));
     assert!(rust_body(&rendered,"dur_fn_6d6178").contains("enum DurBlock"));
+
+    fs::write(&main, "int main(){uint64 v=20+22;match(cast<int>(v)){Result::Ok(n)=>{return n;},Result::Err(_)=>{return 0;}}}").unwrap();
+    let contextual=cli("run",Some("speed"),&main);
+    assert!(contextual.status.success(),"{contextual:?}");
+    assert_eq!(contextual.stdout,b"42\n");
+
     for (source,expected) in [
         ("int main(){uint64 v=18446744073709551616;return 0;}","integer literal out of uint64 range"),
         ("uint64 value(){return ((18446744073709551616));} int main(){return 0;}","integer literal out of uint64 range"),
         ("int main(){uint64[1] v=[18446744073709551616];return 0;}","integer literal out of uint64 range"),
         ("int main(){int v=18446744073709551615;return 0;}","integer literal out of int64 range"),
         ("int main(){auto v=9223372036854775808;return 0;}","integer literal out of int64 range"),
-        ("int main(){uint64 v=-1;return 0;}","initializer v"),
-        ("int main(){uint64 v=1+2;return 0;}","initializer v"),
+        ("int main(){uint64 v=-1;return 0;}","integer literal out of uint64 range"),
+        ("int main(){int n=1;uint64 v=n+2;return 0;}","binary operator right operand"),
         ("int main(){uint64 v=1;v=2;return 0;}","immutable binding"),
     ] {
         fs::write(&main,source).unwrap();

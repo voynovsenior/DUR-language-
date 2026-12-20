@@ -40,10 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install exact Rust toolchain from the candidate
-        shell: bash
-        run: |
-          pinned="$("${{ matrix.platform.python }}" tools/release/repro214.py pin)"
-          rustup toolchain install "$pinned" --profile minimal
+        run: ${{ matrix.platform.python }} tools/release/install_dev_rust215.py
       - name: Independently build, extract-test and hash
         run: ${{ matrix.platform.python }} tools/release/repro214.py build --archive-version 2.1.5-dev --variant ${{ matrix.platform.variant }} --lane ${{ matrix.lane }} --commit "${{ github.sha }}" --output report.json
       - name: Store only the evidence, not the package

@@ -239,7 +239,10 @@ release performance budget. Add `--project-frames` to send those same
 changes as unsaved project overlays. The fresh comparison then uses a
 new project-overlay process for each frame, while the session reuses
 unchanged syntax. The runner also verifies that the saved files did not
-change. The dev performance workflow retains the two observations separately.
+change. After timing, it saves each revision in its own temporary directory and
+compares every measured overlay diagnostic against a fresh ordinary `check-json`
+of those files. These four independent checks contribute no timing samples.
+The dev performance workflow retains the two observations separately.
 
 The session observer defaults to the exact `DUR Next 2.1.5-dev` banner.
 To repeat it on a separately obtained stable-version binary, pass

@@ -136,6 +136,25 @@ def project_frame(base, revision):
     )
 
 
+def report_key(report):
+    # JSON booleans and integers are distinct even though True == 1 in Python.
+    return json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def check_saved_oracles(compiler, directory, env, stages, observed):
+    """Compare every measured overlay reply with a fresh, saved-file check."""
+    # Materialize in separate directories *after* timing so writing the oracle
+    # corpus neither changes saved editor inputs nor warms the measured runs.
+    with tempfile.TemporaryDirectory(prefix="saved-oracle-", dir=directory) as tmp:
+        for label, revision in stages.items():
+            wd = Path(tmp) / label
+            wd.mkdir()
+            write_revision(wd, revision, {})
+            _, reference = fresh(compiler, wd, env)
+            if observed[label] != {report_key(reference)}:
+                raise ValueError(f"{label}: overlay diagnostics differ from saved-file check")
+
+
 VERSIONS = ("2.1.5-dev", "2.1.5")
 
 
@@ -172,6 +191,7 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None, proj
     client = Client(compiler, directory, env)
     timings = {name: {"fresh": [], "session": []} for name in STAGES}
     caches = {}
+    overlay_reports = {label: set() for label in stages}
     files = len(base)
     def activate(revision, previous):
         if project_frames:
@@ -201,7 +221,8 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None, proj
                     cold = fresh(compiler, directory, env, buffer)
                 delta = 0 if label == "unchanged" else 1
                 expected_ok = label != "stale_signature"
-                if warm[1] != cold[1] or warm[1]["ok"] is not expected_ok:
+                warm_key = report_key(warm[1])
+                if warm_key != report_key(cold[1]) or warm[1]["ok"] is not expected_ok:
                     raise ValueError(f"{label}: stale/incorrect report: {warm!r} vs {cold!r}")
                 diagnostic = warm[1].get("diagnostic")
                 if not expected_ok and (not isinstance(diagnostic, dict)
@@ -213,10 +234,14 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None, proj
                 for key, value in (("fresh", cold[0]), ("session", warm[0])):
                     timings[label][key].append(value)
                 caches[label] = warm[2]
+                if project_frames:
+                    overlay_reports[label].add(warm_key)
     finally:
         client.close()
-    if project_frames and any((directory / name).read_bytes() != data for name, data in base.items()):
-        raise ValueError("project overlay benchmark changed saved source")
+    if project_frames:
+        if any((directory / name).read_bytes() != data for name, data in base.items()):
+            raise ValueError("project overlay benchmark changed saved source")
+        check_saved_oracles(compiler, directory, env, stages, overlay_reports)
     if digest(compiler) != identity["sha256"]:
         raise ValueError("measured compiler changed during the run")
     return {
@@ -229,7 +254,7 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None, proj
         "source_bytes": sum(map(len, base.values())),
         "source_lines": sum(data.count(b"\n") for data in base.values()),
         "samples": samples,
-        **({"mode": "project-overlay-frames"} if project_frames else {}),
+        **({"mode": "project-overlay-frames", "saved_oracle_revisions": len(stages)} if project_frames else {}),
         "cache": caches,
         "timings_ms": {
             name: {mode: measurement(raw) for mode, raw in values.items()}

@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from check_session215 import Client, LARGE_STATEMENTS_PER_FILE, check_version, make_large_corpus, project_frame, revision_sha256, run
+from check_session215 import Client, LARGE_STATEMENTS_PER_FILE, check_saved_oracles, check_version, make_large_corpus, project_frame, report_key, revision_sha256, run
 from edit_workload215 import ENTRY, PROVIDER, changed
 
 
@@ -55,6 +55,35 @@ class CheckSessionCorpus(unittest.TestCase):
         renamed = dict(base)
         renamed["renamed.dur"] = renamed.pop(PROVIDER)
         self.assertNotEqual(revision_sha256(renamed), hashes[0])
+
+    def test_saved_oracles_materialize_each_revision_and_reject_any_divergent_sample(self):
+        revisions = {"base": {ENTRY: b"old"}, "stale_signature": {ENTRY: b"old", PROVIDER: b"new"}}
+        accepted = {"ok": True, "diagnostic": None}
+        stale = {"ok": False, "diagnostic": {"primary": {"start": 1}}}
+        expected = {"base": accepted, "stale_signature": stale}
+        inputs = []
+
+        def observe(compiler, cwd, env):
+            snapshot = {p.name: p.read_bytes() for p in cwd.iterdir()}
+            self.assertEqual(snapshot, revisions[cwd.name])
+            inputs.append(cwd.name)
+            return 5000.0, expected[cwd.name]
+
+        observed = {label: {report_key(report)} for label, report in expected.items()}
+        with tempfile.TemporaryDirectory() as work, patch("check_session215.fresh", side_effect=observe):
+            root = Path(work)
+            (root / ENTRY).write_bytes(b"untouched")
+            check_saved_oracles(None, root, {}, revisions, observed)
+            self.assertEqual(inputs, ["base", "stale_signature"])
+            for wrong_offset in (2, True):
+                # On a single iteration both overlay paths can agree on the
+                # same bad offset while all other samples match the oracle.
+                bad = report_key({"ok": False, "diagnostic": {"primary": {"start": wrong_offset}}})
+                mismatch = {**observed, "stale_signature": observed["stale_signature"] | {bad}}
+                with self.assertRaisesRegex(ValueError, "stale_signature: overlay diagnostics"):
+                    check_saved_oracles(None, root, {}, revisions, mismatch)
+            self.assertEqual(list(root.iterdir()), [root / ENTRY])
+            self.assertEqual((root / ENTRY).read_bytes(), b"untouched")
 
     def test_large_edits_modify_only_the_intended_sources(self):
         base, body, signature = make_large_corpus()

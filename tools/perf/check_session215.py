@@ -29,34 +29,58 @@ def fresh(compiler, cwd, env, frame=None):
 
 
 class Client:
-    def __init__(self, compiler, cwd, env):
+    def __init__(self, compiler, cwd, env, *, timeout=30):
         self.process = subprocess.Popen([compiler, "check-session", ENTRY], cwd=cwd, env=env,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE)
+        self.timeout = timeout
+        self.timed_out = False
         self.replies = queue.Queue(2)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
     def _read(self):
         for line in self.process.stdout:
-            self.replies.put((time.perf_counter_ns(), line), timeout=30)
+            self.replies.put((time.perf_counter_ns(), line), timeout=self.timeout)
 
     def check(self, frame=None):
         request = b"check\n" if frame is None else b"overlay %d\n" % len(frame) + frame
-        start = time.perf_counter_ns()
-        self.process.stdin.write(request)
-        self.process.stdin.flush()
+
+        start = 0
+
+        def write():
+            nonlocal start
+            start = time.perf_counter_ns()
+            try:
+                self.process.stdin.write(request)
+                self.process.stdin.flush()
+            except OSError as err:
+                self.replies.put((None, err), timeout=self.timeout)
+
+        # A framed request can exceed the pipe capacity. An unresponsive
+        # compiler must time out on writes as well as on reads.
+        writer = threading.Thread(target=write, daemon=True)
+        writer.start()
         try:
-            stop, line = self.replies.get(timeout=30)
+            stop, line = self.replies.get(timeout=self.timeout)
         except queue.Empty as err:
+            self.timed_out = True
+            self.process.kill()
             raise TimeoutError("check-session did not answer") from err
+        finally:
+            writer.join(timeout=self.timeout)
+        if isinstance(line, OSError):
+            raise line
         result = json.loads(line, object_pairs_hook=unique)
         if set(result) != {"schema", "cache", "report"} or result["schema"] != 1:
             raise ValueError(f"invalid check-session reply: {result!r}")
         return (stop - start) / 1e6, result["report"], result["cache"]
 
     def close(self):
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except BrokenPipeError:
+            pass
         try:
             status = self.process.wait(timeout=10)
         except subprocess.TimeoutExpired:
@@ -65,7 +89,9 @@ class Client:
             raise
         self.reader.join(timeout=5)
         stderr = self.process.stderr.read()
-        if status or stderr:
+        self.process.stdout.close()
+        self.process.stderr.close()
+        if not self.timed_out and (status or stderr):
             raise ValueError(f"check-session ended with {status}: {stderr[:500]!r}")
 
 

@@ -1,7 +1,14 @@
+import os
+from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
-from check_session215 import LARGE_STATEMENTS_PER_FILE, make_large_corpus, project_frame
+from check_session215 import Client, LARGE_STATEMENTS_PER_FILE, make_large_corpus, project_frame
 from edit_workload215 import ENTRY, PROVIDER, changed
 
 
@@ -31,6 +38,26 @@ class CheckSessionCorpus(unittest.TestCase):
         self.assertIn(b"bias(int n,int delta)", stale[PROVIDER])
         self.assertIn(b"settings.bias(total)", stale[ENTRY])
         self.assertIn(b"settings.bias(total,3)", signature[ENTRY])
+
+
+class CheckSessionTransport(unittest.TestCase):
+    def test_deadline_includes_writing_an_unread_project_frame(self):
+        real_popen = subprocess.Popen
+
+        def sleeping_compiler(_command, **kwargs):
+            return real_popen([sys.executable, "-c", "import time; time.sleep(20)"], **kwargs)
+
+        with (tempfile.TemporaryDirectory() as work,
+              patch("check_session215.subprocess.Popen", side_effect=sleeping_compiler)):
+            client = Client(sys.executable, Path(work), os.environ, timeout=0.25)
+            start = time.monotonic()
+            try:
+                with self.assertRaisesRegex(TimeoutError, "did not answer"):
+                    client.check(b"x" * (512 * 1024))
+            finally:
+                client.close()
+            self.assertLess(time.monotonic() - start, 8)
+            self.assertIsNotNone(client.process.poll())
 
 
 if __name__ == "__main__":

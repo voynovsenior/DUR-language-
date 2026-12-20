@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""A local save-only LSP diagnostics bridge for one DUR entry point."""
+"""Local saved-project diagnostics and bounded editor-buffer formatting."""
 import argparse
 import json
+import os
 from pathlib import Path
 import queue
 import re
@@ -15,6 +16,7 @@ MAX_MESSAGE = 1 << 20
 MAX_LINE = 1024
 MAX_HEADERS = 16
 MAX_SOURCE = 65_536
+MAX_DOCUMENTS = 16
 MAX_CHECK_REPLY = 256 * 1024
 IO_SECONDS = 20
 
@@ -194,6 +196,29 @@ class Checker:
             raise ValueError("local DUR checker unavailable") from None
 
 
+def valid_text(value):
+    if not isinstance(value, str) or len(value) > MAX_SOURCE:
+        return False
+    try:
+        return len(value.encode("utf-8")) <= MAX_SOURCE
+    except UnicodeError:
+        return False
+
+
+def format_document(compiler, source):
+    env = {**os.environ, "CARGO_NET_OFFLINE": "true"}
+    result = subprocess.run([compiler, "fmt", "--stdin"], input=source.encode("utf-8"),
+                            capture_output=True, timeout=IO_SECONDS, env=env, check=False)
+    if result.returncode or result.stderr or len(result.stdout) > MAX_SOURCE:
+        raise ValueError("formatter could not process this document")
+    formatted = result.stdout.decode("utf-8")
+    if formatted == source:
+        return []
+    last = re.split(r"\r\n|\r|\n", source)
+    end = {"line": len(last) - 1, "character": len(last[-1].encode("utf-16-le")) // 2}
+    return [{"range": {"start": ZERO, "end": end}, "newText": formatted}]
+
+
 def diagnostic(entry, root, report):
     if report["ok"]:
         return None
@@ -216,6 +241,7 @@ def diagnostic(entry, root, report):
 
 def serve(incoming, outgoing, checker, entry, root):
     initialized, stopping, last = False, False, None
+    documents = {}
     while True:
         packet = read_packet(incoming)
         if packet is None:
@@ -232,7 +258,8 @@ def serve(incoming, outgoing, checker, entry, root):
             emit(outgoing, id=identity, result={
                 "capabilities": {
                     "positionEncoding": "utf-16",
-                    "textDocumentSync": {"openClose": True, "change": 0, "save": True},
+                    "textDocumentSync": {"openClose": True, "change": 1, "save": True},
+                    "documentFormattingProvider": True,
                 },
                 "serverInfo": {"name": "DUR local diagnostics", "version": "2.1.5-dev"},
             })
@@ -240,11 +267,57 @@ def serve(incoming, outgoing, checker, entry, root):
             stopping = True
             emit(outgoing, id=identity, result=None)
         elif (initialized and not stopping and not wants_reply
+              and method in ("textDocument/didChange", "textDocument/didClose")):
+            params = packet.get("params")
+            doc = params.get("textDocument") if type(params) is dict else None
+            if type(doc) is not dict:
+                continue
+            uri = doc.get("uri")
+            if not isinstance(uri, str) or uri not in documents:
+                continue
+            if method == "textDocument/didClose":
+                documents.pop(uri, None)
+                continue
+            if document_path(uri, root) is None:
+                continue
+            version = doc.get("version")
+            changes = params.get("contentChanges")
+            if type(version) is not int or version <= documents[uri][0]:
+                continue
+            if (type(changes) is list and len(changes) == 1 and type(changes[0]) is dict
+                    and set(changes[0]) == {"text"} and valid_text(changes[0]["text"])):
+                documents[uri] = (version, changes[0]["text"])
+            else:
+                # A newer unrepresentable change invalidates the previously
+                # tracked snapshot rather than formatting stale contents.
+                documents[uri] = (version, None)
+        elif initialized and not stopping and wants_reply and method == "textDocument/formatting":
+            params = packet.get("params")
+            doc = params.get("textDocument") if type(params) is dict else None
+            uri = doc.get("uri") if type(doc) is dict else None
+            text = documents.get(uri, (None, None))[1] if document_path(uri, root) is not None else None
+            if text is None:
+                emit(outgoing, id=identity, error={"code": -32602, "message": "No current local DUR text buffer"})
+                continue
+            try:
+                edits = format_document(checker.command[0], text)
+                emit(outgoing, id=identity, result=edits)
+            except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+                emit(outgoing, id=identity, error={"code": -32603, "message": "DUR formatter could not finish"})
+        elif (initialized and not stopping and not wants_reply
               and method in ("textDocument/didOpen", "textDocument/didSave")):
             params = packet.get("params")
             doc = params.get("textDocument") if type(params) is dict else None
-            if type(doc) is not dict or document_path(doc.get("uri"), root) is None:
+            path = document_path(doc.get("uri"), root) if type(doc) is dict else None
+            if path is None:
                 continue
+            uri = doc["uri"]
+            if method == "textDocument/didOpen" and (uri in documents or len(documents) < MAX_DOCUMENTS):
+                version, text = doc.get("version"), doc.get("text")
+                if type(version) is int:
+                    previous = documents.get(uri)
+                    if previous is None or version > previous[0]:
+                        documents[uri] = (version, text if valid_text(text) else None)
             try:
                 current = diagnostic(entry, root, checker.check())
             except ValueError:

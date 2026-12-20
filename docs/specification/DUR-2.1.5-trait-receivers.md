@@ -12,8 +12,8 @@ lifetime system, a deterministic contract, or a foreign ABI.
 A static trait receiver can be `Self` by value or a shared or exclusive
 first parameter `ref Self` or `mut ref Self`. A concrete implementation
 matches that receiver kind and referent exactly. Loan receivers are limited
-to int (including int64) and bool; float64 can be a value target but not a
-loan target. Other parameters and results follow the existing scalar static
+to int (including int64) and bool. Ordinary checked numeric scalars, char
+and bool can be value targets. Other parameters and results follow the existing scalar static
 signature rules. A method cannot return a borrowed receiver.
 
 ### `DUR-RECEIVER-CHOICE`
@@ -54,7 +54,7 @@ generic recursive-component restriction still applies.
 ### `DUR-RECEIVER-EQUALITY`
 
 A generic bound can constrain up to eight distinct members of its named
-trait to int/int64, bool or float64, e.g. `T: Convert<Input=int, Output=bool>`.
+trait to supported ordinary scalar types, e.g. `T: Convert<Input=int, Output=bool>`.
 The chosen member must be declared by that trait, not merely inherited
 or spelled the same in another trait. Inference still comes from ordinary
 formal inputs. A concrete call must have the exact refinement in its

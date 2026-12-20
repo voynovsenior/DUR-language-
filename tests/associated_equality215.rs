@@ -119,7 +119,7 @@ fn absent_false_conflicting_or_misplaced_equalities_are_rejected_without_tools()
         ("trait A{type O;} trait B:A{} int f<T:B<O=int>>(T x){return 0;} int main(){return 0;}", "undeclared associated type B::O"),
         ("trait A{type O;} int f<T:A<O=int,O=int64>>(T x){return 0;} int main(){return 0;}", "duplicate associated equality"),
         ("trait A{type O;} int f<T:A<O=int,O=bool>>(T x){return 0;} int main(){return 0;}", "duplicate associated equality"),
-        ("trait A{type O;} int f<T:A<O=Bytes>>(T x){return 0;} int main(){return 0;}", "requires int, bool or float64"),
+        ("trait A{type O;} int f<T:A<O=Bytes>>(T x){return 0;} int main(){return 0;}", "requires an ordinary scalar"),
         ("trait A{type O;} impl A for int{type O=bool;} int f<T:A<O=int>>(T x){return 0;} int main(){return f(1);}", "does not prove associated equality A::O"),
         ("trait A{type O;} int f<T:A<O=int>>(T x){return 0;} int relay<T:A>(T x){return f(x);} int main(){return 0;}", "does not prove associated equality A::O"),
         ("trait A{type O;} int f<T:A<O=int>>(T x){return 0;} int relay<T:A<O=bool>>(T x){return f(x);} int main(){return 0;}", "does not prove associated equality A::O"),

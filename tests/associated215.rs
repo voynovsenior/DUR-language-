@@ -129,12 +129,12 @@ fn rejects_incoherent_or_unresolved_bindings_even_for_unused_impls() {
         (
             def,
             "impl R for int { type Item = text; }",
-            "associated type binding requires int",
+            "associated type binding requires an ordinary scalar",
         ),
         (
             def,
             "impl R for int { type Item = Self::Item; }",
-            "associated type binding requires int",
+            "associated type binding requires an ordinary scalar",
         ),
         (
             def,

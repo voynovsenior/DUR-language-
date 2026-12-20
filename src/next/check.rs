@@ -2,7 +2,7 @@ use super::{ast::*, builtins};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESERVED: &str = "main Tuple Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
+const RESERVED: &str = "main Tuple Vec vector_new vector_len vector_get vector_push vector_set array_get char_code_point cast CastError StorageReadCap LoopbackTcpCap Bytes Json IntVec IntMap IntResult BytesResult Option Result import module pub private const mut auto static struct enum trait impl if else match for while loop break continue drop return true false void never own ref move async await spawn extern unsafe pure deterministic contract state type as in where self super int uint bool char string byte int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 uint256 float32 float64";
 
 pub(super) fn name_ok(name: &str, entry: bool) -> Result<(), String> {
     let mut bytes = name.bytes();
@@ -172,15 +172,12 @@ fn record_layout<'a>(
 /// parameter refers to its position in the *caller*, not the callee.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Argument {
-    Int,
-    UInt,
-    Char,
-    Float,
-    Bool,
+    Scalar(ScalarPlace),
     Text,
     Bytes,
     Json,
     IntVec,
+    IntMap,
     IntResult,
     BytesResult,
     Caller(usize),
@@ -189,15 +186,15 @@ enum Argument {
 impl Argument {
     fn from_type(ty: &Type, owner: Option<&Function>) -> Option<Self> {
         Some(match ty {
-            Type::Int => Self::Int,
-            Type::UInt => Self::UInt,
-            Type::Char => Self::Char,
-            Type::Float => Self::Float,
-            Type::Bool => Self::Bool,
+            Type::Int | Type::UInt | Type::Char | Type::Float | Type::Bool
+            | Type::Narrow(_) | Type::Wide(_) | Type::Uint256 | Type::Float32 => {
+                Self::Scalar(ScalarPlace::from_type(ty).expect("ordinary scalar"))
+            }
             Type::Text => Self::Text,
             Type::Bytes => Self::Bytes,
             Type::Json => Self::Json,
             Type::IntVec => Self::IntVec,
+            Type::IntMap => Self::IntMap,
             Type::IntResult => Self::IntResult,
             Type::BytesResult => Self::BytesResult,
             Type::Param(t) => Self::Caller(owner?.type_params.iter().position(|p| p == t)?),
@@ -208,10 +205,6 @@ impl Argument {
             | Type::StorageReadCap
             | Type::LoopbackTcpCap
             | Type::Vector(_)
-            | Type::Narrow(_)
-            | Type::Wide(_)
-            | Type::Uint256
-            | Type::Float32
             | Type::Array(..)
             | Type::Tuple(_)
             | Type::Option(_)
@@ -238,13 +231,14 @@ fn parameter_name<'a>(ty: &'a Type, owner: &Function) -> Option<&'a str> {
     }
 }
 
-/// Only standard wrappers introduce nested inference positions.
+/// Standard wrappers and bounded tuples introduce structural inference positions.
 fn inferred_from_input(ty: &Type, name: &str, owner: &Function) -> bool {
     if parameter_name(ty, owner) == Some(name) {
         return true;
     }
     match ty {
         Type::Option(item) => inferred_from_input(item, name, owner),
+        Type::Tuple(items) => items.iter().any(|item| inferred_from_input(item, name, owner)),
         Type::Result(ok, err) => {
             inferred_from_input(ok, name, owner) || inferred_from_input(err, name, owner)
         }
@@ -259,6 +253,7 @@ fn scoped_type(ty: &Type, owner: &Function) -> Type {
     }
     match ty {
         Type::Option(item) => Type::Option(Box::new(scoped_type(item, owner))),
+        Type::Tuple(items) => Type::Tuple(items.iter().map(|item| scoped_type(item, owner)).collect()),
         Type::Result(ok, err) => Type::Result(
             Box::new(scoped_type(ok, owner)),
             Box::new(scoped_type(err, owner)),
@@ -290,6 +285,12 @@ fn infer_argument<'f>(
     }
     match (formal, actual) {
         (Type::Option(f), Type::Option(a)) => infer_argument(f, a, callee, caller, inferred, at),
+        (Type::Tuple(f), Type::Tuple(a)) if f.len() == a.len() => {
+            for (formal, actual) in f.iter().zip(a) {
+                infer_argument(formal, actual, callee, caller, inferred, at)?;
+            }
+            Ok(())
+        }
         (Type::Result(f_ok, f_err), Type::Result(a_ok, a_err)) => {
             infer_argument(f_ok, a_ok, callee, caller, inferred, at)?;
             infer_argument(f_err, a_err, callee, caller, inferred, at)
@@ -313,6 +314,7 @@ fn instantiate_result(
     }
     Ok(match ty {
         Type::Option(item) => Type::Option(Box::new(instantiate_result(item, callee, inferred)?)),
+        Type::Tuple(items) => Type::Tuple(items.iter().map(|item| instantiate_result(item, callee, inferred)).collect::<Result<_, _>>()?),
         Type::Result(ok, err) => Type::Result(
             Box::new(instantiate_result(ok, callee, inferred)?),
             Box::new(instantiate_result(err, callee, inferred)?),
@@ -350,6 +352,34 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn generic_copy_cells(&self, ty: &Type, depth: usize) -> Option<usize> {
+        if let Some(layout) = ty.closed_value_layout(depth) {
+            return (!layout.owns_bytes).then_some(layout.cells);
+        }
+        match ty {
+            Type::Param(name) if self.current.is_some_and(|f| f.type_params.contains(name)) => Some(1),
+            Type::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
+                Some(1 + self.generic_copy_cells(item, depth + 1)?)
+            }
+            Type::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => {
+                Some(1 + self.generic_copy_cells(ok, depth + 1)?.max(self.generic_copy_cells(err, depth + 1)?))
+            }
+            Type::Tuple(items) if depth < MAX_STANDARD_TYPE_DEPTH
+                && (1..=MAX_TUPLE_ITEMS).contains(&items.len()) =>
+            {
+                let mut cells = 0;
+                for item in items {
+                    cells += self.generic_copy_cells(item, depth + 1)?;
+                    if cells > MAX_TUPLE_CELLS {
+                        return None;
+                    }
+                }
+                Some(cells)
+            }
+            _ => None,
+        }
+    }
+
     fn standard_payload_layout(
         &self,
         ty: &Type,
@@ -368,6 +398,7 @@ impl<'a> Checker<'a> {
                 let err = self.standard_payload_layout(err, depth + 1)?;
                 (1 + ok.cells.max(err.cells), ok.owns_bytes || err.owns_bytes)
             }
+            Type::Tuple(_) => (self.generic_copy_cells(ty, depth).ok_or("tuple requires a bounded Copy value in each position")?, false),
             Type::Named(name) if self.enums.contains_key(name.as_str()) => (self.cells(ty)?, false),
             Type::Named(name) if self.record_layouts.contains_key(name.as_str()) => {
                 let record = self.record_layouts[name.as_str()];
@@ -399,6 +430,9 @@ impl<'a> Checker<'a> {
         // sums, not in the closed shape used for record fields or enums.
         match t {
             Type::Option(_) | Type::Result(..) => Ok(self.standard_payload_layout(t, 0)?.cells),
+            Type::Tuple(_) => self.generic_copy_cells(t, 0)
+                .ok_or_else(|| "tuple requires a bounded Copy value in each position".into()),
+
             Type::RefBytes | Type::MutRefBytes | Type::ScalarRef(..) => Ok(1),
             Type::RecordRef(name, _) => {
                 self.check_record_loan_type(name)?;
@@ -706,7 +740,7 @@ impl<'a> Checker<'a> {
                 require(&self.expr(arg)?, &want, &format!("{name} argument {label}"))?;
             }
             if let Some(caller) = self.current {
-                for tag in ["int", "bool", "float64", "uint64", "char"] {
+                for tag in ScalarPlace::ALL.map(ScalarPlace::source_type) {
                     if let Some(target) = self
                         .funcs
                         .get(format!("@{owner}::{tag}::{method}").as_str())
@@ -723,7 +757,7 @@ impl<'a> Checker<'a> {
             ref value => value.clone(),
         };
         let target = method_symbol(owner, &target_type, method).ok_or_else(|| {
-            format!("{name}: receiver requires int, bool, or float64, or uint64 or char (or ref int or ref bool)")
+            format!("{name}: receiver requires an ordinary scalar (borrowed static receivers require ref int or ref bool)")
         })?;
         let f = self
             .funcs
@@ -868,7 +902,7 @@ impl<'a> Checker<'a> {
             }
             Expr::Tuple(values) => {
                 let ty = Type::Tuple(values.iter().map(|value|self.expr(value)).collect::<Result<Vec<_>, _>>()?);
-                if ty.aggregate_copy_cells(0).is_none() {
+                if self.generic_copy_cells(&ty, 0).is_none() {
                     return Err("tuple requires a bounded Copy value in each position".into());
                 }
                 ty
@@ -1933,7 +1967,7 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
                     return Err(format!("type parameter {t} shadows a marker trait"));
                 }
                 if !f.params.iter().any(|(ty, _)| inferred_from_input(ty, t, f)) {
-                    return Err(format!("cannot infer type parameter {t}: it must appear directly or within Option/Result in a formal parameter"));
+                    return Err(format!("cannot infer type parameter {t}: it must appear directly or within Option/Result/Tuple in a formal parameter"));
                 }
             }
             let mut bounded = BTreeMap::<_, BTreeSet<_>>::new();
@@ -2018,18 +2052,14 @@ pub(super) fn infer_types(p: &Program) -> Result<super::inference::Types, String
                     });
                     if !valid {
                         let requirement = match (referent, exclusive) {
-                            (Referent::Bytes, false) => "a borrowed Bytes parameter",
-                            (Referent::Bytes, true) => "a mut ref Bytes parameter",
-                            (Referent::Scalar(ScalarPlace::Int), false) => "a borrowed int parameter",
-                            (Referent::Scalar(ScalarPlace::Int), true) => "a mut ref int parameter",
-                            (Referent::Scalar(ScalarPlace::Bool), false) => "a borrowed bool parameter",
-                            (Referent::Scalar(ScalarPlace::Bool), true) => "a mut ref bool parameter",
-                            (Referent::Scalar(ScalarPlace::UInt), false) => "a borrowed uint64 parameter",
-                            (Referent::Scalar(ScalarPlace::UInt), true) => "a mut ref uint64 parameter",
-                            (Referent::Scalar(ScalarPlace::Char), false) => "a borrowed char parameter",
-                            (Referent::Scalar(ScalarPlace::Char), true) => "a mut ref char parameter",
-                            (Referent::Scalar(ScalarPlace::Float), false) => "a borrowed float64 parameter",
-                            (Referent::Scalar(ScalarPlace::Float), true) => "a mut ref float64 parameter",
+                            (Referent::Bytes, false) => "a borrowed Bytes parameter".to_owned(),
+                            (Referent::Bytes, true) => "a mut ref Bytes parameter".to_owned(),
+                            (Referent::Scalar(scalar), false) => {
+                                format!("a borrowed {} parameter", scalar.source_type())
+                            }
+                            (Referent::Scalar(scalar), true) => {
+                                format!("a mut ref {} parameter", scalar.source_type())
+                            }
                         };
                         let kind = if referent == Referent::Bytes && exclusive {
                             "exclusive "

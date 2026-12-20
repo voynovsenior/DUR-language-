@@ -119,7 +119,7 @@ fn explicit_arguments_do_not_bypass_types_proofs_effects_or_generic_budgets() {
         ("trait A{type O;} T id<T>(T x){return x;}int f<T:A>(T x){return id::<<T as A>::O>(42);}int main(){return 0;}", "requires an explicit equality bound"),
         ("int recur<T>(T x){return recur::<int>(42);}int main(){return 0;}", "recursive call cycle"),
         ("int f<T>(T x){return print_text(\"x\");} pure int main(){return f::<int>(42);}", "console output (print_text)"),
-        ("T id<T>(T x){return x;} int main(){return id::<Bytes>(42);}", "generic type arguments must be int"),
+        ("T id<T>(T x){return x;} int main(){return id::<Bytes>(42);}", "generic type arguments must be ordinary scalars"),
         ("T id<T>(T x){return x;} int main(){return id::<int,int,int,int,int,int,int,int,int>(42);}", "maximum eight explicit generic type arguments"),
         ("T id<T>(T x){return x;} trait S{static int f(Self x){return id::<int>(42);}} int main(){return 0;}", "not supported in trait defaults"),
     ] {

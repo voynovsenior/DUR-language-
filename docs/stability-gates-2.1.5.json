@@ -5,25 +5,25 @@
     {
       "id": "language.spec-conformance",
       "status": "blocked",
-      "reason": "Typed const, inferred locals, Unicode scalars, signed and unsigned 64-bit arithmetic, checked casts, procedures and bounded collections have executable development fixtures. General typed literal contexts, other widths, full patterns, concurrency and the complete reviewed rule/case inventory remain incomplete.",
+      "reason": "The draft index connects 134 declared rules to 798 development witnesses. Checked ordinary widths through uint256, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
       "evidence": []
     },
     {
       "id": "language.ownership-borrowing",
       "status": "blocked",
-      "reason": "Local record subtree moves, nested affine Option and Result, and by-value affine record calls are checked in bounded profiles. Explicit drop has exactly-once development witnesses. General projection lifetimes, deterministic destruction across all owning types and structured concurrency remain unverified.",
+      "reason": "Named ordinary numeric loans cover every admitted numeric width; local record subtree moves, nested affine Option and Result, and explicit drop have bounded checks. General regions and lifetimes, affine support beyond admitted layouts, resource destruction and structured concurrency are not fully verified.",
       "evidence": []
     },
     {
       "id": "language.traits-generics",
       "status": "blocked",
-      "reason": "Bounded scalar static dispatch includes inferred receivers, explicit scalar associated-type equalities and shared or exclusive int and bool receivers. General projections, receiver lifetimes, type arguments and coherence remain unverified.",
+      "reason": "Bounded scalar static dispatch includes inferred receivers, all admitted value widths, associated equalities and bounded tuple positions in ordinary generics. General types and coherence, borrowed receiver lifetimes and dynamic dispatch remain unverified.",
       "evidence": []
     },
     {
       "id": "language.algebraic-types",
       "status": "blocked",
-      "reason": "Bounded tagged enums and standard Option and Result support checked matches. Standard sums additionally have bounded nested affine byte-owner payloads and same-family propagation. General nominal and affine enum payloads, type arguments and propagation are incomplete.",
+      "reason": "Bounded records, tuples, nominal enums, standard Option/Result, residual Copy patterns and shallow typed pattern discard have development witnesses. General nominal and affine enum payloads, advanced patterns and propagation are incomplete.",
       "evidence": []
     },
     {
@@ -35,13 +35,13 @@
     {
       "id": "language.effects-profiles",
       "status": "blocked",
-      "reason": "Transitive effect checking now includes acquisition and use of an opaque read-only storage authority. General capability effects, complete profile rules, revocation and a production consensus model remain unverified.",
+      "reason": "Transitive effects include opaque read-only storage and explicit loopback TCP authority. Complete profile rules, revocation, general capabilities, and a production consensus model remain unverified.",
       "evidence": []
     },
     {
       "id": "compiler.verified-ir",
       "status": "blocked",
-      "reason": "Verified integer and Boolean control flow has independent Python arithmetic observations and Rust, checked-AST, x86-64 assembly and C11 developer paths. Bounded aggregates and regular native fallback still cover different slices. Whole-profile equivalence and exact stable acceptance remain incomplete.",
+      "reason": "Checked scalar operations, flat tuples and shallow Copy sums share verified control-flow IR on supported ordinary shapes. Independent integer checks and direct ELF/C11 results remain developmental. Wider aggregate lowering, whole-profile equivalence and exact stable acceptance remain incomplete.",
       "evidence": []
     },
     {
@@ -59,31 +59,31 @@
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Immutable vectors for five concrete scalar types, opaque storage reads, bounded bytes and UTF-8/decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
+      "reason": "Immutable typed vectors, a bounded persistent IntMap, typed read and loopback authority and bounded value codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
       "evidence": []
     },
     {
       "id": "tooling.compatibility",
       "status": "blocked",
-      "reason": "Toolchain-free diagnostics, local syntax reuse, layout-only formatting, batch execution and developer wire migration are checked in development. Complete IDE/debug/tooling contracts and exact stable clean-install compatibility remain unverified.",
+      "reason": "Toolchain-free diagnostics, local syntax reuse, layout-only formatter, batch execution, wire migration and LSP diagnostics/formatting have development checks. Complete IDE/debug/tooling contracts and exact stable clean-install compatibility remain unverified.",
       "evidence": []
     },
     {
       "id": "release.host-matrix",
       "status": "blocked",
-      "reason": "All four supported hosts have development build lanes, not verified stable 2.1.5 release artifacts. All four clean stable host checks still apply.",
+      "reason": "Development builds have succeeded on all four native hosts. No exact stable 2.1.5 release artifacts or final clean host acceptance are verified.",
       "evidence": []
     },
     {
       "id": "release.reproducibility",
       "status": "blocked",
-      "reason": "The exact 2.1.5 candidate has not produced repeatable stable ZIPs under independent clean lanes on every supported host.",
+      "reason": "Paired clean builds matched for the four development archives in GitHub Actions run 50517996380. The exact stable 2.1.5 candidate has not produced repeatable stable ZIPs under independent clean lanes on every supported host.",
       "evidence": []
     },
     {
       "id": "safety.resource-limits",
       "status": "blocked",
-      "reason": "Bounded parser, verifier and aggregate-rendering checks are executable; structural counters are not measured worst-case time or memory. Full-profile resource enforcement and native bounds remain unverified.",
+      "reason": "Parser byte, token, nesting and import boundary pairs have measured development observations. Verifier and host collections have explicit counters, not a proof of whole-profile worst-case CPU time, memory or native resource enforcement.",
       "evidence": []
     },
     {

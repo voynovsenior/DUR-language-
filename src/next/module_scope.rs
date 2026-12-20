@@ -405,6 +405,7 @@ impl Resolver<'_> {
             | Type::Float
             | Type::Float32
             | Type::IntVec
+            | Type::IntMap
             | Type::Vector(_)
             | Type::IntResult
             | Type::BytesResult

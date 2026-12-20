@@ -82,5 +82,60 @@ class BridgeTest(unittest.TestCase):
                         p.wait()
 
 
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_real_formatting_uses_latest_unsaved_version_and_does_not_write(self):
+        compiler = os.environ["DUR_TEST_COMPILER"]
+        script = Path(__file__).with_name("dur_lsp.py").absolute()
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work).resolve() / "main.dur"
+            saved = b"int main(){return 0;}"
+            source.write_bytes(saved)
+            uri = source.as_uri()
+            with subprocess.Popen([sys.executable, "-B", script, "--entry", source, "--compiler", compiler],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+                try:
+                    emit(p.stdin, method="initialize", id=1, params={})
+                    init = read_packet(p.stdout)["result"]["capabilities"]
+                    self.assertTrue(init["documentFormattingProvider"])
+                    self.assertEqual(init["textDocumentSync"]["change"], 1)
+                    emit(p.stdin, method="textDocument/didOpen",
+                         params={"textDocument": {"uri": uri, "version": 1, "text": "int main(){return 1;}"}})
+                    self.assertEqual(read_packet(p.stdout)["params"]["diagnostics"], [])
+                    wanted = "int main(){\nreturn 42;\n} /* 😃 */"
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 2},
+                                 "contentChanges": [{"text": wanted}]})
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 1},
+                                 "contentChanges": [{"text": "int main(){return 99;}"}]})
+
+                    def formatting(ident):
+                        emit(p.stdin, method="textDocument/formatting", id=ident,
+                             params={"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": True}})
+                        return read_packet(p.stdout)
+
+                    [edit] = formatting(2)["result"]
+                    self.assertIn("return 42", edit["newText"])
+                    self.assertIn("😃", edit["newText"])
+                    self.assertEqual(edit["range"]["end"], {
+                        "line": 2, "character": len(wanted.split("\n")[-1].encode("utf-16-le")) // 2})
+                    self.assertEqual(source.read_bytes(), saved)
+                    emit(p.stdin, method="textDocument/didChange",
+                         params={"textDocument": {"uri": uri, "version": 3},
+                                 "contentChanges": [{"text": "x" * 65_537}]})
+                    self.assertEqual(formatting(3)["error"]["code"], -32602)
+                    emit(p.stdin, method="textDocument/didClose", params={"textDocument": {"uri": uri}})
+                    self.assertEqual(formatting(4)["error"]["code"], -32602)
+                    emit(p.stdin, method="shutdown", id=5)
+                    self.assertIsNone(read_packet(p.stdout)["result"])
+                    emit(p.stdin, method="exit")
+                    self.assertEqual(p.wait(timeout=10), 0)
+                    self.assertEqual(p.stderr.read(), b"")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
+
+
 if __name__ == "__main__":
     unittest.main()

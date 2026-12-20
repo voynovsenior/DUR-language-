@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Exercise real compiler resource boundaries without a compiler toolchain on PATH."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+
+def cases():
+    limits = [(65_536, None), (65_537, "source byte limit")]
+    for count, diagnostic in limits:
+        prefix = b"int main(){return 42;}\n//"
+        yield f"bytes-{count}", {"main.dur": prefix.ljust(count, b" ")}, diagnostic
+    for extra in (False, True):
+        # The entry shell and declarations contribute 20 tokens.
+        source = ("int main(){mut int x=0;" + ("mut " if extra else "")
+                  + "int y=0;" + "x=x;" * 2495 + "return x;}").encode()
+        yield f"tokens-{10_000 + int(extra)}", {"main.dur": source}, "token limit" if extra else None
+    for count, diagnostic in [(63, None), (64, "block nesting limit")]:
+        source = ("int main(){" + "{" * count + "}" * count + "return 42;}").encode()
+        yield f"blocks-{count}", {"main.dur": source}, diagnostic
+    for count, diagnostic in [(16, None), (17, "import depth limit")]:
+        files = {"main.dur": b"import p1; int main(){return 42;}"}
+        for index in range(1, count):
+            nested = "" if index + 1 == count else f"import p{index + 1};"
+            files[f"p{index}.dur"] = f"module p{index}; {nested} int f{index}(){{return {index};}}".encode()
+        yield f"imports-{count}", files, diagnostic
+
+
+def run(compiler, workspace):
+    empty = workspace / "no-toolchain"
+    empty.mkdir()
+    env = {**os.environ, "PATH": str(empty), "LC_ALL": "C", "TZ": "UTC", "CARGO_NET_OFFLINE": "true"}
+    for key in ("DUR_STORAGE_ROOT", "DUR_NET_ADDR", "GH_TOKEN", "GITHUB_TOKEN"):
+        env.pop(key, None)
+    observations = []
+    for name, sources, diagnostic in cases():
+        folder = workspace / name
+        folder.mkdir()
+        for path, data in sources.items():
+            (folder / path).write_bytes(data)
+        start = time.monotonic_ns()
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
+            ret = subprocess.run([compiler, "check-json", "main.dur"], cwd=folder, env=env,
+                                 stdin=subprocess.DEVNULL, stdout=output, stderr=error, timeout=10)
+            count = (time.monotonic_ns() - start) // 1_000
+            error.seek(0)
+            output.seek(0)
+            raw = output.read(65_537)
+            if error.read(1) or len(raw) > 65_536:
+                raise ValueError(f"{name}: invalid compiler output")
+        actual = json.loads(raw)
+        if diagnostic is None:
+            if ret.returncode != 0 or actual != {"ok": True, "diagnostic": None}:
+                raise ValueError(f"{name}: accepted boundary did not pass: {actual!r}")
+        elif (ret.returncode != 1 or actual.get("ok") is not False
+              or actual["diagnostic"]["stage"] != "load"
+              or diagnostic not in actual["diagnostic"]["message"]):
+            raise ValueError(f"{name}: wrong boundary diagnostic: {actual!r}")
+        observations.append({"case": name, "accepted": diagnostic is None, "wall_us": count})
+    return observations
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", required=True, type=Path)
+    opts = parser.parse_args()
+    state = {"schema": 1, "stable_release_verified": False}
+    try:
+        with tempfile.TemporaryDirectory(prefix="dur215-resource-") as directory:
+            result = run(opts.compiler.resolve(strict=True), Path(directory))
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as err:
+        print(json.dumps({**state, "passed": False, "error": str(err)}, sort_keys=True))
+        return 2
+    print(json.dumps({**state, "passed": True, "witnesses": result}, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

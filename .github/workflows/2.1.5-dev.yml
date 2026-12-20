@@ -86,6 +86,9 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/integer_width_oracle215.py --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Observe compile-only source and import resource edges
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/check_resources215.py --compiler target/release/dur-next
       - name: Compare typed inventory reference with its independent model
         run: ${{ matrix.python }} -B tools/release/typed_inventory215.py --compiler ${{ matrix.binary }}
         env:
@@ -131,6 +134,11 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
       - name: Exercise ordinary checked numbers and bounded tuple semantics
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche ordinary-values --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Exercise exact ordinary numeric loans and named return origins
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/native_draft215.py --tranche numeric-loans --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Exercise concrete generic enums and exhaustive matches

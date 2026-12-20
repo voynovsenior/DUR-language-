@@ -221,7 +221,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: A::auto::get: receiver requires int, bool, or float64, or uint64 or char (or ref int or ref bool)"
+        "message": "main: A::auto::get: receiver requires an ordinary scalar (borrowed static receivers require ref int or ref bool)"
       }
     },
     {
@@ -506,7 +506,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "main.dur: byte 38: associated equality requires int, bool or float64, or uint64 or char"
+        "message": "main.dur: byte 38: associated equality requires an ordinary scalar"
       }
     },
     {

@@ -119,7 +119,7 @@ fn inferred_dispatch_protects_bounds_types_purity_and_recursion_without_tools() 
     let dir = Project::new();
     for (program, expected) in [
         ("trait A{pure static int m(Self x);} int main(){return A::auto::m(1);}", "no implementation for receiver Int"),
-        ("trait A{pure static int m(Self x);} int main(){return A::auto::m(\"x\");}", "receiver requires int, bool, or float64"),
+        ("trait A{pure static int m(Self x);} int main(){return A::auto::m(\"x\");}", "receiver requires an ordinary scalar"),
         ("trait A{pure static int m(Self x);} int main(){return A::auto::m();}", "wrong number of arguments"),
         ("trait A{pure static int m(Self x);} int main(){return A::auto::missing(1);}", "undeclared static method A::missing"),
         ("trait A{pure static int m(Self x,bool b);} impl A for int{static int m(int x,bool b){return x;}} int main(){return A::auto::m(1,2);}", "type mismatch"),

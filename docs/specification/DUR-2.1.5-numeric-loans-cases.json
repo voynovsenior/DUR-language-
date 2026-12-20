@@ -1,0 +1,106 @@
+{
+  "schema": "numeric-loans-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-NUMREF-EXACT": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-NUMREF-ORIGIN": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "byte-alias-shares-uint8-referent",
+      "rule": "DUR-NUMREF-EXACT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "ref uint8 f(ref byte x) from x {return x;} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "signed-and-unsigned-references-are-distinct",
+      "rule": "DUR-NUMREF-EXACT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "ref uint8 f(ref int8 x) from x {return x;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: return lifetime origin 'x' must name a borrowed uint8 parameter"
+      }
+    },
+    {
+      "id": "mutable-byte-round-trip",
+      "rule": "DUR-NUMREF-EXACT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "mut ref uint8 set(mut ref byte x) from x {byte v=42;*x=v;return x;} int main(){mut byte raw=0;mut ref byte r=set(mut ref raw);byte target=42;if(*r==target){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "named-wide-reference-result",
+      "rule": "DUR-NUMREF-ORIGIN",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "ref uint256 f(ref uint256 x) from x {return x;} int main(){return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "wide-reference-result-without-origin",
+      "rule": "DUR-NUMREF-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "ref uint256 f(ref uint256 x) {return x;} int main(){return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "f: returning a scalar reference requires 'from PARAMETER'"
+      }
+    },
+    {
+      "id": "binary32-share-conflicts-with-live-exclusive",
+      "rule": "DUR-NUMREF-ORIGIN",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){mut float32 x=0.0;mut ref float32 h=mut ref x;float32 other=x;if(*h==other){return 1;}return 0;}"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'x'"
+      }
+    },
+    {
+      "id": "ordinary-source-bound-binary32-reference",
+      "rule": "DUR-NUMREF-ORIGIN",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "ref float32 f(ref float32 x) from x {return x;} int main(){float32 value=42.0;ref float32 r=f(ref value);if(*r==value){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

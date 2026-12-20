@@ -24,6 +24,7 @@ TRANCHES = {
     "projected-arrays": r"DUR-PARRAY-[A-Z]+",
     "shallow-scalar-sums": r"DUR-ISUM-[A-Z]+",
     "ordinary-values": r"DUR-VALUES-[A-Z]+",
+    "numeric-loans": r"DUR-NUMREF-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime"}

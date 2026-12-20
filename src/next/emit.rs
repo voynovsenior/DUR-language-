@@ -98,13 +98,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         }
         Type::ScalarRef(scalar, exclusive) => {
             features.scalar_ref = true;
-            let pointee = match scalar {
-                ScalarPlace::Int => "i64",
-                ScalarPlace::Bool => "bool",
-                ScalarPlace::UInt => "u64",
-                ScalarPlace::Char => "char",
-                ScalarPlace::Float => "f64",
-            };
+            let pointee = ty(&scalar.value_type(), type_params, features);
             format!("&{}{pointee}", if *exclusive { "mut " } else { "" })
         }
         Type::RecordRef(name, exclusive) => {
@@ -114,6 +108,7 @@ fn ty(value: &Type, type_params: &[String], features: &mut Features) -> String {
         Type::Float => "f64".into(),
         Type::Float32 => "f32".into(),
         Type::IntVec => "dur_host::collections::IntVec".into(),
+        Type::IntMap => "dur_host::collections::IntMap".into(),
         Type::Vector(kind) => format!("dur_host::collections::ScalarVec<{}>", kind.rust_type()),
         Type::Bool => "bool".into(),
         Type::Char => "char".into(),
@@ -702,7 +697,8 @@ fn function_body(
 }
 
 pub(super) const PRELUDE: &str = r#"#![forbid(unsafe_code)]
-#![allow(dead_code, non_camel_case_types, unused_parens, unused_variables, unused_mut)]
+// Give DUR users source diagnostics, not warnings about generated bindings.
+#![allow(dead_code, non_camel_case_types, unused_parens, unused_variables, unused_mut, unused_assignments)]
 
 std::thread_local! {
     static DUR_FUEL: std::cell::Cell<u64> = const { std::cell::Cell::new(1_000_000) };
@@ -1003,6 +999,15 @@ impl DurScalarBorrow for bool {}
 impl DurScalarBorrow for u64 {}
 impl DurScalarBorrow for char {}
 impl DurScalarBorrow for f64 {}
+impl DurScalarBorrow for i8 {}
+impl DurScalarBorrow for u8 {}
+impl DurScalarBorrow for i16 {}
+impl DurScalarBorrow for u16 {}
+impl DurScalarBorrow for i32 {}
+impl DurScalarBorrow for u32 {}
+impl DurScalarBorrow for i128 {}
+impl DurScalarBorrow for u128 {}
+impl DurScalarBorrow for f32 {}
 "#;
 
 fn signature_type(
@@ -1349,7 +1354,12 @@ enum {} {{",
         }
         let numeric = out.contains("dur_host::numeric::");
         out.push_str("\n}\n}\n#[cfg(test)]\npub(crate) use dur_host::text_literal;\n");
-        if numeric { out.push_str(U256_HOST); }
+        if numeric {
+            out.push_str(U256_HOST);
+            if features.scalar_ref {
+                out.push_str("impl DurScalarBorrow for DurUint256 {}\n");
+            }
+        }
         if features.ownership {
             out.push_str("#[cfg(test)]\npub(crate) use dur_host::{make_bytes, read_bytes};\n");
         }

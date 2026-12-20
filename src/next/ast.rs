@@ -38,6 +38,7 @@ pub enum Type {
     Float,
     Float32,
     IntVec,
+    IntMap,
     Vector(VectorElement),
     IntResult,
     BytesResult,
@@ -58,7 +59,7 @@ pub enum Type {
     Option(Box<Type>),
     Result(Box<Type>, Box<Type>),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum WideInt { I128, U128 }
 
 impl WideInt {
@@ -87,7 +88,7 @@ impl WideInt {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NarrowInt {
     I8, U8, I16, U16, I32, U32,
 }
@@ -137,6 +138,8 @@ pub enum VectorElement {
     Int,
     UInt,
     Float,
+    Float32,
+    Narrow(NarrowInt),
     Bool,
     Char,
 }
@@ -147,6 +150,8 @@ impl VectorElement {
             Self::Int => Type::Int,
             Self::UInt => Type::UInt,
             Self::Float => Type::Float,
+            Self::Float32 => Type::Float32,
+            Self::Narrow(kind) => Type::Narrow(kind),
             Self::Bool => Type::Bool,
             Self::Char => Type::Char,
         }
@@ -157,6 +162,8 @@ impl VectorElement {
             Self::Int => "i64",
             Self::UInt => "u64",
             Self::Float => "f64",
+            Self::Float32 => "f32",
+            Self::Narrow(kind) => kind.rust_type(),
             Self::Bool => "bool",
             Self::Char => "char",
         }
@@ -190,15 +197,31 @@ impl VectorOp {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScalarPlace {
     Int,
     Bool,
     UInt,
     Char,
     Float,
+    Float32,
+    Narrow(NarrowInt),
+    Wide(WideInt),
+    Uint256,
 }
 impl ScalarPlace {
+    pub(super) const ALL: [Self; 15] = [
+        Self::Int, Self::Bool, Self::UInt, Self::Char, Self::Float,
+        Self::Float32, Self::Narrow(NarrowInt::I8), Self::Narrow(NarrowInt::U8),
+        Self::Narrow(NarrowInt::I16), Self::Narrow(NarrowInt::U16),
+        Self::Narrow(NarrowInt::I32), Self::Narrow(NarrowInt::U32),
+        Self::Wide(WideInt::I128), Self::Wide(WideInt::U128), Self::Uint256,
+    ];
+
+    pub(super) fn from_canonical_source(name: &str) -> Option<Self> {
+        Self::from_source(name).filter(|kind| kind.source_type() == name)
+    }
+
     pub fn from_type(ty: &Type) -> Option<Self> {
         match ty {
             Type::Int => Some(Self::Int),
@@ -206,12 +229,46 @@ impl ScalarPlace {
             Type::UInt => Some(Self::UInt),
             Type::Char => Some(Self::Char),
             Type::Float => Some(Self::Float),
+            Type::Float32 => Some(Self::Float32),
+            Type::Narrow(kind) => Some(Self::Narrow(*kind)),
+            Type::Wide(kind) => Some(Self::Wide(*kind)),
+            Type::Uint256 => Some(Self::Uint256),
             _ => None,
         }
     }
 
     pub(super) fn trait_receiver(ty: &Type) -> Option<Self> {
         Self::from_type(ty).filter(|place| matches!(place, Self::Int | Self::Bool))
+    }
+
+    pub(super) fn from_source(name: &str) -> Option<Self> {
+        Some(match name {
+            "int" | "int64" => Self::Int,
+            "bool" => Self::Bool,
+            "uint" | "uint64" => Self::UInt,
+            "char" => Self::Char,
+            "float64" => Self::Float,
+            "float32" => Self::Float32,
+            "uint256" => Self::Uint256,
+            name => match NarrowInt::from_source(name) {
+                Some(kind) => Self::Narrow(kind),
+                None => Self::Wide(WideInt::from_source(name)?),
+            },
+        })
+    }
+
+    pub(super) fn source_type(self) -> &'static str {
+        match self {
+            Self::Int => "int",
+            Self::Bool => "bool",
+            Self::UInt => "uint64",
+            Self::Char => "char",
+            Self::Float => "float64",
+            Self::Float32 => "float32",
+            Self::Narrow(kind) => kind.source_type(),
+            Self::Wide(kind) => kind.source_type(),
+            Self::Uint256 => "uint256",
+        }
     }
 
     pub fn value_type(self) -> Type {
@@ -221,6 +278,10 @@ impl ScalarPlace {
             Self::UInt => Type::UInt,
             Self::Char => Type::Char,
             Self::Float => Type::Float,
+            Self::Float32 => Type::Float32,
+            Self::Narrow(kind) => Type::Narrow(kind),
+            Self::Wide(kind) => Type::Wide(kind),
+            Self::Uint256 => Type::Uint256,
         }
     }
 }
@@ -292,6 +353,7 @@ impl Type {
                 | Self::Text
                 | Self::Json
                 | Self::IntVec
+                | Self::IntMap
                 | Self::Vector(_)
                 | Self::IntResult
                 | Self::BytesResult
@@ -681,14 +743,7 @@ pub struct StaticSignature {
 }
 
 pub fn scalar_tag(ty: &Type) -> Option<&'static str> {
-    match ty {
-        Type::Int => Some("int"),
-        Type::UInt => Some("uint64"),
-        Type::Char => Some("char"),
-        Type::Float => Some("float64"),
-        Type::Bool => Some("bool"),
-        _ => None,
-    }
+    ScalarPlace::from_type(ty).map(ScalarPlace::source_type)
 }
 
 /// Separators are not valid DUR identifier characters; components are identifiers.

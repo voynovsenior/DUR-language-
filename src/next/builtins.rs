@@ -1,6 +1,6 @@
 use super::ast::Type;
 use Type::{
-    Bool, Bytes, BytesResult, Float, Int, IntResult, IntVec, Json, MutRefBytes, OwnBytes, RefBytes,
+    Bool, Bytes, BytesResult, Float, Int, IntResult, IntMap, IntVec, Json, MutRefBytes, OwnBytes, RefBytes,
     Text,
 };
 
@@ -146,6 +146,11 @@ pub fn resolve(name: &str) -> Option<Builtin> {
             &[Bytes],
             BytesResult,
         ),
+        "int_map_new" => (None, "dur_host::collections::int_map_new", &[], IntMap),
+        "int_map_len" => (None, "dur_host::collections::int_map_len", &[IntMap], Int),
+        "int_map_get" => (None, "dur_host::collections::int_map_get", &[IntMap, Int], Type::Option(Box::new(Int))),
+        "int_map_set" => (None, "dur_host::collections::int_map_set", &[IntMap, Int, Int], IntMap),
+        "int_map_remove" => (None, "dur_host::collections::int_map_remove", &[IntMap, Int], IntMap),
         "vec_new" => (None, "dur_host::collections::vec_new", &[], IntVec),
         "vec_len" => (None, "dur_host::collections::vec_len", &[IntVec], Int),
         "vec_get" => (None, "dur_host::collections::vec_get", &[IntVec, Int], Int),

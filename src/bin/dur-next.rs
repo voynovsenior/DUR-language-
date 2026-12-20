@@ -27,7 +27,7 @@ use std::{
 
 const HOST_MANIFEST: &str = include_str!("../../runtime/host/Cargo.toml");
 const HOST_LOCK: &str = include_str!("../../runtime/host/Cargo.lock");
-const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | fmt [--check] FILE.dur | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | emit-direct-c11 FILE.dur | build-direct-c11 FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
+const USAGE: &str = "usage: dur-next --version | --suite-version | --protocol-json | --workspace-import-policy-v1 | emit-interface PROVIDER.dur | build-interface-object [--target TARGET] PROVIDER.dur EXPECTED.duri NAMESPACE NEW_DIR | verify-interface-object [--target TARGET] EXPECTED.duri NAMESPACE OBJECT.o | emit-provider-consumer ENTRY.dur EXPECTED.duri NAMESPACE NEW_DIR | emit-provider-consumer-set ENTRY.dur NEW_DIR EXPECTED.duri NAMESPACE [EXPECTED NAMESPACE ...] | verify-interface PROVIDER.dur EXPECTED.duri | check-with-interfaces FILE.dur EXPECTED.duri SUPPLIED.duri [EXPECTED SUPPLIED ...] | check FILE.dur | check-deterministic FILE.dur | check-json FILE.dur | check-session FILE.dur | fmt [--check] FILE.dur | fmt --stdin | emit-rust FILE.dur | emit-rust-deterministic FILE.dur | emit-asm-x86_64-linux FILE.dur | build-direct FILE.dur OUTPUT | emit-direct-c11 FILE.dur | build-direct-c11 FILE.dur OUTPUT | export-rust FILE.dur NEW_DIR | build-c [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-c-records [--profile debug|speed|size] FILE.dur NAMESPACE NEW_DIR | build-freestanding --target <x86_64-unknown-none|aarch64-unknown-none> FILE.dur NAMESPACE NEW_DIR | build[-deterministic] [--profile debug|speed|size] FILE.dur OUTPUT | build-batch [--profile debug|speed|size] FILE.dur OUTPUT [FILE.dur OUTPUT ...] | run-batch [--profile debug|speed|size] FILE.dur [FILE.dur ...] | run[-deterministic] [--profile debug|speed|size] FILE.dur | package [check|check-deterministic|check-json] DIR | package run[-deterministic] [--profile debug|speed|size] DIR | package build[-deterministic] [--profile debug|speed|size] DIR OUTPUT | package export-rust DIR OUTPUT";
 
 struct Stage(PathBuf);
 
@@ -171,8 +171,19 @@ fn check_session(
     unreachable!("request limit exits loop")
 }
 
-fn format_file(path: &Path, verify: bool) -> Result<(), Box<dyn Error>> {
+fn format_input(input: impl Read) -> Result<(String, String), Box<dyn Error>> {
     const MAX_SOURCE_BYTES: u64 = 65_536;
+    let mut bytes = Vec::new();
+    input.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SOURCE_BYTES {
+        return Err("fmt: source byte limit (65536)".into());
+    }
+    let source = String::from_utf8(bytes)?;
+    let formatted = durc::next::format_source(&source)?;
+    Ok((source, formatted))
+}
+
+fn format_file(path: &Path, verify: bool) -> Result<(), Box<dyn Error>> {
     if !fs::metadata(path)?.is_file() {
         return Err("fmt expects a regular DUR source file".into());
     }
@@ -180,13 +191,7 @@ fn format_file(path: &Path, verify: bool) -> Result<(), Box<dyn Error>> {
     if !file.metadata()?.is_file() {
         return Err("fmt expects a regular DUR source file".into());
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_SOURCE_BYTES {
-        return Err("fmt: source byte limit (65536)".into());
-    }
-    let source = String::from_utf8(bytes)?;
-    let formatted = durc::next::format_source(&source)?;
+    let (source, formatted) = format_input(file)?;
     if verify {
         if formatted != source {
             return Err(format!("{}: formatting differs", path.display()).into());
@@ -682,6 +687,10 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn Error>> {
                 &mut io::stdin().lock(),
                 &mut io::stdout().lock(),
             )?;
+        }
+        [cmd, flag] if cmd == "fmt" && flag == "--stdin" => {
+            let (_, formatted) = format_input(io::stdin().lock())?;
+            io::stdout().write_all(formatted.as_bytes())?;
         }
         [cmd, file] if cmd == "fmt" && file != "--check" => format_file(Path::new(file), false)?,
         [cmd, flag, file] if cmd == "fmt" && flag == "--check" => format_file(Path::new(file), true)?,

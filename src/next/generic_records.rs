@@ -9,14 +9,6 @@ const MAX_INSTANCES: usize = 576; // old full 32 × 9 expansion of each nominal 
 // Keep the existing record symbol spelling. The resolved base is unique
 // across both nominal kinds; source identifiers cannot forge this prefix.
 const PREFIX: &str = "@record:";
-const SCALARS: [(&str, Type); 5] = [
-    ("int", Type::Int),
-    ("bool", Type::Bool),
-    ("float64", Type::Float),
-    ("uint64", Type::UInt),
-    ("char", Type::Char),
-];
-
 pub(super) fn application(name: &str, signature: &str) -> String {
     format!("{PREFIX}{signature}:{name}")
 }
@@ -24,7 +16,7 @@ pub(super) fn application(name: &str, signature: &str) -> String {
 pub(super) fn split_application(name: &str) -> Option<(&str, &str)> {
     let (signature, base) = name.strip_prefix(PREFIX)?.split_once(':')?;
     let mut args = signature.split(',');
-    let valid = |arg: &str| SCALARS.iter().any(|(tag, _)| *tag == arg);
+    let valid = |arg: &str| ScalarPlace::from_canonical_source(arg).is_some();
     if base.is_empty()
         || base.contains(':')
         || !args.next().is_some_and(valid)
@@ -199,13 +191,12 @@ impl Requests {
                 let values = signature
                     .split(',')
                     .map(|tag| {
-                        &SCALARS
-                            .iter()
-                            .find(|(t, _)| *t == tag)
+                        ScalarPlace::from_canonical_source(tag)
                             .expect("known nominal scalar tag")
-                            .1
+                            .value_type()
                     })
                     .collect::<Vec<_>>();
+                let values: Vec<_> = values.iter().collect();
                 if values.len() == params {
                     insert(signature, &values);
                 }
@@ -376,26 +367,38 @@ fn parameters<'a>(
     Ok(parameters)
 }
 
-fn admissible<'a>(
+fn shape_cells<'a>(
     ty: &'a Type,
     parameters: &BTreeSet<&str>,
     used: &mut BTreeSet<&'a str>,
     depth: usize,
-) -> bool {
+) -> Option<usize> {
     match ty {
-        t if t.is_copy_atom() => true,
+        t if t.is_copy_atom() => Some(1),
         Type::Named(p) if parameters.contains(p.as_str()) => {
             used.insert(p.as_str());
-            true
+            Some(1)
         }
         Type::Option(item) if depth < MAX_STANDARD_TYPE_DEPTH => {
-            admissible(item, parameters, used, depth + 1)
+            Some(1 + shape_cells(item, parameters, used, depth + 1)?)
         }
-        Type::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => {
-            admissible(ok, parameters, used, depth + 1)
-                && admissible(err, parameters, used, depth + 1)
+        Type::Result(ok, err) if depth < MAX_STANDARD_TYPE_DEPTH => Some(
+            1 + shape_cells(ok, parameters, used, depth + 1)?
+                .max(shape_cells(err, parameters, used, depth + 1)?),
+        ),
+        Type::Tuple(items) if depth < MAX_STANDARD_TYPE_DEPTH
+            && (1..=MAX_TUPLE_ITEMS).contains(&items.len()) =>
+        {
+            let mut cells = 0;
+            for item in items {
+                cells += shape_cells(item, parameters, used, depth + 1)?;
+                if cells > MAX_TUPLE_CELLS {
+                    return None;
+                }
+            }
+            Some(cells)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -428,7 +431,7 @@ fn validate_record(def: &StructDef) -> Result<(), String> {
         if !fields.insert(field.as_str()) {
             return Err(format!("duplicate field declaration {}.{field}", def.name));
         }
-        if *ty != Type::OwnBytes && !admissible(ty, &params, &mut used, 0) {
+        if *ty != Type::OwnBytes && shape_cells(ty, &params, &mut used, 0).is_none() {
             return Err(format!(
                 "generic record field {}.{field} requires a bounded Copy shape or a declared type parameter, or a direct own Bytes field",
                 def.name
@@ -456,7 +459,7 @@ fn validate_enum(def: &EnumDef) -> Result<(), String> {
         if types.len() > MAX_PAYLOADS
             || types
                 .iter()
-                .any(|ty| !admissible(ty, &params, &mut used, 0))
+                .any(|ty| shape_cells(ty, &params, &mut used, 0).is_none())
         {
             return Err(format!(
                 "generic enum payload {}::{tag} requires up to {MAX_PAYLOADS} bounded Copy payloads with declared type parameters",
@@ -476,6 +479,7 @@ fn substitute(ty: &Type, params: &[String], substitutions: &[&Type]) -> Type {
                 .expect("validated parameter");
             (*substitutions[index]).clone()
         }
+        Type::Tuple(items) => Type::Tuple(items.iter().map(|item| substitute(item, params, substitutions)).collect()),
         Type::Option(item) => Type::Option(Box::new(substitute(item, params, substitutions))),
         Type::Result(ok, err) => Type::Result(
             Box::new(substitute(ok, params, substitutions)),

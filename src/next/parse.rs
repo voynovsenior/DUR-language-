@@ -78,6 +78,7 @@ fn reserved(name: &str) -> bool {
             | "bool"
             | "Bytes"
             | "IntVec"
+            | "IntMap"
             | "IntResult"
             | "BytesResult"
             | "Json"
@@ -546,13 +547,33 @@ fn lex(source: &str) -> Result<Vec<Spanned<'_>>, String> {
     Ok(tokens)
 }
 
+#[derive(Clone, Copy, Default)]
+struct ParsedBinding {
+    constant: Option<constant::Value>,
+    numeric: Option<(ContextNumeric, bool)>,
+    referent: Option<(ContextNumeric, bool)>,
+}
+
+impl ParsedBinding {
+    fn annotated(ty: &Type) -> Self {
+        Self {
+            numeric: numeric_context(ty),
+            referent: match ty {
+                Type::ScalarRef(place, true) => numeric_context(&place.value_type()),
+                _ => None,
+            },
+            ..Self::default()
+        }
+    }
+}
+
 struct Parser<'a> {
     tokens: Vec<Spanned<'a>>,
     pos: usize,
     in_default: bool,
     scoped_exports: Option<BTreeSet<String>>,
-    constant_scopes: Vec<BTreeMap<String, Option<constant::Value>>>,
-    track_constants: bool,
+    binding_scopes: Vec<BTreeMap<String, ParsedBinding>>,
+    track_bindings: bool,
     numeric_return: Option<(ContextNumeric, bool)>,
     // The result type precedes bounds in the surface grammar. A preliminary
     // syntax scan is discarded before creating any ordinary Function AST.
@@ -847,32 +868,25 @@ impl<'a> Parser<'a> {
     }
 
     fn reference_type(&mut self, exclusive: bool) -> Result<Type, String> {
-        let target = if self.accept(Token::Name("Bytes")) {
-            Referent::Bytes
-        } else if self.accept(Token::Name("int")) || self.accept(Token::Name("int64")) {
-            Referent::Scalar(ScalarPlace::Int)
-        } else if self.accept(Token::Name("bool")) {
-            Referent::Scalar(ScalarPlace::Bool)
-        } else if self.accept(Token::Name("uint")) || self.accept(Token::Name("uint64")) {
-            Referent::Scalar(ScalarPlace::UInt)
-        } else if self.accept(Token::Name("char")) {
-            Referent::Scalar(ScalarPlace::Char)
-        } else if self.accept(Token::Name("float64")) {
-            Referent::Scalar(ScalarPlace::Float)
-        } else {
-            return Ok(Type::RecordRef(self.nominal_type_name()?, exclusive));
+        let target = match self.peek() {
+            Token::Name("Bytes") => Referent::Bytes,
+            Token::Name(name) => {
+                if let Some(place) = ScalarPlace::from_source(name) {
+                    Referent::Scalar(place)
+                } else {
+                    return Ok(Type::RecordRef(self.nominal_type_name()?, exclusive));
+                }
+            }
+            _ => return Ok(Type::RecordRef(self.nominal_type_name()?, exclusive)),
         };
+        self.take();
         Ok(Type::reference_to(target, exclusive))
     }
 
     fn projected_type(&mut self) -> Result<Type, String> {
         let at = self.take().byte; // '<'
         let concrete = match self.peek() {
-            Token::Name("int" | "int64") => Some("int"),
-            Token::Name("uint" | "uint64") => Some("uint64"),
-            Token::Name("char") => Some("char"),
-            Token::Name("bool") => Some("bool"),
-            Token::Name("float64") => Some("float64"),
+            Token::Name(name) => ScalarPlace::from_source(name).map(ScalarPlace::source_type),
             _ => None,
         };
         let parameter = if concrete.is_some() {
@@ -932,9 +946,12 @@ impl<'a> Parser<'a> {
             Token::Name("int" | "int64") => VectorElement::Int,
             Token::Name("uint" | "uint64") => VectorElement::UInt,
             Token::Name("float64") => VectorElement::Float,
+            Token::Name("float32") => VectorElement::Float32,
             Token::Name("bool") => VectorElement::Bool,
             Token::Name("char") => VectorElement::Char,
-            _ => return Err(error(item.byte, "Vec element must be int, uint64, float64, bool or char")),
+            Token::Name(name) => NarrowInt::from_source(name).map(VectorElement::Narrow)
+                .ok_or_else(|| error(item.byte, "Vec element must be a supported scalar fitting one 64-bit storage word"))?,
+            _ => return Err(error(item.byte, "Vec element must be a supported scalar fitting one 64-bit storage word")),
         };
         self.sym(">")?;
         Ok(kind)
@@ -1000,6 +1017,8 @@ impl<'a> Parser<'a> {
             Type::Vector(self.vector_element()?)
         } else if self.accept(Token::Name("IntVec")) {
             Type::IntVec
+        } else if self.accept(Token::Name("IntMap")) {
+            Type::IntMap
         } else if self.accept(Token::Name("Bytes")) {
             Type::Bytes
         } else if self.accept(Token::Name("string")) {
@@ -1052,7 +1071,7 @@ impl<'a> Parser<'a> {
         let mut pending = false;
         loop {
             let byte = self.cursor().byte;
-            let scalar = || error(byte, "generic type arguments must be int, bool, float64, uint64 or char");
+            let scalar = || error(byte, "generic type arguments must be ordinary scalars");
             let arg = if self.peek() == Token::Sym("<") {
                 let ty = self.projected_type()?;
                 if let Type::Named(encoded) = ty {
@@ -1062,14 +1081,12 @@ impl<'a> Parser<'a> {
                     Cow::Borrowed(scalar_tag(&ty).ok_or_else(scalar)?)
                 }
             } else {
-                Cow::Borrowed(match self.take().token {
-                    Token::Name("int" | "int64") => "int",
-                    Token::Name("bool") => "bool",
-                    Token::Name("float64") => "float64",
-                    Token::Name("uint" | "uint64") => "uint64",
-                    Token::Name("char") => "char",
-                    _ => return Err(scalar()),
-                })
+                let Token::Name(name) = self.take().token else {
+                    return Err(scalar());
+                };
+                Cow::Borrowed(
+                    ScalarPlace::from_source(name).map(ScalarPlace::source_type).ok_or_else(scalar)?
+                )
             };
             args.push(arg);
             if self.accept(Token::Sym(">")) {
@@ -1166,7 +1183,7 @@ impl<'a> Parser<'a> {
                             let ty = self.ty()?;
                             if scalar_tag(&ty).is_none() {
                                 return Err(
-                                    self.fail("associated equality requires int, bool or float64, or uint64 or char")
+                                    self.fail("associated equality requires an ordinary scalar")
                                 );
                             }
                             params.equalities.push(BoundEquality {
@@ -1260,7 +1277,12 @@ impl<'a> Parser<'a> {
                         None
                     } else {
                         self.in_default = true;
-                        let body = self.block(0)?;
+                        self.numeric_return = match &ret {
+                            StaticType::Concrete(ty) => numeric_context(ty),
+                            _ => None,
+                        };
+                        let body = self.static_method_body(&params)?;
+                        self.numeric_return = None;
                         self.in_default = false;
                         Some(body)
                     };
@@ -1292,7 +1314,7 @@ impl<'a> Parser<'a> {
                         let binding = self.ty()?;
                         if scalar_tag(&binding).is_none() {
                             return Err(
-                                self.fail("associated type binding requires int, bool or float64, or uint64 or char")
+                                self.fail("associated type binding requires an ordinary scalar")
                             );
                         }
                         self.sym(";")?;
@@ -1306,11 +1328,14 @@ impl<'a> Parser<'a> {
                     }
                     let name = method_symbol(&trait_name, &ty, &method)
                         .ok_or_else(|| self.fail("static impl requires scalar target"))?;
-                    let body = self.block(0)?;
                     let concrete = |kind: StaticType| match kind {
                         StaticType::Concrete(t) => t,
                         _ => unreachable!("impl signature parser accepts only concrete types"),
                     };
+                    let ret = concrete(ret);
+                    self.numeric_return = numeric_context(&ret);
+                    let body = self.static_method_body(&params)?;
+                    self.numeric_return = None;
                     functions.push(Function {
                         pure: false,
                         name,
@@ -1322,7 +1347,7 @@ impl<'a> Parser<'a> {
                             .into_iter()
                             .map(|(ty, name)| (concrete(ty), name))
                             .collect(),
-                        ret: concrete(ret),
+                        ret,
                         return_borrow: None,
                         source_file: None,
                         body,
@@ -1425,7 +1450,7 @@ impl<'a> Parser<'a> {
                     None
                 };
                 self.numeric_return = numeric_context(&ret);
-                let body = self.block(0)?;
+                let body = self.block_with_bindings(0, params.iter().map(|(ty, name)| (name.as_str(), Some(ty))))?;
                 self.numeric_return = None;
                 let bound_equalities = std::mem::take(&mut self.projection_equalities);
                 self.allows_concrete_projection = false;
@@ -1543,7 +1568,7 @@ impl<'a> Parser<'a> {
                 Vec::new()
             };
             p.sym("=>")?;
-            let body = p.block_with_bindings(depth + 1, bindings.iter().map(String::as_str).filter(|&name| name != "_"))?;
+            let body = p.block_with_bindings(depth + 1, bindings.iter().map(String::as_str).filter(|&name| name != "_").map(|name| (name, None)))?;
             Ok(MatchArm {
                 enum_name,
                 variant,
@@ -1630,15 +1655,15 @@ impl<'a> Parser<'a> {
     fn block_with_bindings<'b>(
         &mut self,
         depth: usize,
-        bindings: impl IntoIterator<Item = &'b str>,
+        bindings: impl IntoIterator<Item = (&'b str, Option<&'b Type>)>,
     ) -> Result<Vec<Stmt>, String> {
         self.guard_depth(depth, "block")?;
         self.sym("{")?;
-        if self.track_constants {
-            self.constant_scopes.push(
+        if self.track_bindings {
+            self.binding_scopes.push(
                 bindings
                     .into_iter()
-                    .map(|name| (name.to_owned(), None))
+                    .map(|(name, ty)| (name.to_owned(), ty.map_or_else(ParsedBinding::default, ParsedBinding::annotated)))
                     .collect(),
             );
         }
@@ -1652,19 +1677,35 @@ impl<'a> Parser<'a> {
             }
             Ok(body)
         })();
-        if self.track_constants {
-            self.constant_scopes.pop();
+        if self.track_bindings {
+            self.binding_scopes.pop();
         }
         parsed
     }
 
-    fn bind_in_constant_scope(&mut self, name: &str, value: Option<constant::Value>) {
-        if self.track_constants {
-            self.constant_scopes
+    fn bind(&mut self, name: &str, binding: ParsedBinding) {
+        if self.track_bindings {
+            self.binding_scopes
                 .last_mut()
                 .expect("local binding is always parsed inside a block")
-                .insert(name.to_string(), value);
+                .insert(name.to_string(), binding);
         }
+    }
+
+    fn binding(&self, name: &str) -> ParsedBinding {
+        self.binding_scopes.iter().rev()
+            .find_map(|scope| scope.get(name).copied())
+            .unwrap_or_default()
+    }
+
+    fn static_method_body(&mut self, params: &[(StaticType, String)]) -> Result<Vec<Stmt>, String> {
+        self.block_with_bindings(0, params.iter().map(|(ty, name)| {
+            let ty = match ty {
+                StaticType::Concrete(ty) => Some(ty),
+                _ => None,
+            };
+            (name.as_str(), ty)
+        }))
     }
 
     fn constant_statement(&mut self) -> Result<Stmt, String> {
@@ -1680,11 +1721,11 @@ impl<'a> Parser<'a> {
         let expr = self.expr(1, 0)?.expr;
         self.sym(";")?;
         let resolver = |ident: &str| {
-            self.constant_scopes
+            self.binding_scopes
                 .iter()
                 .rev()
-                .find_map(|scope| scope.get(ident).copied())
-                .flatten()
+                .find_map(|scope| scope.get(ident))
+                .and_then(|binding| binding.constant)
         };
         // Apply constant-subset and static type rules before executing
         // arithmetic; this also checks short-circuited operands.
@@ -1701,7 +1742,7 @@ impl<'a> Parser<'a> {
         }
         let value = constant::evaluate(&expr, &resolver, true)
             .map_err(|why| error(at, format!("const initializer: {why}")))?;
-        self.bind_in_constant_scope(&name, Some(value));
+        self.bind(&name, ParsedBinding { constant: Some(value), ..ParsedBinding::default() });
         Ok(Stmt::Let {
             mutable: false,
             ty,
@@ -1765,7 +1806,7 @@ impl<'a> Parser<'a> {
         let bound = self.expr(1, 0)?.expr;
         self.sym(")")?;
         let span = self.range_since(at);
-        let mut source = self.block_with_bindings(depth + 1, [name.as_str()])?;
+        let mut source = self.block_with_bindings(depth + 1, [(name.as_str(), None)])?;
         let index = format!("@range:{at}:start");
         let end = format!("@range:{at}:end");
 
@@ -1824,7 +1865,7 @@ impl<'a> Parser<'a> {
                 let name = self.ownership_operand()?;
                 let range = self.range_since(start);
                 self.sym("=")?;
-                let value = self.expr(1, 0)?.expr;
+                let value = self.contextual_value(self.binding(&name).referent)?;
                 self.sym(";")?;
                 return Ok(Stmt::AssignDeref { name, range, value });
             }
@@ -1921,7 +1962,7 @@ impl<'a> Parser<'a> {
             let name = self.name()?;
             let range = self.range_since(start);
             self.take();
-            let value = self.expr(1, 0)?.expr;
+            let value = self.contextual_value(self.binding(&name).numeric)?;
             self.sym(";")?;
             return Ok(Stmt::Assign {
                 name,
@@ -1964,13 +2005,13 @@ impl<'a> Parser<'a> {
         let name = self.name()?;
         if self.peek() == Token::Sym(";") && mutable && ty == Type::OwnBytes {
             self.sym(";")?;
-            self.bind_in_constant_scope(&name, None);
+            self.bind(&name, ParsedBinding::annotated(&ty));
             return Ok(Stmt::UninitOwner { name });
         }
         self.sym("=")?;
         let value = self.contextual_value(numeric_context(&ty))?;
         self.sym(";")?;
-        self.bind_in_constant_scope(&name, None);
+        self.bind(&name, ParsedBinding::annotated(&ty));
         Ok(Stmt::Let {
             mutable,
             ty,
@@ -2306,7 +2347,7 @@ impl<'a> Parser<'a> {
             return false;
         }
         match self.tokens.get(pos + 1).map(|s| s.token) {
-            Some(Token::Name("int" | "int64" | "bool" | "float64" | "uint" | "uint64" | "char")) => true,
+            Some(Token::Name(name)) if ScalarPlace::from_source(name).is_some() => true,
             Some(Token::Sym("<")) => {
                 matches!(
                     self.tokens.get(pos + 2).map(|s| s.token),
@@ -2571,14 +2612,26 @@ pub fn parse(source: &str) -> Result<Program, String> {
     Ok(program)
 }
 
+fn tokens_need_numeric_bindings(tokens: &[Spanned<'_>]) -> bool {
+    tokens.iter().any(|token| match token.token {
+        Token::Name(name) => matches!(
+            ScalarPlace::from_source(name),
+            Some(ScalarPlace::UInt | ScalarPlace::Narrow(_) | ScalarPlace::Wide(_)
+                | ScalarPlace::Uint256 | ScalarPlace::Float32)
+        ),
+        _ => false,
+    })
+}
+
 pub(super) fn parse_unlinked(source: &str) -> Result<Program, String> {
+    let tokens = lex(source)?;
     Parser {
-        tokens: lex(source)?,
+        track_bindings: source.contains("const") || tokens_need_numeric_bindings(&tokens),
+        tokens,
         pos: 0,
         in_default: false,
         scoped_exports: None,
-        constant_scopes: Vec::new(),
-        track_constants: source.contains("const"),
+        binding_scopes: Vec::new(),
         numeric_return: None,
         scan_result_type: false,
         saw_result_projection: false,
@@ -2594,13 +2647,14 @@ pub(super) fn scoped_identifier(name: &str) -> bool {
 }
 
 pub(super) fn parse_unlinked_scoped(source: &str) -> Result<(Program, BTreeSet<String>), String> {
+    let tokens = lex(source)?;
     let mut parser = Parser {
-        tokens: lex(source)?,
+        track_bindings: source.contains("const") || tokens_need_numeric_bindings(&tokens),
+        tokens,
         pos: 0,
         in_default: false,
         scoped_exports: Some(BTreeSet::new()),
-        constant_scopes: Vec::new(),
-        track_constants: source.contains("const"),
+        binding_scopes: Vec::new(),
         numeric_return: None,
         scan_result_type: false,
         saw_result_projection: false,
@@ -3029,7 +3083,7 @@ mod tests {
             borrowed.functions[0].params[0].0,
             Type::ScalarRef(ScalarPlace::Float, false)
         );
-        for ty in ["own int", "ref float32", "mut ref IntVec", "mut Bytes"] {
+        for ty in ["own int", "ref void", "mut ref IntVec", "mut Bytes"] {
             assert!(parse(&format!("{ty} f() {{ return 0; }}")).is_err(), "{ty}");
         }
     }

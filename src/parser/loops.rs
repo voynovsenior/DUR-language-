@@ -1,5 +1,5 @@
 pub(crate) use super::condition::LoopCondition;
-use super::{Error, ExprId, Kind, Local, Node, Parser, Token};
+use super::{Error, Expr, ExprId, Kind, Local, Node, Parser, Token};
 
 pub(crate) struct StateParameter {
     pub name: String,
@@ -43,6 +43,29 @@ pub(crate) enum LoopKind {
 }
 
 impl Parser<'_> {
+    fn loop_if(&mut self, depth: u8) -> Result<LoopKind, Error> {
+        if depth >= 64 {
+            return Err(Error::new(self.peek()?.offset, "loop block nesting limit"));
+        }
+        self.sym(b'(')?;
+        let condition = self.loop_condition()?;
+        self.sym(b')')?;
+        let yes = self.loop_body(depth + 1)?;
+        let no = if matches!(&self.peek()?.kind, Kind::Name(name) if name == "else") {
+            self.take()?;
+            if self.allow_calls && matches!(&self.peek()?.kind, Kind::Name(name) if name == "if") {
+                let offset = self.take()?.offset;
+                let kind = self.loop_if(depth + 1)?;
+                vec![LoopStmt { offset, kind }]
+            } else {
+                self.loop_body(depth + 1)?
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(LoopKind::If { condition, yes, no })
+    }
+
     fn loop_body(&mut self, depth: u8) -> Result<Vec<LoopStmt>, Error> {
         if depth >= 64 {
             return Err(Error::new(self.peek()?.offset, "loop block nesting limit"));
@@ -114,32 +137,17 @@ impl Parser<'_> {
                     self.take()?;
                     LoopKind::Repeat(self.loop_body(depth + 1)?)
                 }
-                Kind::Name(ref name) if name == "while" || name == "if" => {
-                    let is_while = name == "while";
+                Kind::Name(ref name) if name == "while" => {
                     self.take()?;
                     self.sym(b'(')?;
                     let condition = self.loop_condition()?;
                     self.sym(b')')?;
-                    let branch = self.loop_body(depth + 1)?;
-                    if is_while {
-                        LoopKind::While {
-                            condition,
-                            body: branch,
-                        }
-                    } else {
-                        let no = if matches!(&self.peek()?.kind, Kind::Name(name) if name == "else")
-                        {
-                            self.take()?;
-                            self.loop_body(depth + 1)?
-                        } else {
-                            Vec::new()
-                        };
-                        LoopKind::If {
-                            condition,
-                            yes: branch,
-                            no,
-                        }
-                    }
+                    let body = self.loop_body(depth + 1)?;
+                    LoopKind::While { condition, body }
+                }
+                Kind::Name(ref name) if name == "if" => {
+                    self.take()?;
+                    self.loop_if(depth)?
                 }
                 Kind::Name(ref name) if name == "return" => {
                     self.take()?;
@@ -158,8 +166,30 @@ impl Parser<'_> {
                 }
                 Kind::Name(name) => {
                     self.take()?;
+                    let operator = self.peek()?;
+                    let compound = match operator.kind {
+                        Kind::Symbol(op @ (b'+' | b'-' | b'*' | b'/' | b'%'))
+                            if self.allow_calls
+                                && self.tokens.get(self.pos + 1).is_some_and(|next| {
+                                    next.kind == Kind::Symbol(b'=')
+                                        && next.offset == operator.offset + 1
+                                }) =>
+                        {
+                            Some((op, operator.offset))
+                        }
+                        _ => None,
+                    };
+                    if compound.is_some() {
+                        self.take()?;
+                    }
                     self.sym(b'=')?;
-                    let value = self.expr(0, 0)?;
+                    let value = if let Some((op, offset)) = compound {
+                        let lhs = self.node(Expr::Name(name.clone()), token.offset);
+                        let rhs = self.expr(0, 0)?;
+                        self.node(Expr::Binary(op, lhs, rhs), offset)
+                    } else {
+                        self.expr(0, 0)?
+                    };
                     self.sym(b';')?;
                     LoopKind::Assign(name, value)
                 }

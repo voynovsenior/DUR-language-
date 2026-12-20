@@ -78,6 +78,23 @@ arguments remain read-only and both explicit invocation paths use the
 same control flow. Old loop-source commands do not admit this new form.
 See [ADR 0204](../adr/0204-dur3-unconditional-source-loops.md).
 
+### `DUR-TRANSACTION-UPDATES`
+
+Adjacent `+=`, `-=`, `*=`, `/=` and `%=` are exact shorthand for
+checked updates of a named mutable state slot. The current value is read
+before the right operand is evaluated, and a store follows only a
+successful operation. The read-only argument verifier treats them as
+ordinary stores. Split operator spellings, assignments to immutable names
+and unadmitted operators are rejected.
+
+### `DUR-TRANSACTION-CHAIN`
+
+An `else if` tail has the effect and metering of an explicitly nested
+`if` in an `else` block. After a match, later conditions and their
+bodies are skipped. Both shorthands preserve the wire format and do not extend
+the earlier portable source commands. See
+[ADR 0205](../adr/0205-dur3-compound-assignments-and-else-if.md).
+
 ### `DUR-TRANSACTION-LEGACY`
 
 Legacy integer-only source and its selected golden DUR3 bytes remain

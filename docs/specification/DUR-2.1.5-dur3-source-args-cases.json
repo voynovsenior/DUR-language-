@@ -10,7 +10,9 @@
     "DUR-TRANSACTION-PREFLIGHT",
     "DUR-TRANSACTION-ROLLBACK",
     "DUR-TRANSACTION-LEGACY",
-    "DUR-TRANSACTION-REPEAT"
+    "DUR-TRANSACTION-REPEAT",
+    "DUR-TRANSACTION-UPDATES",
+    "DUR-TRANSACTION-CHAIN"
   ],
   "cases": [
     {
@@ -2723,6 +2725,162 @@
           "after": null,
           "receipt": null,
           "error": "DUR: read-only DUR3 argument slot 1 written at instruction 7, byte 63\n"
+        }
+      ]
+    },
+    {
+      "id": "tx-update-staged-args-commit-and-one-fuel-short",
+      "rule": "DUR-TRANSACTION-UPDATES",
+      "source": "int main(mut int balance,int delta){balance+=delta;return balance;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            2
+          ],
+          "fuel": 5,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 5,
+            "offset": 41,
+            "fuel_used": 5
+          },
+          "error": null
+        },
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            2
+          ],
+          "fuel": 6,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 6
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-update-split-operator-rejects",
+      "rule": "DUR-TRANSACTION-UPDATES",
+      "source": "int main(mut int x){x + = 1;return x;}",
+      "source_error": "DUR: byte 22: unexpected token\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-update-readonly-argument-rejects-before-execution",
+      "rule": "DUR-TRANSACTION-UPDATES",
+      "source": "int main(mut int balance, mut int delta){balance+=delta;delta+=1;return balance;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            2
+          ],
+          "fuel": 40,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: read-only DUR3 argument slot 1 written at instruction 7, byte 59\n"
+        }
+      ]
+    },
+    {
+      "id": "tx-else-if-selects-one-branch-and-skips-untaken-trap",
+      "rule": "DUR-TRANSACTION-CHAIN",
+      "source": "int main(mut int balance, int mode, int zero){if(mode == 1){balance+=2;}else if(mode == 2){balance*=3;}else{balance/=zero;}return balance;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            14,
+            1,
+            0
+          ],
+          "args": null,
+          "fuel": 200,
+          "prior": null,
+          "after": [
+            16,
+            1,
+            0
+          ],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 16,
+            "fuel_used": 18
+          },
+          "error": null
+        },
+        {
+          "state": [
+            14,
+            2,
+            0
+          ],
+          "args": null,
+          "fuel": 200,
+          "prior": null,
+          "after": [
+            42,
+            2,
+            0
+          ],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 42,
+            "fuel_used": 26
+          },
+          "error": null
+        },
+        {
+          "state": [
+            14,
+            3,
+            0
+          ],
+          "args": null,
+          "fuel": 200,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "rolled_back",
+            "trap": 3,
+            "pc": 38,
+            "offset": 302,
+            "fuel_used": 23
+          },
+          "error": null
         }
       ]
     }

@@ -1,0 +1,16 @@
+int main(mut int total, mut int pending, int chunk) {
+    loop {
+        if (pending <= 0) {
+            break;
+        } else if (chunk <= 0) {
+            return -1;
+        } else if (pending < chunk) {
+            total += pending;
+            pending = 0;
+        } else {
+            total += chunk;
+            pending -= chunk;
+        }
+    }
+    return total;
+}

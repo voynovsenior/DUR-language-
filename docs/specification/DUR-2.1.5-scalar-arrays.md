@@ -2,13 +2,16 @@
 
 Partial rule inventory for the ordinary native profile in
 [ADR 0084](../adr/0084-verified-native-scalar-arrays.md) and
-[ADR 0089](../adr/0089-verified-indexed-array-mutation.md). It specifies
+[ADR 0089](../adr/0089-verified-indexed-array-mutation.md), with the exact
+item set recorded in [ADR 0207](../adr/0207-fixed-array-scalar-width-contract.md).
+It specifies
 one-dimensional arrays, not general aggregates or an ABI.
 
 ### `DUR-ARRAY-SHAPE`
 
-An array has exactly 1–64 elements of one scalar type: int (including its
-int64 spelling), bool, float64 or char. Its type preserves both item type and
+An array has exactly 1–64 elements of one scalar type: any ordinary
+signed or unsigned integer width (including the `int` spelling for
+`int64`), `float32`, `float64`, `bool` or `char`. Its type preserves both item type and
 width. Zero-length, oversized, mixed-type and non-scalar arrays do not
 qualify. Arrays do not have implicit element conversions or scalar equality.
 
@@ -51,8 +54,8 @@ operand's evaluation or trap.
 
 ### `DUR-ARRAY-GET`
 
-`array_get(array, index)` accepts a fixed `int`, `bool`, `float64` or `char`
-array and an `int` index. It returns `Some(item)` for a valid
+`array_get(array, index)` accepts any fixed scalar array shape admitted
+above and an `int` index. It returns `Some(item)` for a valid
 element position and `None` if the index is negative or at least the width.
 The operands evaluate once, array before index, including when invalid
 coordinates produce `None`. This is a read of a copied scalar and
@@ -83,6 +86,7 @@ The stable-format fixtures exercise the source and package CLI, including
 exact type/load diagnostics with an empty PATH and real debug/speed
 binaries. Run `python3 tools/release/native_draft215.py --tranche scalar-arrays --compiler /path/to/dur-next`.
 The separate `cargo test --locked --test fixed_arrays215` lane checks
-actual renderer selection, negative deterministic admissions, and
+actual renderer selection across all 15 distinct scalar item types (both
+`int` and `int64` spell the same type), negative deterministic admissions, and
 debug/speed/size execution against forced checked-AST witnesses.
 Neither is release authorization.

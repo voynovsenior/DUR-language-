@@ -399,3 +399,87 @@ fn character_scalars_remain_distinct_and_round_trip_through_verified_sums() {
         );
     }
 }
+
+#[test]
+fn every_ordinary_fixed_array_item_preserves_exact_values_in_both_renderers() {
+    let d = Fixture::new();
+    let mut verified = String::new();
+    let mut fallback = String::from("struct Guard{bool ok;Option<Option<int>> ast_only;}");
+    let test_values = [
+        ("int", "-9223372036854775808", "9223372036854775807"),
+        ("int8", "-128", "127"),
+        ("int16", "-32768", "32767"),
+        ("int32", "-2147483648", "2147483647"),
+        (
+            "int128",
+            "-170141183460469231731687303715884105728",
+            "170141183460469231731687303715884105727",
+        ),
+        ("uint8", "0", "255"),
+        ("uint16", "0", "65535"),
+        ("uint32", "0", "4294967295"),
+        ("uint64", "0", "18446744073709551615"),
+        ("uint128", "0", "340282366920938463463374607431768211455"),
+        (
+            "uint256",
+            "0",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        ),
+        ("float32", "-1.5", "2.5"),
+        ("float64", "-1.5", "2.5"),
+        ("bool", "true", "false"),
+        ("char", "'x'", "'я'"),
+    ];
+    let mut names = Vec::new();
+    for (item, first, last) in test_values {
+        let name = format!("probe_{item}");
+        names.push(name.clone());
+        let body = format!(
+            "{item} first={first};{item} last={last};mut {item}[2] a=[first,last];{item}[2] saved=a;\
+            a[0]=last;\
+            match(array_get(a,0)){{Option::None=>{{return 0;}},Option::Some(x)=>{{\
+                if(x!=last || saved[0]!=first || a[1]!=last){{return 0;}}\
+            }}}}\
+            match(array_get(saved,-1)){{Option::Some(_) =>{{return 0;}},Option::None=>{{return 1;}}}}"
+        );
+        verified.push_str(&format!("int {name}(){{if(true){{{body}}}return 0;}}"));
+        fallback.push_str(&format!(
+            "int {name}(){{if((Guard{{ok:true,ast_only:Option<Option<int>>::None}}).ok){{{body}}}return 0;}}"
+        ));
+    }
+    let trailer = format!(
+        "int main(){{return {};}}",
+        names
+            .iter()
+            .map(|name| format!("{name}()"))
+            .collect::<Vec<_>>()
+            .join("+")
+    );
+    verified.push_str(&trailer);
+    fallback.push_str(&trailer);
+    d.put("main.dur", &verified);
+    d.put("reference.dur", &fallback);
+    let ir = d.rust("main.dur");
+    let ast = d.rust("reference.dur");
+    for name in &names {
+        assert!(projects(&ir, name), "{name} did not select verified IR");
+        assert!(!projects(&ast, name), "{name} did not force checked AST");
+    }
+    for profile in ["debug", "speed", "size"] {
+        // Both independently emitted binaries run; only their pinned build
+        // dependencies are shared within the compiler's private batch.
+        let out = d.cli(
+            &[
+                "run-batch",
+                "--profile",
+                profile,
+                "main.dur",
+                "reference.dur",
+            ],
+            false,
+        );
+        assert!(out.status.success(), "{profile}: {out:?}");
+        assert_eq!(out.stdout, b"15\n15\n", "{profile}: {out:?}");
+        assert!(out.stderr.is_empty(), "{profile}: {out:?}");
+    }
+}

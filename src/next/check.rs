@@ -453,7 +453,7 @@ impl<'a> Checker<'a> {
                     .map(|layout| layout.cells)
                     .ok_or_else(|| format!("unknown type: {name}"))
             }
-            _ => Err("arrays need 1..=64 int, float64, bool or char elements".into()),
+            _ => Err("arrays need 1..=64 elements of one integer, float32, float64, bool or char type".into()),
         }
     }
 
@@ -957,7 +957,7 @@ impl<'a> Checker<'a> {
                 }
                 let first = self.expr(&values[0])?;
                 if !scalar(&first) {
-                    return Err("array elements must be int, float64, bool or char".into());
+                    return Err("array elements must be integer, float32, float64, bool or char".into());
                 }
                 for v in &values[1..] {
                     require(&self.expr(v)?, &first, "array element")?;
@@ -977,7 +977,7 @@ impl<'a> Checker<'a> {
                 };
                 if !scalar(&item) {
                     return Err(
-                        "array_get requires int, float64, bool or char array elements".into(),
+                        "array_get requires integer, float32, float64, bool or char array elements".into(),
                     );
                 }
                 require(&self.expr(index)?, &Type::Int, "array_get index")?;

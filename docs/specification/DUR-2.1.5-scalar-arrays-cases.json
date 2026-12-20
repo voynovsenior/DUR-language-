@@ -126,7 +126,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: arrays need 1..=64 int, float64, bool or char elements"
+        "message": "main: arrays need 1..=64 elements of one integer, float32, float64, bool or char type"
       }
     },
     {
@@ -152,7 +152,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: array elements must be int, float64, bool or char"
+        "message": "main: array elements must be integer, float32, float64, bool or char"
       }
     },
     {
@@ -218,7 +218,7 @@
       },
       "expected": {
         "stage": "type",
-        "message": "main: array elements must be int, float64, bool or char"
+        "message": "main: array elements must be integer, float32, float64, bool or char"
       }
     },
     {
@@ -645,6 +645,58 @@
         "exit": 0,
         "stdout": "42\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "array-literal-keeps-wide-integer-width",
+      "rule": "DUR-ARRAY-LITERAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint256 w=1;uint128 n=2;uint256[2] a=[w,n];return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in array element: expected Uint256, found Wide(U128)"
+      }
+    },
+    {
+      "id": "array-literal-keeps-floating-width",
+      "rule": "DUR-ARRAY-LITERAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 s=1.5;float64 d=2.5;float32[2] a=[s,d];return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in array element: expected Float32, found Float"
+      }
+    },
+    {
+      "id": "array-get-keeps-exact-wide-result",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint256 w=1;uint256[1] a=[w];Option<uint128> item=array_get(a,0);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer item: expected Option(Wide(U128)), found Option(Uint256)"
+      }
+    },
+    {
+      "id": "array-get-rejects-narrow-integer-index",
+      "rule": "DUR-ARRAY-GET",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint8 v=42;uint8[1] a=[v];uint8 index=0;Option<uint8> item=array_get(a,index);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in array_get index: expected Int, found Narrow(U8)"
       }
     }
   ]

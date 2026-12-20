@@ -707,13 +707,22 @@ pub(super) fn load_for_c_abi(entry: &Path, command: &'static str) -> Result<Prog
         .map_err(|why| why.message)
 }
 
-pub(super) fn load_cached(
+#[cfg(test)]
+fn load_cached(
     entry: &Path,
     cache: &mut ParseCache,
 ) -> (Result<Option<Program>, LoadError>, CheckCacheStats) {
+    load_cached_overlays(entry, cache, overlays::Buffers::new())
+}
+
+pub(super) fn load_cached_overlays(
+    entry: &Path,
+    cache: &mut ParseCache,
+    source_overlays: overlays::Buffers,
+) -> (Result<Option<Program>, LoadError>, CheckCacheStats) {
     cache.stats = CheckCacheStats::default();
     let result =
-        gather_project(entry, None, BTreeMap::new(), Some(cache), None, overlays::Buffers::new()).and_then(|mut project| {
+        gather_project(entry, None, BTreeMap::new(), Some(cache), None, source_overlays).and_then(|mut project| {
             let graph = project.graph.take();
             if project
                 .cache

@@ -43,6 +43,7 @@ DEV_215_FILES = (
     "docs/adr/0218-canonical-wide-integer-decimal-text.md",
     "docs/adr/0219-return-type-diagnostic-ranges.md",
     "docs/adr/0220-bounded-reachable-source-overlays.md",
+    "docs/adr/0221-cached-project-overlay-sessions.md",
     "docs/specification/DUR-2.1.5-portable-text.md",
     "docs/specification/DUR-2.1.5-ordinary-values.md",
     "docs/specification/DUR-2.1.5-ordinary-floating.ebnf",

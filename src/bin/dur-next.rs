@@ -157,10 +157,26 @@ fn check_session(
         if index == MAX_REQUESTS {
             return Err("check-session: request limit (4096)".into());
         }
-        if !matches!(line.as_slice(), b"check\n" | b"check\r\n") {
+        let ((report, _passed), stats) = if matches!(line.as_slice(), b"check\n" | b"check\r\n") {
+            session.check_json(entry)
+        } else if let Some(size) = line.strip_prefix(b"overlay ").and_then(|s| s.strip_suffix(b"\n")) {
+            if size.is_empty() || size[0] == b'0' || !size.iter().all(u8::is_ascii_digit) {
+                return Err("check-session: expected a canonical overlay frame length".into());
+            }
+            let size: usize = std::str::from_utf8(size)?.parse()?;
+            if size > durc::next::MAX_PROJECT_OVERLAY_FRAME_BYTES {
+                return Err("check-session: overlay frame byte limit".into());
+            }
+            let mut frame = Read::by_ref(input).take(size as u64);
+            let result = session.check_project_overlays_json(entry, &mut frame);
+            io::copy(&mut frame, &mut io::sink())?;
+            if frame.limit() != 0 {
+                return Err("check-session: truncated overlay frame".into());
+            }
+            result
+        } else {
             return Err("check-session: expected one check line".into());
-        }
-        let ((report, _passed), stats) = session.check_json(entry);
+        };
         writeln!(
             output,
             "{{\"schema\":1,\"cache\":{{\"hits\":{},\"misses\":{},\"files\":{},\"source_bytes\":{}}},\"report\":{report}}}",

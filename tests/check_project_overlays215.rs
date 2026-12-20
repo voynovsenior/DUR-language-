@@ -137,3 +137,85 @@ fn reachable_overlay_cannot_replace_a_nonregular_or_redirected_source() {
     assert!(!ok && report.contains("expected a regular source file"), "{report}");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn overlay_session_reuses_exact_snapshots_and_recovers_after_a_bad_inner_frame() {
+    let root = temp_dir::reserve("dur-project-overlay-session");
+    let entry = root.join("main.dur");
+    let provider = root.join("values.dur");
+    let saved = b"module app scoped;import values;int main(){return values.answer();}";
+    let stable_provider = b"module values;pub int answer(){return 42;}";
+    fs::write(&entry, saved).unwrap();
+    fs::write(&provider, stable_provider).unwrap();
+    let unsaved_entry = b"module app scoped;import values;int main(){return values.answer(42);}";
+    let good = frame(&[
+        ("main.dur", unsaved_entry),
+        ("values.dur", b"module values;pub int answer(int n){return n;}"),
+    ]);
+    let rejected = frame(&[
+        ("main.dur", unsaved_entry),
+        ("values.dur", b"module values;pub int answer(int n){return false;}"),
+    ]);
+    let invalid = b"DUR-OVERLAY-1\nvalues.dur\t00\ninvalid trailing bytes";
+    let mut request = b"check\n".to_vec();
+    for payload in [&good[..], &good, &rejected, invalid, &good] {
+        writeln!(&mut request, "overlay {}", payload.len()).unwrap();
+        request.extend_from_slice(payload);
+    }
+    request.extend_from_slice(b"check\r\n");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .args(["check-session"])
+        .arg(&entry)
+        .env("PATH", root.join("no-tools"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&request).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 7, "{stdout}");
+    for (line, hits, misses, ok) in [
+        (lines[0], 0, 2, true), (lines[1], 0, 2, true), (lines[2], 2, 0, true),
+        (lines[3], 1, 1, false), (lines[4], 0, 0, false), (lines[5], 0, 2, true),
+        (lines[6], 0, 2, true),
+    ] {
+        assert!(line.contains(&format!(r#""hits":{hits},"misses":{misses}"#)), "{line}");
+        assert!(line.contains(&format!(r#""ok":{ok}"#)), "{line}");
+    }
+    assert!(lines[3].contains("type mismatch in return"));
+    assert!(lines[4].contains("overlay byte length must be canonical"));
+    assert_eq!(fs::read(&entry).unwrap(), saved);
+    assert_eq!(fs::read(&provider).unwrap(), stable_provider);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn overlay_session_refuses_oversized_or_truncated_outer_frames() {
+    let root = temp_dir::reserve("dur-project-overlay-session-frame-limit");
+    let entry = root.join("main.dur");
+    fs::write(&entry, b"int main(){return 42;}").unwrap();
+    for (input, message) in [
+        ("overlay 9999999\n", "overlay frame byte limit"),
+        ("overlay 015\nDUR-OVERLAY-1\n", "canonical overlay frame length"),
+        ("overlay 50\nDUR-OVERLAY-1\n", "truncated overlay frame"),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+            .arg("check-session")
+            .arg(&entry)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains(message), "{result:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

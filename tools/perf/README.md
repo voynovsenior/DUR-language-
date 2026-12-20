@@ -235,8 +235,11 @@ Every warm check must agree with the fresh CLI (including the exact stale
 consumer error). The fixture requires a single syntax-cache miss at every
 edit and no misses on an unchanged request. It does not measure native
 code generation or claim general incremental type-checking or a verified
-release performance budget. The dev performance workflow retains its
-observations separately.
+release performance budget. Add `--project-frames` to send those same
+changes as unsaved project overlays. The fresh comparison then uses a
+new project-overlay process for each frame, while the session reuses
+unchanged syntax. The runner also verifies that the saved files did not
+change. The dev performance workflow retains the two observations separately.
 
 ### Direct scalar native backends
 

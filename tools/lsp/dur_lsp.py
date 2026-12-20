@@ -153,41 +153,47 @@ class Checker:
         self.command = [str(compiler), "check-session", str(entry)]
         self.child = None
 
-    def close(self):
+    def close(self, *, terminate=False):
         if self.child is not None:
-            self.child.stdin.close()
+            child, self.child = self.child, None
+            if terminate and child.poll() is None:
+                child.kill()
             try:
-                self.child.wait(timeout=2)
+                child.stdin.close()
+            except OSError:
+                pass
+            try:
+                child.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                self.child.kill()
-                self.child.wait()
-            self.child.stdout.close()
-            self.child = None
+                child.kill()
+                child.wait()
+            child.stdout.close()
 
     def _start(self):
         self.child = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL)
 
-    def check(self):
+    def check(self, frame=None):
         if self.child is None or self.child.poll() is not None:
             self.close()
             self._start()
         reply = queue.Queue(1)
-        # Keep a process-local bounded timeout even if the native checker fails
-        # unexpectedly. A bound on the compiler's input is not a time bound.
         process = self.child
+        payload = b"check\n" if frame is None else b"overlay %d\n" % len(frame) + frame
 
-        def read_result():
+        def exchange():
             try:
+                process.stdin.write(payload)
+                process.stdin.flush()
                 reply.put(process.stdout.readline(MAX_CHECK_REPLY + 1))
             except OSError as err:
                 reply.put(err)
 
         try:
-            process.stdin.write(b"check\n")
-            process.stdin.flush()
-            reader = threading.Thread(target=read_result, daemon=True)
-            reader.start()
+            # Put writes as well as reads behind the timeout: a large
+            # overlay can fill a compiler pipe if the child is unresponsive.
+            worker = threading.Thread(target=exchange, daemon=True)
+            worker.start()
             line = reply.get(timeout=IO_SECONDS)
             if isinstance(line, OSError):
                 raise line
@@ -201,7 +207,7 @@ class Checker:
                 raise ValueError("invalid checker report")
             return report
         except (OSError, ValueError, UnicodeError, queue.Empty):
-            self.close()
+            self.close(terminate=True)
             raise ValueError("local DUR checker unavailable") from None
 
 
@@ -373,7 +379,7 @@ def diagnostic(entry, root, report, overlay=None, *, project_overlays=None):
 
 def serve(incoming, outgoing, checker, entry, root):
     initialized, stopping, last = False, False, None
-    pull = formatting = project_overlay = False
+    pull = formatting = project_overlay = project_session = False
     documents = {}
     entry_snapshot_key = None
     while True:
@@ -393,6 +399,7 @@ def serve(incoming, outgoing, checker, entry, root):
             requests = get_object(get_object(client, "textDocument"), "diagnostic")
             interfaces = supported_interfaces(checker.command[0])
             project_overlay = "check_project_overlay_json" in interfaces
+            project_session = project_overlay and "check_project_overlay_session" in interfaces
             pull = type(requests) is dict and (project_overlay or "check_overlay_json" in interfaces)
             formatting = "format_stdin" in interfaces
             capabilities = {
@@ -453,8 +460,12 @@ def serve(incoming, outgoing, checker, entry, root):
             try:
                 if project_overlay:
                     overlays = linked_buffers(entry, root, documents)
-                    report = (check_overlay(checker.command[0], entry, project_frame(entry, overlays),
-                                            project=True) if overlays else checker.check())
+                    if not overlays:
+                        report = checker.check()
+                    else:
+                        frame = project_frame(entry, overlays)
+                        report = (checker.check(frame) if project_session
+                                  else check_overlay(checker.command[0], entry, frame, project=True))
                     current = diagnostic(entry, root, report, project_overlays=overlays)
                 else:
                     overlay = snapshot[1].encode("utf-8") if snapshot is not None else None

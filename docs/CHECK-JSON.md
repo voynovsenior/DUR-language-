@@ -97,7 +97,9 @@ snapshots of reachable dependencies, in the byte format described by
 [ADR 0220](adr/0220-bounded-reachable-source-overlays.md). It checks them
 against the same saved import policy and never writes buffers to disk.
 Pull diagnostics in the editor use this interface when advertised,
-falling back to the single-entry command with earlier compilers.
+using a persistent [overlay session](adr/0221-cached-project-overlay-sessions.md)
+when advertised and falling back to the single-entry command with earlier
+compilers.
 
 ## Deterministic admission
 

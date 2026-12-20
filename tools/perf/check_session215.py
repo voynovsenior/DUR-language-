@@ -12,13 +12,15 @@ import threading
 import time
 
 from bench import digest, measurement
-from edit_workload215 import ENTRY, PROVIDER, make_corpus, no_toolchain, unique, write_revision
+from edit_workload215 import ENTRY, PROVIDER, changed, make_corpus, no_toolchain, unique, write_revision
 
 
-def fresh(compiler, cwd, env):
+def fresh(compiler, cwd, env, frame=None):
+    command = "check-json" if frame is None else "check-project-overlay-json"
+    source = {"stdin": subprocess.DEVNULL} if frame is None else {"input": frame}
     start = time.perf_counter_ns()
-    run = subprocess.run([compiler, "check-json", ENTRY], cwd=cwd, env=env,
-                         stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    run = subprocess.run([compiler, command, ENTRY], cwd=cwd, env=env,
+                         capture_output=True, timeout=30, **source)
     elapsed = (time.perf_counter_ns() - start) / 1e6
     reply = json.loads(run.stdout, object_pairs_hook=unique)
     if run.stderr or run.returncode != (0 if reply["ok"] else 1):
@@ -39,9 +41,10 @@ class Client:
         for line in self.process.stdout:
             self.replies.put((time.perf_counter_ns(), line), timeout=30)
 
-    def check(self):
+    def check(self, frame=None):
+        request = b"check\n" if frame is None else b"overlay %d\n" % len(frame) + frame
         start = time.perf_counter_ns()
-        self.process.stdin.write(b"check\n")
+        self.process.stdin.write(request)
         self.process.stdin.flush()
         try:
             stop, line = self.replies.get(timeout=30)
@@ -99,7 +102,14 @@ def make_large_corpus():
     return files, body, signature
 
 
-def run(compiler, modules, samples, directory, *, large=False, commit=None):
+def project_frame(base, revision):
+    return b"DUR-OVERLAY-1\n" + b"".join(
+        name.encode() + b"\t" + str(len(revision[name])).encode("ascii") + b"\n" + revision[name]
+        for name in changed(base, revision)
+    )
+
+
+def run(compiler, modules, samples, directory, *, large=False, commit=None, project_frames=False):
     if commit is not None and not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("--compiler-commit requires a full lowercase commit SHA")
     identity = {"sha256": digest(compiler), "operator_reported_commit": commit}
@@ -115,26 +125,32 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None):
     timings = {name: {"fresh": [], "session": []} for name in STAGES}
     caches = {}
     files = len(base)
+    def activate(revision, previous):
+        if project_frames:
+            return project_frame(base, revision)
+        write_revision(directory, revision, previous)
+        return None
+
     try:
-        initial = client.check()
+        initial = client.check(project_frame(base, base) if project_frames else None)
         if initial[1]["ok"] is not True or initial[2]["misses"] != files:
             raise ValueError(f"initial cache observation differs from fixture: {initial!r}")
         current = base
         for seq in range(samples):
             if current is not base:
-                write_revision(directory, base, current)
+                buffer = activate(base, current)
                 current = base
-                if client.check()[1]["ok"] is not True:
+                if client.check(buffer)[1]["ok"] is not True:
                     raise ValueError("reset to initial source did not check")
             for label, revision in stages.items():
-                write_revision(directory, revision, current)
+                buffer = activate(revision, current)
                 current = revision
                 if seq % 2:
-                    cold = fresh(compiler, directory, env)
-                    warm = client.check()
+                    cold = fresh(compiler, directory, env, buffer)
+                    warm = client.check(buffer)
                 else:
-                    warm = client.check()
-                    cold = fresh(compiler, directory, env)
+                    warm = client.check(buffer)
+                    cold = fresh(compiler, directory, env, buffer)
                 delta = 0 if label == "unchanged" else 1
                 expected_ok = label != "stale_signature"
                 if warm[1] != cold[1] or warm[1]["ok"] is not expected_ok:
@@ -151,6 +167,8 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None):
                 caches[label] = warm[2]
     finally:
         client.close()
+    if project_frames and any((directory / name).read_bytes() != data for name, data in base.items()):
+        raise ValueError("project overlay benchmark changed saved source")
     if digest(compiler) != identity["sha256"]:
         raise ValueError("measured compiler changed during the run")
     return {
@@ -162,6 +180,7 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None):
         "source_bytes": sum(map(len, base.values())),
         "source_lines": sum(data.count(b"\n") for data in base.values()),
         "samples": samples,
+        **({"mode": "project-overlay-frames"} if project_frames else {}),
         "cache": caches,
         "timings_ms": {
             name: {mode: measurement(raw) for mode, raw in values.items()}
@@ -179,6 +198,7 @@ def main():
     fixture = parser.add_mutually_exclusive_group()
     fixture.add_argument("--modules", type=int)
     fixture.add_argument("--large", action="store_true", help="check 100,000 assignment lines in 51 files")
+    parser.add_argument("--project-frames", action="store_true", help="send edits as unsaved buffers")
     parser.add_argument("--samples", type=int, default=20)
     args = parser.parse_args()
     modules = 24 if args.modules is None else args.modules
@@ -187,7 +207,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="dur-215-check-session-") as tmp:
             report = run(args.compiler.resolve(strict=True), modules, args.samples, Path(tmp),
-                         large=args.large, commit=args.compiler_commit)
+                         large=args.large, commit=args.compiler_commit, project_frames=args.project_frames)
         print(json.dumps(report, sort_keys=True))
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         print(json.dumps({"error": str(err), "stable_release_verified": False}, sort_keys=True))

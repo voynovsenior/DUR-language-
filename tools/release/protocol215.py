@@ -13,7 +13,7 @@ import spec_matrix as checker
 
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
-    "dur-next": {"check_json", "check_primary_range", "check_metrics_json", "check_batch_json", "check_overlay_json", "check_project_overlay_json", "package_check_json", "deterministic_native",
+    "dur-next": {"check_json", "check_primary_range", "check_metrics_json", "check_batch_json", "check_overlay_json", "check_project_overlay_json", "check_project_overlay_session", "package_check_json", "deterministic_native",
                  "check_deterministic_json", "package_check_deterministic_json", "format_stdin",
                  "c_abi", "c_word_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
@@ -232,6 +232,19 @@ def check_project_overlays(compiler, folder, env):
     checker.validate_diagnostic_fields(diagnostic, "type")
     checker.need(diagnostic["primary"] == {"file": "values.dur", "start": start, "end": start+5},
                  "dependency diagnostic did not use the unsaved byte positions")
+    frame = (b"DUR-OVERLAY-1\nmain.dur\t" + str(len(unsaved_entry)).encode("ascii") + b"\n"
+             + unsaved_entry + b"values.dur\t" + str(len(unsaved_provider.encode())).encode("ascii")
+             + b"\n" + unsaved_provider.encode())
+    request = b"overlay %d\n" % len(frame) + frame
+    session = subprocess.run([compiler, "check-session", entry], input=request * 2,
+                             cwd=folder, env=env, capture_output=True, timeout=15, check=False)
+    checker.need(session.returncode == 0 and not session.stderr, "project overlay session failed")
+    replies = [checker.parse(line.decode("utf-8")) for line in session.stdout.splitlines()]
+    checker.need(len(replies) == 2, "wrong project overlay session response count")
+    for item, hits, misses in zip(replies, (0, 2), (2, 0), strict=True):
+        checker.need(item["report"] == {"ok": True, "diagnostic": None}
+                     and item["cache"]["hits"] == hits and item["cache"]["misses"] == misses,
+                     "wrong overlay report or exact-snapshot cache reuse")
     checker.need(entry.read_bytes() == saved_entry and provider.read_bytes() == saved_provider,
                  "project overlay wrote a source file")
 

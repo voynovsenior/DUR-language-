@@ -1,7 +1,7 @@
 import re
 import unittest
 
-from check_session215 import LARGE_STATEMENTS_PER_FILE, make_large_corpus
+from check_session215 import LARGE_STATEMENTS_PER_FILE, make_large_corpus, project_frame
 from edit_workload215 import ENTRY, PROVIDER, changed
 
 
@@ -15,6 +15,12 @@ class CheckSessionCorpus(unittest.TestCase):
                   for name, source in base.items() if name != ENTRY}
         self.assertEqual(set(counts.values()), {LARGE_STATEMENTS_PER_FILE})
         self.assertEqual(sum(counts.values()), 100_000)
+
+    def test_overlay_frame_contains_only_changed_files_and_byte_lengths(self):
+        base = {"main.dur": b"saved", "lib/a.dur": b"saved2"}
+        new = {**base, "lib/a.dur": "🦀\n".encode()}
+        self.assertEqual(project_frame(base, new), b"DUR-OVERLAY-1\nlib/a.dur\t5\n" + "🦀\n".encode())
+        self.assertEqual(project_frame(base, base), b"DUR-OVERLAY-1\n")
 
     def test_large_edits_modify_only_the_intended_sources(self):
         base, body, signature = make_large_corpus()

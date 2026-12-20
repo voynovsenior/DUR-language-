@@ -146,6 +146,9 @@ fn check_file_with_stage(entry: &Path) -> Result<(), Failure> {
     check_program(&mut program)
 }
 
+/// Maximum byte count for one explicitly framed project overlay request.
+pub const MAX_PROJECT_OVERLAY_FRAME_BYTES: usize = overlays::MAX_FRAME_BYTES;
+
 /// Per-request work in a long-lived syntax-cache session.
 pub use project::CheckCacheStats;
 
@@ -162,7 +165,30 @@ pub struct CheckSession {
 impl CheckSession {
     /// Return the ordinary check-json report and cache counters for this request.
     pub fn check_json(&mut self, entry: &Path) -> ((String, bool), CheckCacheStats) {
-        let (program, stats) = project::load_cached(entry, &mut self.syntax);
+        self.check_buffers(entry, overlays::Buffers::new())
+    }
+
+    /// Check one complete project overlay frame in this local syntax session.
+    pub fn check_project_overlays_json(
+        &mut self,
+        entry: &Path,
+        input: impl std::io::Read,
+    ) -> ((String, bool), CheckCacheStats) {
+        match overlays::read(input) {
+            Ok(buffers) => self.check_buffers(entry, buffers),
+            Err(message) => {
+                *self = Self::default();
+                (diagnostics::check_report(Err(Stage::Load.failure(message))), CheckCacheStats::default())
+            }
+        }
+    }
+
+    fn check_buffers(
+        &mut self,
+        entry: &Path,
+        buffers: overlays::Buffers,
+    ) -> ((String, bool), CheckCacheStats) {
+        let (program, stats) = project::load_cached_overlays(entry, &mut self.syntax, buffers);
         let report = match program {
             Ok(Some(mut program)) => {
                 let report = diagnostics::check_report(check_program(&mut program));

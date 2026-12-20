@@ -10,6 +10,7 @@ const MAGIC: &[u8] = b"DUR-OVERLAY-1\n";
 const MAX_BUFFERS: usize = 16;
 const MAX_PATH: usize = 2_048;
 const MAX_HEADER: usize = MAX_PATH + 7;
+pub(super) const MAX_FRAME_BYTES: usize = MAGIC.len() + MAX_BUFFERS * MAX_HEADER + PROJECT_BYTES;
 
 fn path(raw: &str) -> Option<PathBuf> {
     if raw.is_empty()

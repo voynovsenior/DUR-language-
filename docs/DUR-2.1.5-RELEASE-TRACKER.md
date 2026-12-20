@@ -32,3 +32,15 @@ stable eligibility, and every result leaves `publish_allowed` false.
 GitHub interfaces used: [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository),
 [attempt jobs](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt),
 and [run artifacts](https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts).
+
+## Draft fixture assertion gaps
+
+`python3 tools/release/draft_inventory215.py --commit "$COMMIT" --assertion-coverage`
+lists draft rules that do not yet have positive or negative assertions. Use
+`--include-witnesses` to see the case IDs as well. A native or hosted program
+with an expected nonzero exit is counted as a trap assertion, not a positive
+acceptance. Portable transaction rows are classified by their primary source
+assertion; the separate wire and runtime observations are not inferred from
+this summary. Some renderer boundaries require independent selection tests
+rather than compiler rejection. The report indexes declared assertions only;
+it does not run them, infer their normative applicability or verify a gate.

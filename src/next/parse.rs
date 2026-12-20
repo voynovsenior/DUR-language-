@@ -642,11 +642,13 @@ impl<'a> Parser<'a> {
         &mut self,
         kind: ContextNumeric,
         endings: &[Token<'a>],
+        infix_allowed: bool,
+        recursion: usize,
     ) -> Result<Option<Measured>, String> {
         let start = self.pos;
         let mut literal = start;
         while self.token_at(literal) == Token::Sym("(") {
-            self.guard_depth(literal - start + 1, "expression")?;
+            self.guard_depth(recursion + literal - start + 1, "expression")?;
             literal += 1;
         }
         let negative = matches!(kind, ContextNumeric::Narrow(_) | ContextNumeric::Wide(_) | ContextNumeric::Uint256 | ContextNumeric::Float32) && self.token_at(literal) == Token::Sym("-");
@@ -658,7 +660,8 @@ impl<'a> Parser<'a> {
             }
             end += 1;
         }
-        if !endings.contains(&self.token_at(end)) {
+        let next = self.token_at(end);
+        if !(endings.contains(&next) || infix_allowed && binary(next).is_some()) {
             return Ok(None);
         }
         if matches!(kind, ContextNumeric::Float32) {
@@ -739,7 +742,7 @@ impl<'a> Parser<'a> {
     fn contextual_value(&mut self, integer: Option<(ContextNumeric, bool)>) -> Result<Expr, String> {
         match integer {
             Some((kind, false)) => {
-                if let Some(value) = self.contextual_numeric_literal(kind, &[Token::Sym(";")])? {
+                if let Some(value) = self.contextual_numeric_literal(kind, &[Token::Sym(";")], false, 0)? {
                     return Ok(value.expr);
                 }
             }
@@ -1710,26 +1713,28 @@ impl<'a> Parser<'a> {
 
     fn constant_statement(&mut self) -> Result<Stmt, String> {
         let start = self.cursor().byte;
-        let ty = match self.take().token {
-            Token::Name("int" | "int64") => Type::Int,
-            Token::Name("bool") => Type::Bool,
-            Token::Name("char") => Type::Char,
-            Token::Name("float32") => Type::Float32,
-            Token::Name("float64") => Type::Float,
-            Token::Name("uint" | "uint64") => Type::UInt,
-            Token::Name("uint256") => Type::Uint256,
+        let explicit_type = match self.take().token {
+            Token::Name("auto") => None,
+            Token::Name("int" | "int64") => Some(Type::Int),
+            Token::Name("bool") => Some(Type::Bool),
+            Token::Name("char") => Some(Type::Char),
+            Token::Name("float32") => Some(Type::Float32),
+            Token::Name("float64") => Some(Type::Float),
+            Token::Name("uint" | "uint64") => Some(Type::UInt),
+            Token::Name("uint256") => Some(Type::Uint256),
             Token::Name(name) if WideInt::from_source(name).is_some() => {
-                Type::Wide(WideInt::from_source(name).expect("wide integer spelling"))
+                Some(Type::Wide(WideInt::from_source(name).expect("wide integer spelling")))
             }
             Token::Name(name) if NarrowInt::from_source(name).is_some() => {
-                Type::Narrow(NarrowInt::from_source(name).expect("narrow integer spelling"))
+                Some(Type::Narrow(NarrowInt::from_source(name).expect("narrow integer spelling")))
             }
             _ => return Err(error(start, "const local type must be a supported ordinary scalar")),
         };
         let name = self.name()?;
         self.sym("=")?;
         let at = self.cursor().byte;
-        let expr = self.contextual_value(numeric_context(&ty))?;
+        let context = explicit_type.as_ref().and_then(numeric_context).map(|(kind, _)| kind);
+        let expr = self.expr_with_numeric_context(1, 0, context)?.expr;
         self.sym(";")?;
         let resolver = |ident: &str| {
             self.binding_scopes
@@ -1742,6 +1747,7 @@ impl<'a> Parser<'a> {
         // arithmetic; this also checks short-circuited operands.
         let typed = constant::evaluate(&expr, &resolver, false)
             .map_err(|why| error(at, format!("const initializer: {why}")))?;
+        let ty = explicit_type.unwrap_or_else(|| typed.ty());
         if typed.ty() != ty {
             return Err(error(
                 at,
@@ -2059,9 +2065,100 @@ impl<'a> Parser<'a> {
     }
 
     fn expr(&mut self, min: u8, recursion: usize) -> Result<Measured, String> {
+        self.expr_with_numeric_context(min, recursion, None)
+    }
+
+    fn expr_with_numeric_context(
+        &mut self,
+        min: u8,
+        recursion: usize,
+        context: Option<ContextNumeric>,
+    ) -> Result<Measured, String> {
         self.guard_depth(recursion, "expression")?;
-        let start = self.take();
-        let mut left = match start.token {
+        let start = self.cursor();
+        let contextual = match context {
+            Some(kind) => self.contextual_numeric_literal(
+                kind,
+                &[Token::Sym(";"), Token::Sym(")"), Token::Sym(",")],
+                true,
+                recursion,
+            )?,
+            None => None,
+        };
+        let mut left = if let Some(value) = contextual {
+            value
+        } else {
+            let start = self.take();
+            self.prefix(start, recursion, context)?
+        };
+
+        // Member access, indexing and propagation bind more tightly than
+        // unary and infix expressions. Chain in source order.
+        loop {
+            let pos = self.cursor().byte;
+            if self.accept(Token::Sym(".")) {
+                if let Token::Int(field) = self.peek() {
+                    // A decimal literal followed immediately by a second dot
+                    // is malformed, not a tuple projection on that literal.
+                    if matches!(start.token, Token::Float(..))
+                        && start.end == pos
+                        && matches!(left.expr, Expr::Float(_))
+                    {
+                        return Err(error(pos, "malformed decimal literal"));
+                    }
+                    let token = self.take();
+                    if token.end - token.byte != 1 || !(0..MAX_TUPLE_ITEMS as i64).contains(&field) {
+                        return Err(error(token.byte, "tuple projection requires a decimal index from 0 to 7"));
+                    }
+                    left = Measured::new(Expr::TupleIndex(Box::new(left.expr), field as usize), left.depth+1,pos)?;
+                } else {
+                    let name = self.name()?;
+                    left = Measured::new(
+                        Expr::Field(Box::new(left.expr), name, self.range_since(start.byte)),
+                        left.depth + 1,
+                        pos,
+                    )?;
+                }
+            } else if self.accept(Token::Sym("[")) {
+                let idx = self.expr(1, recursion + 1)?;
+                self.sym("]")?;
+                left = Measured::new(
+                    Expr::Index(Box::new(left.expr), Box::new(idx.expr)),
+                    left.depth.max(idx.depth) + 1,
+                    pos,
+                )?;
+            } else if self.accept(Token::Sym("?")) {
+                left = Measured::new(Expr::Try(Box::new(left.expr)), left.depth + 1, pos)?;
+            } else {
+                break;
+            }
+        }
+
+        while let Some((precedence, kind, token_count)) = self.infix() {
+            if precedence < min {
+                break;
+            }
+            let pos = self.take().byte;
+            if token_count == 2 {
+                self.take();
+            }
+            let right = self.expr_with_numeric_context(precedence + 1, recursion + 1, context)?;
+            left = Measured::new(
+                Expr::Binary(kind, Box::new(left.expr), Box::new(right.expr)),
+                left.depth.max(right.depth) + 1,
+                pos,
+            )?;
+        }
+        Ok(left)
+    }
+
+    fn prefix(
+        &mut self,
+        start: Spanned<'a>,
+        recursion: usize,
+        context: Option<ContextNumeric>,
+    ) -> Result<Measured, String> {
+        Ok(match start.token {
             Token::Int(value) => Measured::leaf(Expr::Int(value)),
             Token::IntMinMagnitude | Token::UIntMagnitude(_) | Token::WideMagnitude(_) | Token::Uint256Magnitude(_) | Token::IntegerTooLarge => {
                 return Err(error(start.byte, "integer literal out of int64 range"));
@@ -2206,7 +2303,7 @@ impl<'a> Parser<'a> {
                     "!" => Unary::Not,
                     _ => Unary::BitNot,
                 };
-                let child = self.expr(11, recursion + 1)?;
+                let child = self.expr_with_numeric_context(11, recursion + 1, context)?;
                 Measured::new(
                     Expr::Unary(kind, Box::new(child.expr)),
                     child.depth + 1,
@@ -2214,72 +2311,18 @@ impl<'a> Parser<'a> {
                 )?
             }
             Token::Sym("[") => self.array_literal(start.byte, recursion, None)?,
-            Token::Sym("(") => self.group_or_tuple(start.byte, recursion)?,
+            Token::Sym("(") => self.group_or_tuple(start.byte, recursion, context)?,
             _ => return Err(error(start.byte, "expected expression")),
-        };
-
-        // Member access, indexing and propagation bind more tightly than
-        // unary and infix expressions. Chain in source order.
-        loop {
-            let pos = self.cursor().byte;
-            if self.accept(Token::Sym(".")) {
-                if let Token::Int(field) = self.peek() {
-                    // A decimal literal followed immediately by a second dot
-                    // is malformed, not a tuple projection on that literal.
-                    if matches!(start.token, Token::Float(..))
-                        && start.end == pos
-                        && matches!(left.expr, Expr::Float(_))
-                    {
-                        return Err(error(pos, "malformed decimal literal"));
-                    }
-                    let token = self.take();
-                    if token.end - token.byte != 1 || !(0..MAX_TUPLE_ITEMS as i64).contains(&field) {
-                        return Err(error(token.byte, "tuple projection requires a decimal index from 0 to 7"));
-                    }
-                    left = Measured::new(Expr::TupleIndex(Box::new(left.expr), field as usize), left.depth+1,pos)?;
-                } else {
-                    let name = self.name()?;
-                    left = Measured::new(
-                        Expr::Field(Box::new(left.expr), name, self.range_since(start.byte)),
-                        left.depth + 1,
-                        pos,
-                    )?;
-                }
-            } else if self.accept(Token::Sym("[")) {
-                let idx = self.expr(1, recursion + 1)?;
-                self.sym("]")?;
-                left = Measured::new(
-                    Expr::Index(Box::new(left.expr), Box::new(idx.expr)),
-                    left.depth.max(idx.depth) + 1,
-                    pos,
-                )?;
-            } else if self.accept(Token::Sym("?")) {
-                left = Measured::new(Expr::Try(Box::new(left.expr)), left.depth + 1, pos)?;
-            } else {
-                break;
-            }
-        }
-
-        while let Some((precedence, kind, token_count)) = self.infix() {
-            if precedence < min {
-                break;
-            }
-            let pos = self.take().byte;
-            if token_count == 2 {
-                self.take();
-            }
-            let right = self.expr(precedence + 1, recursion + 1)?;
-            left = Measured::new(
-                Expr::Binary(kind, Box::new(left.expr), Box::new(right.expr)),
-                left.depth.max(right.depth) + 1,
-                pos,
-            )?;
-        }
-        Ok(left)
+        })
     }
 
-    fn group_or_tuple(&mut self, byte: usize, recursion: usize) -> Result<Measured, String> {
-        let first = self.expr(1, recursion + 1)?;
+    fn group_or_tuple(
+        &mut self,
+        byte: usize,
+        recursion: usize,
+        context: Option<ContextNumeric>,
+    ) -> Result<Measured, String> {
+        let first = self.expr_with_numeric_context(1, recursion + 1, context)?;
         if !self.accept(Token::Sym(",")) {
             self.sym(")")?;
             return Ok(first);
@@ -2312,7 +2355,7 @@ impl<'a> Parser<'a> {
                 return Err(self.fail("array literal length exceeds 64"));
             }
             let literal = if let Some(kind) = integer {
-                self.contextual_numeric_literal(kind, &[Token::Sym(","), Token::Sym("]")])?
+                self.contextual_numeric_literal(kind, &[Token::Sym(","), Token::Sym("]")], false, recursion)?
             } else {
                 None
             };

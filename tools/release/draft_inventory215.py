@@ -28,6 +28,38 @@ def observation(key, case):
     return case["operation"]
 
 
+def primary_outcome(case, operation):
+    """Classify a declared assertion without treating a runtime trap as admission."""
+    if operation in {"check-accept", "interface-accept", "source-accept"}:
+        return "accepted"
+    if operation in {"check-reject", "interface-reject", "source-reject"}:
+        return "rejected"
+    p.need(operation in {"native-run", "host-runtime"}, "unknown draft observation")
+    return "executed" if case["expected"]["exit"] == 0 else "trapped"
+
+
+def coverage_report(profiles):
+    taxonomy = ("accepted", "rejected", "executed", "trapped")
+    grouped = {kind: [] for kind in taxonomy}
+    no_positive, no_negative = [], []
+    for profile in profiles:
+        for rule, cases in profile["witnesses_by_rule"].items():
+            outcomes = {case["asserted_outcome"] for case in cases}
+            for kind in taxonomy:
+                if kind in outcomes:
+                    grouped[kind].append(rule)
+            if not outcomes & {"accepted", "executed"}:
+                no_positive.append(rule)
+            if not outcomes & {"rejected", "trapped"}:
+                no_negative.append(rule)
+    return {
+        "classification": "declared primary outcomes only; not observed results or normative requirements",
+        "rules_by_outcome": {kind: sorted(rules) for kind, rules in grouped.items()},
+        "no_positive_witness": sorted(no_positive),
+        "no_negative_witness": sorted(no_negative),
+    }
+
+
 def describe(key, cases, definition, include_witnesses=False):
     """Call the same inventory validator the draft runner uses."""
     extras = Counter()
@@ -51,7 +83,9 @@ def describe(key, cases, definition, include_witnesses=False):
     if include_witnesses:
         by_rule = {rule: [] for rule in sorted(cases["rules"])}
         for case in sorted(items, key=lambda row: row["id"]):
-            witness = {"id": case["id"], "operation": observation(key, case)}
+            operation = observation(key, case)
+            witness = {"id": case["id"], "operation": operation,
+                       "asserted_outcome": primary_outcome(case, operation)}
             if case["id"] in position_ids:
                 witness["checks_primary_and_related_range"] = True
             if key == "module-interfaces":
@@ -74,7 +108,7 @@ def describe(key, cases, definition, include_witnesses=False):
     }
 
 
-def inventory(repo, commit, include_witnesses=False):
+def inventory(repo, commit, include_witnesses=False, include_coverage=False):
     p.need(re.fullmatch(r"[0-9a-f]{40}", commit) is not None, "a full immutable commit SHA is required")
     exact = p.git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").decode("ascii").strip()
     p.need(exact == commit, "input did not identify the selected commit")
@@ -92,17 +126,25 @@ def inventory(repo, commit, include_witnesses=False):
         stem = f"{DOCS}/{PREFIX}{key}"
         try:
             row = describe(key, p.parse(p.blob(repo, commit, f"{stem}{SUFFIX}")),
-                           p.blob(repo, commit, f"{stem}.md").decode("utf-8"), include_witnesses)
+                           p.blob(repo, commit, f"{stem}.md").decode("utf-8"),
+                           include_witnesses or include_coverage)
         except spec.ERRORS as err:
             raise ValueError(f"{key}: {err}") from err
         rows.append(row)
     identities = {rule for row in rows for rule in row["rule_ids"]}
     p.need(len(identities) == sum(len(row["rule_ids"]) for row in rows),
            "a rule ID appears in multiple draft profiles")
-    return {"schema": "dur-2.1.5-draft-inventory-summary/1", "commit": commit, "tree": tree,
-            "complete": False, "executed": False, "publish_allowed": False,
-            "distinct_draft_rules": len(identities),
-            "draft_cases": sum(row["cases"] for row in rows), "profiles": rows}
+    result = {"schema": "dur-2.1.5-draft-inventory-summary/1", "commit": commit, "tree": tree,
+              "complete": False, "executed": False, "publish_allowed": False,
+              "distinct_draft_rules": len(identities),
+              "draft_cases": sum(row["cases"] for row in rows), "profiles": rows}
+    if include_coverage:
+        result["assertion_coverage"] = coverage_report(rows)
+    if include_coverage and not include_witnesses:
+        for row in rows:
+            for field in ("witnesses_by_rule", "fixtures_path", "rules_path"):
+                del row[field]
+    return result
 
 
 def main():
@@ -111,9 +153,11 @@ def main():
     parser.add_argument("--repo", type=Path, default=spec.ROOT)
     parser.add_argument("--include-witnesses", action="store_true",
                         help="include exact case IDs, operations and fixture paths for each rule")
+    parser.add_argument("--assertion-coverage", action="store_true",
+                        help="report primary positive/negative assertion gaps, never conformance")
     opts = parser.parse_args()
     try:
-        print(json.dumps(inventory(opts.repo, opts.commit, opts.include_witnesses), sort_keys=True))
+        print(json.dumps(inventory(opts.repo, opts.commit, opts.include_witnesses, opts.assertion_coverage), sort_keys=True))
     except spec.ERRORS as err:
         parser.exit(2, f"draft inventory refused: {err}\n")
 

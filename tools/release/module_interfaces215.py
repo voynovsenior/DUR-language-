@@ -40,7 +40,7 @@ def inventory(raw, definition):
     p.need(raw["schema"] == PROFILE and raw["candidate"] == spec.VERSION and raw["complete"] is False,
            "expected explicitly partial 2.1.5 module interface inventory")
     rules = raw["rules"]
-    ids = re.findall(r"^### `(DUR-INTERFACE-[A-Z]+)`$", definition, re.M)
+    ids = re.findall(r"^### `(DUR-INTERFACE-[A-Z]+)`\r?$", definition, re.M)
     p.need(type(rules) is list and all(type(r) is str and RULE.fullmatch(r) for r in rules)
            and ids and len(ids) == len(set(ids)) and len(rules) == len(set(rules))
            and set(ids) == set(rules), "interface rule IDs must match their definitions")

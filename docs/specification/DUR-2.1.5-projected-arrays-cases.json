@@ -12,7 +12,8 @@
       "native-run"
     ],
     "DUR-PARRAY-COPY": [
-      "native-run"
+      "native-run",
+      "check-reject"
     ],
     "DUR-PARRAY-READ": [
       "native-run"
@@ -444,6 +445,19 @@
         "exit": 0,
         "stdout": "42\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "proj-array-identical-field-shapes-not-nominally-interchangeable",
+      "rule": "DUR-PARRAY-COPY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct A{int[2] cells;}struct B{int[2] cells;}int main(){mut A target=A{cells:[20,22]};B other=B{cells:[1,2]};target=other;target.cells[0]=42;return target.cells[0];}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in assignment to target: expected Named(\"A\"), found Named(\"B\")"
       }
     }
   ]

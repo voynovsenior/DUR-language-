@@ -21,7 +21,7 @@ def tranche(doc, definition):
     p.need(doc["schema"] == PROFILE and doc["candidate"] == spec.VERSION and doc["complete"] is False,
            "expected an explicitly partial named ownership tranche")
     rules = doc["rules"]
-    ids = re.findall(r"^### `(DUR-OWN-[A-Z-]+)`$", definition, re.M)
+    ids = re.findall(r"^### `(DUR-OWN-[A-Z-]+)`\r?$", definition, re.M)
     p.need(type(rules) is dict and ids and len(ids) == len(set(ids)) and set(ids) == rules.keys(),
            "rule IDs must match their exact definitions")
     pairs = spec.operations_for({"schema": 1, "version": spec.VERSION, "rules": rules})

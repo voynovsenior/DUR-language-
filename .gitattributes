@@ -3,3 +3,6 @@
 
 # The compiler embeds these sources verbatim in generated Rust.
 runtime/host/src/*.rs text eol=lf
+
+# Rule headings have canonical LF checkout bytes on all build hosts.
+docs/specification/*.md text eol=lf

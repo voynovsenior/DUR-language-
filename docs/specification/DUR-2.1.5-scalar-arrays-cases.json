@@ -632,6 +632,20 @@
         "stage": "type",
         "message": "main: type mismatch in array_get index: expected Int, found Bool"
       }
+    },
+    {
+      "id": "array-index-first-and-last-legal",
+      "rule": "DUR-ARRAY-INDEX",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int[2] cells=[20,22];int first=0;int last=1;return cells[first]+cells[last];}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
     }
   ]
 }

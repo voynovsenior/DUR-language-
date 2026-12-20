@@ -17,6 +17,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-CONST-INFER": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -163,6 +168,84 @@
       "entry": "source",
       "files": {
         "main.dur": "int main(){const char a='λ';const bool equal=a=='λ';if(equal){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "auto-typed-source-alias",
+      "rule": "DUR-CONST-INFER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const uint8 a=1;const auto b=a;const byte c=b;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "auto-cannot-read-runtime-binding",
+      "rule": "DUR-CONST-INFER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int runtime=1;const auto n=(runtime+1);return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 38: const initializer: runtime is not a preceding visible local constant"
+      }
+    },
+    {
+      "id": "auto-local-constant-shadowing",
+      "rule": "DUR-CONST-INFER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const auto n=40+2;{const auto n=n+1;if(n!=43){return 0;}}return n;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "typed-literal-reads-exact-width",
+      "rule": "DUR-CONST-INTEGER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const int8 n=-128 >> 1;const int8 half=-64;const uint8 k=(2*7)+28;const uint8 answer=42;if(n==half&&k==answer){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "contextual-byte-overflow-traps-at-compile-time",
+      "rule": "DUR-CONST-INTEGER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const byte n=255 + 1;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 24: const initializer: addition overflow"
+      }
+    },
+    {
+      "id": "float32-operands-round-before-arithmetic",
+      "rule": "DUR-CONST-FLOAT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const float32 n=(1.0000000596046448 + 0.0);const float32 successor=1.00000011920928955078125;if(n==successor){return 42;}return 0;}"
       },
       "expected": {
         "exit": 0,

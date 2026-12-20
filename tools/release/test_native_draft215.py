@@ -20,6 +20,16 @@ class NativeTranches(unittest.TestCase):
             seen.update(ids)
             self.assertTrue(rows)
 
+    def test_windows_checkout_newlines_preserve_all_rule_headings(self):
+        import draft_inventory215 as inventory
+
+        for key in sorted(set(d.TRANCHES) | inventory.SPECIAL):
+            with self.subTest(key=key):
+                doc, definition = read(key)
+                unix = inventory.describe(key, doc, definition)
+                windows = inventory.describe(key, doc, definition.replace("\n", "\r\n"))
+                self.assertEqual(windows, unix)
+
     def test_enums_modules_and_sums_require_both_cli_entries_and_negative_cases(self):
         for key in ("generic-enums", "scoped-modules", "standard-sums"):
             with self.subTest(key=key):

@@ -63,6 +63,8 @@ jobs:
         run: python3 -m unittest discover -s tools/release -p test_stable_native214.py
       - name: Verify packaging inventory and deterministic ZIP metadata
         run: ${{ matrix.python }} -m unittest discover -s tools/next -p test_package214.py
+      - name: Validate exact language rule headings before native compilation
+        run: ${{ matrix.python }} -B -m unittest discover -s tools/release -p test_native_draft215.py
       - name: Fetch pinned runtime dependencies
         run: cargo fetch --manifest-path runtime/host/Cargo.toml --locked
       - name: Install both freestanding target cores
@@ -86,6 +88,11 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/integer_width_oracle215.py --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare ordinary compile-time integer operations against a separate model
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/integer_width_oracle215.py --compiler target/release/dur-next --constants --seed 732
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Observe compile-only source and import resource edges
         if: runner.os == 'Linux'
         run: python3 -B tools/release/check_resources215.py --compiler target/release/dur-next
@@ -106,7 +113,7 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/protocol215.py --suite 2.1.5-dev --compiler ${{ matrix.binary }} --vm ${{ matrix.vm }}
       - name: Audit the pinned draft rule inventory (not a stable release)
         if: runner.os == 'Linux'
-        run: python3 -B tools/release/draft_inventory215.py --commit "${{ github.sha }}"
+        run: python3 -B tools/release/draft_inventory215.py --commit "${{ github.sha }}" --assertion-coverage
       - name: Test release evidence producers and the real CLI fixture
         if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s tools/release -p 'test_*.py'

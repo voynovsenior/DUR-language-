@@ -5,7 +5,7 @@
     {
       "id": "language.spec-conformance",
       "status": "blocked",
-      "reason": "The draft index connects 141 declared rules to 825 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
+      "reason": "The draft index connects 142 declared rules to 834 development witnesses. Checked ordinary widths through uint256, exact scalar compile-time constants, explicit numeric assignment contexts and bounded Copy tuples have executable subsets. Complete independently reviewed rule coverage, all literal contexts, pattern forms and concurrency remain incomplete.",
       "evidence": []
     },
     {

@@ -55,7 +55,7 @@ def inventory(raw, definition):
     p.need(raw["schema"] == PROFILE and raw["candidate"] == common.VERSION and raw["complete"] is False,
            "expected an explicitly partial 2.1.5 transaction inventory")
     rules = raw["rules"]
-    ids = re.findall(r"^### `(DUR-TRANSACTION-[A-Z]+)`$", definition, re.M)
+    ids = re.findall(r"^### `(DUR-TRANSACTION-[A-Z]+)`\r?$", definition, re.M)
     p.need(type(rules) is list and all(type(x) is str for x in rules) and ids
            and len(ids) == len(set(ids)) and len(rules) == len(set(rules))
            and set(ids) == set(rules), "transaction rule IDs must match their definitions")

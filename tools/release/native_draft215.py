@@ -39,7 +39,7 @@ def tranche(key, doc, definition):
     p.need(doc["schema"] == profile and doc["candidate"] == spec.VERSION and doc["complete"] is False,
            "expected an explicitly partial 2.1.5 tranche")
     rules = doc["rules"]
-    ids = re.findall(r"^### `(" + TRANCHES[key] + r")`$", definition, re.M)
+    ids = re.findall(r"^### `(" + TRANCHES[key] + r")`\r?$", definition, re.M)
     p.need(type(rules) is dict and ids and len(ids) == len(set(ids)) and set(ids) == rules.keys(),
            "rule IDs must match their exact text headings")
     allowed = CHECKS | {EXECUTION.get(key, "native-run")}

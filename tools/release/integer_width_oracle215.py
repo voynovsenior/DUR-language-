@@ -101,7 +101,7 @@ def vectors(signed, bits, rng):
     return out
 
 
-def render(seed, fallback):
+def render(seed, fallback, constants=False):
     rng = random.Random(seed)
     declaration = []
     main = ["int main(){"]
@@ -116,10 +116,16 @@ def render(seed, fallback):
             declaration.append("if(!(Outside{ok:true,outside:Option<Option<int>>::None}).ok){return 900;}")
         for vector in vectors(signed, bits, rng):
             index = len(all_cases) + 1
-            declaration.append(
-                f"{{{ty} a={vector.left};{ty} b={vector.right};{ty} expected={vector.value};"
-                f"if((a{vector.operator}b)!=expected){{return -{index};}}}}"
-            )
+            if constants:
+                declaration.append(
+                    f"{{const {ty} actual=({vector.left}){vector.operator}({vector.right});"
+                    f"{ty} expected={vector.value};if(actual!=expected){{return -{index};}}}}"
+                )
+            else:
+                declaration.append(
+                    f"{{{ty} a={vector.left};{ty} b={vector.right};{ty} expected={vector.value};"
+                    f"if((a{vector.operator}b)!=expected){{return -{index};}}}}"
+                )
             all_cases.append((ty, vector))
         declaration.append("return 0;}")
         main.append(f"int out_{ty}={name}();if(out_{ty}!=0){{return out_{ty};}}")
@@ -132,14 +138,14 @@ def invoke(compiler, args, dir_path, env):
                           capture_output=True, timeout=250, check=False)
 
 
-def verify(compiler, root, seed):
+def verify(compiler, root, seed, constants=False):
     env = dict(os.environ, CARGO_NET_OFFLINE="true")
     env.pop("DUR_NET_ADDR", None)
     env.pop("DUR_STORAGE_ROOT", None)
     paths = []
     reference = None
     for fallback in (False, True):
-        data, cases = render(seed, fallback)
+        data, cases = render(seed, fallback, constants)
         if reference is not None and cases != reference:
             raise ValueError("the two code paths did not receive identical witnesses")
         reference = cases
@@ -169,17 +175,65 @@ def verify(compiler, root, seed):
     return {"widths": len(WIDTHS), "cases": len(reference), "observations": len(reference)*2}
 
 
+def verify_const_traps(compiler, root):
+    candidates = []
+    for signed, bits in WIDTHS:
+        ty = ("int" if signed else "uint") + str(bits)
+        low, high = bounds(signed, bits)
+        examples = [
+            ("+", high, 1, "addition overflow"),
+            ("-", low, 1, "subtraction overflow"),
+            ("*", high, 2, "multiplication overflow"),
+            ("/", 1, 0, "division by zero"),
+            ("%", 1, 0, "remainder by zero"),
+            ("<<", 1, bits, "shift count out of range"),
+            (">>", 1, bits, "shift count out of range"),
+        ]
+        if signed:
+            examples += [("/", low, -1, "division overflow"), ("%", low, -1, "remainder overflow")]
+        for op, left, right, message in examples:
+            if model(signed, bits, op, left, right) is not None:
+                raise ValueError(f"{ty} {op} negative witness is representable")
+            entry = root / f"const-trap-{len(candidates)}.dur"
+            entry.write_text(f"int main(){{const {ty} n=({left}){op}({right});return 0;}}", encoding="utf-8")
+            candidates.append((entry, message))
+    isolated = root / "no-toolchain"
+    isolated.mkdir()
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("PATH", "CARGO", "RUSTC")}
+    env["PATH"] = str(isolated)
+    for start in range(0, len(candidates), 32):
+        chunk = candidates[start:start+32]
+        result = invoke(compiler, ["check-batch-json", *(path for path, _ in chunk)], root, env)
+        if result.returncode != 1 or result.stderr:
+            raise ValueError(f"wrong constant trap batch exit: {result.returncode} {result.stderr[:300]!r}")
+        data = json.loads(result.stdout)
+        if data.get("schema") != 1 or data.get("ok") is not False or len(data.get("reports", [])) != len(chunk):
+            raise ValueError("constant trap batch lost entry outcomes")
+        for (path, message), report in zip(chunk, data["reports"], strict=True):
+            info = report.get("diagnostic") or {}
+            if (report.get("ok") is not False or info.get("stage") != "load"
+                    or not info.get("message", "").endswith(f"const initializer: {message}")):
+                raise ValueError(f"wrong diagnostic for {path.name}: {report!r}")
+    return len(candidates)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", required=True, type=Path)
     parser.add_argument("--seed", type=int, default=215)
+    parser.add_argument("--constants", action="store_true",
+                        help="compare compile-time arithmetic and check traps without a host toolchain")
     args = parser.parse_args()
     if not 0 <= args.seed < 2 ** 32:
         parser.error("seed must be uint32")
     state = {"schema": 1, "stable_release_verified": False, "passed": False, "seed": args.seed}
     try:
         with tempfile.TemporaryDirectory(prefix="dur-215-widths-") as tmp:
-            state.update(verify(args.compiler.resolve(strict=True), Path(tmp), args.seed))
+            compiler = args.compiler.resolve(strict=True)
+            folder = Path(tmp)
+            state.update(verify(compiler, folder, args.seed, args.constants))
+            if args.constants:
+                state["compile_time_rejections"] = verify_const_traps(compiler, folder)
         state["passed"] = True
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         state["error"] = str(err)

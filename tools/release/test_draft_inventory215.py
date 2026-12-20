@@ -47,6 +47,27 @@ class DraftInventory(unittest.TestCase):
         self.assertTrue(any(c.get("command") for c in indexed))
         self.assertTrue(any(c.get("portable_requests", 0) > 1 for c in indexed))
 
+    def test_assertion_coverage_keeps_runtime_traps_distinct_from_acceptance(self):
+        self.assertEqual(audit.primary_outcome({"expected": {"exit": 1}}, "native-run"), "trapped")
+        self.assertEqual(audit.primary_outcome({"expected": {"exit": 0}}, "host-runtime"), "executed")
+        self.assertEqual(audit.primary_outcome({}, "check-reject"), "rejected")
+        self.assertEqual(audit.primary_outcome({}, "source-accept"), "accepted")
+        commit = subprocess.check_output(
+            ["git", "-C", str(spec.ROOT), "rev-parse", "HEAD"], text=True
+        ).strip()
+        result = audit.inventory(spec.ROOT, commit, include_coverage=True)
+        self.assertFalse(result["executed"])
+        self.assertFalse(result["publish_allowed"])
+        evidence = result["assertion_coverage"]
+        self.assertIn("DUR-ARRAY-INDEX", evidence["rules_by_outcome"]["executed"])
+        self.assertIn("DUR-ARRAY-INDEX", evidence["rules_by_outcome"]["trapped"])
+        self.assertNotIn("DUR-ARRAY-INDEX", evidence["no_positive_witness"])
+        self.assertNotIn("DUR-ISUM-COPY", evidence["no_negative_witness"])
+        self.assertNotIn("DUR-PARRAY-COPY", evidence["no_negative_witness"])
+        self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_negative_witness"])
+        for row in result["profiles"]:
+            self.assertNotIn("witnesses_by_rule", row)
+
     def test_refnames_and_abbreviations_are_not_frozen_commit_inputs(self):
         for value in ("HEAD", "1234567", "f" * 41):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "immutable"):

@@ -21,7 +21,8 @@
       "native-run"
     ],
     "DUR-ISUM-COPY": [
-      "native-run"
+      "native-run",
+      "check-reject"
     ],
     "DUR-ISUM-ORDER": [
       "native-run"
@@ -602,6 +603,19 @@
       "expected": {
         "stage": "type",
         "message": "structure Frame exceeds 256 transitive scalar cells"
+      }
+    },
+    {
+      "id": "scalar-sum-none-does-not-erase-type-when-passed",
+      "rule": "DUR-ISUM-COPY",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int take(Option<int> item){match(item){Option::Some(x)=>{return x;},Option::None=>{return 0;}}}int main(){Option<bool> b=Option<bool>::None;return take(b);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in take argument item: expected Int, found Bool"
       }
     }
   ]

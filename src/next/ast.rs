@@ -321,8 +321,11 @@ impl Type {
         matches!(
             (self, source),
             (Self::Int, Self::Int | Self::UInt | Self::Float | Self::Float32 | Self::Char | Self::Bool)
-                | (Self::UInt, Self::Float | Self::Float32)
-                | (Self::Float | Self::Float32, Self::Int | Self::UInt | Self::Float | Self::Float32)
+                | (Self::UInt | Self::Narrow(_), Self::Float | Self::Float32)
+                | (
+                    Self::Float | Self::Float32,
+                    Self::Int | Self::UInt | Self::Narrow(_) | Self::Float | Self::Float32,
+                )
                 | (Self::Char, Self::Int | Self::Char)
                 | (Self::Bool, Self::Int | Self::Bool)
         )

@@ -1,0 +1,65 @@
+{
+  "schema": "narrow-float-casts-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-NFLOAT-CAST": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "explicit-float-to-narrow-is-admitted",
+      "rule": "DUR-NFLOAT-CAST",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 input=42.0;Result<uint16,CastError> n=cast<uint16>(input);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "implicit-narrow-to-float-is-rejected",
+      "rule": "DUR-NFLOAT-CAST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int8 input=42;float64 result=input;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer result: expected Float, found Narrow(I8)"
+      }
+    },
+    {
+      "id": "narrow-signed-result-does-not-saturate",
+      "rule": "DUR-NFLOAT-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 v=-129.0;match(cast<int8>(v)){Result::Ok(_)=>{return 0;},Result::Err(e)=>{if(e==CastError::OutOfRange){return 42;}return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "narrow-cast-truncates-before-width-check",
+      "rule": "DUR-NFLOAT-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float32 v=255.75;uint8 expected=255;match(cast<uint8>(v)){Result::Ok(n)=>{if(n==expected){return 42;}return 0;},Result::Err(_)=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

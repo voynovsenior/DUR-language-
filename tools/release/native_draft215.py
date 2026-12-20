@@ -38,6 +38,7 @@ TRANCHES = {
     "recoverable-json": r"DUR-JSON-[A-Z]+",
     "integer-ranges": r"DUR-INTRANGE-[A-Z]+",
     "unsigned-float-casts": r"DUR-UFLOAT-[A-Z]+",
+    "narrow-float-casts": r"DUR-NFLOAT-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime",

@@ -994,6 +994,28 @@ impl DurCast<f32> for u64 { fn dur_cast(self) -> Result<f32, DurCastError> {
     let candidate = self as f32;
     (candidate as u128 == u128::from(self)).then_some(candidate).ok_or(DurCastError::OutOfRange)
 } }
+// First use the checked word conversion, then enforce the narrower bounds.
+macro_rules! dur_narrow_float_casts {
+    ($integer:ty, $word:ty; $($float:ty),+) => { $(
+        impl DurCast<$integer> for $float {
+            fn dur_cast(self) -> Result<$integer, DurCastError> {
+                let whole = <Self as DurCast<$word>>::dur_cast(self)?;
+                <$integer>::try_from(whole).map_err(|_| DurCastError::OutOfRange)
+            }
+        }
+        impl DurCast<$float> for $integer {
+            fn dur_cast(self) -> Result<$float, DurCastError> {
+                <$word as DurCast<$float>>::dur_cast(<$word>::from(self))
+            }
+        }
+    )+ };
+}
+dur_narrow_float_casts!(i8, i64; f32, f64);
+dur_narrow_float_casts!(i16, i64; f32, f64);
+dur_narrow_float_casts!(i32, i64; f32, f64);
+dur_narrow_float_casts!(u8, u64; f32, f64);
+dur_narrow_float_casts!(u16, u64; f32, f64);
+dur_narrow_float_casts!(u32, u64; f32, f64);
 impl DurCast<char> for i64 { fn dur_cast(self) -> Result<char, DurCastError> {
     u32::try_from(self).ok().and_then(char::from_u32).ok_or(DurCastError::OutOfRange)
 } }

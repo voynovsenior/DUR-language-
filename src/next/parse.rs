@@ -1713,10 +1713,18 @@ impl<'a> Parser<'a> {
         let ty = match self.take().token {
             Token::Name("int" | "int64") => Type::Int,
             Token::Name("bool") => Type::Bool,
+            Token::Name("char") => Type::Char,
+            Token::Name("float32") => Type::Float32,
+            Token::Name("float64") => Type::Float,
+            Token::Name("uint" | "uint64") => Type::UInt,
+            Token::Name("uint256") => Type::Uint256,
+            Token::Name(name) if WideInt::from_source(name).is_some() => {
+                Type::Wide(WideInt::from_source(name).expect("wide integer spelling"))
+            }
             Token::Name(name) if NarrowInt::from_source(name).is_some() => {
                 Type::Narrow(NarrowInt::from_source(name).expect("narrow integer spelling"))
             }
-            _ => return Err(error(start, "const local type must be int, int64 or bool, or a supported narrow integer")),
+            _ => return Err(error(start, "const local type must be a supported ordinary scalar")),
         };
         let name = self.name()?;
         self.sym("=")?;

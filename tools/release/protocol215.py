@@ -13,7 +13,7 @@ import spec_matrix as checker
 
 SUITES = ("2.1.5-dev", "2.1.5")
 PROTOCOLS = {
-    "dur-next": {"check_json", "package_check_json", "deterministic_native",
+    "dur-next": {"check_json", "check_batch_json", "package_check_json", "deterministic_native",
                  "c_abi", "c_record_abi", "freestanding_scalar", "scalar_interfaces",
                  "provider_object", "provider_consumer_set"},
     "dur": {"dur0", "dur1", "dur2_integer", "dur3_transaction", "d3s_state", "d3t_state_text",
@@ -93,6 +93,48 @@ def check_utf8_inputs(compiler, folder, env):
     manifest.write_bytes(manifest_bytes)
 
 
+def check_batch_diagnostics(compiler, folder, env):
+    """Compare every batch entry with the same shipped standalone interface."""
+    accepted = folder / "entrée 🦀.dur"
+    bad_type = folder / "bad type.dur"
+    bad_input = folder / "bad UTF-8.dur"
+    missing = folder / "absent.dur"
+    accepted.write_bytes(b"int main(){return 42;}\n")
+    bad_type.write_bytes(b"int main(){return false;}\n")
+    bad_input.write_bytes(b"// \xff\nint main(){return 42;}\n")
+
+    direct = {}
+    for path, stage in ((accepted, None), (bad_type, "type"),
+                        (bad_input, "load"), (missing, "load")):
+        report = checker.parse(run(compiler, ["check-json", path], folder, env,
+                                   code=int(stage is not None)))
+        checker.fields(report, ("ok", "diagnostic"), "standalone JSON report")
+        checker.need(report["ok"] is (stage is None), "wrong standalone result")
+        if stage is None:
+            checker.need(report["diagnostic"] is None, "unexpected accepted diagnostic")
+        else:
+            checker.validate_diagnostic_fields(report["diagnostic"], stage)
+        direct[path] = report
+
+    def batch(paths, ok):
+        result = checker.parse(run(compiler, ["check-batch-json", *paths], folder, env,
+                                   code=int(not ok)))
+        checker.fields(result, ("schema", "ok", "reports"), "batch JSON response")
+        checker.need(type(result["schema"]) is int and result["schema"] == 1
+                     and result["ok"] is ok and result["reports"] == [direct[p] for p in paths],
+                     "batch results do not match standalone checks in argument order")
+
+    batch([bad_type, accepted, bad_input, missing, accepted], False)
+    batch([accepted] * 32, True)
+    excess = subprocess.run([compiler, "check-batch-json", *([missing] * 33)],
+                            cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=15, check=False)
+    checker.need(excess.returncode == 1 and not excess.stdout
+                 and b"requires 1..=32 entry files" in excess.stderr
+                 and len(excess.stderr) <= 512,
+                 "oversized batch was not rejected before checking any files")
+
+
 def verify(compiler, vm, suite):
     compiler, vm = compiler.resolve(strict=True), vm.resolve(strict=True)
     env = {k: v for k, v in os.environ.items() if k.upper() not in
@@ -118,6 +160,7 @@ def verify(compiler, vm, suite):
             checker.need(info["ok"] is False, "unexpected accepted invalid program")
             checker.validate_diagnostic_fields(info["diagnostic"], "type")
         check_utf8_inputs(compiler, folder, env)
+        check_batch_diagnostics(compiler, folder, env)
         provider = folder / "provider.dur"
         provider.write_bytes(b"module lib.math; pub pure int answer(int x){return x+1;}\n")
         contract = "DUR-PURE-SCALAR-INTERFACE-1\nlib.math\nint answer int"

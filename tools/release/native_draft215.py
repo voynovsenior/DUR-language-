@@ -26,6 +26,7 @@ TRANCHES = {
     "ordinary-values": r"DUR-VALUES-[A-Z]+",
     "numeric-loans": r"DUR-NUMREF-[A-Z]+",
     "numeric-contexts": r"DUR-NUMCTX-[A-Z]+",
+    "ordinary-constants": r"DUR-CONST-[A-Z]+",
     "int-map": r"DUR-IMAP-[A-Z]+",
 }
 CHECKS = frozenset(("check-accept", "check-reject"))

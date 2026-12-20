@@ -1,0 +1,174 @@
+{
+  "schema": "ordinary-constants-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-CONST-INTEGER": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-CONST-FLOAT": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ],
+    "DUR-CONST-CHAR": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "uint256-maximum-exact",
+      "rule": "DUR-CONST-INTEGER",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const uint256 max=0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "signed-wide-minimum-remainder-overflow",
+      "rule": "DUR-CONST-INTEGER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const int128 a=-170141183460469231731687303715884105728;const int128 b=-1;const int128 c=a%b;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 100: const initializer: remainder overflow"
+      }
+    },
+    {
+      "id": "uint256-checked-addition-overflow",
+      "rule": "DUR-CONST-INTEGER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const uint256 a=0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff;const uint256 b=1;const uint256 c=a+b;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 128: const initializer: addition overflow"
+      }
+    },
+    {
+      "id": "unsigned-byte-shift-count-outside-width",
+      "rule": "DUR-CONST-INTEGER",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const byte a=1;const byte b=8;const byte c=a<<b;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 54: const initializer: shift count out of range"
+      }
+    },
+    {
+      "id": "unsigned-128-top-bit-and-shift",
+      "rule": "DUR-CONST-INTEGER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const uint128 all=340282366920938463463374607431768211455;const uint128 count=127;const uint128 high=all>>count;const uint128 one=1;if(high==one){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "inactive-finite-check-does-not-run-arithmetic",
+      "rule": "DUR-CONST-FLOAT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const float64 a=1.7976931348623157e308;const bool ok=false&&((a+a)==a);return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "evaluated-binary64-overflow",
+      "rule": "DUR-CONST-FLOAT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const float64 a=1.7976931348623157e308;const float64 b=a+a;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 66: const initializer: addition overflow"
+      }
+    },
+    {
+      "id": "inactive-float-bitwise-stays-invalid",
+      "rule": "DUR-CONST-FLOAT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const float32 a=0.0;const bool guard=false&&((a<<a)==a);return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 48: const initializer: expected int operand"
+      }
+    },
+    {
+      "id": "direct-binary32-rounding-and-zero-equality",
+      "rule": "DUR-CONST-FLOAT",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const float32 a=16777216.0;const float32 b=1.0;const float32 c=a+b;const float64 z=0.0;const float64 n=-z;if(c==a&&z==n){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "char-constant-can-be-a-local-expression",
+      "rule": "DUR-CONST-CHAR",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const char a='λ';char b=a;return 0;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "no-character-ordering",
+      "rule": "DUR-CONST-CHAR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const char a='a';const char b='b';const bool c=a<b;return 0;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 58: const initializer: expected int operand"
+      }
+    },
+    {
+      "id": "unicode-character-constant-equality",
+      "rule": "DUR-CONST-CHAR",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){const char a='λ';const bool equal=a=='λ';if(equal){return 42;}return 0;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

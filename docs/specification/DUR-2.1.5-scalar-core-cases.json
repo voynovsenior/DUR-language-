@@ -1427,7 +1427,7 @@
       },
       "expected": {
         "stage": "load",
-        "message": "main.dur: byte 32: const initializer: unsupported constant expression (use supported integer/bool literals and operators)"
+        "message": "main.dur: byte 32: const initializer: unsupported constant expression (use supported scalar literals and operators)"
       }
     },
     {

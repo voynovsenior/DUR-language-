@@ -1,0 +1,16 @@
+{
+  "schema": "dur-2.1.5-native-plan-observations/1",
+  "complete": false,
+  "cases": [
+    {
+      "id": "array-projection-limit",
+      "fixture": "array",
+      "draft_rule": "DUR-ARRAY-PROJECTION"
+    },
+    {
+      "id": "nested-record-projection-limit",
+      "fixture": "record",
+      "draft_rule": "DUR-RECORD-BUDGET"
+    }
+  ]
+}

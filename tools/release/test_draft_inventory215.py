@@ -72,6 +72,8 @@ class DraftInventory(unittest.TestCase):
         self.assertNotIn("DUR-ISUM-COPY", evidence["no_negative_witness"])
         self.assertNotIn("DUR-PARRAY-COPY", evidence["no_negative_witness"])
         self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_negative_witness"])
+        self.assertEqual(evidence["rules_with_renderer_boundary_witnesses"],
+                         ["DUR-ARRAY-PROJECTION", "DUR-RECORD-BUDGET"])
         for rule in ("DUR-ARRAY-ADMISSION", "DUR-RECORD-ADMISSION", "DUR-ISUM-ADMISSION"):
             self.assertIn(rule, evidence["no_negative_witness"])
             self.assertIn(rule, evidence["rules_with_paired_profile_rejection"])
@@ -100,6 +102,20 @@ class DraftInventory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown draft rule"):
             audit.paired_profile_links([{"id": "missing", "draft_rule": "DUR-FAKE-RULE",
                                          "profile_rejection": "deterministic profile: reason"}], set())
+
+    def test_renderer_witnesses_do_not_impersonate_rejection(self):
+        commit = subprocess.check_output(
+            ["git", "-C", str(spec.ROOT), "rev-parse", "HEAD"], text=True
+        ).strip()
+        result = audit.inventory(spec.ROOT, commit, include_witnesses=True, include_coverage=True)
+        for rule, witness in result["renderer_plan_witnesses"]["witnesses_by_rule"].items():
+            self.assertEqual(witness["entries"], ["source", "package"])
+            self.assertEqual(witness["edge"], "verified-ir")
+            self.assertEqual(witness["over"], "checked-ast")
+            self.assertEqual(witness["over_reason"], "aggregate-projection-limit")
+            self.assertIn(rule, result["assertion_coverage"]["no_indexed_negative_assertion"])
+        self.assertFalse(result["executed"])
+        self.assertFalse(result["publish_allowed"])
 
     def test_refnames_and_abbreviations_are_not_frozen_commit_inputs(self):
         for value in ("HEAD", "1234567", "f" * 41):

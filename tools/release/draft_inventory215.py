@@ -11,6 +11,7 @@ import dur3_source_draft215 as transactions
 import module_interfaces215 as interfaces
 import named_ownership215 as ownership
 import native_draft215 as native
+import native_plan215 as native_plan
 import preflight214 as p
 import profile_partition215 as partition
 import stable_spec215 as spec
@@ -172,12 +173,20 @@ def inventory(repo, commit, include_witnesses=False, include_coverage=False):
     # Validate rule links even for compact inventory and crosswalk callers.
     profile_rows = partition.fixtures(p.blob(repo, commit, partition.FIXTURE_PATH))
     profile_links = paired_profile_links(profile_rows, identities)
+    plan_rows = native_plan.fixtures(p.blob(repo, commit, native_plan.FIXTURE_PATH), identities)
+    plan_links = {row["draft_rule"]: {"id": row["id"], "entries": ["source", "package"],
+                                     "edge": "verified-ir", "over": "checked-ast",
+                                     "over_reason": "aggregate-projection-limit"}
+                  for row in plan_rows}
     if include_witnesses:
+        result["renderer_plan_witnesses"] = {
+            "fixtures_path": native_plan.FIXTURE_PATH, "witnesses_by_rule": plan_links}
         result["paired_profile_witnesses"] = {
             "fixtures_path": partition.FIXTURE_PATH, "witnesses_by_rule": profile_links}
     if include_coverage:
         coverage = coverage_report(rows)
         coverage["rules_with_paired_profile_rejection"] = sorted(profile_links)
+        coverage["rules_with_renderer_boundary_witnesses"] = sorted(plan_links)
         coverage["no_primary_negative_or_paired_profile_rejection"] = sorted(
             set(coverage["no_negative_witness"]) - profile_links.keys())
         coverage["no_indexed_negative_assertion"] = sorted(

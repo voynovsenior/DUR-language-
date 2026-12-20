@@ -41,9 +41,14 @@ lists draft rules that do not yet have positive or negative assertions. Use
 with an expected nonzero exit is counted as a trap assertion, not a positive
 acceptance. Portable transaction rows are classified by their primary source
 assertion; the separate wire and runtime observations are not inferred from
-this summary. Some renderer boundaries require independent selection tests
-rather than compiler rejection. The report indexes declared assertions only;
-it does not run them, infer their normative applicability or verify a gate.
+this summary. The renderer-boundary index is separate: an over-budget
+function stays accepted and uses the checked AST rather than becoming a
+negative language example. The report indexes declared assertions only; it
+does not run them, infer their normative applicability or verify a gate.
+To execute both renderer-boundary cases through source and package entry
+points, run `python3 tools/release/native_plan215.py --compiler /path/to/dur-next`.
+It verifies the exact lowering and fallback messages with no external
+toolchain, without building or running the user program.
 
 ## Roadmap trace (not acceptance evidence)
 

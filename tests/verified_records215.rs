@@ -700,3 +700,76 @@ int main(){{
     assert!(projects(&rendered, "main"));
     dir.native_42_in_all_profiles();
 }
+
+#[test]
+fn written_order_wins_over_layout_in_nested_copy_record_literals() {
+    let a = Fixture::new();
+    let b = Fixture::new();
+
+    let evaluation_sites = [
+        (
+            "division",
+            "7 / divisor",
+            "DUR: arithmetic trap: division by zero\n",
+        ),
+        (
+            "overflow",
+            "increment + 9223372036854775807",
+            "DUR: arithmetic trap: addition overflow\n",
+        ),
+        (
+            "bounds",
+            "items[index]",
+            "DUR: execution trap: index out of bounds\n",
+        ),
+    ];
+    // Both text order and physical field order vary independently:
+    // Pair is declared overflow-before-division; the outer field may
+    // be evaluated before entering the pair, or after both inner fields.
+    for (inner, outer) in [
+        ([0, 1], true),
+        ([1, 0], true),
+        ([0, 1], false),
+        ([1, 0], false),
+    ] {
+        let field = |number: usize| {
+            let (name, value, _) = evaluation_sites[number];
+            format!("{name}:{value}")
+        };
+        let pair = format!("pair:Pair{{{},{}}}", field(inner[0]), field(inner[1]));
+        let fields = if outer {
+            format!("{},{pair}", field(2))
+        } else {
+            format!("{pair},{}", field(2))
+        };
+        let program = format!(
+            r#"
+struct Parcel {{ int bounds; Pair pair; }}
+struct Pair {{ int overflow; int division; }}
+Parcel pack(int divisor, int increment, int index) {{
+    /* backend */
+    int[1] items = [35];
+    return Parcel{{{fields}}};
+}}
+int main() {{
+    /* backend */
+    Parcel value = pack(0, 1, 1);
+    return value.pair.division + value.bounds;
+}}
+"#,
+        );
+        let expected = evaluation_sites[if outer { 2 } else { inner[0] }].2;
+        a.put("main.dur", &program);
+        b.put("main.dur", &force_ast(&program));
+        assert!(projects(&a.render(), "pack"));
+        assert!(!projects(&b.render(), "pack"));
+        compare_profiles(&a, &b, 1, b"", expected.as_bytes());
+
+        // Safe inputs make the same constructor reach field use. The
+        // permuted stores must retain names as well as evaluation order.
+        let safe = program.replace("pack(0, 1, 1)", "pack(1, 0, 0)");
+        a.put("main.dur", &safe);
+        b.put("main.dur", &force_ast(&safe));
+        compare_profiles(&a, &b, 0, b"42\n", b"");
+    }
+}

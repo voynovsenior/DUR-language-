@@ -28,8 +28,12 @@ number of expressions in a literal. For both, 1 and 64 pass; 0 and 65
 fail. Literal probes keep their declared width valid. Each rejection checks
 the byte position of the offending length, empty bracket, or 65th item.
 
+Four record-layout witnesses check eight acyclic record levels (accepted) and
+nine (rejected) while holding the number of leaf scalar cells at one. Both
+parent-first and child-first dependency walks must enforce the same limit.
+
 The ten-second timeout is a test deadline, not a release budget. Recorded
 wall times are observations. Linux also records total child CPU time and
 the largest child peak RSS for the series, including process startup.
-These forty-three cases do not prove whole-profile
+These forty-seven cases do not prove whole-profile
 worst-case resource use and do not close a stable release gate.

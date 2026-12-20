@@ -113,6 +113,19 @@ def cases():
         source = (prefix + "struct Grain {int[64] data;} struct Record {" + fields + "}" + entry).encode()
         diagnostic = TypedFailure("structure Record exceeds 256 transitive scalar cells") if extra else None
         yield f"record-transitive-cell-count-{size}", {"main.dur": source}, diagnostic
+    # Sorted record names drive the layout walk. Vary their dependency
+    # direction to exercise both fresh traversal and cached child depths.
+    for levels in (8, 9):
+        for direction in ("fresh", "cached"):
+            names = [f"R{i}" for i in range(levels)]
+            if direction == "cached":
+                names.reverse()
+            declarations = "".join(f"struct {owner} {{{child} field;}}"
+                                   for owner, child in zip(names, names[1:] + ["int"]))
+            failure = None if levels == 8 else TypedFailure("exceeds 8 record levels")
+            yield f"record-depth-{direction}-{levels}", {
+                "main.dur": (prefix + declarations + entry).encode(),
+            }, failure
     for count in (8, 9):
         types = ["int"] * min(count, 8) + (["bool"] if count == 9 else [])
         source = (prefix + "enum Packet {Data(" + ",".join(types) + ")}" + entry).encode()

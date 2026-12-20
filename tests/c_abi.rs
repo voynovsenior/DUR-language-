@@ -510,6 +510,11 @@ fn native_integer_records_cross_the_abi_by_value() {
     let source = dir.put(
         "records.dur",
         r#"
+struct Single { int last; }
+struct Triple { int first; int middle; int last; }
+int odd_widths(Single start, Triple p, Single end) {
+    return start.last - p.first + p.middle - p.last + end.last;
+}
 struct Pair { int left; int right; }
 struct Wide { int a; int b; int c; int d; }
 int combine(bool take, Pair p, int extra, Wide w, Pair q) {
@@ -549,6 +554,11 @@ int main() { return forward(Wide { a: 101, b: -3, c: 47, d: 60 }, Pair { left: -
 #include <stddef.h>
 #include <inttypes.h>
 #include <stdio.h>
+typedef struct dur_record_abi_v1_demo_record_Single Single;
+typedef struct dur_record_abi_v1_demo_record_Triple Triple;
+_Static_assert(sizeof(Single)==8 && _Alignof(Single)==8, "one-word record");
+_Static_assert(sizeof(Triple)==24 && _Alignof(Triple)==8, "three-word record");
+_Static_assert(offsetof(Triple,dur_middle)==8 && offsetof(Triple,dur_last)==16, "triple field order");
 typedef struct dur_record_abi_v1_demo_record_Pair Pair;
 typedef struct dur_record_abi_v1_demo_record_Wide Wide;
 _Static_assert(sizeof(Pair)==16 && _Alignof(Pair)==8, "pair layout");
@@ -556,6 +566,13 @@ _Static_assert(offsetof(Pair,dur_right)==8, "pair member order");
 _Static_assert(sizeof(Wide)==32 && _Alignof(Wide)==8, "wide layout");
 _Static_assert(offsetof(Wide,dur_d)==24, "wide member order");
 int main(void) {
+    Single start={7}, end={-13};
+    Triple t={19,-5,31};
+    dur_record_abi_v1_result odd=dur_record_abi_v1_demo_odd_widths(start,t,end);
+    assert(odd.status==DUR_RECORD_ABI_V1_OK && odd.value==-61);
+    t.dur_first=INT64_MIN;
+    odd=dur_record_abi_v1_demo_odd_widths(start,t,end);
+    assert(odd.status==DUR_RECORD_ABI_V1_ARITHMETIC && odd.value==0);
     Pair p={-39,12}, q={17,-11};
     Wide w={101,-3,47,60};
     dur_record_abi_v1_result r = dur_record_abi_v1_demo_forward(w,p);
@@ -640,6 +657,10 @@ fn record_abi_rejects_unsupported_layouts_and_record_returns_without_output() {
         (
             "struct A { int x; } struct B { A a; } int f(B b){return b.a.x;}",
             "flat record",
+        ),
+        (
+            "struct Triple { int a; int b; int c; } Triple f(Triple t){return t;}",
+            "exports other than",
         ),
         (
             "struct A { int x; } A f(A a){return a;}",

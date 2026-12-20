@@ -64,6 +64,24 @@ class SourceResourceFixtures(unittest.TestCase):
         self.assertIsNone(failure)
 
 
+    def test_record_depth_is_chain_length_not_leaf_cells(self):
+        for direction in ("fresh", "cached"):
+            for levels in (8, 9):
+                files, failure = self.items[f"record-depth-{direction}-{levels}"]
+                fields = dict(re.findall(rb"struct (R[0-9]+) \{(R[0-9]+|int) field;\}",
+                                         files["main.dur"]))
+                root, = set(fields) - set(fields.values())
+                self.assertEqual(root, min(fields) if direction == "fresh" else max(fields))
+                cursor, visited = root, set()
+                while cursor in fields and cursor not in visited:
+                    visited.add(cursor)
+                    cursor = fields[cursor]
+                self.assertEqual(cursor, b"int")
+                self.assertEqual(len(visited), levels)
+                self.assertEqual(visited, set(fields))
+                self.assertEqual(failure, None if levels == 8 else
+                                 resource.TypedFailure("exceeds 8 record levels"))
+
     def test_declaration_counts_vary_only_the_named_dimension(self):
         for limit in (32, 33):
             source, failure = self.items[f"record-field-count-{limit}"]

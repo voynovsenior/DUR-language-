@@ -170,6 +170,48 @@ class BridgeTest(unittest.TestCase):
                 self.assertEqual(item["relatedInformation"][0]["message"], "Related ownership location")
                 self.assertNotEqual(item["range"], item["relatedInformation"][0]["location"]["range"])
 
+    @unittest.skipUnless(os.environ.get("DUR_TEST_COMPILER"), "set DUR_TEST_COMPILER for compiler e2e")
+    def test_imported_move_and_declaration_spans_survive_formatting(self):
+        from dur_lsp import diagnostic, format_document
+        compiler = os.environ["DUR_TEST_COMPILER"]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            entry = root / "main.dur"
+            entry.write_bytes(b"module app scoped;import lib.values;int main(){return lib.values.answer();}")
+            dep = root / "lib" / "values.dur"
+            dep.parent.mkdir()
+            for code, setup, cause, length in [
+                ("DUR-O001", 'own Bytes x=own_bytes(bytes_from_hex("01"));\r\n'
+                             '/* café 🦀 */ int n=take(move x);', "move x", 6),
+                ("DUR-O006", "/* café 🦀 */ mut own Bytes x;", "x;", 1),
+            ]:
+                raw = ("module lib.values;\r\nint take(own Bytes v){return 1;}\r\npub int answer(){\r\n"
+                       + setup + "\r\n/* тест 😃 */ return take(move x);\r\n}\r\n")
+                [edit] = format_document(compiler, raw)
+                for label, src in [("raw", raw), ("formatted", edit["newText"])]:
+                    with self.subTest(code=code, layout=label):
+                        dep.write_bytes(src.encode("utf-8"))
+                        out = subprocess.run([compiler, "check-json", entry], capture_output=True, timeout=30)
+                        self.assertEqual((out.returncode, out.stderr), (1, b""), out)
+                        report = json.loads(out.stdout)
+                        diag = report["diagnostic"]
+                        self.assertIn(code, diag["message"])
+                        uri, item = diagnostic(entry, root, report)
+                        self.assertEqual(uri, dep.as_uri())
+                        related = item["relatedInformation"][0]["location"]
+                        self.assertEqual(related["uri"], dep.as_uri())
+                        for role, at, width, span in [
+                            ("primary", src.rindex("move x"), 6, item["range"]),
+                            ("related", src.index(cause), length, related["range"]),
+                        ]:
+                            prefix = src[:at]
+                            byte = len(prefix.encode("utf-8"))
+                            self.assertEqual(diag[role], {"file": "lib/values.dur", "start": byte, "end": byte + width})
+                            line = prefix.count("\r\n")
+                            col = len(prefix.rsplit("\r\n", 1)[-1].encode("utf-16-le")) // 2
+                            self.assertEqual(span, {"start": {"line": line, "character": col},
+                                                    "end": {"line": line, "character": col + width}})
+
     def test_strict_byte_framing_can_read_consecutive_unicode_messages(self):
         stream = io.BytesIO()
         emit(stream, id=1, result="😃")

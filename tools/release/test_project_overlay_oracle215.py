@@ -1,9 +1,26 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 import project_overlay_oracle215 as oracle
 
 
 class OverlayOracleTests(unittest.TestCase):
+    def test_cli_fails_instead_of_reporting_success_for_missing_compiler(self):
+        with tempfile.TemporaryDirectory() as work:
+            missing = Path(work) / "missing-dur-next"
+            result = subprocess.run(
+                [sys.executable, "-B", oracle.__file__, "--compiler", str(missing)],
+                capture_output=True, timeout=15, check=False,
+            )
+        self.assertEqual((result.returncode, result.stderr), (2, b""))
+        report = json.loads(result.stdout)
+        self.assertIs(report["passed"], False)
+        self.assertIs(report["stable_release_verified"], False)
+
     def test_graph_corpus_changes_each_source_without_touching_originals(self):
         revisions = list(oracle.cases())
         self.assertEqual(len(revisions), 168)

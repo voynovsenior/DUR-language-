@@ -71,18 +71,15 @@ class DraftInventory(unittest.TestCase):
         self.assertNotIn("DUR-ARRAY-INDEX", evidence["no_positive_witness"])
         self.assertNotIn("DUR-ISUM-COPY", evidence["no_negative_witness"])
         self.assertNotIn("DUR-PARRAY-COPY", evidence["no_negative_witness"])
-        self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_negative_witness"])
         self.assertEqual(evidence["rules_with_renderer_boundary_witnesses"],
                          ["DUR-ARRAY-PROJECTION", "DUR-RECORD-BUDGET"])
         for rule in ("DUR-ARRAY-ADMISSION", "DUR-RECORD-ADMISSION", "DUR-ISUM-ADMISSION"):
             self.assertIn(rule, evidence["no_negative_witness"])
             self.assertIn(rule, evidence["rules_with_paired_profile_rejection"])
             self.assertNotIn(rule, evidence["no_primary_negative_or_paired_profile_rejection"])
-        self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_primary_negative_or_paired_profile_rejection"])
         self.assertIn("DUR-TRANSACTION-ROLLBACK", evidence["no_negative_witness"])
         self.assertIn("DUR-TRANSACTION-ROLLBACK", evidence["rules_with_negative_transaction_observation"])
         self.assertNotIn("DUR-TRANSACTION-ROLLBACK", evidence["no_indexed_negative_assertion"])
-        self.assertIn("DUR-ARRAY-PROJECTION", evidence["no_indexed_negative_assertion"])
         self.assertNotIn("paired_profile_witnesses", result)
 
         for row in result["profiles"]:
@@ -113,7 +110,11 @@ class DraftInventory(unittest.TestCase):
             self.assertEqual(witness["edge"], "verified-ir")
             self.assertEqual(witness["over"], "checked-ast")
             self.assertEqual(witness["over_reason"], "aggregate-projection-limit")
-            self.assertIn(rule, result["assertion_coverage"]["no_indexed_negative_assertion"])
+            coverage = result["assertion_coverage"]
+            self.assertIn(rule, coverage["rules_by_outcome"]["executed"])
+            self.assertIn(rule, coverage["rules_by_outcome"]["trapped"])
+            self.assertNotIn(rule, coverage["rules_by_outcome"]["rejected"])
+            self.assertNotIn(rule, coverage["no_indexed_negative_assertion"])
         self.assertFalse(result["executed"])
         self.assertFalse(result["publish_allowed"])
 

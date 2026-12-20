@@ -28,7 +28,7 @@ class FreezeReviewTests(unittest.TestCase):
         special = {s["profile"] for s in r["specialized_observations"]}
         self.assertEqual(special, set())
         self.assertTrue(any(x["profile_rejection"] is None for x in r["unassigned_profile_observations"]))
-        self.assertIn("DUR-RECORD-BUDGET", r["missing_outcomes_in_reusable_cases"])
+        self.assertNotIn("DUR-RECORD-BUDGET", r["missing_outcomes_in_reusable_cases"])
 
     def test_each_emitted_row_has_a_unique_source_and_the_declared_rule(self):
         r = self.r

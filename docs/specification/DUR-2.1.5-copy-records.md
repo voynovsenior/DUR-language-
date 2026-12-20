@@ -79,4 +79,7 @@ deterministic rejection. Neither is evidence of full stable acceptance.
 The `plan-native-json` development command exposes the actual renderer
 choice without emitting code or calling the host toolchain. An
 `aggregate-projection-limit` observation means fallback, not refusal
-of ordinary source checking.
+of ordinary source checking. The draft corpus exercises arithmetic traps on
+the same two sides: both verified IR and checked AST report the same division
+by zero with no output. That runtime trap is not a source rejection and does
+not assert that extra projected cells are invalid.

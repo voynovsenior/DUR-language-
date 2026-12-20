@@ -34,6 +34,32 @@ def check_binding(repo, commit, supplied):
     return supplied["cases"]
 
 
+def review_index(bound, replay, executable_sha256):
+    """Index only successful exact CLI observations; never a stable acceptance record."""
+    rows, results = bound["cases"], replay["results"]
+    p.need(p.sha(executable_sha256, 64) and len(rows) == len(results), "incomplete interface replay")
+    rules = {rule: {"accepted": [], "rejected": []} for rule in bound["rules"]}
+    for case, result in zip(rows, results):
+        expected = case["expected"]
+        observation = result["observation"]
+        p.need(result["passed"] is True and result["id"] == case["id"]
+               and result["rule"] == case["rule"] and result["command"] == case["args"][0]
+               and type(observation["exit"]) is int and observation["exit"] == expected["exit"]
+               and observation["stdout_sha256"] == p.digest(expected["stdout"].encode())
+               and observation["stderr_sha256"] == p.digest(expected["stderr"].encode()),
+               f"{case['id']}: missing or mismatched replay observation")
+        side = "accepted" if observation["exit"] == 0 else "rejected"
+        rules[case["rule"]][side].append({"case": case["id"], "command": case["args"][0], **observation})
+    p.need(all(group["accepted"] and group["rejected"] for group in rules.values()),
+           "incomplete per-rule replay")
+    return {"schema": "dur-module-interface-observation-index/1", "profile": bound["profile"],
+            "normative": False, "publish_allowed": False,
+            "fixture_commit": bound["commit"], "fixtures_path": bound["fixtures_path"],
+            "fixtures_sha256": bound["fixtures_sha256"], "definition_path": bound["definition_path"],
+            "definition_sha256": bound["definition_sha256"], "compiler": replay["compiler"],
+            "executable_sha256": executable_sha256, "executable_commit_verified": False, "rules": rules}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", required=True, help="exact source of fixtures, not a binary build attestation")
@@ -47,7 +73,8 @@ def main():
         rows = check_binding(args.repo, args.commit, report["module_interface_review"])
         with executable_input.snapshot(args.compiler) as (executable, sha256):
             result = interfaces.execute(executable, rows)
-        print(json.dumps({"commit": args.commit, "fixture_commit": args.commit,
+        index = review_index(report["module_interface_review"], result, sha256)
+        print(json.dumps({"draft_observation_index": index, "commit": args.commit, "fixture_commit": args.commit,
                           "executable_sha256": sha256, "executable_commit_verified": False, "profile": interfaces.PROFILE, "cases": len(rows),
                           "executed": True, "normative": False, "publish_allowed": False, **result}, sort_keys=True))
     except spec.ERRORS as err:

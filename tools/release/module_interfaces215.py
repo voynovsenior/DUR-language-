@@ -111,7 +111,9 @@ def execute(compiler, cases):
                 and (folder / path).read_bytes() == spec.contents(data)
                 for path, data in case["files"].items()),
                 f"{case['id']}: check-only interface CLI changed the input set")
-            report.append({"id": case["id"], "rule": case["rule"], "command": case["args"][0], "passed": True})
+            report.append({"id": case["id"], "rule": case["rule"], "command": case["args"][0], "passed": True,
+                           "observation": {"exit": out.returncode, "stdout_sha256": p.digest(out.stdout),
+                                           "stderr_sha256": p.digest(out.stderr)}})
         return {"compiler": version.stdout.decode().strip(), "results": report}
 
 

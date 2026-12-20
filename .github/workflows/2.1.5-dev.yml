@@ -147,6 +147,11 @@ jobs:
         run: python3 -B tools/release/unicode_conversion_oracle215.py --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare persistent IntMap branches with independent dictionary snapshots
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/int_map_snapshot_oracle215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Compare portable path text operations with an independent model
         if: runner.os == 'Linux'
         run: python3 -B tools/release/portable_path_oracle215.py --compiler target/release/dur-next

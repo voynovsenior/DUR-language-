@@ -155,6 +155,16 @@ def check_saved_oracles(compiler, directory, env, stages, observed):
                 raise ValueError(f"{label}: overlay diagnostics differ from saved-file check")
 
 
+def check_discarded_overlay(client, base, stale, observed):
+    # Untimed: switch this same session from a failing unsaved edit to the
+    # ordinary saved-file request. Both full reports must match the measured
+    # reports, independently compared with saved-file checks below.
+    for label, frame in (("stale_signature", project_frame(base, stale)), ("unchanged", None)):
+        _, reply, _ = client.check(frame)
+        if observed[label] != {report_key(reply)}:
+            raise ValueError(f"{label}: discarding overlay did not reproduce expected diagnostics")
+
+
 VERSIONS = ("2.1.5-dev", "2.1.5")
 
 
@@ -236,6 +246,8 @@ def run(compiler, modules, samples, directory, *, large=False, commit=None, proj
                 caches[label] = warm[2]
                 if project_frames:
                     overlay_reports[label].add(warm_key)
+        if project_frames:
+            check_discarded_overlay(client, base, stale, overlay_reports)
     finally:
         client.close()
     if project_frames:

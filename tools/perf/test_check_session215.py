@@ -6,9 +6,9 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
-from check_session215 import Client, LARGE_STATEMENTS_PER_FILE, check_saved_oracles, check_version, make_large_corpus, project_frame, report_key, revision_sha256, run
+from check_session215 import Client, LARGE_STATEMENTS_PER_FILE, check_discarded_overlay, check_saved_oracles, check_version, make_large_corpus, project_frame, report_key, revision_sha256, run
 from edit_workload215 import ENTRY, PROVIDER, changed
 
 
@@ -84,6 +84,22 @@ class CheckSessionCorpus(unittest.TestCase):
                     check_saved_oracles(None, root, {}, revisions, mismatch)
             self.assertEqual(list(root.iterdir()), [root / ENTRY])
             self.assertEqual((root / ENTRY).read_bytes(), b"untouched")
+
+    def test_discard_checks_full_diagnostics_and_uses_plain_saved_file_request(self):
+        base, stale = {ENTRY: b"saved"}, {ENTRY: b"unsaved"}
+        ok, bad = {"ok": True}, {"ok": False, "diagnostic": {"start": 2}}
+        observed = {"stale_signature": {report_key(bad)}, "unchanged": {report_key(ok)}}
+        for replies, fails in (((bad, ok), False), ((bad, bad), True),
+                               (({"ok": False, "diagnostic": {"start": 3}}, ok), True)):
+            client = Mock()
+            client.check.side_effect = [(0, x, {}) for x in replies]
+            if fails:
+                with self.assertRaisesRegex(ValueError, "discarding overlay"):
+                    check_discarded_overlay(client, base, stale, observed)
+            else:
+                check_discarded_overlay(client, base, stale, observed)
+                self.assertEqual(client.check.call_args_list,
+                                 [call(project_frame(base, stale)), call(None)])
 
     def test_large_edits_modify_only_the_intended_sources(self):
         base, body, signature = make_large_corpus()

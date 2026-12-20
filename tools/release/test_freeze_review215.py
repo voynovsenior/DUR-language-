@@ -55,6 +55,32 @@ class FreezeReviewTests(unittest.TestCase):
         self.assertTrue(all(not self.r["draft_rule_operations"][r] for r in adapter["rules"]))
         self.assertFalse(adapter["executed"] or adapter["publish_allowed"])
 
+    def test_draft_interface_index_requires_exact_order_bytes_and_integer_status(self):
+        b = self.r["module_interface_review"]
+        results = [{"id": c["id"], "rule": c["rule"], "command": c["args"][0], "passed": True,
+                    "observation": {"exit": c["expected"]["exit"],
+                                    **{k + "_sha256": f.p.digest(c["expected"][k].encode())
+                                       for k in ("stdout", "stderr")}}} for c in b["cases"]]
+        def index(rows):
+            return f.interface_review.review_index(b, {"compiler": "test", "results": rows}, "a" * 64)
+        d = index(results)
+        self.assertFalse(d["normative"] or d["executable_commit_verified"] or d["publish_allowed"])
+        self.assertEqual(d["fixtures_sha256"], b["fixtures_sha256"])
+        grouped = [x["case"] for sides in d["rules"].values() for rows in sides.values() for x in rows]
+        self.assertCountEqual(grouped, [c["id"] for c in b["cases"]])
+        for mutation in ("missing", "reordered", "stdout_sha256", "stderr_sha256", "exit", "passed"):
+            broken = copy.deepcopy(results)
+            if mutation == "missing":
+                broken.pop()
+            elif mutation == "reordered":
+                broken.reverse()
+            elif mutation == "passed":
+                broken[0]["passed"] = False
+            else:
+                broken[0]["observation"][mutation] = False if mutation == "exit" else "0" * 64
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                index(broken)
+
     def test_replay_rejects_lost_operands_mutated_expected_bytes_and_exit_type(self):
         original = self.r["module_interface_review"]
         for mutation in ("args", "stdout", "exit", "files", "commit"):

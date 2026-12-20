@@ -977,6 +977,23 @@ impl DurCast<f64> for i64 { fn dur_cast(self) -> Result<f64, DurCastError> {
     // Compare in i128 to avoid i64 saturation misclassifying i64::MAX.
     (candidate as i128 == i128::from(self)).then_some(candidate).ok_or(DurCastError::OutOfRange)
 } }
+impl DurCast<u64> for f64 { fn dur_cast(self) -> Result<u64, DurCastError> {
+    const TWO64: f64 = 18_446_744_073_709_551_616.0;
+    let truncated = self.trunc();
+    if (0.0..TWO64).contains(&truncated) { Ok(truncated as u64) }
+    else { Err(DurCastError::OutOfRange) }
+} }
+impl DurCast<u64> for f32 { fn dur_cast(self) -> Result<u64, DurCastError> {
+    <f64 as DurCast<u64>>::dur_cast(f64::from(self))
+} }
+impl DurCast<f64> for u64 { fn dur_cast(self) -> Result<f64, DurCastError> {
+    let candidate = self as f64;
+    (candidate as u128 == u128::from(self)).then_some(candidate).ok_or(DurCastError::OutOfRange)
+} }
+impl DurCast<f32> for u64 { fn dur_cast(self) -> Result<f32, DurCastError> {
+    let candidate = self as f32;
+    (candidate as u128 == u128::from(self)).then_some(candidate).ok_or(DurCastError::OutOfRange)
+} }
 impl DurCast<char> for i64 { fn dur_cast(self) -> Result<char, DurCastError> {
     u32::try_from(self).ok().and_then(char::from_u32).ok_or(DurCastError::OutOfRange)
 } }

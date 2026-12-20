@@ -131,6 +131,78 @@
         "values.dur": "module values;pub pure int answer(){return 42;}"
       },
       "profile_rejection": null
+    },
+    {
+      "id": "ordinary-unused-int8",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){int8 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Narrow(I8)"
+    },
+    {
+      "id": "ordinary-unused-int16",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){int16 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Narrow(I16)"
+    },
+    {
+      "id": "ordinary-unused-int32",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){int32 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Narrow(I32)"
+    },
+    {
+      "id": "ordinary-unused-int128",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){int128 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Wide(I128)"
+    },
+    {
+      "id": "ordinary-unused-uint8",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){uint8 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Narrow(U8)"
+    },
+    {
+      "id": "ordinary-unused-uint16",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){uint16 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Narrow(U16)"
+    },
+    {
+      "id": "ordinary-unused-uint32",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){uint32 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Narrow(U32)"
+    },
+    {
+      "id": "ordinary-unused-uint128",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){uint128 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Wide(U128)"
+    },
+    {
+      "id": "ordinary-unused-uint256",
+      "entry": "source",
+      "files": {
+        "main.dur": "int unused(){uint256 x=1;return 0;}int main(){return 42;}"
+      },
+      "profile_rejection": "deterministic profile: unused: binding type must use int or bool, found Uint256"
     }
   ]
 }

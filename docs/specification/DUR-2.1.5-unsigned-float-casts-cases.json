@@ -1,0 +1,65 @@
+{
+  "schema": "unsigned-float-casts-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-UFLOAT-CAST": [
+      "check-accept",
+      "check-reject",
+      "native-run"
+    ]
+  },
+  "cases": [
+    {
+      "id": "uint64-to-float32-is-explicit",
+      "rule": "DUR-UFLOAT-CAST",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 v=42;Result<float32,CastError> r=cast<float32>(v);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "uint64-does-not-coerce-to-float32",
+      "rule": "DUR-UFLOAT-CAST",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 v=42;float32 value=v;return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in initializer value: expected Float32, found UInt"
+      }
+    },
+    {
+      "id": "rounding-uint64-max-is-an-error",
+      "rule": "DUR-UFLOAT-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){uint64 v=18446744073709551615;match(cast<float64>(v)){Result::Ok(_)=>{return 0;},Result::Err(e)=>{if(e==CastError::OutOfRange){return 42;}return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "float-below-uint64-upper-bound-roundtrips",
+      "rule": "DUR-UFLOAT-CAST",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){float64 v=18446744073709549568.0;uint64 expected=18446744073709549568;match(cast<uint64>(v)){Result::Ok(n)=>{if(n==expected){return 42;}return 0;},Result::Err(_)=>{return 0;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

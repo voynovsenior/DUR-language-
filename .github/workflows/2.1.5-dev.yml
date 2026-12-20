@@ -88,6 +88,11 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/integer_width_oracle215.py --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare checked integer casts across all 121 width pairs
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/integer_cast_matrix215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Compare ordinary compile-time integer operations against a separate model
         if: runner.os == 'Linux'
         run: python3 -B tools/release/integer_width_oracle215.py --compiler target/release/dur-next --constants --seed 732
@@ -101,6 +106,10 @@ jobs:
       - name: Compare indexed stores across eleven declared integer widths
         if: runner.os == 'Linux'
         run: python3 -B tools/release/indexed_integer_oracle215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
+      - name: Verify ordinary unsigned and floating conversion boundaries
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche unsigned-float-casts --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
       - name: Compare ordinary and deterministic source admission without host tools

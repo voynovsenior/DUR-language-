@@ -119,3 +119,12 @@ assembler/linker. The exact seed and first divergent
 operation/operands identify a failing case. Named scalar-core fixtures and
 Cargo tests remain responsible for invalid expressions and trap ordering.
 This is development evidence, not an assurance of full-profile equivalence.
+
+### Checked integer casts
+
+The independent range model in tools/release/integer_cast_matrix215.py
+uses boundary values for every ordered pair of the eleven ordinary
+integer widths, including uint256. It compares both exact native values
+and typed OutOfRange results in 603 observations. This does not cover
+floating point conversion, verify the deterministic profile, or make
+the draft stable.

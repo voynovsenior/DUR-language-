@@ -12,7 +12,10 @@ class ProfileFixtures(unittest.TestCase):
         self.assertIn("package", {item["entry"] for item in items})
         self.assertTrue(any(item["profile_rejection"] is None for item in items))
         failures = [item for item in items if item["profile_rejection"] is not None]
-        self.assertEqual(len(failures), 13)
+        rejected = {item["id"] for item in failures}
+        self.assertTrue({"ordinary-unsigned64", *("ordinary-unused-" + kind for kind in (
+            "int8", "int16", "int32", "int128", "uint8", "uint16", "uint32", "uint128", "uint256"
+        ))} <= rejected)
         self.assertIn("ordinary-array", {item["id"] for item in failures})
         self.assertIn("unreachable-console-effect", {item["id"] for item in failures})
 

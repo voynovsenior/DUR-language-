@@ -32,7 +32,7 @@ class DraftReleaseCrosswalkTests(unittest.TestCase):
         self.assertEqual(result["mapped_gates"], 17)
         self.assertEqual(result["topics"], {
             "specifications/LANGUAGE.md": 11,
-            "specifications/GRAMMAR.ebnf": 49,
+            "specifications/GRAMMAR.ebnf": 51,
             "specifications/COMPILER.md": 3,
             "specifications/SECURITY-MODEL.md": 2,
             "ROADMAP.md": 12,

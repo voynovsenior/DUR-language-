@@ -53,4 +53,12 @@ octal_digit = binary_digit | "2" | "3" | "4" | "5" | "6" | "7" ;
 decimal_digit = octal_digit | "8" | "9" ;
 hex_digit = decimal_digit | "a" | "b" | "c" | "d" | "e" | "f"
           | "A" | "B" | "C" | "D" | "E" | "F" ;
+(* A maximal identifier token is ASCII and case-sensitive. This production
+   describes spelling, not permission to bind a reserved name (e.g. "while").
+   No whitespace or comments occur inside the token. *)
+identifier = (ascii_letter | "_"), { ascii_letter | "_" | decimal_digit } ;
+ascii_letter = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M"
+             | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z"
+             | "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
+             | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" ;
 (* Other lexical terminals are defined in LANGUAGE.md. *)

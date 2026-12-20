@@ -297,3 +297,25 @@ fn location_metadata_preserves_package_parity_for_syntax_and_ownership() {
     assert_eq!(single.stdout, package.stdout);
     assert!(String::from_utf8_lossy(&package.stdout).contains("\"primary\""));
 }
+
+#[test]
+fn ascii_identifier_spelling_and_binding_restrictions_are_distinct() {
+    let dir = Fixture::new();
+    let main = dir.put(
+        "main.dur",
+        "int main(){ int _a0=20; int Az09=22; int az09=1; return _a0+Az09-az09; }",
+    );
+    let accepted = cli(&main);
+    assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+    assert_eq!(accepted.stdout, b"{\"ok\":true,\"diagnostic\":null}\n");
+
+    for (name, reason) in [
+        ("1abc", "numeric suffixes are not supported"),
+        ("я", "unsupported character"),
+        ("aé", "unsupported character"),
+        ("while", "reserved word 'while' is not an identifier"),
+    ] {
+        dir.put("main.dur", &format!("int main(){{ int {name}=1; return 0; }}"));
+        rejected(cli(&main), "load", "DUR-E-LOAD", reason);
+    }
+}

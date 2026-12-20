@@ -186,6 +186,9 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "vec_new" => (None, "dur_host::collections::vec_new", &[], IntVec),
         "vec_len" => (None, "dur_host::collections::vec_len", &[IntVec], Int),
         "vec_get" => (None, "dur_host::collections::vec_get", &[IntVec, Int], Int),
+        "try_vec_get" => (
+            None, "dur_host::collections::try_vec_get", &[IntVec, Int], Type::Option(Box::new(Int)),
+        ),
         "vec_push" => (
             None,
             "dur_host::collections::vec_push",

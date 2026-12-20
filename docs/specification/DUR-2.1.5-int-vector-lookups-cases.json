@@ -1,0 +1,107 @@
+{
+  "schema": "int-vector-lookups-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-INTVEC-LOOKUP": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ]
+  },
+  "cases": [
+    {
+      "id": "legacy-intvec-check-exact-output",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<int> get(IntVec v,int i){return try_vec_get(v,i);}int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "legacy-intvec-lookup-rejects-boolean-index",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> bad=try_vec_get(vec_new(),false);return 0;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_vec_get argument 2: expected Int, found Bool"
+      }
+    },
+    {
+      "id": "legacy-intvec-lookup-missing-coordinates",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "bool missing(IntVec v,int i){match(try_vec_get(v,i)){Option::Some(x)=>{return false;},Option::None=>{return true;}}}int main(){IntVec v=vec_push(vec_new(),42);if(!missing(v,-9223372036854775808)||!missing(v,-1)||!missing(v,1)||!missing(v,9223372036854775807)||!missing(vec_new(),0)){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "legacy-intvec-lookup-reads-old-and-new-versions",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int number(Option<int> v){match(v){Option::Some(value)=>{return value;},Option::None=>{return 0;}}}int main(){IntVec old=vec_push(vec_new(),17);IntVec edited=vec_set(old,0,42);if(number(try_vec_get(old,0))!=17){return -1;}return number(try_vec_get(edited,0));}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "legacy-intvec-lookup-propagates-none",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "Option<int> plus_one(IntVec v,int at){int n=try_vec_get(v,at)?;return Option<int>::Some(n+1);}int main(){IntVec v=vec_push(vec_new(),41);match(plus_one(v,-1)){Option::Some(x)=>{return 0;},Option::None=>{}}match(plus_one(v,0)){Option::Some(x)=>{return x;},Option::None=>{return -1;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "legacy-intvec-original-index-failure-still-traps",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return vec_get(vec_new(),0);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: int vector index out of bounds\n"
+      }
+    },
+    {
+      "id": "legacy-intvec-checked-lookup-does-not-catch-operand-traps",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> value=try_vec_get(vec_new(),1/0);return 42;}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    }
+  ]
+}

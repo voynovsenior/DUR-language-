@@ -280,6 +280,10 @@ jobs:
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche vector-prefixes --batch-host --compiler ${{ matrix.binary }}
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Verify recoverable legacy vector lookups
+        run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche int-vector-lookups --batch-host --compiler ${{ matrix.binary }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Verify ordinary ranges at declared integer widths
         run: ${{ matrix.python }} -B tools/release/native_draft215.py --tranche integer-ranges --compiler ${{ matrix.binary }}
         env:

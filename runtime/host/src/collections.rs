@@ -61,19 +61,23 @@ pub fn vec_len(v: IntVec) -> i64 {
     VERSIONS.with(|arena| length(&arena.borrow(), v) as i64)
 }
 
-pub fn vec_get(v: IntVec, at: i64) -> i64 {
+pub fn try_vec_get(v: IntVec, at: i64) -> Option<i64> {
     VERSIONS.with(|arena| {
         let versions = arena.borrow();
-        let wanted = index_or_trap(at, length(&versions, v));
+        let wanted = valid_index(at, length(&versions, v))?;
         let mut next = v;
         while let Some(item) = change(&versions, next) {
             if item.index == wanted {
-                return item.value;
+                return Some(item.value);
             }
             next = item.parent;
         }
         trap("invalid int vector history")
     })
+}
+
+pub fn vec_get(v: IntVec, at: i64) -> i64 {
+    try_vec_get(v, at).unwrap_or_else(|| trap("int vector index out of bounds"))
 }
 
 pub fn vec_push(v: IntVec, value: i64) -> IntVec {
@@ -172,6 +176,32 @@ mod tests {
         assert_eq!(valid_index(-1, 3), None);
         assert_eq!(valid_index(3, 3), None);
         assert_eq!(valid_index(i64::MAX, 0), None);
+    }
+
+    #[test]
+    fn checked_legacy_lookup_preserves_snapshots_and_creates_no_history_entries() {
+        let empty = vec_new();
+        let old = vec_push(vec_push(empty, 21), 22);
+        let replaced = vec_set(old, 0, 42);
+        let branched = vec_push(replaced, i64::MIN);
+        let before = VERSIONS.with(|arena| arena.borrow().len());
+        assert_eq!(try_vec_get(empty, 0), None);
+        for at in [i64::MIN, -4097, -1, 3, 4096, i64::MAX] {
+            assert_eq!(try_vec_get(branched, at), None);
+        }
+        for at in -4096..=4096 {
+            let expected = match at {
+                0 => Some(42), 1 => Some(22), 2 => Some(i64::MIN), _ => None,
+            };
+            assert_eq!(try_vec_get(branched, at), expected);
+        }
+        assert_eq!(try_vec_get(old, 0), Some(21));
+        assert_eq!(try_vec_get(replaced, 0), Some(42));
+        assert_eq!(try_vec_get(replaced, 2), None);
+        assert_eq!(VERSIONS.with(|arena| arena.borrow().len()), before);
+        for at in 0..3 {
+            assert_eq!(Some(vec_get(branched, at)), try_vec_get(branched, at));
+        }
     }
 
     #[test]

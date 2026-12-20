@@ -29,6 +29,7 @@ TRANCHES = {
     "numeric-contexts": r"DUR-NUMCTX-[A-Z]+",
     "ordinary-constants": r"DUR-CONST-[A-Z]+",
     "int-map": r"DUR-IMAP-[A-Z]+",
+    "int-vector-lookups": r"DUR-INTVEC-[A-Z]+",
     "fixed-integer-bytes": r"DUR-INTBYTES-[A-Z]+",
     "boolean-match": r"DUR-BOOLMATCH-[A-Z]+",
     "vector-prefixes": r"DUR-VECPREFIX-[A-Z]+",
@@ -44,6 +45,7 @@ TRANCHES = {
 }
 CHECKS = frozenset(("check-accept", "check-reject"))
 EXECUTION = {"portable-text": "host-runtime", "int-map": "host-runtime",
+             "int-vector-lookups": "host-runtime",
              "fixed-integer-bytes": "host-runtime", "vector-prefixes": "host-runtime",
              "storage-metadata": "host-runtime", "process-arguments": "host-runtime",
              "uleb128": "host-runtime", "recoverable-json": "host-runtime",

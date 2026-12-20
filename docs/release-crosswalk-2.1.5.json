@@ -31,7 +31,8 @@
           "u256-float-casts-draft",
           "scalar-arrays-draft",
           "standard-sums-draft",
-          "int-map-draft"
+          "int-map-draft",
+          "int-vector-lookups-draft"
         ],
         "remaining": "Finish construction and equality of general containers, conversions and all value layouts."
       },

@@ -29,8 +29,12 @@ stable code.
 Read fields with a JSON parser rather than matching field order or interpreting
 `message`. Message wording and human-readable offsets are not API fields.
 The report describes the first failed stage, and the message can give multiple
-errors from that stage. Ownership conflicts can additionally carry optional structured primary and
-related source ranges, with half-open byte offsets in the original file.
+errors from that stage. Ownership diagnostics for live-loan conflicts,
+use after a move, or use before initialization can carry optional structured
+primary and related source ranges, with half-open byte offsets in the
+original file. The primary range points to the failed access. The related
+range points to the live loan, move, or declaration without an initial value.
+See [ADR 0045](adr/0045-ownership-diagnostic-ranges.md).
 Unresolved locals, invalid field projections and assignments to immutable
 locals can carry a single primary range in a type diagnostic. Named call
 type errors can highlight the written callee without its argument list

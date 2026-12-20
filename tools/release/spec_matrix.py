@@ -225,7 +225,8 @@ def validate_diagnostic_fields(report, require_stage=None):
          f"expected checker diagnostic stage {require_stage}, got {stage}")
     if related:
         need(stage == "ownership" and type(report["message"]) is str
-             and "DUR-O002:" in report["message"], "paired locations require an ownership conflict")
+             and re.search(r"\bDUR-O00[126]:", report["message"]) is not None,
+             "paired locations require a known ownership cause")
     elif primary:
         need(stage in ("load", "type"), "a single location requires a load or type diagnostic")
     locations = ("primary", "related") if related else ("primary",) if primary else ()
@@ -242,7 +243,7 @@ def validate_diagnostic_fields(report, require_stage=None):
              "invalid UTF-8 byte range")
     if related:
         need(report["primary"]["file"] == report["related"]["file"],
-             "ownership conflict locations must identify the same source file")
+             "ownership locations must identify the same source file")
 
 
 def case_result(tool, root, env, case):

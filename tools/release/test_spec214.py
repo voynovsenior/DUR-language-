@@ -36,10 +36,14 @@ class SuiteTests(unittest.TestCase):
         loan = dict(file="lib/source.dur", start=8, end=12)
         report = dict(severity="error", message="f: DUR-O002: conflicting access",
                       stage="ownership", code="DUR-E-OWNERSHIP", primary=access, related=loan)
-        s.legacy.validate_diagnostic_fields(report, "ownership")
+        for case in (report, dict(report, message="f: DUR-O001: use after move"),
+                     dict(report, message="f: DUR-O006: use before initialization")):
+            s.legacy.validate_diagnostic_fields(case, "ownership")
         partial = dict(report)
         del partial["related"]
         for invalid in (partial, dict(report, message="not an ownership conflict"),
+                        dict(report, message="f: DUR-O003: unsupported paired cause"),
+                        dict(report, message="f: XDUR-O001: not an ownership code"),
                         dict(report, primary=dict(access, start=True)),
                         dict(report, primary=dict(access, start=28)),
                         dict(report, primary=dict(access, file="../source.dur")),

@@ -442,6 +442,52 @@
       }
     },
     {
+      "id": "try-utf8-accepts-pure-call",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<string> decode(Bytes data){return try_bytes_to_utf8(data);}\npure int main(){Option<string> result=decode(bytes_from_hex(\"3432\"));return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "try-utf8-rejects-text-input",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<string> result=try_bytes_to_utf8(\"abc\");return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_bytes_to_utf8 argument 1: expected Bytes, found Text"
+      }
+    },
+    {
+      "id": "try-code-point-accepts-signed-input-in-pure-call",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<string> one(int value){return try_code_point_to_text(value);}\npure int main(){Option<string> raw=one(0x10ffff);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "try-code-point-rejects-float-input",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<string> raw=try_code_point_to_text(1.0);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_code_point_to_text argument 1: expected Int, found Float"
+      }
+    },
+    {
       "id": "text-measure-byte-and-scalar-units",
       "rule": "DUR-TEXT-MEASURE",
       "operation": "host-runtime",
@@ -582,29 +628,6 @@
       }
     },
     {
-      "id": "try-utf8-accepts-pure-call",
-      "rule": "DUR-TEXT-DECODE",
-      "operation": "check-accept",
-      "entry": "source",
-      "files": {
-        "main.dur": "pure Option<string> decode(Bytes data){return try_bytes_to_utf8(data);}\npure int main(){Option<string> result=decode(bytes_from_hex(\"3432\"));return 42;}"
-      },
-      "expected": null
-    },
-    {
-      "id": "try-utf8-rejects-text-input",
-      "rule": "DUR-TEXT-DECODE",
-      "operation": "check-reject",
-      "entry": "source",
-      "files": {
-        "main.dur": "int main(){Option<string> result=try_bytes_to_utf8(\"abc\");return 42;}"
-      },
-      "expected": {
-        "stage": "type",
-        "message": "main: type mismatch in try_bytes_to_utf8 argument 1: expected Bytes, found Text"
-      }
-    },
-    {
       "id": "try-utf8-exact-valid-bytes",
       "rule": "DUR-TEXT-DECODE",
       "operation": "host-runtime",
@@ -630,29 +653,6 @@
         "exit": 0,
         "stdout": "42\n",
         "stderr": ""
-      }
-    },
-    {
-      "id": "try-code-point-accepts-signed-input-in-pure-call",
-      "rule": "DUR-TEXT-CODEPOINT",
-      "operation": "check-accept",
-      "entry": "source",
-      "files": {
-        "main.dur": "pure Option<string> one(int value){return try_code_point_to_text(value);}\npure int main(){Option<string> raw=one(0x10ffff);return 42;}"
-      },
-      "expected": null
-    },
-    {
-      "id": "try-code-point-rejects-float-input",
-      "rule": "DUR-TEXT-CODEPOINT",
-      "operation": "check-reject",
-      "entry": "source",
-      "files": {
-        "main.dur": "int main(){Option<string> raw=try_code_point_to_text(1.0);return 42;}"
-      },
-      "expected": {
-        "stage": "type",
-        "message": "main: type mismatch in try_code_point_to_text argument 1: expected Int, found Float"
       }
     },
     {

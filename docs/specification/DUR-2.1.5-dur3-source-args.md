@@ -67,6 +67,17 @@ and executed-branch metering use the existing DUR3 tariff. Successful
 publication can feed the next invocation using the actual output file.
 This is one-file publication and rollback, not a distributed transaction.
 
+### `DUR-TRANSACTION-REPEAT`
+
+An unconditional transaction `loop { ... }` has no implicit test.
+Its body fallthrough and `continue` use a single existing jump to the
+body's first instruction; `break` exits the innermost loop. A loop with no
+reachable source break does not fall through. An empty loop is one charged
+back edge and can only exhaust fuel, without committing. Transaction
+arguments remain read-only and both explicit invocation paths use the
+same control flow. Old loop-source commands do not admit this new form.
+See [ADR 0204](../adr/0204-dur3-unconditional-source-loops.md).
+
 ### `DUR-TRANSACTION-LEGACY`
 
 Legacy integer-only source and its selected golden DUR3 bytes remain

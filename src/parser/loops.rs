@@ -36,6 +36,7 @@ pub(crate) enum LoopKind {
         condition: LoopCondition,
         body: Vec<LoopStmt>,
     },
+    Repeat(Vec<LoopStmt>),
     Block(Vec<LoopStmt>),
     Break,
     Continue,
@@ -108,6 +109,10 @@ impl Parser<'_> {
                     } else {
                         LoopKind::Local(local, mutable)
                     }
+                }
+                Kind::Name(ref name) if self.allow_calls && name == "loop" => {
+                    self.take()?;
+                    LoopKind::Repeat(self.loop_body(depth + 1)?)
                 }
                 Kind::Name(ref name) if name == "while" || name == "if" => {
                     let is_while = name == "while";

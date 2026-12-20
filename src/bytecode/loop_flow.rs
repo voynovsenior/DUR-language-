@@ -673,6 +673,23 @@ impl<'a> Lower<'a> {
                 }
                 true
             }
+            LoopKind::Repeat(body) => {
+                let head = self.steps.len();
+                self.loops.push(LoopHead {
+                    condition: head,
+                    breaks: Vec::new(),
+                });
+                if self.block(body)? {
+                    self.add(Step::Jump(head), at)?;
+                }
+                let exit = self.steps.len();
+                let frame = self.loops.pop().expect("unconditional loop frame");
+                let falls = !frame.breaks.is_empty();
+                for jump in frame.breaks {
+                    self.steps[jump] = Step::Jump(exit);
+                }
+                falls
+            }
             LoopKind::Block(body) => self.block(body)?,
             LoopKind::Break => {
                 if self.loops.is_empty() {

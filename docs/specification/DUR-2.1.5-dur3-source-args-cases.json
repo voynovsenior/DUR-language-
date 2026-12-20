@@ -9,7 +9,8 @@
     "DUR-TRANSACTION-ARGUMENTS",
     "DUR-TRANSACTION-PREFLIGHT",
     "DUR-TRANSACTION-ROLLBACK",
-    "DUR-TRANSACTION-LEGACY"
+    "DUR-TRANSACTION-LEGACY",
+    "DUR-TRANSACTION-REPEAT"
   ],
   "cases": [
     {
@@ -2526,6 +2527,202 @@
             "fuel_used": 21
           },
           "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-repeat-counter-commits-and-budget-one-short-rolls-back",
+      "rule": "DUR-TRANSACTION-REPEAT",
+      "source": "int main(mut int n){loop{if(n){n=n-1;continue;}break;}return n;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            3
+          ],
+          "args": null,
+          "fuel": 25,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 9,
+            "offset": 69,
+            "fuel_used": 25
+          },
+          "error": null
+        },
+        {
+          "state": [
+            3
+          ],
+          "args": null,
+          "fuel": 26,
+          "prior": null,
+          "after": [
+            0
+          ],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 0,
+            "fuel_used": 26
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-repeat-empty-loop-is-one-charged-jump",
+      "rule": "DUR-TRANSACTION-REPEAT",
+      "source": "int main(){loop{}}",
+      "source_error": null,
+      "wire": "4455523300000000050000000000",
+      "legacy": {
+        "check-loop": "DUR: byte 15: unexpected token\n"
+      },
+      "steps": [
+        {
+          "state": [],
+          "args": null,
+          "fuel": 0,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 0,
+            "offset": 8,
+            "fuel_used": 0
+          },
+          "error": null
+        },
+        {
+          "state": [],
+          "args": [],
+          "fuel": 17,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 0,
+            "offset": 8,
+            "fuel_used": 17
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-repeat-immediate-return-does-not-emit-an-extra-jump",
+      "rule": "DUR-TRANSACTION-REPEAT",
+      "source": "int main(){loop{return 42;}}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [],
+          "args": null,
+          "fuel": 2,
+          "prior": null,
+          "after": [],
+          "receipt": {
+            "profile": "dur3-transaction-v1",
+            "outcome": "committed",
+            "value": 42,
+            "fuel_used": 2
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-repeat-no-fallthrough-rejects-unreachable-return",
+      "rule": "DUR-TRANSACTION-REPEAT",
+      "source": "int main(){loop{continue;}return 42;}",
+      "source_error": "DUR: byte 26: unreachable source statement\n",
+      "wire": null,
+      "legacy": {},
+      "steps": []
+    },
+    {
+      "id": "tx-repeat-explicit-args-remain-readonly",
+      "rule": "DUR-TRANSACTION-REPEAT",
+      "source": "int main(mut int balance,int delta){loop{balance=balance+delta;break;}return balance;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            2
+          ],
+          "fuel": 6,
+          "prior": null,
+          "after": null,
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "rolled_back",
+            "trap": 1,
+            "pc": 6,
+            "offset": 46,
+            "fuel_used": 6
+          },
+          "error": null
+        },
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            2
+          ],
+          "fuel": 7,
+          "prior": null,
+          "after": [
+            42
+          ],
+          "receipt": {
+            "profile": "dur3-args-v1",
+            "outcome": "committed",
+            "value": "42",
+            "fuel_used": 7
+          },
+          "error": null
+        }
+      ]
+    },
+    {
+      "id": "tx-repeat-arg-write-is-rejected-before-staging",
+      "rule": "DUR-TRANSACTION-REPEAT",
+      "source": "int main(mut int balance,mut int delta){loop{balance=balance+1;delta=delta+1;break;}return balance;}",
+      "source_error": null,
+      "wire": null,
+      "legacy": {},
+      "steps": [
+        {
+          "state": [
+            40
+          ],
+          "args": [
+            2
+          ],
+          "fuel": 40,
+          "prior": null,
+          "after": null,
+          "receipt": null,
+          "error": "DUR: read-only DUR3 argument slot 1 written at instruction 7, byte 63\n"
         }
       ]
     }

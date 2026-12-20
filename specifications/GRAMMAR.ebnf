@@ -61,4 +61,17 @@ ascii_letter = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" |
              | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z"
              | "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
              | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" ;
+(* Ordinary quoted tokens; ADRs 0130 and 0139. EBNF terminals denote
+   literal source characters: "\" denotes one backslash. No whitespace or
+   comments are skipped inside a token. Escapes are decoded exactly once. *)
+string_literal = '"', { ? raw string scalar ? | shared_escape }, '"' ;
+char_literal = "'", ( ? raw character scalar ? | shared_escape | "\", "'" ), "'" ;
+(* A raw scalar is any Unicode scalar except backslash, its enclosing
+   delimiter, U+0000..U+001F and U+007F. An apostrophe is raw in a string;
+   escaping an apostrophe is permitted only in a character literal. *)
+shared_escape = "\", ( "n" | "r" | "t" | "0" | "\" | '"' | unicode_escape_body ) ;
+unicode_escape_body = "u", "{", hex_digit, [ hex_digit, [ hex_digit,
+                      [ hex_digit, [ hex_digit, [ hex_digit ] ] ] ] ], "}" ;
+(* The 1..6 digits must denote U+0000..U+10FFFF excluding surrogates
+   U+D800..U+DFFF. Leading zeros are allowed. *)
 (* Other lexical terminals are defined in LANGUAGE.md. *)

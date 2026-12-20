@@ -18,7 +18,8 @@ SOURCES = {
     "specifications/GRAMMAR.ebnf": r"^([a-z][a-z_-]*)[ \t]*=",
     "specifications/COMPILER.md": r"^(Rust workspace|DVM|DURchain)\b",
     "specifications/SECURITY-MODEL.md": r"^(Draft, not a proof|Capabilities must be host-issued)\b",
-    "ROADMAP.md": r"^- \[ \] (.+)$",
+    # Markdown completion is not acceptance and never removes a release obligation.
+    "ROADMAP.md": r"^- \[[ xX]\] (.+)$",
 }
 
 

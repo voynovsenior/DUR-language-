@@ -943,6 +943,48 @@
           "scalar-core-draft"
         ],
         "remaining": "Freeze the full lexical grammar and connect binding-context and source-boundary observations to stable fixtures."
+      },
+      {
+        "topic": "string_literal",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "portable-text-draft"
+        ],
+        "remaining": "Link exact quoted-token observations to the frozen stable corpus, including delimiter and malformed scalar boundaries."
+      },
+      {
+        "topic": "char_literal",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "ordinary-values-draft"
+        ],
+        "remaining": "Link exact quoted-token observations to the frozen stable corpus, including delimiter and malformed scalar boundaries."
+      },
+      {
+        "topic": "shared_escape",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "portable-text-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Link exact quoted-token observations to the frozen stable corpus, including delimiter and malformed scalar boundaries."
+      },
+      {
+        "topic": "unicode_escape_body",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "portable-text-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Link exact quoted-token observations to the frozen stable corpus, including delimiter and malformed scalar boundaries."
       }
     ],
     "specifications/COMPILER.md": [
@@ -1024,7 +1066,7 @@
   "source_sha256": {
     "specifications/LANGUAGE.md": "31c9bb3eb60824ba2041dcee130276b83a2e4a3badf86b3281226137e8f5e6cb",
     "ROADMAP.md": "9c7b9fb7a9dc39207e2cb5e816e173d43f4c57ede6d24f648ef3be46b4d95653",
-    "specifications/GRAMMAR.ebnf": "9548f5512fdf64b68cbc74d0c9c7c0660a4c8014a27ec662c84df447fad33b38",
+    "specifications/GRAMMAR.ebnf": "3d839fabfce492ab9693dec11394576b48838ebc7fd2bfd149c4f0c40eaf870c",
     "specifications/COMPILER.md": "b429540d1fd450acc6364a38fbb1b5d4e007e8ebac117ba8cf262880ce48a116",
     "specifications/SECURITY-MODEL.md": "2ee4582326df27eefa9964cafa94afab9ec39a18980e55c22c42c659f0f82aa8"
   }

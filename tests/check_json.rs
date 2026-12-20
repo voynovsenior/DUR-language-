@@ -319,3 +319,27 @@ fn ascii_identifier_spelling_and_binding_restrictions_are_distinct() {
         rejected(cli(&main), "load", "DUR-E-LOAD", reason);
     }
 }
+
+#[test]
+fn quoted_literals_distinguish_delimiters_and_scalar_escape_boundaries() {
+    let dir = Fixture::new();
+    let main = dir.put(
+        "main.dur",
+        r#"int main(){ string s="'\n\r\t\0\\\"\u{0}\u{10fFfF}"; char q='\''; char d='\"'; char x='\u{000041}'; return char_code_point(x); }"#,
+    );
+    let accepted = cli(&main);
+    assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+    assert_eq!(accepted.stdout, b"{\"ok\":true,\"diagnostic\":null}\n");
+
+    for (binding, why) in [
+        (r#"string s="\'""#, "unsupported string escape"),
+        (r#"char c='\x'"#, "unsupported character escape"),
+        (r#"char c='\u{D800}'"#, "Unicode escape is not a scalar value"),
+        (r#"string s="\u{110000}""#, "Unicode escape is not a scalar value"),
+        (r#"char c='\u{0000041}'"#, "Unicode escape has more than six hex digits"),
+        (r#"char c='ab'"#, "expected closing quote after one Unicode scalar"),
+    ] {
+        dir.put("main.dur", &format!("int main(){{ {binding}; return 0; }}"));
+        rejected(cli(&main), "load", "DUR-E-LOAD", why);
+    }
+}

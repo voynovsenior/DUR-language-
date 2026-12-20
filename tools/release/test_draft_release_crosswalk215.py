@@ -32,7 +32,7 @@ class DraftReleaseCrosswalkTests(unittest.TestCase):
         self.assertEqual(result["mapped_gates"], 17)
         self.assertEqual(result["topics"], {
             "specifications/LANGUAGE.md": 11,
-            "specifications/GRAMMAR.ebnf": 51,
+            "specifications/GRAMMAR.ebnf": 55,
             "specifications/COMPILER.md": 3,
             "specifications/SECURITY-MODEL.md": 2,
             "ROADMAP.md": 12,
@@ -77,6 +77,25 @@ class DraftReleaseCrosswalkTests(unittest.TestCase):
                 sources = {**self.sources, name: self.sources[name].replace(old, new, 1)}
                 with self.assertRaisesRegex(ValueError, "source content changed"):
                     self.audit(sources=sources)
+
+    def test_checked_roadmap_item_remains_an_obligation(self):
+        name, topic = "ROADMAP.md", "DUROS integration"
+        unchecked = f"- [ ] {topic}".encode()
+        self.assertIn(unchecked, self.sources[name])
+        for mark in ("x", "X"):
+            with self.subTest(mark=mark):
+                new = self.sources[name].replace(unchecked, f"- [{mark}] {topic}".encode(), 1)
+                mapping = deepcopy(self.mapping)
+                mapping["source_sha256"][name] = hashlib.sha256(new).hexdigest()
+                sources = {**self.sources, name: new}
+                report = self.audit(mapping, sources)
+                self.assertEqual(report["topics"][name], len(mapping["sources"][name]))
+                self.assertFalse(report["normative"])
+                self.assertFalse(report["publish_allowed"])
+                mapping["sources"][name] = [row for row in mapping["sources"][name]
+                                            if row["topic"] != topic]
+                with self.assertRaisesRegex(ValueError, "indexed topics changed"):
+                    self.audit(mapping, sources)
 
     def test_cannot_link_untracked_development_fixtures(self):
         wrong = deepcopy(self.mapping)

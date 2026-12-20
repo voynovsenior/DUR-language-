@@ -276,18 +276,60 @@ def run_case(compiler, case, folder, env, empty):
         check_native_outcome(binary, folder, env, profile, expected)
 
 
-def execute(compiler, info, folder, env):
+HOST_OBSERVATION_BATCH = 16
+
+
+def observe_source_host_batch(compiler, cases, root, env):
+    staged = []
+    for case in cases:
+        folder = root / case["id"]
+        try:
+            stage_case(case, folder)
+            check_runtime_lowering(compiler, case, folder, env)
+        except (ValueError, OSError, subprocess.SubprocessError) as err:
+            raise ValueError(f"{case['id']}: {err}") from err
+        staged.append((case, folder, candidate_binary(folder, "debug")))
+    command = [compiler, "build-batch", "--profile", "debug"]
+    for _, folder, binary in staged:
+        command.extend((folder / "main.dur", binary))
+    built = run(command, root, env, timeout=600)
+    if built.returncode != 0:
+        # CLI failures identify the one-based item when available. Preserve
+        # exact case names for diagnostics without trusting any partial output.
+        detail = built.stderr.decode("utf-8", errors="replace")
+        item = re.search(r"build-batch item ([1-9][0-9]{0,2}):", detail)
+        number = int(item[1]) if item else 0
+        label = (cases[number - 1]["id"] if 1 <= number <= len(cases)
+                 else f"{cases[0]['id']} … {cases[-1]['id']}")
+        raise ValueError(f"{label}: hosted debug batch could not build")
+    for case, folder, binary in staged:
+        try:
+            check_native_outcome(binary, folder, env, "debug", case["expected"])
+        except (ValueError, OSError, subprocess.SubprocessError) as err:
+            raise ValueError(f"{case['id']}: {err}") from err
+
+
+def execute(compiler, info, folder, env, *, batch_host=False):
     empty = folder / "no-toolchain"
     empty.mkdir()
     root = folder / "cases"
     root.mkdir()
-    observed = []
-    for case, wanted in zip(info["cases"], result_list(info), strict=True):
+    ids = set()
+    hosted = []
+    for case in info["cases"]:
+        if batch_host and case["operation"] == "host-runtime" and case["entry"] == "source":
+            hosted.append(case)
+            continue
         try:
             run_case(compiler, case, root / case["id"], env, empty)
         except (ValueError, OSError, subprocess.SubprocessError) as err:
             raise ValueError(f"{case['id']}: {err}") from err
-        observed.append(wanted)
+        ids.add(case["id"])
+    for start in range(0, len(hosted), HOST_OBSERVATION_BATCH):
+        cases = hosted[start:start + HOST_OBSERVATION_BATCH]
+        observe_source_host_batch(compiler, cases, root, env)
+        ids.update(case["id"] for case in cases)
+    observed = [row for row in result_list(info) if row["id"] in ids]
     exact_results(observed, info)
     return observed
 
@@ -327,7 +369,7 @@ def observe(args, identity, info):
                "requires the exact stable compiler version; preview and development builds are refused")
         r.cmd([cargo, "fetch", "--manifest-path", "runtime/host/Cargo.toml", "--locked"], src,
               {**env, "CARGO_NET_OFFLINE": "false"}, capture=True)
-        results = execute(compiler, info, temp, env)
+        results = execute(compiler, info, temp, env, batch_host=True)
         report = {"schema": 1, "kind": "stable-spec-observation", "candidate": identity,
                   "attempt": args.attempt, "compiler_version": CLI_VERSION, "host": RUST_HOST,
                   "rust_release": r.PIN, "complete": True, "host_runtime": True,

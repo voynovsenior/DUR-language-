@@ -123,6 +123,23 @@ def cases():
         diagnostic = None if count == 8 else ("tuple literal exceeds 8 items", source.index(b"2"))
         yield f"tuple-literal-item-count-{count}", {"main.dur": source}, diagnostic
 
+    # Independent lower/upper edges: the annotation stays valid in all
+    # literal probes, so it cannot hide a literal-parser regression.
+    for n in (0, 1, 64, 65):
+        source = (prefix + f"struct Row {{int[{n}] cells;}}" + entry).encode()
+        where = source.index(str(n).encode(), source.index(b"["))
+        failure = None if 1 <= n <= 64 else ("array length must be a decimal integer in 1..=64", where)
+        yield f"array-type-length-{n}", {"main.dur": source}, failure
+        items = ",".join(["1"] * min(n, 64) + (["2"] if n == 65 else []))
+        width = min(max(n, 1), 64)
+        source = (prefix + f"int main(){{int[{width}] v=[{items}];return v[0];}}").encode()
+        failure = None
+        if n == 0:
+            failure = ("array literal cannot be empty", source.index(b"=[") + 1)
+        elif n == 65:
+            failure = ("array literal length exceeds 64", source.index(b",2") + 1)
+        yield f"array-literal-length-{n}", {"main.dur": source}, failure
+
 
 def run(compiler, workspace):
     empty = workspace / "no-toolchain"

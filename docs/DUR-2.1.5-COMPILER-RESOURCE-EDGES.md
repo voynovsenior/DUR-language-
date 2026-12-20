@@ -23,8 +23,13 @@ Parser rejections locate the first excess token even with multibyte
 leading comments. Semantic rejections retain their type stage and code
 rather than inventing a source location.
 
+Eight array witnesses distinguish the length in a type declaration from the
+number of expressions in a literal. For both, 1 and 64 pass; 0 and 65
+fail. Literal probes keep their declared width valid. Each rejection checks
+the byte position of the offending length, empty bracket, or 65th item.
+
 The ten-second timeout is a test deadline, not a release budget. Recorded
 wall times are observations. Linux also records total child CPU time and
 the largest child peak RSS for the series, including process startup.
-These thirty-five cases do not prove whole-profile
+These forty-three cases do not prove whole-profile
 worst-case resource use and do not close a stable release gate.

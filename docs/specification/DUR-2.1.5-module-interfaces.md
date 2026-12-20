@@ -68,3 +68,21 @@ The executable tranche compares exact CLI stdout/stderr with an empty PATH
 and no Cargo or Rust executable, including exact contract output and
 negative tests for each rule. It supplements the standard-format
 language cases; it does not change the frozen spec schema or authorize a release.
+
+### Review and replay at an exact commit
+
+A full freeze review exports the original interface arguments, files and exact
+exit/stdout/stderr in a separate `module_interface_review` object. They are not
+ordinary check/run fixtures: changing even one interface operand or output byte
+is not an equivalent test. To reproduce the review and run only this suite:
+
+```sh
+rev=$(git rev-parse HEAD)
+python3 tools/release/freeze_review215.py --commit "$rev" --full > review.json
+python3 tools/release/interface_review215.py --commit "$rev" --review review.json --compiler /path/to/dur-next
+```
+
+Replay compares the declarations against that Git commit before execution and
+also checks the CLI left every input unchanged. The caller supplies the compiler;
+its version is checked, but its correspondence to that Git commit is not attested.
+Neither command freezes rules or approves a release.

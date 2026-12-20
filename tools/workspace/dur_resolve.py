@@ -202,7 +202,8 @@ def cli():
     except (OSError, ValueError, RecursionError) as err:
         print(f"DUR offline resolver: {err}", file=sys.stderr)
         return 1
-    print(json.dumps(resolved, indent=2, sort_keys=True))
+    # This stream is also direct input to dur_workspace.py, not terminal prose.
+    sys.stdout.buffer.write((json.dumps(resolved, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return 0
 
 

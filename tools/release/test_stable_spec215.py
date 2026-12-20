@@ -287,6 +287,55 @@ class StableSpecTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "test-check-accept: test failure"):
                     s.execute(Path("/not-used"), {"cases": CASES["cases"]}, path, {})
 
+    def test_batch_keeps_canonical_results_and_package_cli(self):
+        host = CASES["cases"][-1]
+        cases = [{"id": "plain-first", **{k: v for k, v in CASES["cases"][0].items() if k != "id"}}]
+        for index in range(s.HOST_OBSERVATION_BATCH + 1):
+            cases.append({**host, "id": f"host-{index}"})
+            if index == 2:
+                cases.append({**host, "id": "package-host", "entry": "package"})
+        info = {"cases": cases}
+        with tempfile.TemporaryDirectory() as name:
+            with patch.object(s, "observe_source_host_batch") as batch, patch.object(s, "run_case") as solo:
+                actual = s.execute(Path("/not-used"), info, Path(name), {}, batch_host=True)
+        self.assertEqual(actual, s.result_list(info))
+        self.assertEqual([len(x.args[1]) for x in batch.call_args_list], [s.HOST_OBSERVATION_BATCH, 1])
+        self.assertEqual([x.args[1]["id"] for x in solo.call_args_list], ["plain-first", "package-host"])
+
+    def test_batch_fails_on_build_errors_and_missing_executables(self):
+        host = CASES["cases"][-1]
+        cases = [{**host, "id": "left"}, {**host, "id": "right"}]
+        for status, stderr, reason in [
+            (1, b"build-batch item 2: failed", "right: hosted debug batch could not build"),
+            (0, b"", "left: debug: candidate case could not build"),
+        ]:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as name:
+                with patch.object(s, "check_runtime_lowering"), patch.object(
+                    s, "run", return_value=s.subprocess.CompletedProcess([], status, b"", stderr)
+                ):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        s.execute(Path("/not-used"), {"cases": cases}, Path(name), {}, batch_host=True)
+
+    @unittest.skipUnless(os.environ.get("DUR_SPEC_FIXTURE_CLI"), "set to verify real hosted batches")
+    def test_real_host_batch_preserves_independent_outcomes(self):
+        tool = Path(os.environ["DUR_SPEC_FIXTURE_CLI"]).resolve(strict=True)
+        env = {**os.environ, "CARGO_NET_OFFLINE": "true"}
+        env.pop("DUR_NET_ADDR", None)
+        env.pop("DUR_STORAGE_ROOT", None)
+        host = CASES["cases"][-1]
+        alt = {**host, "id": "second-host-runtime",
+               "files": {"main.dur": 'int main(){ int logged = print_text("second"); return 71; }'},
+               "expected": {"exit": 0, "stdout": "second\n71\n", "stderr": ""}}
+        info = {"cases": [host, CASES["cases"][0], alt]}
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            separate, batched = root / "separate", root / "batched"
+            separate.mkdir()
+            batched.mkdir()
+            self.assertEqual(s.execute(tool, info, separate, env),
+                             s.execute(tool, info, batched, env, batch_host=True))
+            self.assertTrue(s.candidate_binary(batched / "cases" / alt["id"], "debug").is_file())
+
     @unittest.skipUnless(os.environ.get("DUR_SPEC_FIXTURE_CLI"), "set to run seven fixtures with a real development CLI")
     def test_real_cli_cases_do_not_imply_stability(self):
         tool = Path(os.environ["DUR_SPEC_FIXTURE_CLI"]).resolve(strict=True)

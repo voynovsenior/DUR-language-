@@ -101,6 +101,26 @@ class SourceResourceFixtures(unittest.TestCase):
             self.assertEqual(failure, None if count == 8 else
                              ("tuple literal exceeds 8 items", sequence.end(1) - 1))
 
+    def test_array_boundaries_separate_declaration_from_literal(self):
+        for size in (0, 1, 64, 65):
+            files, failure = self.items[f"array-type-length-{size}"]
+            annotation = re.search(rb"int\[(\d+)\] cells", files["main.dur"])
+            self.assertEqual(int(annotation[1]), size)
+            self.assertEqual(failure, None if 1 <= size <= 64 else
+                             ("array length must be a decimal integer in 1..=64", annotation.start(1)))
+            files, failure = self.items[f"array-literal-length-{size}"]
+            assignment = re.search(rb"int\[(\d+)\] v=(\[)([0-9,]*)\];", files["main.dur"])
+            self.assertEqual(int(assignment[1]), max(1, min(64, size)))
+            items = list(re.finditer(rb"\d+", assignment[3]))
+            self.assertEqual(len(items), size)
+            if not items:
+                self.assertEqual(failure, ("array literal cannot be empty", assignment.start(2)))
+            elif len(items) > 64:
+                self.assertEqual(failure, ("array literal length exceeds 64",
+                                           assignment.start(3) + items[64].start()))
+            else:
+                self.assertIsNone(failure)
+
 
 if __name__ == "__main__":
     unittest.main()

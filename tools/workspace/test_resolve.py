@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from random import Random
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,6 +46,25 @@ class ResolveTest(unittest.TestCase):
         raw = canonical({"format": "dur-offline-index/1", "packages": pkgs})
         self.reg.write_bytes(raw)
         return pin_bytes(raw)
+
+    def test_redirected_resolver_output_is_portable_workspace_input(self):
+        pin = self.index({"library": {"1.0.0": self.package("library", "1.0.0", {})}})
+        self.request({"library": "^1.0.0"})
+        tools = Path(__file__).resolve().parent
+        args = [sys.executable, tools / "dur_resolve.py", self.root,
+                "--requirements", self.req, "--index", self.reg, "--index-pin", pin]
+        config = self.root / "dur.workspace.json"
+        expected = resolve(self.root, self.req, self.reg, pin)
+        expected_bytes = (json.dumps(expected, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        for encoding in ("utf-8", "utf-16"):
+            with self.subTest(encoding=encoding):
+                with config.open("wb") as stream:
+                    subprocess.run(args, stdout=stream, stderr=subprocess.PIPE, check=True,
+                                   env=dict(os.environ, PYTHONIOENCODING=encoding), timeout=30)
+                self.assertEqual(config.read_bytes(), expected_bytes)
+                for command in ("lock", "verify"):
+                    subprocess.run([sys.executable, tools / "dur_workspace.py", command, self.root],
+                                   capture_output=True, check=True, timeout=30)
 
     def test_strict_version_ranges(self):
         edge = requirement("^0.1.4")

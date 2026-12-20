@@ -19,7 +19,10 @@ versions, search states and total inspected cache bytes, and reject
 corrupted selected artifacts instead of relaxing integrity requirements.
 Then pass the generated format-3 config through existing source inventory,
 authorization, limits and lock checks. The command prints only the
-resolved JSON to standard output. Review it before replacing any existing
+resolved JSON to standard output as UTF-8 bytes without a BOM, using LF
+line endings, regardless of terminal encoding. Byte-preserving redirection
+thus produces a file readable by the workspace CLI without transcoding.
+Review it before replacing any existing
 config. No network access, package execution, filesystem installation or
 lockfile overwrite occurs during resolution.
 

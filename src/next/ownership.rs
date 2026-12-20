@@ -94,10 +94,11 @@ struct Graph<'a> {
     loops: Vec<(Id, Id)>,
     returned_from: Option<ReturnOrigin<'a>>,
     call_origins: &'a CallOrigins<'a>,
+    never_callees: &'a BTreeSet<&'a str>,
 }
 
 impl<'a> Graph<'a> {
-    fn new(call_origins: &'a CallOrigins<'a>) -> Self {
+    fn new(call_origins: &'a CallOrigins<'a>, never_callees: &'a BTreeSet<&'a str>) -> Self {
         Self {
             nodes: vec![Node {
                 ev: Event::Nop,
@@ -113,6 +114,7 @@ impl<'a> Graph<'a> {
             loops: vec![],
             returned_from: None,
             call_origins,
+            never_callees,
         }
     }
     fn node(&mut self, ev: Event) -> Result<Id, String> {
@@ -274,6 +276,12 @@ impl<'a> Graph<'a> {
         // evaluated before a later (possibly nested) call expression.
         if !inputs.is_empty() {
             self.step(Event::Use(inputs))?;
+        }
+        // A never-returning call has no successor, but its argument evaluations
+        // and their overlapping loans are still reachable and must be checked.
+        if self.never_callees.contains(callee) {
+            self.at.clear();
+            return Ok(None);
         }
         if let Some(contract) = contract {
             let parent = origin.ok_or("DUR-O004: borrowed call result has no typed origin")?;
@@ -629,8 +637,12 @@ impl<'a> Graph<'a> {
         };
         Ok(())
     }
-    fn lower(f: &'a Function, call_origins: &'a CallOrigins<'a>) -> Result<Self, String> {
-        let mut g = Self::new(call_origins);
+    fn lower(
+        f: &'a Function,
+        call_origins: &'a CallOrigins<'a>,
+        never_callees: &'a BTreeSet<&'a str>,
+    ) -> Result<Self, String> {
+        let mut g = Self::new(call_origins, never_callees);
         let origin_index = f.return_borrow_parameter();
         for (index, (t, n)) in f.params.iter().enumerate() {
             let b = match t {
@@ -905,6 +917,12 @@ pub(super) struct OwnershipFailure {
 pub(super) fn check(p: &Program) -> Result<(), OwnershipFailure> {
     let mut errors = Vec::new();
     let mut locations = None;
+    let never_callees = p
+        .functions
+        .iter()
+        .filter(|f| f.ret == Type::Never)
+        .map(|f| f.name.as_str())
+        .collect();
     let call_origins = p
         .functions
         .iter()
@@ -928,7 +946,7 @@ pub(super) fn check(p: &Program) -> Result<(), OwnershipFailure> {
         {
             continue;
         }
-        if let Err(error) = Graph::lower(f, &call_origins)
+        if let Err(error) = Graph::lower(f, &call_origins, &never_callees)
             .map_err(VerifyError::from)
             .and_then(|g| g.verify())
         {

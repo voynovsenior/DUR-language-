@@ -167,3 +167,42 @@ fn deferred_storage_is_not_general_and_never_admitted_to_scalar_profiles() {
         assert!(!native_dir.exists());
     }
 }
+
+#[test]
+fn never_calls_remove_only_the_nonreturning_ownership_edge() {
+    let dir = Fixture::new();
+    let prelude = format!("{PRELUDE} never halt(){{loop{{}}}} void resume(){{return;}} never pair(own Bytes a,own Bytes b){{loop{{}}}} never clash(ref Bytes a, mut ref Bytes b){{loop{{}}}}");
+    for (body, expected) in [
+        (format!("own Bytes v={VALUE};if(stop){{int n=consume(move v);halt();}}return consume(move v);"), None),
+        (format!("mut own Bytes v;if(stop){{halt();}}else{{v={VALUE};}}return read(ref v);"), None),
+        (format!("own Bytes v={VALUE};if(stop){{int n=consume(move v);resume();}}return consume(move v);"), Some("DUR-O001")),
+        (format!("mut own Bytes v;if(stop){{resume();}}else{{v={VALUE};}}return read(ref v);"), Some("DUR-O006")),
+        (format!("own Bytes v={VALUE};if(stop){{int n=consume(move v);int k=consume(move v);halt();}}return 42;"), Some("DUR-O001")),
+        (format!("own Bytes v={VALUE};if(stop){{pair(move v,move v);}}return 42;"), Some("DUR-O001")),
+        (format!("mut own Bytes v={VALUE};if(stop){{clash(ref v,mut ref v);}}return 42;"), Some("DUR-O002")),
+        (format!("own Bytes v={VALUE};if(stop){{int n=consume(move v);halt();}}else{{int k=consume(move v);}}return consume(move v);"), Some("DUR-O001")),
+    ] {
+        let path = dir.program(&format!("{prelude} int choice(bool stop){{{body}}} int main(){{return choice(false);}}"));
+        let check = dir.silent_check(&path);
+        let output = String::from_utf8_lossy(&check.stdout);
+        if let Some(code) = expected {
+            assert_eq!(check.status.code(), Some(1), "{body}: {output}");
+            assert!(output.contains(code), "{body}: {output}");
+        } else {
+            assert!(check.status.success(), "{body}: {output}");
+        }
+    }
+    let body = format!(
+        "own Bytes v={VALUE};if(stop){{int taken=consume(move v);halt();}}return consume(move v);"
+    );
+    let file = dir.program(&format!(
+        "{prelude} int choice(bool stop){{{body}}} int main(){{return choice(false);}}"
+    ));
+    let run = command("run", &file).output().unwrap();
+    assert!(
+        run.status.success(),
+        "native: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+}

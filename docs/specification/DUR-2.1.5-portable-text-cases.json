@@ -47,6 +47,16 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-TEXT-DECODE": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
+    ],
+    "DUR-TEXT-CODEPOINT": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -564,6 +574,108 @@
       "entry": "source",
       "files": {
         "main.dur": "int main(){match(try_decimal_text_to_uint64(\"18446744073709551616\")){Option::Some(_)=>{return 0;},Option::None=>{}}match(try_decimal_text_to_uint64(\"0042\")){Option::Some(_)=>{return 0;},Option::None=>{}}match(try_decimal_text_to_uint64(\"-0\")){Option::Some(_)=>{return 0;},Option::None=>{return 42;}}}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "try-utf8-accepts-pure-call",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<string> decode(Bytes data){return try_bytes_to_utf8(data);}\npure int main(){Option<string> result=decode(bytes_from_hex(\"3432\"));return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "try-utf8-rejects-text-input",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<string> result=try_bytes_to_utf8(\"abc\");return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_bytes_to_utf8 argument 1: expected Bytes, found Text"
+      }
+    },
+    {
+      "id": "try-utf8-exact-valid-bytes",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool agrees(string hex){\n    Bytes input=bytes_from_hex(hex);\n    match(try_bytes_to_utf8(input)){\n        Option::Some(text)=>{return text_eq(bytes_to_hex(bytes_from_utf8(text)),hex);}\n        ,Option::None=>{return false;}\n    }\n}\npure int main(){\n    if(!agrees(\"\")||!agrees(\"00\")||!agrees(\"efbbbf\")||!agrees(\"65cc81\")){\n        return 0;\n    }\n    if(!agrees(\"f09fa680\")||!agrees(\"f48fbfbf\")||!agrees(\"c2a2e282acf09f9880\")){\n        return 0;\n    }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "try-utf8-invalid-recovers-without-arena-value",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool rejects(string hex){\n    match(try_bytes_to_utf8(bytes_from_hex(hex))){\n        Option::Some(_)=>{return false;},Option::None=>{return true;}\n    }\n}\npure int main(){\n    if(!rejects(\"80\")||!rejects(\"c080\")||!rejects(\"eda080\")||\n       !rejects(\"f4908080\")||!rejects(\"f09f\")||!rejects(\"61ff62\")){\n        return 0;\n    }\n    Bytes broken=bytes_from_hex(\"f09f\");\n    for(int i in 0..5000){\n        match(try_bytes_to_utf8(broken)){Option::Some(_)=>{return 0;},Option::None=>{}}\n    }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "try-code-point-accepts-signed-input-in-pure-call",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<string> one(int value){return try_code_point_to_text(value);}\npure int main(){Option<string> raw=one(0x10ffff);return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "try-code-point-rejects-float-input",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<string> raw=try_code_point_to_text(1.0);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_code_point_to_text argument 1: expected Int, found Float"
+      }
+    },
+    {
+      "id": "try-code-point-exact-utf8-width-boundaries",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool agrees(int point,string hex){\n    match(try_code_point_to_text(point)){\n        Option::Some(text)=>{\n            return text_eq(bytes_to_hex(bytes_from_utf8(text)),hex) &&\n                   text_scalar_count(text)==1 &&\n                   int_result_or(try_text_scalar_at(text,0),-1)==point;\n        },\n        Option::None=>{return false;}\n    }\n}\npure int main(){\n    if(!agrees(0,\"00\")||!agrees(0x7f,\"7f\")||!agrees(0x80,\"c280\")||\n       !agrees(0x7ff,\"dfbf\")||!agrees(0x800,\"e0a080\")||!agrees(0xd7ff,\"ed9fbf\")||\n       !agrees(0xe000,\"ee8080\")||!agrees(0x1f980,\"f09fa680\")||!agrees(0x10ffff,\"f48fbfbf\")){\n        return 0;\n    }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "try-code-point-rejects-invalid-range-without-trapping",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool rejects(int point){\n    match(try_code_point_to_text(point)){Option::Some(_)=>{return false;},Option::None=>{return true;}}\n}\npure int main(){\n    if(!rejects(-1)||!rejects(-9223372036854775808)||!rejects(9223372036854775807)||\n       !rejects(4294967296)||!rejects(0xd800)||!rejects(0xdfff)||!rejects(0x110000)){\n        return 0;\n    }\n    return 42;\n}\n"
       },
       "expected": {
         "exit": 0,

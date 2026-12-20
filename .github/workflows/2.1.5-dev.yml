@@ -134,6 +134,11 @@ jobs:
         run: python3 -B tools/release/wide_float_oracle215.py --compiler target/release/dur-next
         env:
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare ordinary hosted Unicode conversions with independent strict UTF-8
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/unicode_conversion_oracle215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Check formatter round-trips on the accepted draft program corpus
         if: runner.os == 'Linux'
         run: python3 -B tools/release/draft_format_roundtrip215.py --compiler target/release/dur-next --commit "${{ github.sha }}"

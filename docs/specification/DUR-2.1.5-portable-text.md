@@ -49,6 +49,22 @@ on malformed text. A valid input may be empty or contain NUL, BOM, or
 noncharacters; a surrogate, an incomplete sequence, an overlong sequence,
 or a value above U+10FFFF fails. A `string` argument is a type error.
 
+### `DUR-TEXT-DECODE`
+
+`try_bytes_to_utf8(Bytes) -> Option<string>` decodes valid UTF-8 without
+replacing or normalizing bytes. Empty and NUL-containing sequences are valid.
+Malformed UTF-8 produces `None` with no new arena entry. A successful
+conversion adds one text value subject to the existing arena limits.
+The strict conversion still traps on malformed UTF-8.
+
+### `DUR-TEXT-CODEPOINT`
+
+`try_code_point_to_text(int) -> Option<string>` converts one Unicode scalar
+value (including noncharacters) without normalization. Negative values,
+surrogate code points and values above U+10FFFF return `None` before
+allocating an arena entry. Both recoverable conversions are specified by
+[ADR 0202](../adr/0202-recoverable-unicode-codecs.md).
+
 ### `DUR-TEXT-ESCAPE`
 
 A hosted native string literal supports `\u{H}`, with one through six

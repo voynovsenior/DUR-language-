@@ -278,10 +278,18 @@ pub fn bytes_is_utf8(value: Bytes) -> bool {
     with_bytes(value, |data| std::str::from_utf8(data).is_ok())
 }
 
+pub fn try_bytes_to_utf8(value: Bytes) -> Option<Text> {
+    let text = with_bytes(value, |data| std::str::from_utf8(data).ok().map(str::to_owned))?;
+    Some(make_text(text))
+}
+
 pub fn bytes_to_utf8(value: Bytes) -> Text {
-    let text =
-        String::from_utf8(read_bytes(value)).unwrap_or_else(|_| trap("bytes are not valid UTF-8"));
-    make_text(text)
+    try_bytes_to_utf8(value).unwrap_or_else(|| trap("bytes are not valid UTF-8"))
+}
+
+pub fn try_code_point_to_text(value: i64) -> Option<Text> {
+    let scalar = char::from_u32(u32::try_from(value).ok()?)?;
+    Some(make_text(scalar.to_string()))
 }
 
 pub fn text_len(value: Text) -> i64 {
@@ -743,6 +751,45 @@ pub fn ed25519_verify(public_key: Bytes, message: Bytes, signature: Bytes) -> bo
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn unicode_conversions_preserve_scalars_and_allocate_only_on_success() {
+        let arena = || ARENA.with(|cell| {
+            let arena = cell.borrow();
+            (arena.items.len(), arena.charge)
+        });
+        let invalid = [[0x80].as_slice(), &[0xc0, 0x80], &[0xed, 0xa0, 0x80],
+                       &[0xf0, 0x9f], &[0xf4, 0x90, 0x80, 0x80]]
+            .map(|data| make_bytes(data.to_vec()));
+        let initial = arena();
+        for _ in 0..5_000 {
+            for data in invalid {
+                assert_eq!(try_bytes_to_utf8(data), None);
+            }
+            for value in [i64::MIN, -1, 0xd800, 0xdfff, 0x110000, 1 << 32, i64::MAX] {
+                assert_eq!(try_code_point_to_text(value), None);
+            }
+        }
+        assert_eq!(arena(), initial);
+
+        for text in ["", "\0", "\u{feff}", "caf\u{e9}", "e\u{301}", "\u{10ffff}", "🦀"] {
+            let data = make_bytes(text.as_bytes().to_vec());
+            let before = arena();
+            let decoded = try_bytes_to_utf8(data).unwrap();
+            assert_eq!(arena(), (before.0 + 1, before.1 + 64 + text.len()));
+            assert_eq!(read_text(decoded), text);
+            assert_eq!(read_text(bytes_to_utf8(data)), text);
+        }
+        for (value, wanted) in [(0, "\0"), (0x7f, "\u{7f}"), (0x80, "\u{80}"),
+                                (0x800, "\u{800}"), (0xd7ff, "\u{d7ff}"),
+                                (0xe000, "\u{e000}"), (0x1f980, "🦀"),
+                                (0x10ffff, "\u{10ffff}")] {
+            let text = try_code_point_to_text(value).unwrap();
+            assert_eq!(read_text(text), wanted);
+            assert_eq!(text_scalar_at_raw(text, 0), Some(value));
+            assert_eq!(text_scalar_at_raw(text, 1), None);
+        }
+    }
 
     #[test]
     fn canonical_unsigned_leb128_accepts_only_short_complete_values() {

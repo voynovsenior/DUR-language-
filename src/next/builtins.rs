@@ -217,6 +217,18 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "bytes_from_utf8" => (None, "dur_host::bytes_from_utf8", &[Text], Bytes),
         "bytes_is_utf8" => (None, "dur_host::bytes_is_utf8", &[Bytes], Bool),
         "bytes_to_utf8" => (None, "dur_host::bytes_to_utf8", &[Bytes], Text),
+        "try_bytes_to_utf8" => (
+            None,
+            "dur_host::try_bytes_to_utf8",
+            &[Bytes],
+            Type::Option(Box::new(Text)),
+        ),
+        "try_code_point_to_text" => (
+            None,
+            "dur_host::try_code_point_to_text",
+            &[Int],
+            Type::Option(Box::new(Text)),
+        ),
         "int_to_decimal_text" => (None, "dur_host::int_to_decimal_text", &[Int], Text),
         "uint64_to_decimal_text" => (None, "dur_host::uint64_to_decimal_text", &[Type::UInt], Text),
         "try_decimal_text_to_uint64" => (

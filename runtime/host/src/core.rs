@@ -374,6 +374,48 @@ pub fn try_decimal_text_to_uint64(value: Text) -> Option<u64> {
     })
 }
 
+fn canonical_wide_decimal(input: &str, signed: bool, max_digits: usize) -> bool {
+    let (negative, digits) = match input.as_bytes().strip_prefix(b"-") {
+        Some(remainder) if signed => (true, remainder),
+        Some(_) => return false,
+        None => (false, input.as_bytes()),
+    };
+    if digits.is_empty() || digits.len() > max_digits {
+        return false;
+    }
+    if digits[0] == b'0' {
+        return !negative && digits.len() == 1;
+    }
+    digits.iter().all(u8::is_ascii_digit)
+}
+
+macro_rules! wide_decimal_codec {
+    ($format:ident, $parse:ident, $kind:ty, $signed:literal, $digits:literal) => {
+        pub fn $format(value: $kind) -> Text {
+            make_text(value.to_string())
+        }
+
+        pub fn $parse(value: Text) -> Option<$kind> {
+            with_text(value, |input| {
+                if !canonical_wide_decimal(input, $signed, $digits) {
+                    return None;
+                }
+                input.parse::<$kind>().ok()
+            })
+        }
+    };
+}
+
+wide_decimal_codec!(int128_to_decimal_text, try_decimal_text_to_int128, i128, true, 39);
+wide_decimal_codec!(uint128_to_decimal_text, try_decimal_text_to_uint128, u128, false, 39);
+wide_decimal_codec!(
+    uint256_to_decimal_text,
+    try_decimal_text_to_uint256,
+    numeric::U256,
+    false,
+    78
+);
+
 pub fn int_to_decimal_text(value: i64) -> Text {
     make_text(value.to_string())
 }
@@ -1004,6 +1046,59 @@ mod tests {
         }
         assert_eq!(read_text(try_text_scalar_slice(empty, 0, 0).unwrap()), "");
         assert_eq!(read_text(value), sample);
+    }
+
+    #[test]
+    fn wide_decimal_codec_checks_full_range_without_allocating_on_parse() {
+        let arena = || ARENA.with(|cell| {
+            let arena = cell.borrow();
+            (arena.items.len(), arena.charge)
+        });
+        let signed: [(i128, &str); 4] = [
+            (i128::MIN, "-170141183460469231731687303715884105728"),
+            (-1, "-1"), (0, "0"),
+            (i128::MAX, "170141183460469231731687303715884105727"),
+        ];
+        for (value, wanted) in signed {
+            let text = text_literal(wanted);
+            let before = arena();
+            assert_eq!(try_decimal_text_to_int128(text), Some(value));
+            assert_eq!(arena(), before);
+            assert_eq!(read_text(int128_to_decimal_text(value)), wanted);
+        }
+        let max128 = "340282366920938463463374607431768211455";
+        let max256 = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+        let n128 = text_literal(max128);
+        let n256 = text_literal(max256);
+        let before = arena();
+        assert_eq!(try_decimal_text_to_uint128(n128), Some(u128::MAX));
+        assert_eq!(try_decimal_text_to_uint256(n256), Some(numeric::U256::MAX));
+        assert_eq!(arena(), before);
+        assert_eq!(read_text(uint128_to_decimal_text(u128::MAX)), max128);
+        assert_eq!(read_text(uint256_to_decimal_text(numeric::U256::MAX)), max256);
+
+        let invalid = ["", "00", "-0", "+1", " 1", "1\n", "0x1", "1e2", "1_2",
+                       "１", "\0", "-", "−1", "1.2"].map(text_literal);
+        let above128 = text_literal("340282366920938463463374607431768211456");
+        let above256 = text_literal("115792089237316195423570985008687907853269984665640564039457584007913129639936");
+        let overflow_signed = [
+            "-170141183460469231731687303715884105729",
+            "170141183460469231731687303715884105728",
+        ].map(text_literal);
+        let before = arena();
+        for _ in 0..5_000 {
+            for text in invalid {
+                assert_eq!(try_decimal_text_to_int128(text), None);
+                assert_eq!(try_decimal_text_to_uint128(text), None);
+                assert_eq!(try_decimal_text_to_uint256(text), None);
+            }
+            assert_eq!(try_decimal_text_to_uint128(above128), None);
+            assert_eq!(try_decimal_text_to_uint256(above256), None);
+            for text in overflow_signed {
+                assert_eq!(try_decimal_text_to_int128(text), None);
+            }
+        }
+        assert_eq!(arena(), before);
     }
 
     #[test]

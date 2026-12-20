@@ -1,4 +1,4 @@
-use super::ast::Type;
+use super::ast::{Type, WideInt};
 use Type::{
     Bool, Bytes, BytesResult, Float, Int, IntResult, IntMap, IntVec, Json, MutRefBytes, OwnBytes, RefBytes,
     Text,
@@ -233,6 +233,27 @@ pub fn resolve(name: &str) -> Option<Builtin> {
         "uint64_to_decimal_text" => (None, "dur_host::uint64_to_decimal_text", &[Type::UInt], Text),
         "try_decimal_text_to_uint64" => (
             None, "dur_host::try_decimal_text_to_uint64", &[Text], Type::Option(Box::new(Type::UInt)),
+        ),
+        "int128_to_decimal_text" => (
+            None, "dur_host::int128_to_decimal_text", &[Type::Wide(WideInt::I128)], Text,
+        ),
+        "uint128_to_decimal_text" => (
+            None, "dur_host::uint128_to_decimal_text", &[Type::Wide(WideInt::U128)], Text,
+        ),
+        "uint256_to_decimal_text" => (
+            None, "dur_host::uint256_to_decimal_text", &[Type::Uint256], Text,
+        ),
+        "try_decimal_text_to_int128" => (
+            None, "dur_host::try_decimal_text_to_int128", &[Text],
+            Type::Option(Box::new(Type::Wide(WideInt::I128))),
+        ),
+        "try_decimal_text_to_uint128" => (
+            None, "dur_host::try_decimal_text_to_uint128", &[Text],
+            Type::Option(Box::new(Type::Wide(WideInt::U128))),
+        ),
+        "try_decimal_text_to_uint256" => (
+            None, "dur_host::try_decimal_text_to_uint256", &[Text],
+            Type::Option(Box::new(Type::Uint256)),
         ),
         "try_decimal_text_to_int" => (
             None,

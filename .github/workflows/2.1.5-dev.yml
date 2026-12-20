@@ -162,6 +162,11 @@ jobs:
         env:
           DUR_TEST_COMPILER: ${{ github.workspace }}/${{ matrix.binary }}
           CARGO_NET_OFFLINE: 'true'
+      - name: Compare ordinary wide decimal text with an independent model
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/wide_decimal_oracle215.py --compiler target/release/dur-next
+        env:
+          CARGO_NET_OFFLINE: 'true'
       - name: Observe compile-only source and import resource edges
         run: ${{ matrix.python }} -B tools/release/check_resources215.py --compiler ${{ matrix.binary }}
       - name: Compare the two-module text counter with independent observations

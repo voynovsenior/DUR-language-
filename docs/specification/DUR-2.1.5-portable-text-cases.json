@@ -67,6 +67,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-TEXT-WIDEDECIMAL": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -557,6 +562,42 @@
       }
     },
     {
+      "id": "wide-decimal-type-checks-and-is-pure",
+      "rule": "DUR-TEXT-WIDEDECIMAL",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<int128> signed(string s){return try_decimal_text_to_int128(s);}pure string word(uint256 v){return uint256_to_decimal_text(v);}pure int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "wide-decimal-does-not-coerce-signed-to-unsigned",
+      "rule": "DUR-TEXT-WIDEDECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){int128 n=42;string s=uint128_to_decimal_text(n);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in uint128_to_decimal_text argument 1: expected Wide(U128), found Wide(I128)"
+      }
+    },
+    {
+      "id": "wide-decimal-does-not-coerce-bytes-to-text",
+      "rule": "DUR-TEXT-WIDEDECIMAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<uint256> v=try_decimal_text_to_uint256(bytes_from_hex(\"3130\"));return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_decimal_text_to_uint256 argument 1: expected Text, found Bytes"
+      }
+    },
+    {
       "id": "text-measure-byte-and-scalar-units",
       "rule": "DUR-TEXT-MEASURE",
       "operation": "host-runtime",
@@ -815,6 +856,20 @@
       "entry": "source",
       "files": {
         "main.dur": "pure bool outside(string text,int at,int lower,int upper){\n    match(try_text_char_at(text,at)){\n        Option::Some(_)=>{return false;},Option::None=>{}\n    }\n    match(try_text_scalar_slice(text,lower,upper)){\n        Option::Some(_)=>{return false;},Option::None=>{return true;}\n    }\n}\npure int main(){\n    string text=\"é🦀\";\n    for(int i in 0..5000){\n        if(!outside(text,-1,-1,0)||!outside(text,2,2,1)||\n           !outside(text,9223372036854775807,0,3)){\n            return 0;\n        }\n    }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "wide-decimal-native-boundaries-and-noncanonical-inputs",
+      "rule": "DUR-TEXT-WIDEDECIMAL",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool signed(string text,int128 expected){\n    match(try_decimal_text_to_int128(text)){\n        Option::Some(n)=>{return n==expected&&text_eq(int128_to_decimal_text(n),text);},\n        Option::None=>{return false;}\n    }\n}\npure bool unsigned(string text,uint128 expected){\n    match(try_decimal_text_to_uint128(text)){\n        Option::Some(n)=>{return n==expected&&text_eq(uint128_to_decimal_text(n),text);},\n        Option::None=>{return false;}\n    }\n}\npure bool word(string text,uint256 expected){\n    match(try_decimal_text_to_uint256(text)){\n        Option::Some(n)=>{return n==expected&&text_eq(uint256_to_decimal_text(n),text);},\n        Option::None=>{return false;}\n    }\n}\npure bool reject_signed(string text){\n    match(try_decimal_text_to_int128(text)){Option::Some(_)=>{return false;},Option::None=>{return true;}}\n}\npure bool reject_unsigned(string text){\n    match(try_decimal_text_to_uint128(text)){Option::Some(_)=>{return false;},Option::None=>{return true;}}\n}\npure bool reject_word(string text){\n    match(try_decimal_text_to_uint256(text)){Option::Some(_)=>{return false;},Option::None=>{return true;}}\n}\npure int main(){\n    int128 low=-170141183460469231731687303715884105728;\n    int128 high=170141183460469231731687303715884105727;\n    uint128 u128_max=340282366920938463463374607431768211455;\n    uint256 u256_max=115792089237316195423570985008687907853269984665640564039457584007913129639935;\n    if(!signed(\"-170141183460469231731687303715884105728\",low)||\n       !signed(\"170141183460469231731687303715884105727\",high)||\n       !unsigned(\"340282366920938463463374607431768211455\",u128_max)||\n       !word(\"115792089237316195423570985008687907853269984665640564039457584007913129639935\",u256_max)){\n        return 0;\n    }\n    if(!reject_signed(\"-0\")||!reject_signed(\"170141183460469231731687303715884105728\")||\n       !reject_unsigned(\"-1\")||!reject_unsigned(\"340282366920938463463374607431768211456\")||\n       !reject_word(\"+1\")||!reject_word(\"00\")||\n       !reject_word(\"115792089237316195423570985008687907853269984665640564039457584007913129639936\")){\n        return 0;\n    }\n    return 42;\n}\n"
       },
       "expected": {
         "exit": 0,

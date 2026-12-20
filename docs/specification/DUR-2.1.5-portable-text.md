@@ -130,6 +130,22 @@ accepts exactly `0` or `[1-9][0-9]{0,19}` in ASCII, and rejects overflow,
 signs, alternate bases, leading zeroes, and whitespace. The full uint64
 range is available without an intervening signed conversion.
 
+### `DUR-TEXT-WIDEDECIMAL`
+
+[ADR 0218](../adr/0218-canonical-wide-integer-decimal-text.md) defines
+canonical decimal conversions for `int128`, `uint128` and `uint256`.
+The corresponding `*_to_decimal_text` formatter accepts only its exact
+scalar type and returns its shortest ASCII decimal string. Each
+`try_decimal_text_to_*` parser takes a string and returns an
+`Option` of the exact target integer. Only nonzero signed inputs may
+use an ASCII minus; all forms reject leading zeroes, plus signs,
+whitespace, alternate spellings and values outside the target range.
+Successful and failed parses do not allocate another arena value.
+A successful formatter uses one ordinary text value.
+To compare parsing and formatting independently against Python integers,
+run `python3 tools/release/wide_decimal_oracle215.py --compiler /path/to/dur-next`.
+The oracle also checks noncanonical spellings and exact signed limits.
+
 ### `DUR-TEXT-PATH`
 
 Portable relative path strings use 1–8 slash-separated storage-key

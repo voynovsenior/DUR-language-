@@ -267,6 +267,33 @@
       },
       "profile_rejection": "deterministic profile: main: host/runtime call 'try_text_scalar_slice' is not allowed",
       "draft_rule": "DUR-TEXT-TYPEDSCALAR"
+    },
+    {
+      "id": "int128-decimal-host-only",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return observe(try_decimal_text_to_int128(\"42\"));}int observe(Option<int128> value){return 42;}\n"
+      },
+      "profile_rejection": "deterministic profile: main: host/runtime call 'try_decimal_text_to_int128' is not allowed",
+      "draft_rule": "DUR-TEXT-WIDEDECIMAL"
+    },
+    {
+      "id": "uint128-decimal-host-only",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return observe(try_decimal_text_to_uint128(\"42\"));}int observe(Option<uint128> value){return 42;}\n"
+      },
+      "profile_rejection": "deterministic profile: main: host/runtime call 'try_decimal_text_to_uint128' is not allowed",
+      "draft_rule": "DUR-TEXT-WIDEDECIMAL"
+    },
+    {
+      "id": "uint256-decimal-host-only",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return observe(try_decimal_text_to_uint256(\"42\"));}int observe(Option<uint256> value){return 42;}\n"
+      },
+      "profile_rejection": "deterministic profile: main: host/runtime call 'try_decimal_text_to_uint256' is not allowed",
+      "draft_rule": "DUR-TEXT-WIDEDECIMAL"
     }
   ]
 }

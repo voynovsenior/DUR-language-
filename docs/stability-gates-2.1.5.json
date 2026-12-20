@@ -59,7 +59,7 @@
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority, bounded file-length metadata, process arguments, recoverable JSON and UTF-8 conversion, typed scalar text access, and canonical unsigned LEB128 alongside exact-width byte and decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
+      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority, bounded file-length metadata, process arguments, recoverable JSON and UTF-8 conversion, typed scalar text access, and canonical unsigned LEB128 alongside exact-width byte and decimal codecs up to uint256 have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
       "evidence": []
     },
     {

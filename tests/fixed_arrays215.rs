@@ -510,3 +510,26 @@ fn every_ordinary_fixed_array_item_preserves_exact_values_in_both_renderers() {
         assert!(out.stderr.is_empty(), "{profile}: {out:?}");
     }
 }
+
+#[test]
+fn indexed_mutation_permission_belongs_to_the_declared_array_not_its_type() {
+    let d = Fixture::new();
+    let source = "int main(){int[1] fixed=[2];mut int[1] edit=[39];edit[0]=40;edit[0]+=fixed[0];return edit[0];}";
+    d.put("main.dur", source);
+    assert!(projects(&d.rust("main.dur"), "main"));
+    let native = d.cli(&["run", "main.dur"], false);
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(native.stdout, b"42\n");
+    for illegal in ["fixed[0]=40", "fixed[0]+=40"] {
+        d.put("main.dur", &source.replace("edit[0]=40", illegal));
+        for operation in ["check", "emit-rust"] {
+            let out = d.cli(&[operation, "main.dur"], true);
+            assert!(!out.status.success(), "{operation}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .contains("assignment to immutable binding: fixed"),
+                "{out:?}"
+            );
+        }
+    }
+}

@@ -29,3 +29,10 @@ any statement, loop-test or function-entry ticks. Deterministic source
 admission and IR still reject arrays. C ABI, freestanding, VM and wire
 formats are unchanged. This is bounded IR coverage, not a whole-profile
 proof or stable-gate attestation.
+
+Verifier update (2.1.5 draft): source checking establishes whether a local
+is mutable, and lowering records that fact for array roots as well as record
+roots. Before acquiring, capturing or consuming an indexed-write token, the
+verifier checks mutability for that exact slot. An initialized immutable local
+of the same array type as a mutable sibling cannot use the sibling's permission.
+Ordinary reads, parameter rejection and source-language semantics are unchanged.

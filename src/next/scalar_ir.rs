@@ -552,6 +552,7 @@ struct Graph {
 #[derive(Default)]
 struct RecordWrites {
     places: Vec<RecordPlace>,
+    // Mutable aggregate roots, for both whole-array indexing and record paths.
     writable: BTreeSet<Id>,
 }
 
@@ -1022,7 +1023,7 @@ impl Builder<'_> {
                     i = self.expr(i, value)?;
                     let kind = scalar(ty, self.mode, self.records)?;
                     let slot = self.define(name, kind)?;
-                    if *mutable && matches!(kind, Ty::Record(_)) {
+                    if *mutable && matches!(kind, Ty::Record(_) | Ty::Array(..)) {
                         self.g.record_writes.writable.insert(slot);
                     }
                     self.g.blocks[i].ops.push(Op::Write(slot));
@@ -1201,6 +1202,17 @@ impl Builder<'_> {
             Expr::Name(name, _) => Ok(self.g.locals[self.lookup(name)?]),
             Expr::StdVariant(kind, ..) => scalar(kind, self.mode, self.records),
             Expr::Int(_) | Expr::ArrayLen(_) => Ok(Ty::Int),
+            // A computed first element also fixes the array literal's type.
+            // Recover only the result shape here: the stack verifier still
+            // independently checks every operand and short-circuit edge.
+            Expr::Unary(_, operand) => self.tagged_expr_type(operand),
+            Expr::Binary(op, left, _) => match op {
+                Binary::Eq | Binary::Ne | Binary::Lt | Binary::Le | Binary::Gt
+                | Binary::Ge | Binary::And | Binary::Or => Ok(Ty::Bool),
+                Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem
+                | Binary::Shl | Binary::Shr | Binary::BitAnd | Binary::BitXor
+                | Binary::BitOr => self.tagged_expr_type(left),
+            },
             Expr::Bool(_) => Ok(Ty::Bool),
             Expr::Char(_) => Ok(Ty::Char),
             Expr::UInt(_) => Ok(Ty::UInt),
@@ -1577,6 +1589,9 @@ fn mutable_array_element(g: &Graph, init: &[u64], sig: &Signature, mode: Mode, i
     }
     if (init[id / 64] & (1u64 << (id % 64))) == 0 {
         return Err(format!("IR indexed mutation of uninitialized slot {id}"));
+    }
+    if !g.record_writes.writable.contains(&id) {
+        return Err("IR indexed mutation requires a mutable array local".into());
     }
     Ok(Ty::from_atom(atom))
 }
@@ -2769,10 +2784,13 @@ mod tests {
             WriteIndexed(ArrayPlace::Local(0), true),
             Int(42),
         ];
-        let check = |body: &[Op]| {
+        let check_writes = |body: &[Op], writable| {
             verify(
                 &Graph {
-                    record_writes: RecordWrites::default(),
+                    record_writes: RecordWrites {
+                        writable,
+                        ..RecordWrites::default()
+                    },
                     locals: vec![array, array],
                     blocks: vec![block([init.as_slice(), body].concat(), Exit::Return)],
                 },
@@ -2784,7 +2802,25 @@ mod tests {
             )
             .map_err(VerifyError::diagnostic)
         };
+        let check = |body: &[Op]| check_writes(body, BTreeSet::from([0, 1]));
         assert!(check(&valid).is_ok());
+        // Slot 1 is mutable and has the same array type as slot 0. Its
+        // capability cannot authorize a store or compound capture in slot 0.
+        for write in [
+            valid.to_vec(),
+            vec![
+                Int(0),
+                CheckIndex(ArrayPlace::Local(0)),
+                Int(2),
+                WriteIndexed(ArrayPlace::Local(0), false),
+                Int(42),
+            ],
+        ] {
+            assert_eq!(
+                check_writes(&write, BTreeSet::from([1])).unwrap_err(),
+                "IR indexed mutation requires a mutable array local"
+            );
+        }
         for (body, reason) in [
             (
                 vec![
@@ -2895,7 +2931,10 @@ mod tests {
             assert!(error.contains(reason), "{error:?} lacked {reason:?}");
         }
         let wrong_join = Graph {
-            record_writes: RecordWrites::default(),
+            record_writes: RecordWrites {
+                writable: BTreeSet::from([0, 1]),
+                ..RecordWrites::default()
+            },
             locals: vec![array, array],
             blocks: vec![
                 block(
@@ -3373,7 +3412,7 @@ mod tests {
                             fields: Box::new([records.field_ids[*name]]),
                         })
                         .collect(),
-                    writable: BTreeSet::from([0]),
+                    writable: BTreeSet::from([0, 1]),
                 },
                 blocks: vec![block([init.as_slice(), ops].concat(), Exit::Return)],
             };

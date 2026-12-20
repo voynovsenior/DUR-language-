@@ -599,6 +599,7 @@ impl Resolver<'_> {
             | Expr::Deref(..) => {}
             Expr::Unary(_, operand)
             | Expr::CodePoint(operand)
+            | Expr::ArrayLen(operand)
             | Expr::Cast(_, operand)
             | Expr::Try(operand)
             | Expr::TupleIndex(operand, _)

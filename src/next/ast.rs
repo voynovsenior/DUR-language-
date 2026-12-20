@@ -669,6 +669,7 @@ pub enum Expr {
     TupleIndex(Box<Expr>, usize),
     Index(Box<Expr>, Box<Expr>),
     ArrayGet(Box<Expr>, Box<Expr>),
+    ArrayLen(Box<Expr>),
     VectorNew(VectorElement),
     VectorOp(VectorOp, Vec<Expr>),
 }

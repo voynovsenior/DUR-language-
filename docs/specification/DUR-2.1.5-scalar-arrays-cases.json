@@ -33,6 +33,11 @@
       "check-accept",
       "check-reject",
       "native-run"
+    ],
+    "DUR-ARRAY-LENGTH": [
+      "check-accept",
+      "check-reject",
+      "native-run"
     ]
   },
   "cases": [
@@ -697,6 +702,57 @@
       "expected": {
         "stage": "type",
         "message": "main: type mismatch in array_get index: expected Int, found Narrow(U8)"
+      }
+    },
+    {
+      "id": "array-length-typed-check",
+      "rule": "DUR-ARRAY-LENGTH",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int n(char[2] a){return array_len(a);}int main(){return n(['a','b']);}"
+      },
+      "expected": null
+    },
+    {
+      "id": "array-length-rejects-scalars",
+      "rule": "DUR-ARRAY-LENGTH",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return array_len(42);}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: array_len requires a fixed scalar array"
+      }
+    },
+    {
+      "id": "array-length-once-and-only-on-visited-path",
+      "rule": "DUR-ARRAY-LENGTH",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int[2] once(mut ref int count){*count=*count+1;return [11,33];}int main(){mut int count=0;if(false&&array_len(once(mut ref count))==2){return -1;}int size=array_len(once(mut ref count));if(count!=1||size!=2){return 0;}return 42;}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "array-length-cannot-erase-array-operand-trap",
+      "rule": "DUR-ARRAY-LENGTH",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "int[2] values(int d){return [1/d,2];}int main(){return array_len(values(0));}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
       }
     }
   ]

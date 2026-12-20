@@ -256,7 +256,8 @@ impl Requests {
             | Expr::Try(item)
             | Expr::TupleIndex(item, _)
             | Expr::Field(item, _, _)
-            | Expr::CodePoint(item) => self.expr(item),
+            | Expr::CodePoint(item)
+            | Expr::ArrayLen(item) => self.expr(item),
             Expr::Binary(_, left, right)
             | Expr::Index(left, right)
             | Expr::ArrayGet(left, right) => {

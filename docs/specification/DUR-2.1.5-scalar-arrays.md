@@ -64,6 +64,16 @@ trapping `array[index]` operator is unchanged. The resulting `Option`
 participates in ordinary matching and postfix propagation. Separate
 deterministic profiles and C/portable ABI array restrictions are unchanged.
 
+### `DUR-ARRAY-LENGTH`
+
+`array_len(array)` returns the declared width as an `int` after
+evaluating the fixed scalar array operand exactly once. It accepts
+the same array item types and length domain as `array_get`, not a
+tuple, slice, vector or scalar. A trap in the operand propagates even
+though the result width is known statically. An unvisited
+short-circuit operand is still not evaluated. This operation adds no
+host capability or new deterministic/C ABI support.
+
 ### `DUR-ARRAY-ADMISSION`
 
 The ordinary frontend checks exact item/width rules before selecting a

@@ -364,6 +364,10 @@ pub(super) fn emit_function(
                     let field = &records.field_symbols[id];
                     push(out, &mut stack, i, format_args!("{record}.{field}"));
                 }
+                Op::ArrayLen => {
+                    let array = pop(&mut stack);
+                    push(out, &mut stack, i, format_args!("dur_array_len({array})"));
+                }
                 Op::Index | Op::ArrayGet => {
                     let index = pop(&mut stack);
                     let array = pop(&mut stack);

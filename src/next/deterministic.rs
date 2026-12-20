@@ -147,7 +147,7 @@ impl Profile<'_> {
                 self.scalar(target, "cast target")?;
                 self.expression(value)
             }
-            Expr::CodePoint(value) if self.native => self.expression(value),
+            Expr::CodePoint(value) | Expr::ArrayLen(value) if self.native => self.expression(value),
             Expr::Tuple(items) if self.native => {
                 for item in items {
                     self.expression(item)?;

@@ -381,6 +381,11 @@ fn expr(out: &mut String, value: &Expr, type_params: &[String], features: &mut F
             }
             out.push(']');
         }
+        Expr::ArrayLen(array) => {
+            out.push_str("dur_array_len(");
+            expr(out, array, type_params, features);
+            out.push(')');
+        }
         Expr::Index(array, index) | Expr::ArrayGet(array, index) => {
             // Rust evaluates these operands left-to-right; the array is copied
             // before evaluating its index, never held as a mutable borrow.
@@ -759,6 +764,10 @@ fn dur_slot_set<T, const N: usize>(array: &mut [T; N], offset: usize, value: T) 
 
 fn dur_index<T: Copy, const N: usize>(array: [T; N], index: i64) -> T {
     dur_slot_value(&array, dur_offset(index, N))
+}
+
+fn dur_array_len<T: Copy, const N: usize>(_array: [T; N]) -> i64 {
+    N as i64
 }
 
 fn dur_array_get<T: Copy, const N: usize>(array: [T; N], index: i64) -> Option<T> {

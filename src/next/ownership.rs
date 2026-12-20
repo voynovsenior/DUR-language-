@@ -360,7 +360,7 @@ impl<'a> Graph<'a> {
             Expr::StdVariant(_, _, args) => self.args(args)?,
             Expr::Record(_, fields) => self.args(fields.iter().map(|(_, e)| e))?,
             Expr::Field(_, _, range) => self.projected_read(e, *range)?,
-            Expr::Unary(_, a) | Expr::CodePoint(a) | Expr::Cast(_, a) | Expr::TupleIndex(a, _) => {
+            Expr::Unary(_, a) | Expr::CodePoint(a) | Expr::ArrayLen(a) | Expr::Cast(_, a) | Expr::TupleIndex(a, _) => {
                 self.expr(a)?;
             }
             Expr::Try(operand) => {
@@ -845,6 +845,7 @@ fn ownership_expr(expr: &Expr) -> bool {
         | Expr::Deref(..) => true,
         Expr::Unary(_, value)
         | Expr::CodePoint(value)
+        | Expr::ArrayLen(value)
         | Expr::Cast(_, value)
         | Expr::TupleIndex(value, _)
         | Expr::Field(value, _, _)

@@ -84,7 +84,7 @@ macro_rules! reserved_spellings {
 }
 
 reserved_spellings! {
-    "int", "array_get", "Vec", "Tuple", "vector_new", "vector_len",
+    "int", "array_get", "array_len", "Vec", "Tuple", "vector_new", "vector_len",
     "vector_get", "vector_push", "vector_set", "vector_truncate", "char_code_point", "cast",
     "CastError", "StorageReadCap", "LoopbackTcpCap", "int64", "bool", "Bytes",
     "IntVec", "IntMap", "IntResult", "BytesResult", "Json", "true",
@@ -2386,6 +2386,16 @@ impl<'a> Parser<'a> {
                 })?;
                 Measured::new(Expr::VectorOp(op, args), depth, start.byte)?
             }
+            Token::Name("array_len") => {
+                self.sym("(")?;
+                let array = self.expr(1, recursion + 1)?;
+                self.sym(")")?;
+                Measured::new(
+                    Expr::ArrayLen(Box::new(array.expr)),
+                    array.depth + 1,
+                    start.byte,
+                )?
+            }
             Token::Name("array_get") => {
                 self.sym("(")?;
                 let array = self.expr(1, recursion + 1)?;
@@ -2959,6 +2969,7 @@ fn substitute_calls(expr: &mut Expr, concrete: &Type, tag: &str) {
         }
         Expr::Unary(_, inner)
         | Expr::CodePoint(inner)
+        | Expr::ArrayLen(inner)
         | Expr::Cast(_, inner)
         | Expr::Try(inner)
         | Expr::TupleIndex(inner, _)

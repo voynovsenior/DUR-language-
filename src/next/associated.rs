@@ -226,6 +226,7 @@ fn visit_expr_calls(
         }
         Expr::Unary(_, value)
         | Expr::CodePoint(value)
+        | Expr::ArrayLen(value)
         | Expr::Cast(_, value)
         | Expr::Try(value)
         | Expr::TupleIndex(value, _)
@@ -481,6 +482,7 @@ impl<'a> Projections<'a> {
         match expr {
             Expr::Unary(_, child)
             | Expr::CodePoint(child)
+            | Expr::ArrayLen(child)
             | Expr::Cast(_, child)
             | Expr::Try(child)
             | Expr::TupleIndex(child, _)

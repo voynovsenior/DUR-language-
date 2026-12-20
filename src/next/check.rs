@@ -1078,6 +1078,15 @@ impl<'a> Checker<'a> {
                 require(&self.expr(index)?, &Type::Int, "array index")?;
                 *item
             }
+            Expr::ArrayLen(array) => {
+                let Type::Array(item, _) = self.expr(array)? else {
+                    return Err("array_len requires a fixed scalar array".into());
+                };
+                if !scalar(&item) {
+                    return Err("array_len requires integer, float32, float64, bool or char array elements".into());
+                }
+                Type::Int
+            }
             Expr::ArrayGet(array, index) => {
                 let Type::Array(item, _) = self.expr(array)? else {
                     return Err("array_get requires a fixed scalar array".into());

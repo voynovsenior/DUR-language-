@@ -520,6 +520,7 @@ enum Op {
     Field(Id),                    // Global field ID, checked against operand layout.
     Index,
     ArrayGet,
+    ArrayLen,
     CheckIndex(ArrayPlace),
     ReadIndexed(ArrayPlace),
     WriteIndexed(ArrayPlace, bool),
@@ -1199,7 +1200,7 @@ impl Builder<'_> {
         match value {
             Expr::Name(name, _) => Ok(self.g.locals[self.lookup(name)?]),
             Expr::StdVariant(kind, ..) => scalar(kind, self.mode, self.records),
-            Expr::Int(_) => Ok(Ty::Int),
+            Expr::Int(_) | Expr::ArrayLen(_) => Ok(Ty::Int),
             Expr::Bool(_) => Ok(Ty::Bool),
             Expr::Char(_) => Ok(Ty::Char),
             Expr::UInt(_) => Ok(Ty::UInt),
@@ -1434,6 +1435,10 @@ impl Builder<'_> {
                         .get(name.as_str())
                         .ok_or("unknown IR field")?,
                 )
+            }
+            Expr::ArrayLen(array) => {
+                i = self.expr(i, array)?;
+                Op::ArrayLen
             }
             Expr::Index(array, index) | Expr::ArrayGet(array, index) => {
                 i = self.expr(i, array)?;
@@ -1953,6 +1958,15 @@ fn verify(
                         projected_cells += ty.aggregate_cells(records);
                     }
                     stack.push(ty);
+                }
+                Op::ArrayLen => {
+                    if mode == Mode::Deterministic {
+                        return Err("array length is not allowed in deterministic IR".into());
+                    }
+                    if !matches!(stack.pop(), Some(Ty::Array(..))) {
+                        return Err("IR array_len requires an array".into());
+                    }
+                    stack.push(Ty::Int);
                 }
                 Op::Index | Op::ArrayGet => {
                     if mode == Mode::Deterministic {
@@ -2659,6 +2673,15 @@ mod tests {
             &[]
         )
         .is_ok());
+        let length = [make.clone(), vec![Op::ArrayLen]].concat();
+        assert!(run(Mode::Native, vec![], Ty::Int, length.clone(), &[]).is_ok());
+        assert!(run(Mode::Native, vec![], Ty::Bool, length, &[])
+            .unwrap_err().contains("expected Bool"));
+        let wrong_operand = vec![Int(42), Op::ArrayLen];
+        assert!(run(Mode::Native, vec![], Ty::Int, wrong_operand.clone(), &[])
+            .unwrap_err().contains("array_len requires an array"));
+        assert!(run(Mode::Deterministic, vec![], Ty::Int, wrong_operand, &[])
+            .unwrap_err().contains("array length is not allowed"));
         let optional = Ty::Sum(SumShape::Option(Atom::Int));
         let other_option = Ty::Sum(SumShape::Option(Atom::Bool));
         let recovery = [make.clone(), vec![Int(-1), Op::ArrayGet]].concat();

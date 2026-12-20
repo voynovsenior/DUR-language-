@@ -29,3 +29,9 @@ Output uses the ordinary check-JSON schema and exit codes. A primary
 or related range refers to the bytes from the selected snapshot of
 its own file. This is a local editor check, not a build or stable
 release certification.
+
+Run `python3 tools/release/project_overlay_oracle215.py --compiler /path/to/dur-next`
+to compare complete reports byte for byte with the same revisions materialized
+in a separate fixture directory. It checks accepted cases, type errors and
+load errors in the entry and imports, variation in frame order, and that
+the saved project and unvisited path remain unchanged.

@@ -191,6 +191,9 @@ jobs:
       - name: Verify native renderer boundaries without emitting code
         if: runner.os == 'Linux'
         run: python3 -B tools/release/native_plan215.py --compiler target/release/dur-next
+      - name: Compare linked unsaved checks with the same project revisions on disk
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/project_overlay_oracle215.py --compiler target/release/dur-next
       - name: Audit the pinned draft rule inventory (not a stable release)
         if: runner.os == 'Linux'
         run: python3 -B tools/release/draft_inventory215.py --commit "${{ github.sha }}" --assertion-coverage

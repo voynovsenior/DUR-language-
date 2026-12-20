@@ -152,6 +152,57 @@ class StableSpecTests(unittest.TestCase):
             s.operations_for({**NORMATIVE, "rules": {"DUR-NARROW": ["check-accept"]}})
         self.assertEqual(s.contents({"hex": "ff"}), b"\xff")
 
+    def test_location_expectations_are_bound_to_actual_fixture_bytes(self):
+        required = s.operations_for(NORMATIVE)
+        def table_with(**locations):
+            table = deepcopy(CASES)
+            table["cases"][1]["files"]["main.dur"] = "é🦀"
+            table["cases"][1]["expected"].update(locations)
+            return table
+
+        good = {"file": "main.dur", "start": 2, "end": 6}
+        for extra in ({}, {"primary": None}, {"primary": good, "related": None}):
+            s.validate_fixture_cases(table_with(**extra), required)
+        for extra in ({"primary": {**good, "file": "missing.dur"}},
+                      {"primary": {**good, "file": "../main.dur"}},
+                      {"primary": {**good, "end": 7}},
+                      {"primary": {**good, "start": True}},
+                      {"primary": {**good, "end": 2}},
+                      {"primary": {**good, "extra": 1}},
+                      {"primary": True},
+                      {"related": None}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                s.validate_fixture_cases(table_with(**extra), required)
+
+    def test_matching_message_is_not_enough_when_primary_or_related_is_asserted(self):
+        case = deepcopy(CASES["cases"][1])
+        case["expected"] = {"stage": "ownership", "message": "DUR-O002: conflict"}
+        primary = {"file": "main.dur", "start": 4, "end": 5}
+        related = {"file": "main.dur", "start": 8, "end": 9}
+        fields = {"severity": "error", "stage": "ownership", "code": "DUR-E-OWNERSHIP",
+                  "message": case["expected"]["message"]}
+        rows = [
+            ({}, {}, None),
+            ({"primary": None}, {}, None),
+            ({"primary": None}, {"primary": primary, "related": related}, "primary"),
+            ({"primary": primary, "related": related}, {"primary": primary, "related": related}, None),
+            ({"primary": primary, "related": related}, {"primary": primary, "related": {**related, "end": 10}}, "related"),
+            ({"primary": primary, "related": related}, {"primary": related, "related": primary}, "primary"),
+            ({"primary": primary, "related": related}, {}, "primary"),
+        ]
+        for wanted, seen, mismatch in rows:
+            with self.subTest(wanted=wanted, seen=seen), tempfile.TemporaryDirectory() as name:
+                folder = Path(name)
+                candidate = {**case, "expected": {**case["expected"], **wanted}}
+                report = json.dumps({"ok": False, "diagnostic": {**fields, **seen}}).encode()
+                result = s.subprocess.CompletedProcess([], 1, report, b"")
+                with patch.object(s, "run", return_value=result):
+                    if mismatch:
+                        with self.assertRaisesRegex(ValueError, "wrong rejection " + mismatch + " location"):
+                            s.run_case("compiler", candidate, folder / "case", {}, folder / "tools")
+                    else:
+                        s.run_case("compiler", candidate, folder / "case", {}, folder / "tools")
+
     def test_stable_requires_per_rule_outcomes_even_when_all_operations_are_present(self):
         normative = deepcopy(NORMATIVE)
         cases = deepcopy(CASES)

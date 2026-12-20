@@ -183,9 +183,10 @@
           "compiler.performance-regression"
         ],
         "draft_profiles": [
-          "scalar-core-draft"
+          "scalar-core-draft",
+          "diagnostic-spans-draft"
         ],
-        "remaining": "Exact diagnostic spans, full resource budgets and dedicated runner baselines."
+        "remaining": "Complete diagnostic-location and recovery coverage, full resource budgets and dedicated runner baselines."
       },
       {
         "topic": "Name resolution and static type checking",

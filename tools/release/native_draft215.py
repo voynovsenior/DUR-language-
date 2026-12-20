@@ -31,6 +31,7 @@ TRANCHES = {
     "int-map": r"DUR-IMAP-[A-Z]+",
     "int-vector-lookups": r"DUR-INTVEC-[A-Z]+",
     "fixed-integer-bytes": r"DUR-INTBYTES-[A-Z]+",
+    "diagnostic-spans": r"DUR-DIAGSPAN-[A-Z]+",
     "boolean-match": r"DUR-BOOLMATCH-[A-Z]+",
     "vector-prefixes": r"DUR-VECPREFIX-[A-Z]+",
     "storage-metadata": r"DUR-STORAGEMETA-[A-Z]+",
@@ -61,14 +62,21 @@ def tranche(key, doc, definition):
     ids = re.findall(r"^### `(" + TRANCHES[key] + r")`\r?$", definition, re.M)
     p.need(type(rules) is dict and ids and len(ids) == len(set(ids)) and set(ids) == rules.keys(),
            "rule IDs must match their exact text headings")
-    allowed = CHECKS | {EXECUTION.get(key, "native-run")}
+    check_only = key == "diagnostic-spans"
+    allowed = CHECKS if check_only else CHECKS | {EXECUTION.get(key, "native-run")}
     pairs = set()
     for rule, ops in rules.items():
         p.need(type(ops) is list and ops and all(type(o) is str and o in allowed for o in ops)
                and len(ops) == len(set(ops)), "invalid tranche rule operations")
         pairs.update((rule, op) for op in ops)
-    p.need({o for _, o in pairs} == allowed, "draft must cover acceptance, rejection and execution")
+    p.need({o for _, o in pairs} == allowed, "draft must cover all allowed operations")
+    if check_only:
+        p.need(all(set(ops) == CHECKS for ops in rules.values()),
+               "each diagnostic rule needs an accepted and a rejected fixture")
     cases = spec.validate_fixture_cases({"schema": 1, "version": spec.VERSION, "cases": doc["cases"]}, pairs)
+    if check_only:
+        p.need(all("primary" in c["expected"] for c in cases if c["operation"] == "check-reject"),
+               "diagnostic rejections must assert the primary location or its absence")
     return {"cases": cases}
 
 

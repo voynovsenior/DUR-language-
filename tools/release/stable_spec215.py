@@ -83,6 +83,22 @@ def validate_files(files, entry, ident):
         contents(data)
 
 
+def validate_rejection_location_expectations(expected, files, ident):
+    location_keys = tuple(key for key in ("primary", "related") if key in expected)
+    p.fields(expected, ("stage", "message", *location_keys), f"{ident}: expected rejection")
+    p.need("related" not in expected or type(expected.get("primary")) is dict,
+           f"{ident}: related expectation requires an explicit primary location")
+    spans = {key: expected[key] for key in location_keys if expected[key] is not None}
+    stage, message = expected["stage"], expected["message"]
+    checker.validate_diagnostic_fields({"severity": "error", "stage": stage,
+                                        "code": checker.DIAGNOSTIC_CODES.get(stage),
+                                        "message": message, **spans}, stage)
+    for key, span in spans.items():
+        name = span["file"]
+        p.need(name in files and span["end"] <= len(contents(files[name])),
+               f"{ident}: expected {key} location is outside tracked fixture bytes")
+
+
 def validate_fixture_cases(doc, required):
     p.fields(doc, ("schema", "version", "cases"), "stable fixture inventory")
     cases = doc["cases"]
@@ -103,11 +119,12 @@ def validate_fixture_cases(doc, required):
         if operation in ("check-accept", "profile-accept"):
             p.need(expected is None, f"{ident}: accepted check must have no diagnostic")
         elif operation in ("check-reject", "profile-reject"):
-            p.fields(expected, ("stage", "message"), f"{ident}: expected rejection")
-            p.need(type(expected["stage"]) is str and expected["stage"] in checker.DIAGNOSTIC_CODES
-                   and checker.valid_string(expected["message"], 4096)
+            p.need(type(expected) is dict, f"{ident}: expected rejection must be an object")
+            p.need(type(expected.get("stage")) is str and expected["stage"] in checker.DIAGNOSTIC_CODES
+                   and checker.valid_string(expected.get("message"), 4096)
                    and not re.search(r"usage:|toolchain not installed|could not start host", expected["message"], re.I),
                    f"{ident}: requires an exact semantic rejection, not an infrastructure error")
+            validate_rejection_location_expectations(expected, files, ident)
             if operation == "profile-reject":
                 p.need(expected["stage"] == "profile"
                        and expected["message"].startswith("deterministic profile: "),
@@ -244,6 +261,11 @@ def run_case(compiler, case, folder, env, empty):
         p.need(out.returncode == 1 and report["ok"] is False and why["severity"] == "error"
                and type(why["message"]) is str and why["message"].replace("\\", "/") == expected["message"],
                "wrong rejection type or message")
+        for key in ("primary", "related"):
+            if key in expected:
+                wanted = expected[key]
+                p.need((key not in why) if wanted is None else why.get(key) == wanted,
+                       f"wrong rejection {key} location")
         return
     check_runtime_lowering(compiler, case, folder, env)
     for profile in (["debug", "speed"] if operation == "native-run" else ["debug"]):

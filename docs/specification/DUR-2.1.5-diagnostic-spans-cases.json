@@ -1,0 +1,249 @@
+{
+  "schema": "diagnostic-spans-draft",
+  "candidate": "2.1.5",
+  "complete": false,
+  "rules": {
+    "DUR-DIAGSPAN-BINDING": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-DIAGSPAN-CONDITION": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-DIAGSPAN-LEXICAL": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-DIAGSPAN-BORROW": [
+      "check-accept",
+      "check-reject"
+    ],
+    "DUR-DIAGSPAN-ABSENCE": [
+      "check-accept",
+      "check-reject"
+    ]
+  },
+  "cases": [
+    {
+      "id": "diagspan-second-declaration",
+      "rule": "DUR-DIAGSPAN-BINDING",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* café 🦀 */ int main(){int total=42;auto total /*second*/ =1;return total;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: duplicate local or parameter: total",
+        "primary": {
+          "file": "main.dur",
+          "start": 46,
+          "end": 51
+        },
+        "related": null
+      }
+    },
+    {
+      "id": "diagspan-package-imported-duplicate",
+      "rule": "DUR-DIAGSPAN-BINDING",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "import helpers; int main(){return helper(0);}",
+        "dur.project": "name=spans\nversion=1.0.0\nentry=main.dur\n",
+        "helpers.dur": "module helpers;\r\n/* β 🦀 */ int helper(int n){auto n /* second */=42;return n;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "helper: duplicate local or parameter: n",
+        "primary": {
+          "file": "helpers.dur",
+          "start": 54,
+          "end": 55
+        }
+      }
+    },
+    {
+      "id": "diagspan-package-legal-shadowing",
+      "rule": "DUR-DIAGSPAN-BINDING",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "import helpers; int main(){return helper(0);}",
+        "dur.project": "name=spans\nversion=1.0.0\nentry=main.dur\n",
+        "helpers.dur": "module helpers; int helper(int n){ { int n=42;return n; } }"
+      },
+      "expected": null
+    },
+    {
+      "id": "diagspan-whole-condition",
+      "rule": "DUR-DIAGSPAN-CONDITION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* Ω 🦀 */ int main(){while (/* gap */ (42) /* tail */){}return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in while condition: expected Bool, found Int",
+        "primary": {
+          "file": "main.dur",
+          "start": 42,
+          "end": 46
+        }
+      }
+    },
+    {
+      "id": "diagspan-narrower-condition-error",
+      "rule": "DUR-DIAGSPAN-CONDITION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* café */ int main(){if ((missing)){}return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: unknown variable: missing",
+        "primary": {
+          "file": "main.dur",
+          "start": 28,
+          "end": 35
+        }
+      }
+    },
+    {
+      "id": "diagspan-boolean-condition",
+      "rule": "DUR-DIAGSPAN-CONDITION",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "int main(){while((false)){}return 42;}",
+        "dur.project": "name=spans\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": null
+    },
+    {
+      "id": "diagspan-whole-unicode-character",
+      "rule": "DUR-DIAGSPAN-LEXICAL",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* é 😀 */ int main(){return 😀;}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 32: unsupported character",
+        "primary": {
+          "file": "main.dur",
+          "start": 32,
+          "end": 36
+        }
+      }
+    },
+    {
+      "id": "diagspan-eof-point",
+      "rule": "DUR-DIAGSPAN-LEXICAL",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "/* café 🦀 */ int main(){return 42;",
+        "dur.project": "name=spans\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 38: expected '}' to close block",
+        "primary": {
+          "file": "main.dur",
+          "start": 38,
+          "end": 38
+        }
+      }
+    },
+    {
+      "id": "diagspan-unicode-in-comment",
+      "rule": "DUR-DIAGSPAN-LEXICAL",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* café 🦀 */ int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "diagspan-borrow-use-and-origin",
+      "rule": "DUR-DIAGSPAN-BORROW",
+      "operation": "check-reject",
+      "entry": "package",
+      "files": {
+        "main.dur": "/* 😃 */ int main(){mut int v=42;mut ref int hold=mut ref v;return v+*hold;}",
+        "dur.project": "name=spans\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "main: DUR-O002: conflicting mutable borrow, move, or write for 'v'",
+        "primary": {
+          "file": "main.dur",
+          "start": 69,
+          "end": 70
+        },
+        "related": {
+          "file": "main.dur",
+          "start": 52,
+          "end": 61
+        }
+      }
+    },
+    {
+      "id": "diagspan-valid-use-of-loan",
+      "rule": "DUR-DIAGSPAN-BORROW",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "/* 😃 */ int main(){mut int v=42;mut ref int hold=mut ref v;return *hold;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "diagspan-no-invented-invalid-utf8-location",
+      "rule": "DUR-DIAGSPAN-ABSENCE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": {
+          "hex": "2f2fff"
+        }
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: byte 2: invalid UTF-8",
+        "primary": null
+      }
+    },
+    {
+      "id": "diagspan-no-invented-effect-location",
+      "rule": "DUR-DIAGSPAN-ABSENCE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int a(){return print_text(\"fixture\");}int main(){return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "pure function a has external effect: a -> console output (print_text)",
+        "primary": null
+      }
+    },
+    {
+      "id": "diagspan-valid-pure-function",
+      "rule": "DUR-DIAGSPAN-ABSENCE",
+      "operation": "check-accept",
+      "entry": "package",
+      "files": {
+        "main.dur": "pure int a(){return 42;}int main(){return a();}",
+        "dur.project": "name=spans\nversion=1.0.0\nentry=main.dur\n"
+      },
+      "expected": null
+    }
+  ]
+}

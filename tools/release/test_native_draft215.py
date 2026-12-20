@@ -33,6 +33,37 @@ class NativeTranches(unittest.TestCase):
                 windows = inventory.describe(key, doc, definition.replace("\n", "\r\n"))
                 self.assertEqual(windows, unix)
 
+    def test_diagnostics_require_both_outcomes_and_exact_location_assertions(self):
+        doc, definition = read("diagnostic-spans")
+        rows = d.tranche("diagnostic-spans", doc, definition)["cases"]
+        self.assertEqual({row["entry"] for row in rows}, {"source", "package"})
+        for rule, operations in doc["rules"].items():
+            self.assertEqual(set(operations), d.CHECKS)
+            self.assertEqual({row["operation"] for row in rows if row["rule"] == rule}, d.CHECKS)
+        rejects = [row["expected"] for row in rows if row["operation"] == "check-reject"]
+        self.assertTrue(all("primary" in row for row in rejects))
+        self.assertTrue(any(row["primary"] is None for row in rejects))
+        self.assertTrue(any(row["primary"] is not None
+                            and row["primary"]["start"] == row["primary"]["end"] for row in rejects))
+        self.assertTrue(any(row.get("related") for row in rejects))
+
+        submit = next(r for r in rows if r["operation"] == "check-reject")
+        span = submit["expected"].pop("primary")
+        with self.assertRaisesRegex(ValueError, "must assert the primary"):
+            # This row's optional related-null assertion needs a valid primary.
+            related = submit["expected"].pop("related")
+            try:
+                d.tranche("diagnostic-spans", doc, definition)
+            finally:
+                submit["expected"]["related"] = related
+                submit["expected"]["primary"] = span
+
+        rule = "DUR-DIAGSPAN-BORROW"
+        doc["rules"][rule] = ["check-accept"]
+        doc["cases"] = [row for row in rows if row["rule"] != rule or row["operation"] == "check-accept"]
+        with self.assertRaisesRegex(ValueError, "each diagnostic rule"):
+            d.tranche("diagnostic-spans", doc, definition)
+
     def test_enums_modules_and_sums_require_both_cli_entries_and_negative_cases(self):
         for key in ("generic-enums", "scoped-modules", "standard-sums"):
             with self.subTest(key=key):

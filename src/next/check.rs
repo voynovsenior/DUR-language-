@@ -1354,6 +1354,7 @@ impl<'a> Checker<'a> {
                     ty,
                     name,
                     value,
+                    initializer_range,
                 } => {
                     if *mutable && matches!(ty, Type::RecordRef(..)) {
                         return Err("record reference bindings cannot be mutable".into());
@@ -1377,7 +1378,8 @@ impl<'a> Checker<'a> {
                     }
                     let at = super::parse::range_slot_role(name)
                         .map_or_else(|| format!("initializer {name}"), str::to_owned);
-                    require(&actual, &ty, &at)?;
+                    require(&actual, &ty, &at)
+                        .inspect_err(|message| self.note_type_range(message, *initializer_range))?;
                     self.define(name, &ty, *mutable)?;
                     false
                 }

@@ -1016,6 +1016,7 @@ impl Builder<'_> {
                     ty,
                     name,
                     value,
+                    ..
                 } => {
                     i = self.expr(i, value)?;
                     let kind = scalar(ty, self.mode, self.records)?;

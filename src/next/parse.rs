@@ -1810,6 +1810,7 @@ impl<'a> Parser<'a> {
         let at = self.cursor().byte;
         let context = explicit_type.as_ref().and_then(numeric_context).map(|(kind, _)| kind);
         let expr = self.expr_with_numeric_context(1, 0, context)?.expr;
+        let initializer_range = self.range_since(at);
         self.sym(";")?;
         let resolver = |ident: &str| {
             self.binding_scopes
@@ -1840,6 +1841,7 @@ impl<'a> Parser<'a> {
             ty,
             name,
             value: value.expression(),
+            initializer_range,
         })
     }
 
@@ -1911,9 +1913,13 @@ impl<'a> Parser<'a> {
         };
         let name = self.name()?;
         self.expect(Token::Name("in"), "'in' after for range binding")?;
+        let start = self.cursor().byte;
         let initial = self.expr_with_numeric_context(1, 0, context)?.expr;
+        let initial_range = self.range_since(start);
         self.sym("..")?;
+        let start = self.cursor().byte;
         let bound = self.expr_with_numeric_context(1, 0, context)?.expr;
+        let bound_range = self.range_since(start);
         self.sym(")")?;
         let span = self.range_since(at);
         let mut source = self.block_with_bindings(depth + 1, [(name.as_str(), Some(&kind))])?;
@@ -1929,6 +1935,7 @@ impl<'a> Parser<'a> {
             ty: kind.clone(),
             name,
             value: Expr::Name(index.clone(), span),
+            initializer_range: TextRange::default(),
         });
         body.push(Stmt::Assign {
             name: index.clone(),
@@ -1948,12 +1955,14 @@ impl<'a> Parser<'a> {
                 ty: kind.clone(),
                 name: index,
                 value: initial,
+                initializer_range: initial_range,
             },
             Stmt::Let {
                 mutable: false,
                 ty: kind.clone(),
                 name: end,
                 value: bound,
+                initializer_range: bound_range,
             },
             Stmt::While { cond, body },
         ]))
@@ -2129,7 +2138,9 @@ impl<'a> Parser<'a> {
             return Ok(Stmt::UninitOwner { name });
         }
         self.sym("=")?;
+        let value_start = self.cursor().byte;
         let value = self.contextual_value(numeric_context(&ty))?;
+        let initializer_range = self.range_since(value_start);
         self.sym(";")?;
         self.bind(&name, ParsedBinding::annotated(&ty));
         Ok(Stmt::Let {
@@ -2137,6 +2148,7 @@ impl<'a> Parser<'a> {
             ty,
             name,
             value,
+            initializer_range,
         })
     }
 

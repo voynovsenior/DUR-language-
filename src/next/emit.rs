@@ -438,6 +438,7 @@ fn stmt(
             ty: kind,
             name,
             value,
+            ..
         } => {
             write!(
                 out,

@@ -368,3 +368,34 @@ fn return_contract_points_to_written_value_or_bare_keyword() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn initializer_and_for_bound_mismatches_locate_original_values() {
+    let dir = temp_dir::reserve("dur-primary-initializer-range");
+    let entry = dir.join("main.dur");
+    let library = dir.join("lib.dur");
+    let main_source = b"module app scoped;import lib;int main(){return lib.answer();}";
+    fs::write(&entry, main_source).unwrap();
+    let good = "module lib;pub int answer(){int n=42;return n;}";
+    fs::write(&library, good).unwrap();
+    let mut session = durc::next::CheckSession::default();
+    for (body, spelling, reason) in [
+        ("int n=/* πριν */ (false || true) /* after */;return n;", "(false || true)", "type mismatch in initializer n"),
+        ("for(int j in (false)..1){}return 42;", "(false)", "type mismatch in for range start"),
+        ("for(int j in 0..(false)){}return 42;", "(false)", "type mismatch in for range end"),
+        ("int n=(missing);return n;", "missing", "unknown variable"),
+    ] {
+        let source = format!("module lib;\r\n/* café 🦀 */ pub int answer(){{{body}}}");
+        let mut frame = format!("DUR-OVERLAY-1\nlib.dur\t{}\n", source.len()).into_bytes();
+        frame.extend_from_slice(source.as_bytes());
+        let ordinary = durc::next::check_project_overlays_json(&entry, frame.as_slice());
+        type_span(&ordinary, "lib.dur", spelling, &source, reason);
+        assert_eq!(session.check_project_overlays_json(&entry, frame.as_slice()).0, ordinary);
+        let cached = session.check_project_overlays_json(&entry, frame.as_slice());
+        assert_eq!(cached.0, ordinary);
+        assert_eq!((cached.1.hits, cached.1.misses), (2, 0));
+        assert_eq!(fs::read(&library).unwrap(), good.as_bytes());
+    }
+    assert!(durc::next::check_json_file(&entry).1);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -701,6 +701,7 @@ fn emit_block(out: &mut String, block: &[Stmt], d: usize) -> Result<(), String> 
                 ty,
                 name,
                 value,
+                ..
             } => {
                 let mutable = if *mutable { "mut " } else { "" };
                 write!(

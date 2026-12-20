@@ -39,6 +39,9 @@ more specific range. A wrong return value highlights its written
 expression, or the `return` keyword for a missing value. See
 [ADR 0213](adr/0213-type-diagnostics-locate-callee.md) and
 [ADR 0219](adr/0219-return-type-diagnostic-ranges.md).
+A binding initializer or an integer range bound of the wrong type can
+highlight that written expression without replacing a more specific
+inner diagnostic. See [ADR 0222](adr/0222-initializer-diagnostic-ranges.md).
 A load diagnostic from the lexer, parser or module header can also carry a
 single primary range: one original UTF-8 scalar, or an empty range at end
 of input. These ranges identify the original source, including in an imported

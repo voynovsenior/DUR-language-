@@ -129,6 +129,9 @@ jobs:
       - name: Audit the pinned draft rule inventory (not a stable release)
         if: runner.os == 'Linux'
         run: python3 -B tools/release/draft_inventory215.py --commit "${{ github.sha }}" --assertion-coverage
+      - name: Map all original draft sections and roadmap items to release gaps
+        if: runner.os == 'Linux'
+        run: python3 -B tools/release/draft_release_crosswalk215.py --commit "${{ github.sha }}"
       - name: Test release evidence producers and the real CLI fixture
         if: runner.os == 'Linux'
         run: python3 -B -m unittest discover -s tools/release -p 'test_*.py'

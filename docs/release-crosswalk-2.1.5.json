@@ -1,0 +1,304 @@
+{
+  "schema": "dur-2.1.5-release-crosswalk-draft/1",
+  "normative": false,
+  "sources": {
+    "specifications/LANGUAGE.md": [
+      {
+        "topic": "Lexical rules",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft",
+          "portable-text-draft"
+        ],
+        "remaining": "Complete lexical grammar, comment and documentation boundaries, exact invalid input."
+      },
+      {
+        "topic": "Types",
+        "gates": [
+          "language.spec-conformance",
+          "language.algebraic-types",
+          "stdlib.portability"
+        ],
+        "draft_profiles": [
+          "ordinary-values-draft",
+          "ordinary-constants-draft",
+          "scalar-arrays-draft",
+          "standard-sums-draft",
+          "int-map-draft"
+        ],
+        "remaining": "Finish construction and equality of general containers, conversions and all value layouts."
+      },
+      {
+        "topic": "Declarations",
+        "gates": [
+          "language.spec-conformance",
+          "language.modules-visibility-packages"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-constants-draft",
+          "scoped-modules-draft",
+          "module-interfaces-draft"
+        ],
+        "remaining": "Freeze scope, inference, modifiers, privacy and declaration interaction rules."
+      },
+      {
+        "topic": "Expressions",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "numeric-contexts-draft",
+          "scalar-arrays-draft",
+          "projected-arrays-draft"
+        ],
+        "remaining": "Cover all operand contexts, orders, precedence and native/fallback equivalence."
+      },
+      {
+        "topic": "Control flow",
+        "gates": [
+          "language.spec-conformance",
+          "compiler.verified-ir"
+        ],
+        "draft_profiles": [
+          "integer-ranges-draft",
+          "boolean-match-draft",
+          "shallow-scalar-sums-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "Cover all pattern forms, evaluation paths and exact runtime metering."
+      },
+      {
+        "topic": "Functions and data",
+        "gates": [
+          "language.traits-generics",
+          "language.algebraic-types",
+          "compiler.native-abi"
+        ],
+        "draft_profiles": [
+          "copy-records-draft",
+          "generic-enums-draft",
+          "trait-receivers-draft"
+        ],
+        "remaining": "General generic/trait semantics, non-Copy variants, ABI layouts and target interop."
+      },
+      {
+        "topic": "Ownership and errors",
+        "gates": [
+          "language.ownership-borrowing",
+          "language.algebraic-types"
+        ],
+        "draft_profiles": [
+          "named-ownership-draft",
+          "projected-loans-draft",
+          "numeric-loans-draft",
+          "standard-sums-draft"
+        ],
+        "remaining": "General lifetimes; deterministic destruction and complete legal/rejected path coverage."
+      },
+      {
+        "topic": "Concurrency and effects",
+        "gates": [
+          "language.effects-profiles",
+          "safety.resource-limits"
+        ],
+        "draft_profiles": [
+          "trait-receivers-draft",
+          "storage-metadata-draft",
+          "process-arguments-draft"
+        ],
+        "remaining": "Structured tasks, cancellation, thread safety and common capability semantics."
+      },
+      {
+        "topic": "Profiles",
+        "gates": [
+          "language.effects-profiles",
+          "compiler.deterministic-vm",
+          "compiler.native-abi"
+        ],
+        "draft_profiles": [
+          "dur3-source-args-draft",
+          "module-interfaces-draft",
+          "scalar-arrays-draft"
+        ],
+        "remaining": "Complete profile partition, deterministic costs and system-only boundaries."
+      },
+      {
+        "topic": "Keywords",
+        "gates": [
+          "language.spec-conformance",
+          "tooling.compatibility"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Freeze keyword admission, parse changes and backward compatibility."
+      },
+      {
+        "topic": "Library roadmap",
+        "gates": [
+          "stdlib.portability",
+          "tooling.compatibility",
+          "ecosystem.reference-projects"
+        ],
+        "draft_profiles": [
+          "portable-text-draft",
+          "fixed-integer-bytes-draft",
+          "uleb128-draft",
+          "recoverable-json-draft",
+          "process-arguments-draft",
+          "storage-metadata-draft"
+        ],
+        "remaining": "General collections, I/O, concurrency, error contracts and reference applications."
+      }
+    ],
+    "ROADMAP.md": [
+      {
+        "topic": "Freeze core grammar and semantics; ADRs for unresolved features",
+        "gates": [
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "ordinary-values-draft"
+        ],
+        "remaining": "Independent full rule and fixture inventory."
+      },
+      {
+        "topic": "Modular Rust lexer/parser/AST and diagnostics",
+        "gates": [
+          "tooling.compatibility",
+          "safety.resource-limits",
+          "compiler.performance-regression"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft"
+        ],
+        "remaining": "Exact diagnostic spans, full resource budgets and dedicated runner baselines."
+      },
+      {
+        "topic": "Name resolution and static type checking",
+        "gates": [
+          "language.modules-visibility-packages",
+          "language.spec-conformance"
+        ],
+        "draft_profiles": [
+          "scoped-modules-draft",
+          "module-interfaces-draft"
+        ],
+        "remaining": "General resolution, visibility and stable package compatibility."
+      },
+      {
+        "topic": "Formal ownership model and borrow checker",
+        "gates": [
+          "language.ownership-borrowing"
+        ],
+        "draft_profiles": [
+          "named-ownership-draft",
+          "projected-loans-draft"
+        ],
+        "remaining": "General regions, lifetimes, moves and drop rules."
+      },
+      {
+        "topic": "Capability/effect checker",
+        "gates": [
+          "language.effects-profiles"
+        ],
+        "draft_profiles": [
+          "storage-metadata-draft",
+          "process-arguments-draft"
+        ],
+        "remaining": "General capabilities and effects including concurrency."
+      },
+      {
+        "topic": "Typed HIR/MIR and verifier",
+        "gates": [
+          "compiler.verified-ir",
+          "compiler.performance-regression"
+        ],
+        "draft_profiles": [
+          "copy-records-draft",
+          "scalar-arrays-draft",
+          "shallow-scalar-sums-draft"
+        ],
+        "remaining": "Full-stage invariants, parity and incremental performance."
+      },
+      {
+        "topic": "Native backend and ABI",
+        "gates": [
+          "compiler.native-abi",
+          "release.host-matrix",
+          "release.reproducibility"
+        ],
+        "draft_profiles": [
+          "module-interfaces-draft"
+        ],
+        "remaining": "Native exact stable host and target evidence, clean package execution and reproduction."
+      },
+      {
+        "topic": "Deterministic bytecode specification and DVM",
+        "gates": [
+          "compiler.deterministic-vm"
+        ],
+        "draft_profiles": [
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Full deterministic instruction pricing, state transitions and portable replay."
+      },
+      {
+        "topic": "Standard library and package tooling",
+        "gates": [
+          "stdlib.portability",
+          "tooling.compatibility",
+          "release.host-matrix"
+        ],
+        "draft_profiles": [
+          "portable-text-draft",
+          "recoverable-json-draft",
+          "scoped-modules-draft"
+        ],
+        "remaining": "Remaining library, distribution and compatibility contracts."
+      },
+      {
+        "topic": "Fuzzing, differential testing, independent audit",
+        "gates": [
+          "safety.independent-review",
+          "safety.resource-limits",
+          "compiler.performance-regression"
+        ],
+        "draft_profiles": [
+          "scalar-core-draft",
+          "integer-ranges-draft",
+          "named-ownership-draft"
+        ],
+        "remaining": "Reviewed exact-candidate evidence and approved risk and performance bounds."
+      },
+      {
+        "topic": "DURchain implementation on DUR",
+        "gates": [
+          "ecosystem.reference-projects",
+          "compiler.deterministic-vm"
+        ],
+        "draft_profiles": [
+          "dur3-source-args-draft"
+        ],
+        "remaining": "Mandatory application parity and production reference evidence."
+      },
+      {
+        "topic": "DUROS integration",
+        "gates": [
+          "ecosystem.reference-projects",
+          "compiler.native-abi"
+        ],
+        "draft_profiles": [],
+        "remaining": "Mandatory offline boot and hardware/OS integration evidence beyond the emulator."
+      }
+    ]
+  }
+}

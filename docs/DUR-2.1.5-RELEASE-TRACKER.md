@@ -44,3 +44,13 @@ assertion; the separate wire and runtime observations are not inferred from
 this summary. Some renderer boundaries require independent selection tests
 rather than compiler rejection. The report indexes declared assertions only;
 it does not run them, infer their normative applicability or verify a gate.
+
+## Roadmap trace (not acceptance evidence)
+
+`python3 tools/release/draft_release_crosswalk215.py --commit "$COMMIT"`
+checks that every original language heading and unchecked roadmap item
+has an explicit record in [the draft crosswalk](release-crosswalk-2.1.5.json).
+Each record links to stable gate IDs, any related development fixtures,
+and scope that those fixtures do not cover. The audit reads the exact Git
+tree and fails if a source heading changes or a reference no longer exists.
+It does not execute fixtures, freeze rules or verify any of the 17 gates.

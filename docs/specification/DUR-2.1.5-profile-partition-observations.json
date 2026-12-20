@@ -249,6 +249,24 @@
       },
       "profile_rejection": "deterministic profile: unused: return type must use int or bool, found Option(Int)",
       "draft_rule": "DUR-ISUM-ADMISSION"
+    },
+    {
+      "id": "typed-text-char-host-only",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return observe(try_text_char_at(\"a\",0));}int observe(Option<char> value){return 42;}\n"
+      },
+      "profile_rejection": "deterministic profile: main: host/runtime call 'try_text_char_at' is not allowed",
+      "draft_rule": "DUR-TEXT-TYPEDSCALAR"
+    },
+    {
+      "id": "typed-text-slice-host-only",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){return observe(try_text_scalar_slice(\"a\",0,1));}int observe(Option<string> value){return 42;}\n"
+      },
+      "profile_rejection": "deterministic profile: main: host/runtime call 'try_text_scalar_slice' is not allowed",
+      "draft_rule": "DUR-TEXT-TYPEDSCALAR"
     }
   ]
 }

@@ -19,7 +19,35 @@ void show(Option<string> result){
         Option::None=>{int written=print_text("!none");}
     }
 }
+void show_char(Option<char> result){
+    match(result){
+        Option::Some(scalar)=>{int written=print_text(int_to_decimal_text(char_code_point(scalar)));},
+        Option::None=>{int written=print_text("!none");}
+    }
+}
 """
+
+
+def typed_text_cases(rng):
+    values = ["", "\x00", "é", "e\u0301", "A🦀\x00\U0010ffff"]
+    for _ in range(24):
+        values.append("".join(
+            chr(rng.choice((rng.randrange(0xd800), rng.randrange(0xe000, 0x110000))))
+            for _ in range(rng.randrange(1, 9))
+        ))
+
+    for text in values:
+        size = len(text)
+        spelling = '"' + "".join(f"\\u{{{ord(c):x}}}" for c in text) + '"'
+        for at in sorted({-1, 0, size - 1, size, size + 1, (1 << 63) - 1}):
+            expected = str(ord(text[at])) if 0 <= at < size else INVALID
+            yield ("typed_char", (text, at), f"try_text_char_at({spelling},{at})", expected)
+        for start, end in sorted({(0, size), (0, 0), (size, size), (1, size),
+                                  (-1, 0), (0, size + 1), (size, 0),
+                                  (size + 1, size + 1), ((1 << 63) - 1, (1 << 63) - 1)}):
+            expected = text[start:end].encode().hex() if 0 <= start <= end <= size else INVALID
+            yield ("typed_substring", (text, start, end),
+                   f"try_text_scalar_slice({spelling},{start},{end})", expected)
 
 
 def host_cases():
@@ -50,6 +78,8 @@ def host_cases():
             expected = INVALID
         yield "code_point", value, f"try_code_point_to_text({value})", expected
 
+    yield from typed_text_cases(rng)
+
 
 def verify(compiler, cwd):
     rows = list(host_cases())
@@ -57,7 +87,10 @@ def verify(compiler, cwd):
     for i in range(0, len(rows), CHUNK):
         batch = rows[i:i + CHUNK]
         script = cwd / f"unicode{len(files)}.dur"
-        calls = "\n".join(f"    show({expr});" for _, _, expr, _ in batch)
+        calls = "\n".join(
+            f"    {'show_char' if kind == 'typed_char' else 'show'}({expr});"
+            for kind, _, expr, _ in batch
+        )
         script.write_text(RENDER + "int main(){\n" + calls + "\n    return 0;\n}\n", encoding="utf-8")
         files.append(script)
         want.extend(expected for _, _, _, expected in batch)
@@ -76,7 +109,8 @@ def verify(compiler, cwd):
         raise ValueError(f"observation {row}: {rows[row:row+1]!r}, "
                          f"observed {actual[index:index+1]!r}, expected {want[index:index+1]!r}")
     rejected = sum(expected == INVALID for _, _, _, expected in rows)
-    return {"observations": len(rows), "exact": len(rows) - rejected, "rejected": rejected}
+    return {"observations": len(rows), "exact": len(rows) - rejected, "rejected": rejected,
+            "typed_scalar_observations": sum(kind.startswith("typed_") for kind, *_ in rows)}
 
 
 def main():

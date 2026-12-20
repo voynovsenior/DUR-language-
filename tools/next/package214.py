@@ -27,6 +27,22 @@ EXAMPLES_215 = ("examples/associated_types215.dur", "examples/generic_records215
                 "examples/partial-owned-fields215.dur", "examples/decimal-text215.dur",
                 "examples/borrowed-receivers215.dur",
                 "examples/projected-record-loans215.dur")
+TYPED_TEXT_215 = "examples/typed_text215.dur"
+DEV_215_FILES = (
+    TYPED_TEXT_215,
+    "docs/adr/0127-utf8-byte-validation.md",
+    "docs/adr/0130-string-unicode-escapes.md",
+    "docs/adr/0201-source-syntax-ranges.md",
+    "docs/adr/0202-recoverable-unicode-codecs.md",
+    "docs/adr/0203-exact-check-session-report-cache.md",
+    "docs/adr/0206-portable-relative-path-text.md",
+    "docs/adr/0212-width-neutral-floating-literal-syntax.md",
+    "docs/adr/0213-type-diagnostics-locate-callee.md",
+    "docs/adr/0216-typed-scalar-text-access.md",
+    "docs/specification/DUR-2.1.5-portable-text.md",
+    "docs/specification/DUR-2.1.5-ordinary-values.md",
+    "docs/specification/DUR-2.1.5-ordinary-floating.ebnf",
+)
 WAREHOUSE_215 = "examples/warehouse215"
 WAREHOUSE_215_FILES = tuple(f"{WAREHOUSE_215}/{name}" for name in
                             ("README.md", "dur.project", "main.dur", "lib/stock.dur"))
@@ -157,6 +173,10 @@ def test_extracted(folder, executable, work, vm_name=None, *, version=VERSION):
             raise ValueError(f"archive text counter build failed: {built!r}")
         check([text_out, "bytes", "A🦀", "é"], work, sans, "7")
         check([text_out, "scalars", "A🦀", "é"], work, sans, "3")
+    if version == "2.1.5-dev":
+        typed_text = folder / TYPED_TEXT_215
+        check([cli, "check", typed_text], work, sans, "OK")
+        check([cli, "run", typed_text], work, env, "42", timeout=600)
     check([cli, "check", folder / "examples/byte-loop-return214.dur"], work, sans, "OK")
     check([cli, "check", folder / "examples/scoped_traits/main.dur"], work, sans, "OK")
     check([cli, "package", "check", folder / PROJECT], work, sans, "OK")
@@ -493,6 +513,9 @@ def package(variant, binary, vm_binary=None, *, version=VERSION):
                      "docs/specification/DUR-2.1.5-scalar-core.md",
                      "docs/specification/DUR-2.1.5-scalar-core.ebnf",
                      "docs/specification/DUR-2.1.5-named-ownership.md"):
+            sources[name] = ROOT / name
+    if version == "2.1.5-dev":
+        for name in DEV_215_FILES:
             sources[name] = ROOT / name
     if version in STABLE_VERSIONS:
         stable_rules = f"docs/specification/DUR-{version}-stable-rules.json"

@@ -86,3 +86,10 @@ Rust и Cargo; команды создают новые файлы и не пе�
 резервный путь после обычной проверки исходника. Для пакета используйте
 `./dur-next package plan-native-json examples/warehouse215`.
 Эти команды не запускают Rust или Cargo и не выполняют программу.
+
+В `examples/typed_text215.dur` функции `try_text_char_at` и
+`try_text_scalar_slice` работают с символами Unicode, без преобразования
+в байтовые индексы. `./dur-next check examples/typed_text215.dur` не требует
+Rust; `run` с установленным Rust выводит `42`.
+[Правила](docs/adr/0216-typed-scalar-text-access.md) относятся к обычному
+профилю, не к детерминированной VM.

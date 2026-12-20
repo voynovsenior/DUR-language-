@@ -62,6 +62,11 @@
       "check-accept",
       "check-reject",
       "host-runtime"
+    ],
+    "DUR-TEXT-TYPEDSCALAR": [
+      "check-accept",
+      "check-reject",
+      "host-runtime"
     ]
   },
   "cases": [
@@ -516,6 +521,42 @@
       }
     },
     {
+      "id": "typed-char-and-substring-are-well-typed-and-pure",
+      "rule": "DUR-TEXT-TYPEDSCALAR",
+      "operation": "check-accept",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure Option<char> first(string t){return try_text_char_at(t,0);}pure Option<string> tail(string t){return try_text_scalar_slice(t,1,2);}pure int main(){return 42;}"
+      },
+      "expected": null
+    },
+    {
+      "id": "typed-char-does-not-accept-bytes",
+      "rule": "DUR-TEXT-TYPEDSCALAR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<char> v=try_text_char_at(bytes_from_hex(\"41\"),0);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_text_char_at argument 1: expected Text, found Bytes"
+      }
+    },
+    {
+      "id": "typed-substring-rejects-boolean-coordinate",
+      "rule": "DUR-TEXT-TYPEDSCALAR",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<string> v=try_text_scalar_slice(\"x\",false,1);return 42;}"
+      },
+      "expected": {
+        "stage": "type",
+        "message": "main: type mismatch in try_text_scalar_slice argument 2: expected Int, found Bool"
+      }
+    },
+    {
       "id": "text-measure-byte-and-scalar-units",
       "rule": "DUR-TEXT-MEASURE",
       "operation": "host-runtime",
@@ -751,6 +792,34 @@
         "exit": 0,
         "stderr": "",
         "stdout": "42\n"
+      }
+    },
+    {
+      "id": "typed-scalar-access-keeps-exact-unicode-and-empty-slices",
+      "rule": "DUR-TEXT-TYPEDSCALAR",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool scalar(string text,int index,char expected){\n    match(try_text_char_at(text,index)){\n        Option::Some(c)=>{return c==expected;},Option::None=>{return false;}\n    }\n}\npure bool slice(string text,int lower,int upper,string expected){\n    match(try_text_scalar_slice(text,lower,upper)){\n        Option::Some(s)=>{return text_eq(s,expected);},Option::None=>{return false;}\n    }\n}\npure int main(){\n    string sample=\"A\\u{301}🦀\\0\\u{10ffff}\";\n    if(!scalar(sample,1,'\\u{301}')||!scalar(sample,2,'🦀')||!scalar(sample,3,'\\0')||\n       !scalar(sample,4,'\\u{10ffff}')||!slice(sample,1,4,\"\\u{301}🦀\\0\")||\n       !slice(sample,5,5,\"\")||!slice(\"\",0,0,\"\")){\n        return 0;\n    }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "typed-scalar-invalid-coordinates-do-not-consume-arena-entries",
+      "rule": "DUR-TEXT-TYPEDSCALAR",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure bool outside(string text,int at,int lower,int upper){\n    match(try_text_char_at(text,at)){\n        Option::Some(_)=>{return false;},Option::None=>{}\n    }\n    match(try_text_scalar_slice(text,lower,upper)){\n        Option::Some(_)=>{return false;},Option::None=>{return true;}\n    }\n}\npure int main(){\n    string text=\"é🦀\";\n    for(int i in 0..5000){\n        if(!outside(text,-1,-1,0)||!outside(text,2,2,1)||\n           !outside(text,9223372036854775807,0,3)){\n            return 0;\n        }\n    }\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
       }
     }
   ]

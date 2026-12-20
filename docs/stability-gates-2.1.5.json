@@ -59,7 +59,7 @@
     {
       "id": "stdlib.portability",
       "status": "blocked",
-      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority, bounded file-length metadata, process arguments, recoverable JSON and UTF-8 conversion, and canonical unsigned LEB128 alongside exact-width byte and decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
+      "reason": "Immutable typed vectors and prefix truncation, a bounded persistent IntMap, typed read and loopback authority, bounded file-length metadata, process arguments, recoverable JSON and UTF-8 conversion, typed scalar text access, and canonical unsigned LEB128 alongside exact-width byte and decimal codecs have development fixtures. General collections, concurrency, error/cancellation contracts and full cross-platform library review remain incomplete.",
       "evidence": []
     },
     {
@@ -95,7 +95,7 @@
     {
       "id": "compiler.performance-regression",
       "status": "blocked",
-      "reason": "The local check session can reuse a checked report after validating unchanged sources and import policy, and reports identical fresh diagnostics for edited inputs. Paired development workloads observe timings without approving thresholds. Full incremental semantic/codegen performance and independently reviewed dedicated-runner budgets remain absent.",
+      "reason": "The local check session can reuse a checked report after validating unchanged sources and import policy, and reports identical fresh diagnostics for edited inputs. Paired development workloads and a 100,000-line scoped check-only project observe timings without approving thresholds. Full incremental semantic/codegen performance and independently reviewed dedicated-runner budgets remain absent.",
       "evidence": []
     },
     {

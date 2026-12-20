@@ -300,18 +300,27 @@ pub fn text_scalar_count(value: Text) -> i64 {
     with_text(value, |text| text.chars().count() as i64)
 }
 
-pub(crate) fn text_scalar_at_raw(value: Text, at: i64) -> Option<i64> {
+pub fn try_text_char_at(value: Text, at: i64) -> Option<char> {
     let at = usize::try_from(at).ok()?;
     with_text(value, |text| {
         // A UTF-8 scalar occupies at least one byte.
         if at >= text.len() {
             return None;
         }
-        text.chars().nth(at).map(|c| i64::from(u32::from(c)))
+        text.chars().nth(at)
     })
 }
 
-pub(crate) fn text_scalar_slice_raw(value: Text, start: i64, end: i64) -> Option<Vec<u8>> {
+pub(crate) fn text_scalar_at_raw(value: Text, at: i64) -> Option<i64> {
+    try_text_char_at(value, at).map(|scalar| i64::from(u32::from(scalar)))
+}
+
+fn with_scalar_substring<R>(
+    value: Text,
+    start: i64,
+    end: i64,
+    copy: impl FnOnce(&str) -> R,
+) -> Option<R> {
     let (start, end) = (usize::try_from(start).ok()?, usize::try_from(end).ok()?);
     if start > end {
         return None;
@@ -331,8 +340,17 @@ pub(crate) fn text_scalar_slice_raw(value: Text, start: i64, end: i64) -> Option
         } else {
             offsets.nth(end - start - 1)?
         };
-        Some(text.get(from..to)?.as_bytes().to_vec())
+        text.get(from..to).map(copy)
     })
+}
+
+pub(crate) fn text_scalar_slice_raw(value: Text, start: i64, end: i64) -> Option<Vec<u8>> {
+    with_scalar_substring(value, start, end, |text| text.as_bytes().to_vec())
+}
+
+pub fn try_text_scalar_slice(value: Text, start: i64, end: i64) -> Option<Text> {
+    // Drop the arena's text borrow before saving a new value.
+    with_scalar_substring(value, start, end, str::to_owned).map(make_text)
 }
 
 pub fn uint64_to_decimal_text(value: u64) -> Text {
@@ -942,6 +960,50 @@ mod tests {
             assert_eq!(text_scalar_at_raw(text, 0), Some(value));
             assert_eq!(text_scalar_at_raw(text, 1), None);
         }
+    }
+
+    #[test]
+    fn typed_scalar_views_preserve_exact_bytes_and_charge_only_new_text() {
+        let limits = || {
+            ARENA.with(|cell| {
+                let arena = cell.borrow();
+                (arena.items.len(), arena.charge)
+            })
+        };
+        let sample = "A\u{301}🦀\0\u{10ffff}";
+        let value = text_literal(sample);
+        let empty = text_literal("");
+        let original = limits();
+        let scalars: Vec<char> = sample.chars().collect();
+        for (index, scalar) in scalars.iter().copied().enumerate() {
+            assert_eq!(try_text_char_at(value, index as i64), Some(scalar));
+            assert_eq!(text_scalar_at_raw(value, index as i64), Some(i64::from(u32::from(scalar))));
+        }
+        for _ in 0..5_000 {
+            for at in [i64::MIN, -1, 5, 6, i64::MAX] {
+                assert_eq!(try_text_char_at(value, at), None);
+            }
+            for (lower, upper) in [(-1, 0), (1, -1), (2, 1), (0, 6), (6, 6), (0, i64::MAX)] {
+                assert_eq!(try_text_scalar_slice(value, lower, upper), None);
+            }
+            assert_eq!(try_text_char_at(empty, 0), None);
+            assert_eq!(try_text_scalar_slice(empty, 0, 1), None);
+        }
+        assert_eq!(limits(), original);
+
+        for lower in 0..=scalars.len() {
+            for upper in lower..=scalars.len() {
+                let expected: String = scalars[lower..upper].iter().collect();
+                let before = limits();
+                let slice = try_text_scalar_slice(value, lower as i64, upper as i64).unwrap();
+                assert_eq!(limits(), (before.0 + 1, before.1 + 64 + expected.len()));
+                assert_eq!(read_text(slice), expected);
+                assert_eq!(text_scalar_slice_raw(value, lower as i64, upper as i64).unwrap(),
+                           expected.into_bytes());
+            }
+        }
+        assert_eq!(read_text(try_text_scalar_slice(empty, 0, 0).unwrap()), "");
+        assert_eq!(read_text(value), sample);
     }
 
     #[test]

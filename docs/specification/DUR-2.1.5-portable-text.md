@@ -31,6 +31,20 @@ at the end, are valid. Negative, descending, or out-of-range intervals give
 `INVALID_INPUT` (1) with the ordinary result fallback, not a trap.
 A successful slice remains subject to shared runtime resource limits.
 
+### `DUR-TEXT-TYPEDSCALAR`
+
+[ADR 0216](../adr/0216-typed-scalar-text-access.md) defines
+`try_text_char_at(string, int) -> Option<char>` and
+`try_text_scalar_slice(string, int, int) -> Option<string>` using the
+same scalar coordinates and half-open intervals. Invalid positions or
+intervals return `None` with no arena allocation. Reading a scalar
+does not allocate; a successful substring adds exactly one text value
+with the same UTF-8 bytes under the existing resource limits. A valid
+empty interval returns an empty string. Neither conversion normalizes
+the input or changes the legacy numeric and byte result operations.
+The paired profile cases confirm that both calls are accepted by the
+ordinary checker and rejected as hosted calls in the deterministic profile.
+
 ### `DUR-TEXT-UTF`
 
 `bytes_from_utf8(string) -> Bytes` copies the original UTF-8 bytes;

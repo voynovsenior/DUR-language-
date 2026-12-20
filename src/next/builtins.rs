@@ -254,6 +254,18 @@ pub fn resolve(name: &str) -> Option<Builtin> {
             &[Text, Int, Int],
             BytesResult,
         ),
+        "try_text_char_at" => (
+            None,
+            "dur_host::try_text_char_at",
+            &[Text, Int],
+            Type::Option(Box::new(Type::Char)),
+        ),
+        "try_text_scalar_slice" => (
+            None,
+            "dur_host::try_text_scalar_slice",
+            &[Text, Int, Int],
+            Type::Option(Box::new(Text)),
+        ),
         "text_eq" => (None, "dur_host::text_eq", &[Text, Text], Bool),
         "text_concat" => (None, "dur_host::text_concat", &[Text, Text], Text),
         "text_find" => (None, "dur_host::text_find", &[Text, Text], Type::Option(Box::new(Int))),

@@ -244,8 +244,9 @@ def run_case(compiler, case, folder, env, empty):
         sandbox = {**env, "PATH": str(empty), "CARGO": str(empty / "cargo"), "RUSTC": str(empty / "rustc")}
         if operation in PROFILE_OPERATIONS:
             ordinary = run(case_command(compiler, case, "check-json"), folder, sandbox)
-            p.need(ordinary.returncode == 0 and not ordinary.stderr
-                   and p.parse(ordinary.stdout) == {"ok": True, "diagnostic": None},
+            ordinary_report = p.parse(ordinary.stdout) if ordinary.returncode == 0 and not ordinary.stderr else None
+            p.need(type(ordinary_report) is dict and set(ordinary_report) == {"ok", "diagnostic"}
+                   and ordinary_report["ok"] is True and ordinary_report["diagnostic"] is None,
                    "profile evidence must pass the ordinary checker before comparison")
         command = "check-deterministic-json" if operation in PROFILE_OPERATIONS else "check-json"
         out = run(case_command(compiler, case, command), folder, sandbox)

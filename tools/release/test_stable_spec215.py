@@ -253,6 +253,18 @@ class StableSpecTests(unittest.TestCase):
                 self.assertTrue(all(x.args[2]["PATH"] == str(folder / "tools")
                                     for x in run.call_args_list))
 
+    def test_profile_precondition_requires_actual_json_boolean(self):
+        for case in (c for c in CASES["cases"] if c["operation"] in s.PROFILE_OPERATIONS):
+            for bad in (1, 1.0):
+                with self.subTest(operation=case["operation"], token=repr(bad)), tempfile.TemporaryDirectory() as name:
+                    folder = Path(name)
+                    ordinary = s.subprocess.CompletedProcess([], 0, json.dumps(
+                        {"ok": bad, "diagnostic": None}).encode(), b"")
+                    with patch.object(s, "run", return_value=ordinary) as run:
+                        with self.assertRaisesRegex(ValueError, "must pass the ordinary checker"):
+                            s.run_case("compiler", case, folder / "case", {}, folder / "tools")
+                        self.assertEqual(run.call_count, 1)
+
     def test_provenance_rejects_dirty_attempt_and_invalid_observations(self):
         repo, commit, tree = self.repo()
         identity, normative, info = s.tracked(repo, commit, tree)

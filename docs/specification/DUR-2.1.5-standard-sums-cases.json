@@ -640,6 +640,36 @@
         "stage": "type",
         "message": "main: affine Option/Result binding x requires an explicit move"
       }
+    },
+    {
+      "id": "sum-propagation-never-catches-trap-evaluating-residual",
+      "rule": "DUR-SUM-ORDER",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "Result<int,int> fail(int n){return Result<int,int>::Err(9/n);}\nResult<int,int> route(int n){return Result<int,int>::Ok(fail(n)?);}\nint main(){match(route(0)){Result::Err(e)=>{return -1;},Result::Ok(x)=>{return x;}}}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: division by zero\n"
+      }
+    },
+    {
+      "id": "sum-propagation-never-catches-trap-after-success",
+      "rule": "DUR-SUM-ORDER",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=sum_trap\nversion=1.0.0\nentry=main.dur\n",
+        "main.dur": "module app scoped; import api; int main(){match(api.next(Option<int>::Some(9223372036854775807))){Option::None=>{return -1;},Option::Some(x)=>{return x;}}}",
+        "api.dur": "module api; pub Option<int> next(Option<int> input){return Option<int>::Some(input? + 1);}"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR: arithmetic trap: addition overflow\n"
+      }
     }
   ]
 }

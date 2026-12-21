@@ -333,6 +333,17 @@
         "remaining": "Freeze the complete top-level declaration vocabulary and every ordering and visibility interaction."
       },
       {
+        "topic": "scoped-visible-data",
+        "gates": [
+          "language.spec-conformance",
+          "language.modules-visibility-packages"
+        ],
+        "draft_profiles": [
+          "scoped-modules-draft"
+        ],
+        "remaining": "ADR 0021 covers one optional visibility on scoped records and enums only. Complete declaration grammar, generic visibility and stable cross-profile coverage are not established."
+      },
+      {
         "topic": "import",
         "gates": [
           "language.spec-conformance",
@@ -458,7 +469,8 @@
         ],
         "draft_profiles": [
           "copy-records-draft",
-          "named-ownership-draft"
+          "named-ownership-draft",
+          "scoped-modules-draft"
         ],
         "remaining": "Reconcile record modifiers, generics, field layout and owned field forms with the full draft."
       },
@@ -471,7 +483,8 @@
         ],
         "draft_profiles": [
           "generic-enums-draft",
-          "standard-sums-draft"
+          "standard-sums-draft",
+          "scoped-modules-draft"
         ],
         "remaining": "Reconcile full payload grammar, generics and owned or nested variants."
       },
@@ -1077,7 +1090,7 @@
   "source_sha256": {
     "specifications/LANGUAGE.md": "31c9bb3eb60824ba2041dcee130276b83a2e4a3badf86b3281226137e8f5e6cb",
     "ROADMAP.md": "9c7b9fb7a9dc39207e2cb5e816e173d43f4c57ede6d24f648ef3be46b4d95653",
-    "specifications/GRAMMAR.ebnf": "f7f639b5ef3e420c326f7b97fc5aeae3e4478e470f7593d153c043cc6fe624f7",
+    "specifications/GRAMMAR.ebnf": "7ac4e589e12a292ecfb11dc2cfc02c776e74bda348868919e1d095d572537b34",
     "specifications/COMPILER.md": "b429540d1fd450acc6364a38fbb1b5d4e007e8ebac117ba8cf262880ce48a116",
     "specifications/SECURITY-MODEL.md": "2ee4582326df27eefa9964cafa94afab9ec39a18980e55c22c42c659f0f82aa8"
   }

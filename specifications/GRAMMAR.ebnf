@@ -1,6 +1,11 @@
 (* Draft core grammar; advanced declarations require separate normative expansion. *)
 program = { declaration } ;
-declaration = import | module | function | structure | enumeration ;
+declaration = import | module | function | structure | enumeration | scoped-visible-data ;
+(* Ordinary projects: only scoped modules admit a visibility prefix on a
+   data declaration (ADR 0021). Without a prefix the data type is private
+   in a scoped module. Flat projects accept only unprefixed data declarations.
+   The keyword "pure" applies to functions, not to structs or enums. *)
+scoped-visible-data = ( "pub" | "private" ), ( structure | enumeration ) ;
 import = "import", path, ";" ;
 module = "module", path, ";" ;
 path = identifier, { ".", identifier } ;

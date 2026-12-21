@@ -714,6 +714,33 @@
         "stdout": "42\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loan-whole-branch-relay-same-root",
+      "rule": "DUR-PROVENANCE-WHOLE",
+      "operation": "native-run",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;}\nref Pair relay(ref Pair x) from x{return x;}\nref Pair choose(ref Pair p,ref Pair q,bool first) from p{\n    if(first){return relay(p);}\n    ref Pair alias=p;\n    return relay(alias);\n}\nint main(){Pair a=Pair{left:20,right:22};Pair b=Pair{left:1,right:2};\n    ref Pair x=choose(ref a,ref b,true);ref Pair y=choose(ref a,ref b,false);\n    return x.left+y.right;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loan-whole-branch-relay-wrong-root",
+      "rule": "DUR-PROVENANCE-WHOLE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "struct Pair{int left;int right;}\nref Pair relay(ref Pair x) from x{return x;}\nref Pair choose(ref Pair p,ref Pair q,bool first) from p{\n    if(first){return relay(p);}\n    ref Pair alias=q;\n    return relay(alias);\n}\nint main(){Pair a=Pair{left:20,right:22};Pair b=Pair{left:1,right:2};\n    ref Pair x=choose(ref a,ref b,true);ref Pair y=choose(ref a,ref b,false);\n    return x.left+y.right;\n}\n"
+      },
+      "expected": {
+        "stage": "ownership",
+        "message": "choose: DUR-O005: returned reference does not originate from borrowed parameter 'p' with the declared loan kind"
+      }
     }
   ]
 }

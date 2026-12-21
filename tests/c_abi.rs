@@ -194,6 +194,18 @@ int ordered8(int a, bool b, int c, int d, int e, int f, int g, int h) {
     if (b) { value += 1000000; }
     return value;
 }
+int bool_mask(bool a, bool b, bool c, bool d, bool e, bool f, bool g, bool h) {
+    mut int mask = 0;
+    if (a) { mask += 1; }
+    if (b) { mask += 2; }
+    if (c) { mask += 4; }
+    if (d) { mask += 8; }
+    if (e) { mask += 16; }
+    if (f) { mask += 32; }
+    if (g) { mask += 64; }
+    if (h) { mask += 128; }
+    return mask;
+}
 bool or_guard(bool valid, int x) { return valid && (quotient(2, x) > 0); }
 
 int busy(int x) {
@@ -259,6 +271,25 @@ int main(void) {
     assert(r.status == DUR_ABI_V1_OK && r.value == -18654322);
     r = dur_abi_v1_demo_ordered8(-2, 255, 3, 4, 5, 6, 7, 8);
     assert(r.status == DUR_ABI_V1_INPUT && r.value == 0);
+    /* Check every legal bit pattern and every forbidden byte at every
+     * argument position, including positions passed on the stack. */
+    uint8_t bits[8];
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        for (unsigned i = 0; i < 8; ++i) bits[i] = (uint8_t)((mask >> i) & 1U);
+        r = dur_abi_v1_demo_bool_mask(bits[0], bits[1], bits[2], bits[3],
+                                     bits[4], bits[5], bits[6], bits[7]);
+        assert(r.status == DUR_ABI_V1_OK && r.value == (int64_t)mask);
+    }
+    /* All other arguments remain valid (one) as each slot is probed. */
+    for (unsigned i = 0; i < 8; ++i) {
+        for (unsigned byte = 2; byte < 256; ++byte) {
+            bits[i] = (uint8_t)byte;
+            r = dur_abi_v1_demo_bool_mask(bits[0], bits[1], bits[2], bits[3],
+                                         bits[4], bits[5], bits[6], bits[7]);
+            assert(r.status == DUR_ABI_V1_INPUT && r.value == 0);
+        }
+        bits[i] = 1;
+    }
     r = dur_abi_v1_demo_or_guard(0, 0);
     assert(r.status == DUR_ABI_V1_OK && r.value == 0);
     r = dur_abi_v1_demo_or_guard(1, 0);

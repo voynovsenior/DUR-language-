@@ -59,6 +59,36 @@
         "stdout": "42\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ordered-invocation-preserves-empty-and-unicode-arguments",
+      "rule": "DUR-ARGV-INPUT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){\n    match(arg_count()){Option::Some(n)=>{if(n!=3){return -1;}},Option::None=>{return -2;}}\n    match(arg_text(0)){Option::Some(s)=>{if(!text_eq(s,\"-x\")){return -3;}},Option::None=>{return -4;}}\n    match(arg_text(1)){Option::Some(s)=>{if(text_len(s)!=0){return -5;}},Option::None=>{return -6;}}\n    match(arg_text(2)){Option::Some(s)=>{if(!text_eq(s,\"é 🦀\")){return -7;}},Option::None=>{return -8;}}\n    match(arg_text(3)){Option::Some(_)=>{return -9;},Option::None=>{return 42;}}\n}\n"
+      },
+      "argv": ["-x", "", "é 🦀"],
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "overfull-invocation-has-no-partial-argument-view",
+      "rule": "DUR-ARGV-INPUT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){\n    match(arg_count()){Option::Some(_)=>{return -1;},Option::None=>{}}\n    match(arg_text(0)){Option::Some(_)=>{return -2;},Option::None=>{return 42;}}\n}\n"
+      },
+      "argv": ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -439,6 +439,39 @@
       }
     },
     {
+      "id": "scoped-dotted-siblings-keep-private-helpers-in-package",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "native-run",
+      "entry": "package",
+      "files": {
+        "dur.project": "name=sibling_fixture\nversion=1.0.0\nentry=start.dur\n",
+        "main.dur": "not the selected entry",
+        "start.dur": "module app scoped; import left.calc; import right.calc; int main(){return left.calc.score(6)+right.calc.score(6);}",
+        "left/calc.dur": "module left.calc; int factor(){return 2;} pub int score(int x){return x*factor();}",
+        "right/calc.dur": "module right.calc; int factor(){return 5;} pub int score(int x){return x*factor();}"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "scoped-same-member-in-sibling-does-not-grant-visibility",
+      "rule": "DUR-SCOPE-FUNCTION",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import left.calc; import right.calc; int main(){return left.calc.factor()+right.calc.factor();}",
+        "left/calc.dur": "module left.calc; pub int factor(){return 2;} pub int score(int x){return x*factor();}",
+        "right/calc.dur": "module right.calc; int factor(){return 5;} pub int score(int x){return x*factor();}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: function 'right.calc.factor' is private"
+      }
+    },
+    {
       "id": "scoped-duplicate-functions",
       "rule": "DUR-SCOPE-NAMESPACE",
       "operation": "check-reject",

@@ -102,3 +102,66 @@ fn process_argument_view_is_bounded_read_only_and_effectful() {
     }
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn process_argument_text_reuses_only_materialized_handles_at_the_arena_limit() {
+    let source = r#"
+        int examine(int n,string first){
+            for(int i in 0..4095){
+                match(try_text_scalar_slice(first,0,0)){
+                    Option::Some(s)=>{if(text_len(s)!=0){return -1;}},
+                    Option::None=>{return -2;}
+                }
+            }
+            match(arg_text(0)){
+                Option::Some(cached)=>{if(text_len(cached)!=6){return -3;}},
+                Option::None=>{return -6;}
+            }
+            match(arg_text(-1)){Option::Some(_)=>{return -4;},Option::None=>{}}
+            match(arg_text(n)){Option::Some(_)=>{return -5;},Option::None=>{}}
+            if(n==1){return 42;}
+            match(arg_text(1)){
+                Option::Some(second)=>{return text_len(second);},
+                Option::None=>{return -7;}
+            }
+        }
+        int main(){
+            match(arg_count()){
+                Option::Some(n)=>{
+                    match(arg_text(0)){
+                        Option::Some(first)=>{return examine(n,first);},
+                        Option::None=>{return -8;}
+                    }
+                },
+                Option::None=>{return -9;}
+            }
+        }"#;
+    let folder = temp_dir::reserve("dur215-process-argument-arena");
+    let file = folder.join("main.dur");
+    let exe = folder.join(format!("arg-arena{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&file, source).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_dur-next"))
+        .args(["build", "--profile", "speed"])
+        .arg(&file)
+        .arg(&exe)
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    run(&exe, &["é🦀".into()], 42);
+
+    let over = Command::new(&exe)
+        .args(["é🦀", ""])
+        .env_remove("DUR_STORAGE_ROOT")
+        .env_remove("DUR_NET_ADDR")
+        .output()
+        .unwrap();
+    assert_eq!(over.status.code(), Some(1), "{over:?}");
+    assert!(over.stdout.is_empty(), "{over:?}");
+    let error = String::from_utf8(over.stderr).unwrap();
+    assert_eq!(
+        error.trim_end_matches(['\r', '\n']),
+        "DUR runtime error: runtime arena limit"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}

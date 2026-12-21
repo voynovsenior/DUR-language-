@@ -152,6 +152,31 @@ class StableSpecTests(unittest.TestCase):
             s.operations_for({**NORMATIVE, "rules": {"DUR-NARROW": ["check-accept"]}})
         self.assertEqual(s.contents({"hex": "ff"}), b"\xff")
 
+    def test_hosted_fixture_arguments_are_exact_and_bounded(self):
+        required = s.operations_for(NORMATIVE)
+        def with_args(index, argv):
+            table = deepcopy(CASES)
+            table["cases"][index]["argv"] = argv
+            return table
+
+        values = ["-n", "", "é🦀", "a b", 'a"b', "c\\d"]
+        self.assertEqual(s.validate_fixture_cases(with_args(6, values), required)[6]["argv"], values)
+        self.assertEqual(s.validate_fixture_cases(with_args(6, [""] * 65), required)[6]["argv"],
+                         [""] * 65)
+        for index, bad in ((0, []), (2, []), (6, None), (6, "x"), (6, [1]),
+                           (6, ["x\0y"]), (6, ["\ud800"]), (6, [""] * 66),
+                           (6, ["é" * 4097])):
+            with self.subTest(index=index, input=repr(bad)[:40]), self.assertRaises(ValueError):
+                s.validate_fixture_cases(with_args(index, bad), required)
+
+        binary = Path("native-binary")
+        result = s.subprocess.CompletedProcess([], 0, b"42\n", b"")
+        with patch.object(Path, "is_file", return_value=True), patch.object(Path, "is_symlink", return_value=False), \
+                patch.object(s, "run", return_value=result) as invocation:
+            s.check_native_outcome(binary, Path("fixture"), {}, "debug",
+                                   {"exit": 0, "stdout": "42\n", "stderr": ""}, values)
+        invocation.assert_called_once_with([binary, *values], Path("fixture"), {}, timeout=15)
+
     def test_location_expectations_are_bound_to_actual_fixture_bytes(self):
         required = s.operations_for(NORMATIVE)
         def table_with(**locations):

@@ -101,7 +101,7 @@ def run_fast_host_group(compiler, cases, root, work, env):
     p.need(built.returncode == 0, f"draft host batch {cases[0]['id']} … {cases[-1]['id']} could not build")
     for case, folder, binary in staged:
         try:
-            spec.check_native_outcome(binary, folder, env, "debug", case["expected"])
+            spec.check_native_outcome(binary, folder, env, "debug", case["expected"], case.get("argv", ()))
         except spec.ERRORS as err:
             raise ValueError(f"{case['id']}: {err}") from err
 

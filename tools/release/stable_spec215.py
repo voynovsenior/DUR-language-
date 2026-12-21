@@ -106,12 +106,21 @@ def validate_fixture_cases(doc, required):
            and type(cases) is list and 0 < len(cases) <= MAX_CASES, "invalid stable fixture inventory")
     ids, observed = set(), set()
     for case in cases:
-        p.fields(case, ("id", "rule", "operation", "entry", "files", "expected"), "stable fixture")
+        fields = ("id", "rule", "operation", "entry", "files", "expected")
+        if type(case) is dict and "argv" in case:
+            fields += ("argv",)
+        p.fields(case, fields, "stable fixture")
         ident, rule, operation = (case[k] for k in ("id", "rule", "operation"))
         p.need(type(ident) is str and bool(re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,95}", ident))
                and ident not in ids, "invalid or duplicate stable fixture ID")
         p.need(type(rule) is str and type(operation) is str and (rule, operation) in required,
                f"{ident}: unexpected stable rule/operation")
+        if "argv" in case:
+            argv = case["argv"]
+            p.need(operation == "host-runtime" and type(argv) is list and len(argv) <= 65
+                   and all(type(arg) is str and "\0" not in arg for arg in argv)
+                   and sum(len(arg.encode("utf-8")) for arg in argv) <= 8192,
+                   f"{ident}: invalid hosted fixture argv")
         ids.add(ident)
         observed.add((rule, operation))
         entry, files, expected = (case[k] for k in ("entry", "files", "expected"))
@@ -229,10 +238,10 @@ def check_runtime_lowering(compiler, case, folder, env):
            "case did not use its declared native/host runtime")
 
 
-def check_native_outcome(binary, folder, env, profile, expected):
+def check_native_outcome(binary, folder, env, profile, expected, argv=()):
     p.need(binary.is_file() and not binary.is_symlink(),
            f"{profile}: candidate case could not build")
-    out = run([binary], folder, env, timeout=15)
+    out = run([binary, *argv], folder, env, timeout=15)
     actual = {"exit": out.returncode, "stdout": out.stdout.decode("utf-8"), "stderr": out.stderr.decode("utf-8")}
     p.need(actual == expected, f"{profile}: execution outcome differs from the frozen fixture")
 
@@ -274,7 +283,7 @@ def run_case(compiler, case, folder, env, empty):
         built = run(case_command(compiler, case, "build", "--profile", profile) + [binary],
                     folder, env, timeout=300)
         p.need(built.returncode == 0, f"{profile}: candidate case could not build")
-        check_native_outcome(binary, folder, env, profile, expected)
+        check_native_outcome(binary, folder, env, profile, expected, case.get("argv", ()))
 
 
 HOST_OBSERVATION_BATCH = 16
@@ -305,7 +314,7 @@ def observe_source_host_batch(compiler, cases, root, env):
         raise ValueError(f"{label}: hosted debug batch could not build")
     for case, folder, binary in staged:
         try:
-            check_native_outcome(binary, folder, env, "debug", case["expected"])
+            check_native_outcome(binary, folder, env, "debug", case["expected"], case.get("argv", ()))
         except (ValueError, OSError, subprocess.SubprocessError) as err:
             raise ValueError(f"{case['id']}: {err}") from err
 

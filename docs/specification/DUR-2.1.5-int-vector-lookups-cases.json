@@ -102,6 +102,48 @@
         "stdout": "",
         "stderr": "DUR: arithmetic trap: division by zero\n"
       }
+    },
+    {
+      "id": "legacy-intvec-lookups-preserve-final-version-slot-and-forks",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "bool reads(IntVec v,int i,int expected){\n    match(try_vec_get(v,i)){Option::Some(x)=>{return x==expected;},Option::None=>{return false;}}\n}\nbool missing(IntVec v,int i){\n    match(try_vec_get(v,i)){Option::Some(_)=>{return false;},Option::None=>{return true;}}\n}\nint main(){\n    IntVec original=vec_push(vec_new(),-9223372036854775808);\n    mut IntVec last=original;\n    for(int i in 0..4094){last=vec_set(last,0,i);}\n    for(int j in 0..3){\n        if(!reads(original,0,-9223372036854775808)||!reads(last,0,4093)||\n           !missing(last,1)||!missing(original,-1)){return -1;}\n    }\n    IntVec sibling=vec_set(original,0,9223372036854775807);\n    if(!reads(sibling,0,9223372036854775807)||!reads(last,0,4093)||\n       !reads(original,0,-9223372036854775808)||!missing(sibling,1)){return -2;}\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "legacy-intvec-lookups-at-capacity-do-not-reset-version-quota",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "bool reads(IntVec v,int i,int expected){\n    match(try_vec_get(v,i)){Option::Some(x)=>{return x==expected;},Option::None=>{return false;}}\n}\nbool missing(IntVec v,int i){\n    match(try_vec_get(v,i)){Option::Some(_)=>{return false;},Option::None=>{return true;}}\n}\nint main(){\n    IntVec original=vec_push(vec_new(),-9223372036854775808);\n    mut IntVec last=original;\n    for(int i in 0..4094){last=vec_set(last,0,i);}\n    for(int j in 0..3){\n        if(!reads(original,0,-9223372036854775808)||!reads(last,0,4093)||\n           !missing(last,1)||!missing(original,-1)){return -1;}\n    }\n    IntVec sibling=vec_set(original,0,9223372036854775807);\n    if(!reads(sibling,0,9223372036854775807)||!reads(last,0,4093)||\n       !reads(original,0,-9223372036854775808)||!missing(sibling,1)){return -2;}\n    IntVec overflow=vec_set(last,0,0);\n    return 0;\n}\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: int vector version limit\n"
+      }
+    },
+    {
+      "id": "legacy-intvec-left-operand-traps-before-index-is-evaluated",
+      "rule": "DUR-INTVEC-LOOKUP",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "int main(){Option<int> unused=try_vec_get(vec_set(vec_new(),0,1),1/0);return 42;}\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: int vector index out of bounds\n"
+      }
     }
   ]
 }

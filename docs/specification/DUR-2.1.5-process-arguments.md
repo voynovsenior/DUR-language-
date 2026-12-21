@@ -14,3 +14,8 @@ no implicit conversion, normalization, other process access, or access
 to ambient paths. The view and its text handles are independent of
 runtime storage/network authority. A first successful materialization
 uses the general text arena; repeated lookup reuses the same handle.
+After the shared 4,096-handle limit is reached, an already materialized
+argument and invalid indexes still do not allocate. The first lookup
+of another valid index, even an empty argument, traps with the ordinary
+arena-limit diagnostic. The native integration test checks both paths
+with the same compiled program and different argument counts.

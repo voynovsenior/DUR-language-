@@ -210,6 +210,35 @@ fn rejects_transitive_and_sibling_imports_without_a_direct_edge() {
 }
 
 #[test]
+fn deferred_owner_binds_immediately_and_only_in_its_lexical_block() {
+    let f = Fixture::new();
+    let prelude = "module app scoped; import lib.peer; int answer(){return 21;}";
+    f.put("lib/peer.dur", "module lib.peer; pub int answer(){return 21;}");
+    let entry = f.entry(&format!(
+        "{prelude} int main(){{mut own Bytes answer;return answer();}}"
+    ));
+    for command in ["check", "emit-rust", "run"] {
+        let out = cli(command, &entry);
+        assert_eq!(out.status.code(), Some(1), "{command}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("local binding is not callable: answer"), "{out:?}");
+    }
+    for (name, reason) in [
+        ("__dur_module_reserved", "binding name reserved"),
+        ("Marker", "binding shadows type name"),
+    ] {
+        f.rejects(&format!("{prelude} struct Marker {{int tag;}} int main(){{mut own Bytes {name};return 0;}}"), reason);
+    }
+    f.rejects(&format!("{prelude} int main(){{mut own Bytes token; mut own Bytes token; return 0;}}"), "duplicate local or parameter: token");
+    f.rejects(&format!(r#"{prelude} int main(){{mut own Bytes answer=own_bytes(bytes_from_hex("01")); return answer();}}"#), "local binding is not callable: answer");
+    let entry = f.entry(&format!(
+        "{prelude} int main(){{mut int n=0; {{mut own Bytes answer; n=lib.peer.answer();}} return n+answer();}}"
+    ));
+    let out = cli("run", &entry);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+}
+
+#[test]
 fn retains_lexical_shadowing_and_requires_unambiguous_scoped_modules() {
     let f = Fixture::new();
     for body in [

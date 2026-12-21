@@ -42,6 +42,9 @@ does not allocate; a successful substring adds exactly one text value
 with the same UTF-8 bytes under the existing resource limits. A valid
 empty interval returns an empty string. Neither conversion normalizes
 the input or changes the legacy numeric and byte result operations.
+The hosted boundary cases retain one input and 4,095 successful empty
+slices. A scalar read still succeeds at that point, but another successful
+empty slice traps at the shared 4,096-handle limit.
 The paired profile cases confirm that both calls are accepted by the
 ordinary checker and rejected as hosted calls in the deterministic profile.
 

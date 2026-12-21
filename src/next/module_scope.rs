@@ -569,7 +569,8 @@ impl Resolver<'_> {
                 Stmt::Block(statements) | Stmt::Loop(statements) => {
                     self.scope(std::iter::empty(), statements)?
                 }
-                Stmt::UninitOwner { .. } | Stmt::Break | Stmt::Continue => {}
+                Stmt::UninitOwner { name, .. } => self.define(name)?,
+                Stmt::Break | Stmt::Continue => {}
             }
         }
         Ok(())

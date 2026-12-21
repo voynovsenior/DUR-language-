@@ -864,6 +864,34 @@
       }
     },
     {
+      "id": "typed-empty-slices-fill-arena-and-char-at-still-succeeds",
+      "rule": "DUR-TEXT-TYPEDSCALAR",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n    string input=\"🦀\";\n    for(int i in 0..4095){\n        match(try_text_scalar_slice(input,1,1)){\n            Option::Some(s)=>{if(text_len(s)!=0){return -1;}},\n            Option::None=>{return -2;}\n        }\n    }\n    match(try_text_char_at(input,0)){\n        Option::Some(c)=>{if(c=='🦀'){return 42;}return -3;},\n        Option::None=>{return -4;}\n    }\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "typed-empty-slice-overfull-arena-traps",
+      "rule": "DUR-TEXT-TYPEDSCALAR",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n    string input=\"🦀\";\n    for(int i in 0..4096){\n        match(try_text_scalar_slice(input,1,1)){\n            Option::Some(s)=>{if(text_len(s)!=0){return -1;}},\n            Option::None=>{return -2;}\n        }\n    }\n    match(try_text_char_at(input,0)){\n        Option::Some(c)=>{if(c=='🦀'){return 42;}return -3;},\n        Option::None=>{return -4;}\n    }\n}\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: runtime arena limit\n"
+      }
+    },
+    {
       "id": "wide-decimal-native-boundaries-and-noncanonical-inputs",
       "rule": "DUR-TEXT-WIDEDECIMAL",
       "operation": "host-runtime",

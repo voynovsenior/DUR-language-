@@ -86,6 +86,49 @@ class Tracker215(unittest.TestCase):
         self.assertEqual(tracker.workflow_status(api, IDENTITY, "reproducibility")["status"], "not_completed")
         self.assertEqual(len(api.reads), 2)
 
+    def test_newest_exact_run_on_second_page_is_observed(self):
+        api, route, _ = fixture_api("native")
+        rows = [candidate_run("native", run_id=i, number=i) for i in range(1, 52)]
+        rows[-1].update(status="queued", conclusion=None)
+        api.routes[route] = {"total_count": 51, "workflow_runs": rows[:50]}
+        second = route + "&page=2"
+        api.routes[second] = {"total_count": 51, "workflow_runs": rows[50:]}
+        result = tracker.workflow_status(api, IDENTITY, "native")
+        self.assertEqual((result["status"], result["run_id"]), ("not_completed", 51))
+        self.assertEqual(api.reads, [route, second, route])
+        self.assertFalse(result["receipt_verified"])
+        for total, tail in ((52, rows[50:]), (51, rows[:1]), (51, [])):
+            with self.subTest(total=total, tail_size=len(tail)):
+                api.routes[second] = {"total_count": total, "workflow_runs": tail}
+                self.assertEqual(tracker.workflow_status(api, IDENTITY, "native")["status"],
+                                 "lookup_unavailable")
+
+    def test_filtered_search_saturation_fails_closed_without_more_requests(self):
+        api, route, _ = fixture_api("native")
+        api.routes[route]["total_count"] = 1000
+        result = tracker.workflow_status(api, IDENTITY, "native")
+        self.assertEqual(result["status"], "lookup_unavailable")
+        self.assertEqual(api.reads, [route])
+
+    def test_same_total_leading_page_mutation_fails_closed(self):
+        api, route, _ = fixture_api("native")
+        rows = [candidate_run("native", run_id=i, number=i) for i in range(1, 52)]
+        first = {"total_count": 51, "workflow_runs": rows[:50]}
+        second = {"total_count": 51, "workflow_runs": rows[50:]}
+        revised = deepcopy(first)
+        revised["workflow_runs"][0].update(run_attempt=3)
+        requests = iter(((route, first), (route + "&page=2", second), (route, revised)))
+
+        def fetch(path):
+            expected_path, response = next(requests)
+            self.assertEqual(path, expected_path)
+            return response
+
+        api.json = fetch
+        result = tracker.workflow_status(api, IDENTITY, "native")
+        self.assertEqual(result["status"], "lookup_unavailable")
+        self.assertIn("changed during pagination", result["reason"])
+
     def test_retention_or_api_failure_is_not_reported_as_missing_run(self):
         api, route, base = fixture_api("native")
         api.routes["runs/100/artifacts?per_page=100"]["artifacts"][0]["expired"] = True

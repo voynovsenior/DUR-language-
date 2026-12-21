@@ -50,7 +50,11 @@ across declaration kinds. Different modules may independently use the
 same name. A lexical binding shadows an unqualified function call of
 the same spelling; the binding does not become callable. An initializer
 resolves before its own name enters the local scope. A lexical binding
-does not shadow the prefix of a qualified module reference.
+does not shadow the prefix of a qualified module reference. A deferred
+owner declaration introduces its binding even before the first assignment.
+Static trait method parameter bindings cannot use a type name in the
+declaring module or the compiler's reserved lowering prefix, with or
+without a default body.
 
 ### `DUR-SCOPE-ENTRY`
 

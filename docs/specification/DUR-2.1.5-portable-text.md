@@ -80,7 +80,9 @@ The strict conversion still traps on malformed UTF-8.
 value (including noncharacters) without normalization. Negative values,
 surrogate code points and values above U+10FFFF return `None` before
 allocating an arena entry. Both recoverable conversions are specified by
-[ADR 0202](../adr/0202-recoverable-unicode-codecs.md).
+[ADR 0202](../adr/0202-recoverable-unicode-codecs.md). At the shared
+handle limit, malformed bytes and invalid code points still return
+`None`; a valid conversion instead reaches the ordinary arena trap.
 
 ### `DUR-TEXT-ESCAPE`
 

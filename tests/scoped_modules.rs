@@ -497,6 +497,32 @@ fn scoped_trait_parameter_names_are_checked_independently_of_inheritance() {
 }
 
 #[test]
+fn scoped_trait_signatures_apply_module_binding_rules_even_without_defaults() {
+    let f = Fixture::new();
+    let main = "module app scoped; import lib; int main(){return 42;}";
+    for (name, reason) in [
+        ("Marker", "binding shadows type name: Marker"),
+        ("__dur_module_reserved", "binding name reserved for scoped module lowering"),
+    ] {
+        for body in [";", "{return 0;}"] {
+            for params in [format!("Self {name}"), format!("Self x, int {name}")] {
+                f.put("lib.dur", &format!(
+                    "module lib; struct Marker {{int tag;}} pub trait Rank {{static int rank({params}){body}}}"
+                ));
+                f.rejects(main, reason);
+            }
+        }
+    }
+    // A type in the importing module does not reserve a parameter in lib.
+    f.put("lib.dur", "module lib; pub trait Rank {static int rank(Self Marker);}");
+    let out = cli("run", &f.entry(
+        "module app scoped; import lib; struct Marker {int tag;} impl lib.Rank for int {static int rank(int value){return value;}} int main(){return lib.Rank::int::rank(42);}"
+    ));
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+}
+
+#[test]
 fn scoped_nested_bound_uses_trait_identity_across_forwarding_and_aliases() {
     let f = Fixture::new();
     f.put(

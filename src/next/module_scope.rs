@@ -164,20 +164,20 @@ fn link_scoped(
             program.associated_types.push(associated);
         }
         for mut signature in unit.program.static_methods.drain(..) {
-            // Resolve names where this default was written, not where some
-            // other module chooses to supply an implementation.
-            if let Some(body) = &mut signature.default_body {
-                resolver.in_default = true;
-                let params = signature.params.iter().map(|(_, name)| name.as_str());
-                let result = resolver.scope(params, body);
-                resolver.in_default = false;
-                result.map_err(|why| {
-                    format!(
-                        "{file}: {}::{} default: {why}",
-                        signature.trait_name, signature.method
-                    )
-                })?;
-            }
+            // Validate parameter bindings even for declarations without a default.
+            // When present, a default resolves in the declaring module.
+            let has_default = signature.default_body.is_some();
+            resolver.in_default = has_default;
+            let params = signature.params.iter().map(|(_, name)| name.as_str());
+            let result = resolver.scope(
+                params,
+                signature.default_body.as_deref_mut().unwrap_or(&mut []),
+            );
+            resolver.in_default = false;
+            result.map_err(|why| {
+                let site = if has_default { "default" } else { "declaration" };
+                format!("{file}: {}::{} {site}: {why}", signature.trait_name, signature.method)
+            })?;
             signature.trait_name = resolver.locals()[&signature.trait_name].lowered.clone();
             program.static_methods.push(signature);
         }

@@ -794,6 +794,62 @@
       }
     },
     {
+      "id": "utf8-conversion-at-arena-limit-invalid-needs-no-free-handle",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n    string input=\"A\";\n    Bytes bad=bytes_from_hex(\"eda080\");\n    Bytes good=bytes_from_hex(\"f48fbfbf\");\n    for(int i in 0..4091){\n        match(try_text_scalar_slice(input,1,1)){\n            Option::Some(s)=>{if(text_len(s)!=0){return -1;}},\n            Option::None=>{return -2;}\n        }\n    }\n    match(try_bytes_to_utf8(bad)){Option::Some(_)=>{return -3;},Option::None=>{}}\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "utf8-conversion-at-arena-limit-valid-needs-one-free-handle",
+      "rule": "DUR-TEXT-DECODE",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n    string input=\"A\";\n    Bytes bad=bytes_from_hex(\"eda080\");\n    Bytes good=bytes_from_hex(\"f48fbfbf\");\n    for(int i in 0..4091){\n        match(try_text_scalar_slice(input,1,1)){\n            Option::Some(s)=>{if(text_len(s)!=0){return -1;}},\n            Option::None=>{return -2;}\n        }\n    }\n    match(try_bytes_to_utf8(bad)){Option::Some(_)=>{return -3;},Option::None=>{}}\n    match(try_bytes_to_utf8(good)){Option::Some(_)=>{return -4;},Option::None=>{return -5;}}\n}\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: runtime arena limit\n"
+      }
+    },
+    {
+      "id": "code-point-conversion-at-arena-limit-invalid-needs-no-free-handle",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n    string input=\"A\";\n    for(int i in 0..4095){\n        match(try_text_scalar_slice(input,1,1)){\n            Option::Some(s)=>{if(text_len(s)!=0){return -1;}},\n            Option::None=>{return -2;}\n        }\n    }\n    match(try_code_point_to_text(0xd800)){Option::Some(_)=>{return -3;},Option::None=>{}}\n    return 42;\n}\n"
+      },
+      "expected": {
+        "exit": 0,
+        "stdout": "42\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "code-point-conversion-at-arena-limit-valid-needs-one-free-handle",
+      "rule": "DUR-TEXT-CODEPOINT",
+      "operation": "host-runtime",
+      "entry": "source",
+      "files": {
+        "main.dur": "pure int main(){\n    string input=\"A\";\n    for(int i in 0..4095){\n        match(try_text_scalar_slice(input,1,1)){\n            Option::Some(s)=>{if(text_len(s)!=0){return -1;}},\n            Option::None=>{return -2;}\n        }\n    }\n    match(try_code_point_to_text(0xd800)){Option::Some(_)=>{return -3;},Option::None=>{}}\n    match(try_code_point_to_text(0x10ffff)){Option::Some(_)=>{return -4;},Option::None=>{return -5;}}\n}\n"
+      },
+      "expected": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "DUR runtime error: runtime arena limit\n"
+      }
+    },
+    {
       "id": "portable-path-exact-join-parent-and-leaf",
       "rule": "DUR-TEXT-PATH",
       "operation": "host-runtime",

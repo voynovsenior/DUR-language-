@@ -53,10 +53,30 @@ def run_route(commit):
 
 
 def list_runs(api, commit):
-    index = api.json(run_route(commit))
-    runs = index["workflow_runs"]
-    p.need(type(runs) is list and type(index["total_count"]) is int and len(runs) == index["total_count"],
-           "incomplete GitHub workflow run list")
+    route = run_route(commit)
+    index = api.json(route)
+    total = index["total_count"]
+    # Filtered Actions searches expose at most 1,000 results.
+    # https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository
+    p.need(type(total) is int and 0 <= total < 1000, "incomplete GitHub workflow run list")
+    first_page = index
+    runs, seen = [], set()
+    for page in range(1, max(1, (total + 49) // 50) + 1):
+        if page != 1:
+            index = api.json(f"{route}&page={page}")
+        rows = index["workflow_runs"]
+        p.need(type(index["total_count"]) is int and index["total_count"] == total
+               and type(rows) is list and len(rows) == min(50, total - len(runs)),
+               "incomplete GitHub workflow run list")
+        for row in rows:
+            ident = row["id"]
+            p.need(repro.positive(ident) and ident not in seen, "ambiguous GitHub workflow run list")
+            seen.add(ident)
+        runs.extend(rows)
+    if total > 50:
+        # Recheck the leading page for ordinary concurrent insertions, reruns
+        # and deletions. The API does not provide an atomic list snapshot.
+        p.need(api.json(route) == first_page, "GitHub workflow run list changed during pagination")
     return runs
 
 

@@ -398,6 +398,47 @@
       }
     },
     {
+      "id": "scoped-deferred-owner-shadows-bare-call",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; int value(){return 42;} int main(){mut own Bytes value;return value();}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "main.dur: main: local binding is not callable: value"
+      }
+    },
+    {
+      "id": "scoped-trait-signature-parameter-same-module-type",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 42;}",
+        "lib.dur": "module lib; struct Marker {int tag;} pub trait Rank {static int rank(Self Marker);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: Rank::rank declaration: binding shadows type name: Marker"
+      }
+    },
+    {
+      "id": "scoped-trait-signature-parameter-reserved-prefix",
+      "rule": "DUR-SCOPE-NAMESPACE",
+      "operation": "check-reject",
+      "entry": "source",
+      "files": {
+        "main.dur": "module app scoped; import lib; int main(){return 42;}",
+        "lib.dur": "module lib; struct Marker {int tag;} pub trait Rank {static int rank(Self __dur_module_reserved);}"
+      },
+      "expected": {
+        "stage": "load",
+        "message": "lib.dur: Rank::rank declaration: binding name reserved for scoped module lowering: __dur_module_reserved"
+      }
+    },
+    {
       "id": "scoped-duplicate-functions",
       "rule": "DUR-SCOPE-NAMESPACE",
       "operation": "check-reject",

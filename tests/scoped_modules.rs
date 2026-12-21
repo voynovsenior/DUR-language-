@@ -132,6 +132,24 @@ fn scoped_function_modifiers_are_unordered_but_unique() {
 }
 
 #[test]
+fn both_exported_purity_spellings_check_unused_imported_call_graphs() {
+    let f = Fixture::new();
+    let main = "module app scoped; import lib.fx; int main(){return 0;}";
+    for (prefix, allowed) in [("pub", true), ("pub pure", false), ("pure pub", false)] {
+        f.put("lib/fx.dur", &format!(
+            r#"module lib.fx; int helper(){{return print_text("x");}} {prefix} int exposed(){{return helper();}}"#
+        ));
+        if allowed {
+            let output = f.check(main);
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, b"OK\n");
+        } else {
+            f.rejects(main, "console output (print_text)");
+        }
+    }
+}
+
+#[test]
 fn rejects_private_unqualified_and_guessed_internal_calls() {
     let f = Fixture::new();
     f.put(

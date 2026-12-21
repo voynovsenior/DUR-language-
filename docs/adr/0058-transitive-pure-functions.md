@@ -1,7 +1,9 @@
 # ADR 0058: transitive external-effect checking in DUR Next
 
 The native frontend accepts `pure` before the return type of an ordinary
-function (after `pub` if exported by a scoped module). This is an opt-in
+function. In a scoped module, the optional visibility modifier and `pure`
+can appear in either order (see [ADR 0020](0020-scoped-function-modules.md));
+`pure pub` and `pub pure` impose the same effect contract. This is an opt-in
 contract checked even for functions not reachable from main. A caller need
 not annotate every helper: the checker follows resolved calls, including
 generic functions and concrete static trait methods. A declaration without

@@ -54,3 +54,12 @@
 .dpm-inventory-digest,.dpm-inventory-source{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-bottom:1px solid var(--stroke);font:11px/1.5 var(--mono)}
 .dpm-inventory-digest strong,.dpm-inventory-file{color:#d4dbea}
 .dpm-inventory-digest code,.dpm-inventory-hash{color:var(--soft);overflow-wrap:anywhere;user-select:text}
+
+.dpm-inventory-source{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.dpm-inventory-source .dpm-inventory-file{grid-column:1;grid-row:1}
+.dpm-inventory-source .dpm-inventory-hash{grid-column:1/-1;grid-row:2}
+.dpm-preview-button{grid-column:2;grid-row:1;padding:3px 8px;min-height:24px}
+.dpm-source-preview[hidden]{display:none}
+.dpm-source-preview{margin:8px 10px;padding:8px;background:#15191f;border:1px solid var(--stroke);border-radius:4px}
+.dpm-source-preview-title{display:block;color:var(--green);font:11px/1.5 var(--mono);overflow-wrap:anywhere}
+.dpm-source-preview-text{margin:8px 0 0;max-height:240px;overflow:auto;white-space:pre;color:#d4dbea;font:12px/1.5 var(--mono);user-select:text}

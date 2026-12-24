@@ -4,6 +4,8 @@
 //! comments/directives and all other Go forms are intentionally excluded.
 //! Dynamic signed arithmetic is refused because Go wraps where IR8 traps.
 //! Each arithmetic intermediate must be statically known and representable.
+//! Immutable explicitly typed locals may carry known i64 witnesses; the
+//! translated expression still evaluates every original local and operation.
 //! Division/remainder must also match IR8 signed trap boundaries; shifts
 //! require a known count in 0..63 and exact representable left result.
 use super::genesis_typed::{self, ScalarType};
@@ -208,6 +210,9 @@ struct ValueExpr {
     ty: ScalarType,
     lazy: bool,
     known: Option<i64>,
+    // True only for Go untyped integer constant expressions, not known
+    // runtime values. This distinction matters for nonconstant shifts.
+    constant: bool,
 }
 impl ValueExpr {
     fn simple(text: impl Into<String>, ty: ScalarType) -> Self {
@@ -216,6 +221,7 @@ impl ValueExpr {
             ty,
             lazy: false,
             known: None,
+            constant: false,
         }
     }
     fn literal(n: i64) -> Self {
@@ -224,6 +230,7 @@ impl ValueExpr {
             ty: ScalarType::Int,
             lazy: false,
             known: Some(n),
+            constant: true,
         }
     }
 }
@@ -239,6 +246,7 @@ struct Parser<'a> {
     at: usize,
     funcs: BTreeMap<&'a str, Signature>,
     scope: BTreeMap<&'a str, ScalarType>,
+    known_locals: BTreeMap<&'a str, i64>,
     local_names: BTreeSet<&'a str>,
     used: BTreeSet<&'a str>,
     all_names: BTreeSet<&'a str>,
@@ -319,6 +327,7 @@ impl<'a> Parser<'a> {
     fn binary_int(&self, lhs: ValueExpr, op: &str, rhs: ValueExpr) -> R<ValueExpr> {
         self.expect_type(&lhs, ScalarType::Int)?;
         self.expect_type(&rhs, ScalarType::Int)?;
+        let constant = lhs.constant && rhs.constant;
         let known = match op {
             "+" | "-" | "*" => {
                 let a = lhs
@@ -363,6 +372,14 @@ impl<'a> Parser<'a> {
                 )
             }
             "<<" | ">>" => {
+                // A nonconstant Go shift whose left operand is untyped
+                // acquires a type from its use context (possibly int).
+                // Refuse rather than assume int64 or host word size.
+                if lhs.constant && !rhs.constant {
+                    return Err(
+                        self.error("Go nonconstant shift requires explicitly typed left value")
+                    );
+                }
                 let a = lhs
                     .known
                     .ok_or_else(|| self.error("dynamic Go signed shift refused"))?;
@@ -403,6 +420,7 @@ impl<'a> Parser<'a> {
             ty: ScalarType::Int,
             lazy: false,
             known,
+            constant,
         })
     }
     fn expression(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
@@ -420,6 +438,7 @@ impl<'a> Parser<'a> {
                 ty: ScalarType::Bool,
                 lazy: true,
                 known: None,
+                constant: false,
             };
         }
         Ok(lhs)
@@ -438,6 +457,7 @@ impl<'a> Parser<'a> {
                 ty: ScalarType::Bool,
                 lazy: true,
                 known: None,
+                constant: false,
             };
         }
         Ok(lhs)
@@ -507,6 +527,7 @@ impl<'a> Parser<'a> {
                 ty: ScalarType::Bool,
                 lazy: e.lazy,
                 known: None,
+                constant: false,
             });
         }
         if self.eat("^") {
@@ -517,6 +538,7 @@ impl<'a> Parser<'a> {
                 ty: ScalarType::Int,
                 lazy: false,
                 known: e.known.map(|v| !v),
+                constant: e.constant,
             });
         }
         if self.eat("-") {
@@ -539,6 +561,7 @@ impl<'a> Parser<'a> {
                 ty: ScalarType::Int,
                 lazy: false,
                 known: Some(known),
+                constant: e.constant,
             });
         }
         if self.eat("+") {
@@ -608,7 +631,11 @@ impl<'a> Parser<'a> {
             ))
         } else if let Some(&ty) = self.scope.get(name) {
             self.used.insert(name);
-            Ok(ValueExpr::simple(name, ty))
+            let mut value = ValueExpr::simple(name, ty);
+            if ty == ScalarType::Int {
+                value.known = self.known_locals.get(name).copied();
+            }
+            Ok(value)
         } else {
             Err(self.error("unbound scalar identifier"))
         }
@@ -659,6 +686,7 @@ impl<'a> Parser<'a> {
     fn function(&mut self) -> R<String> {
         self.need("func")?;
         self.scope.clear();
+        self.known_locals.clear();
         self.local_names.clear();
         self.used.clear();
         let main = self.eat("main");
@@ -722,6 +750,11 @@ impl<'a> Parser<'a> {
             self.expect_type(&expr, ty)?;
             self.need(";")?;
             self.scope.insert(local, ty);
+            if ty == ScalarType::Int {
+                if let Some(value) = expr.known {
+                    self.known_locals.insert(local, value);
+                }
+            }
             self.local_names.insert(local);
             self.all_names.insert(local);
             writeln!(out, "    {} {local} = {};", type_name(ty), expr.text).unwrap();
@@ -753,6 +786,7 @@ pub fn import_go(source: &str) -> R<String> {
         at: 0,
         funcs: BTreeMap::new(),
         scope: BTreeMap::new(),
+        known_locals: BTreeMap::new(),
         local_names: BTreeSet::new(),
         used: BTreeSet::new(),
         all_names: BTreeSet::new(),

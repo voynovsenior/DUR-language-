@@ -116,6 +116,7 @@ struct Parser<'a> {
     bindings: BTreeSet<&'a str>,
     returns: BTreeMap<&'a str, &'static str>,
     scope_types: BTreeMap<&'a str, &'static str>,
+    known_locals: BTreeMap<&'a str, i64>,
 }
 
 impl<'a> Parser<'a> {
@@ -434,7 +435,13 @@ impl<'a> Parser<'a> {
                 .scope_types
                 .get(n)
                 .ok_or_else(|| self.error("unknown scalar binding"))?;
-            return Ok(ValueExpr::simple(n, ty));
+            // Keep the local reference in emitted text/IR. The known value is
+            // only a proof witness for admission of later checked arithmetic.
+            return Ok(ValueExpr {
+                text: n.to_owned(),
+                ty,
+                known: self.known_locals.get(n).copied(),
+            });
         }
         let ty = *self
             .returns
@@ -505,6 +512,7 @@ impl<'a> Parser<'a> {
         let mut decl = Vec::new();
         let mut scope = BTreeSet::new();
         self.scope_types.clear();
+        self.known_locals.clear();
         if !self.eat(")") {
             loop {
                 let p = self.name()?;
@@ -538,10 +546,19 @@ impl<'a> Parser<'a> {
             self.need(":")?;
             let ty = self.ty()?;
             self.need("=")?;
-            let e = self.expression(0, false)?.text;
+            let e = self.expression(0, false)?;
             self.need(";")?;
+            self.require_type(&e, ty)?;
             self.scope_types.insert(local, ty);
-            out.push_str(&format!("    {ty} {local} = {e};\n"));
+            // Every declaration is immutable and evaluated once in source
+            // order before the terminal tree. Propagate only known i64
+            // values, never arguments, function results or Bool coercions.
+            if ty == "int" {
+                if let Some(value) = e.known {
+                    self.known_locals.insert(local, value);
+                }
+            }
+            out.push_str(&format!("    {ty} {local} = {};\n", e.text));
             if out.len() > MAX_SOURCE {
                 return Err(self.error("translated function exceeds limit"));
             }
@@ -563,6 +580,7 @@ pub fn import_rust(source: &str) -> R<String> {
         bindings: BTreeSet::new(),
         returns: BTreeMap::new(),
         scope_types: BTreeMap::new(),
+        known_locals: BTreeMap::new(),
     };
     p.scan_signatures()?;
     let mut out = String::new();

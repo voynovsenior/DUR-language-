@@ -39,4 +39,13 @@ api.inventoryProject=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль состава.');
   return ipcRenderer.invoke('dur:inventoryProject','typed');
 };
+api.invalidateInventory=(...args)=>{
+  if(args.length!==0)throw Error('Недопустимый запрос состава.');
+  return ipcRenderer.invoke('dur:invalidateInventory');
+};
+api.previewInventorySource=(...args)=>{
+  if(args.length!==2||typeof args[0]!=='string'||!/^[a-f0-9-]{36}$/.test(args[0])||
+     !Number.isSafeInteger(args[1])||args[1]<0||args[1]>7)throw Error('Недопустимый запрос просмотра исходника.');
+  return ipcRenderer.invoke('dur:previewInventorySource',...args);
+};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

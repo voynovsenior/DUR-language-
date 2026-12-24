@@ -310,7 +310,7 @@ fn rust_i64_refuses_dynamic_or_overflowing_arithmetic_and_other_syntax() {
         "fn main()->i64{(9223372036854775807i64+1i64)-1i64}",
         "fn f(x:i64)->i64{x*0i64} fn main()->i64{f(42i64)}",
         "fn f(x:i64)->i64{-x} fn main()->i64{f(42i64)}",
-        "fn main()->i64{let x:i64=1i64;x+2i64}",
+        "fn f(a:i64)->i64{let x:i64=a;x+2i64} fn main()->i64{f(1i64)}",
         "fn f(x:i64)->i64{x<<2i64} fn main()->i64{f(1i64)}",
         "fn f(x:i64)->i64{1i64>>x} fn main()->i64{f(2i64)}",
         "fn f(x:i64)->i64{x/2i64} fn main()->i64{f(1i64)}",
@@ -464,5 +464,140 @@ fn rust_static_div_rem_shift_refuses_unsafe_or_dynamic_operands() {
     ] {
         let s = format!("fn f(x:i64)->i64{{{e}}} fn main()->i64{{f(42i64)}}");
         assert!(import_rust(&s).is_err(), "accepted {s}");
+    }
+}
+
+#[test]
+fn immutable_local_witnesses_preserve_evaluation_and_match_native_rust() {
+    use std::{fs, process::Command};
+    let bodies = [
+        "let x:i64=1i64; x+2i64",
+        "let n:i64=-7i64;let d:i64=3i64;let q:i64=n/d;let r:i64=n%d;(q<<d)+r",
+        "let a:i64=-1i64;let b:i64=63i64; a<<b",
+        "let a:i64=-9223372036854775808i64;let b:i64=63i64; a>>b",
+        "let n:i64=9223372036854775807i64;let d:i64=-1i64;n/d",
+        "let n:i64=-9223372036854775808i64;let d:i64=3i64;n%d",
+        "let a:i64=2i64;let b:i64=a;let c:i64=b;-(c*3i64)",
+        "let x:i64=!0i64;let n:i64=x & 63i64; x<<n",
+        "let n:i64=4i64;let d:i64=2i64;let x:i64=n/d;1i64<<x",
+        "let a:i64=3i64;let b:i64=2i64;let c:i64=a+b; c<<b+1i64",
+        "let a:i64=1i64;let b:i64=62i64;let c:i64=a<<b; c>>b",
+        "let a:i64=7i64;let b:i64=3i64;let c:i64=a%b; c<<1i64",
+        "let x:i64=1i64;let y:i64=x-2i64;let z:i64=y; !z",
+        "let x:i64=4i64;let y:i64=2i64;if x>y{x/y}else{x+y}",
+        "let x:i64=4i64;let y:i64=2i64;let z:bool=x>y;if z{x/y}else{x+y}",
+        "let n:i64=63i64;let zero:i64=0i64; zero<<n",
+    ];
+    let mut source = String::new();
+    let mut driver = String::new();
+    for (i, body) in bodies.iter().enumerate() {
+        let fun = format!("fn f{i}()->i64{{{body}}}\n");
+        source.push_str(&fun);
+        driver.push_str(&fun);
+    }
+    source.push_str("fn main()->i64{f1()}\n");
+    driver.push_str("fn main(){\n");
+    let dur = import_rust(&source).unwrap();
+    let module = ir::lower(&dur).unwrap();
+    assert_eq!(
+        module
+            .functions
+            .iter()
+            .find(|f| f.name == "f0")
+            .unwrap()
+            .ops,
+        [
+            ir::Op::Const(1),
+            ir::Op::Bind(0),
+            ir::Op::Local(0),
+            ir::Op::Const(2),
+            ir::Op::Add,
+            ir::Op::Ret
+        ]
+    );
+    assert_eq!(ir::decode(&module.encode()).unwrap(), module);
+    let mut expected = String::new();
+    for (i, body) in bodies.iter().enumerate() {
+        let name = format!("f{i}");
+        let r = vm::execute(&module, &name, &[], 65536, 0).unwrap();
+        let vm::Outcome::Value(vm::Value::Int(value)) = r.outcome else {
+            panic!("{body}");
+        };
+        expected.push_str(&format!("{value}\n"));
+        driver.push_str(&format!("println!(\"{{}}\", {name}());\n"));
+    }
+    driver.push_str("}\n");
+    let path = std::env::temp_dir().join(format!("dur-typed-rust-phase32-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let file = path.join("driver.rs");
+    fs::write(&file, driver).unwrap();
+    for (name, flags) in [
+        ("debug", ["-C", "overflow-checks=yes"]),
+        ("release", ["-C", "overflow-checks=no"]),
+    ] {
+        let exe = path.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let built = Command::new("rustc")
+            .args(flags)
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let actual = Command::new(&exe).output().unwrap();
+        assert!(
+            actual.status.success(),
+            "{}",
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        assert_eq!(String::from_utf8(actual.stdout).unwrap(), expected);
+    }
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn immutable_local_proof_refuses_unknown_overflow_shadowing_and_mutation() {
+    for body in [
+        "let a:i64=9223372036854775807i64; a+1i64",
+        "let a:i64=-9223372036854775808i64; -a",
+        "let a:i64=-9223372036854775808i64;let b:i64=-1i64; a/b",
+        "let a:i64=-9223372036854775808i64;let b:i64=-1i64; a%b",
+        "let a:i64=0i64;1i64/a",
+        "let a:i64=0i64;1i64%a",
+        "let a:i64=63i64;1i64<<a",
+        "let a:i64=64i64;0i64>>a",
+        "let a:i64=-1i64;0i64<<a",
+        "let a:i64=9223372036854775807i64;let b:i64=a+1i64;b-1i64",
+        "let a:i64=1i64;let a:i64=2i64;a+1i64",
+        "let a:i64=a; a+1i64",
+        "let a:i64=b;let b:i64=1i64;a+1i64",
+        "let mut a:i64=1i64;a+1i64",
+        "let a:i64=1i64;a=2i64;a+1i64",
+        "let a=1i64;a+1i64",
+        "let a:bool=true;a+1i64",
+        "let a:i64=true;a+1i64",
+    ] {
+        let s = format!("fn main()->i64{{{body}}}");
+        assert!(import_rust(&s).is_err(), "accepted {s}");
+    }
+    for body in [
+        "let y:i64=x;y+1i64",
+        "let y:i64=x;y<<0i64",
+        "let y:i64=x;1i64/y",
+        "let y:i64=x;let z:i64=y;z*0i64",
+        "let a:i64=1i64;let y:i64=x&0i64; a+y",
+    ] {
+        let s = format!("fn f(x:i64)->i64{{{body}}} fn main()->i64{{f(42i64)}}");
+        assert!(import_rust(&s).is_err(), "accepted {s}");
+    }
+    for s in [
+        "fn f()->i64{42i64} fn main()->i64{let x:i64=f();x+1i64}",
+        "fn f()->i64{let x:i64=1i64;x} fn g(x:i64)->i64{x+1i64} fn main()->i64{g(42i64)}",
+    ] {
+        assert!(import_rust(s).is_err(), "accepted {s}");
     }
 }

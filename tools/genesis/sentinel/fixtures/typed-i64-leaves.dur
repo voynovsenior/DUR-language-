@@ -1,0 +1,11 @@
+int add(int a, int b) { return a + b; }
+int andbits(int a, int b) { return a & b; }
+int arg0(int a) { return a; }
+int arg1(int a, int b) { return b; }
+int constant() { return 42; }
+int main() { return 0; }
+int neg(int a) { return -a; }
+int notbits(int a) { return ~a; }
+int orbits(int a, int b) { return a | b; }
+int sub(int a, int b) { return a - b; }
+int xorbits(int a, int b) { return a ^ b; }

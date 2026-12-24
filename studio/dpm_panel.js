@@ -3,6 +3,7 @@
 (function (root) {
   function createDpmPanel({api, panel, toggle, pick, run, inventory, profileSelect, selectedLabel, status, results, document}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
+    let receipt=null,previewButtons=[],previewBox=null;
     const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
     const reportProfiles=Object.freeze({legacy:"genesis-project-test-v1",typed:"genesis-typed-project-test-v1"});
     const clipped=value=>String(value??'').slice(0,4096);
@@ -10,7 +11,11 @@
       status.className=kind;
       status.textContent=message;
     };
-    const clear=()=>results.replaceChildren();
+    const clear=()=>{
+      const revoke=receipt!==null||busy==='inventory'||busy==='preview';
+      receipt=null;previewButtons=[];previewBox=null;results.replaceChildren();
+      if(revoke)Promise.resolve(api.invalidateInventory?.()).catch(()=>{});
+    };
     function idleStatus(){
       if(busy) setStatus(busy==='pick'?'Выбор папки…':'Предыдущая операция завершается…');
       else if(dirty) setStatus('Есть несохранённые файлы. Сохрани их перед запуском.');
@@ -24,6 +29,7 @@
       pick.disabled=!!busy||!visible;
       run.disabled=!!busy||!visible||!selected||dirty;
       if(inventory)inventory.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
+      for(const button of previewButtons)button.disabled=!!busy||!visible||dirty||profile!=='typed'||receipt===null;
       panel.setAttribute('aria-busy',String(!!busy));
       toggle.setAttribute('aria-expanded',String(visible));
     }
@@ -137,15 +143,46 @@
       for(const [label,digest] of [['Manifest',report.manifest_sha256],['IR8',report.ir_sha256],['Lock',report.lock_sha256]]){
         const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','',digest));results.append(row);
       }
+      receipt=typeof result.receipt==='string'&&/^[a-f0-9-]{36}$/.test(result.receipt)?result.receipt:null;
       report.sources.forEach((entry,index)=>{
         const row=make('div','dpm-inventory-source');row.setAttribute('role','listitem');
         row.append(make('strong','dpm-inventory-file',(index===0?'Entry · ':'Module · ')+entry.file),make('code','dpm-inventory-hash',entry.sha256));
+        if(receipt!==null){
+          const button=make('button','dpm-preview-button','Просмотр');
+          button.setAttribute('aria-label','Просмотр '+entry.file);
+          button.onclick=()=>previewSource(index,entry);
+          previewButtons.push(button);row.append(button);
+        }
         results.append(row);
       });
     }
+    async function previewSource(index,entry){
+      if(!visible||busy||dirty||!selected||profile!=='typed'||receipt===null)return;
+      const token=receipt,request=++revision;
+      busy='preview';
+      if(previewBox){previewBox.hidden=true;previewBox.replaceChildren();}
+      setStatus('Проверяется исходник и lock…');sync();
+      try{
+        const r=await api.previewInventorySource(token,index);
+        if(!visible||request!==revision||token!==receipt)return;
+        if(!r||r.ok!==true||r.status!=='previewed'||r.profile!=='typed'||r.receipt!==token||
+           r.file!==entry.file||r.sha256!==entry.sha256||typeof r.text!=='string'||
+           r.text.length===0||new TextEncoder().encode(r.text).length>65536||r.stderr!==''){
+          const message=clipped(r?.stderr||'Некорректный результат просмотра.');
+          clear();setStatus('Исходник не подтверждён: '+message,'error');return;
+        }
+        if(!previewBox){previewBox=make('section','dpm-source-preview');results.append(previewBox);}
+        previewBox.hidden=false;
+        previewBox.append(make('strong','dpm-source-preview-title',entry.file+' · SHA-256 совпадает · только чтение'),
+          make('pre','dpm-source-preview-text',r.text));
+        setStatus('Исходник подтверждён · '+entry.file,'ok');
+        previewBox.scrollIntoView?.({block:'nearest'});
+      }catch{if(visible&&request===revision){clear();setStatus('Не удалось проверить исходник.','error');}}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
     async function inspectInventory(){
       if(!visible||busy||dirty||!selected||profile!=='typed')return;
-      busy='inventory';const request=++revision;clear();
+      clear();busy='inventory';const request=++revision;
       setStatus('Проверяется lock и состав проекта…');sync();
       try{
         const result=await api.inventoryProject('typed');

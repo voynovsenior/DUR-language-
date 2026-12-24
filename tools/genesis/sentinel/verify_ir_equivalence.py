@@ -22,6 +22,11 @@ TYPED_SCOPE=("Selected canonical IR8 pure straight-line signed i64 expression; s
              "value or first arithmetic trap category for every i64 positional input. "
              "No Bool, calls, locals, branches, source lowering, ABI, machine code, "
              "fuel/trace or whole-program proof.")
+CONSTANT_PROFILE="dur3-l4-ir8-checked-constants-v3"
+CONSTANT_SCOPE=(TYPED_SCOPE + " Neutral identities and independently evaluated total closed constant subtrees; "
+                "potentially trapping constant expressions are retained in order.")
+I64_MIN=-(1<<63)
+I64_MAX=(1<<63)-1
 MAX_OPS=4096
 MAX_PARAMS=16
 SPAN=re.compile(r"0|[1-9][0-9]{0,4}")
@@ -113,6 +118,46 @@ def parse(ir,function):
     return version,functions[function]
 
 
+def checked_constant(op,left,right=None):
+    """Return exact i64 value only if a closed operation is total.
+
+    Python integers are unbounded; division is explicitly truncating
+    toward zero and left shifts use mathematical multiplication. No
+    float conversion, saturation or wrapping of checked operations.
+    A None result means retain the original operation and its fault order.
+    """
+    if op=="neg":
+        result=-left
+    elif op=="bitnot":
+        result=~left
+    elif op=="add":
+        result=left+right
+    elif op=="sub":
+        result=left-right
+    elif op=="mul":
+        result=left*right
+    elif op in ("div","rem"):
+        if right==0 or (left==I64_MIN and right==-1):
+            return None
+        quotient=abs(left)//abs(right)
+        if (left<0)!=(right<0):
+            quotient=-quotient
+        result=quotient if op=="div" else left-quotient*right
+    elif op=="bitand":
+        result=left&right
+    elif op=="bitor":
+        result=left|right
+    elif op=="bitxor":
+        result=left^right
+    elif op in ("shl","shr"):
+        if not 0<=right<=63:
+            return None
+        result=left*(1<<right) if op=="shl" else left>>right
+    else:
+        raise sentinel.Unknown("unsupported constant operation")
+    return result if I64_MIN<=result<=I64_MAX else None
+
+
 class Arena:
     """Ordered expression interning, not common-subexpression elimination.
 
@@ -133,7 +178,7 @@ class Arena:
         return i
     def literal(self,node,value):
         return self.nodes[node]==("const",value)
-    def normalize(self,ops):
+    def normalize(self,ops,checked_constants=False):
         stack=[]
         rewrites=Counter()
         for row in ops:
@@ -142,9 +187,22 @@ class Arena:
                 stack.append(self.intern(row))
                 continue
             if op in UNARY:
-                stack.append(self.intern((op,stack.pop())))
+                a=stack.pop()
+                node=self.nodes[a]
+                value=checked_constant(op,node[1]) if checked_constants and node[0]=="const" else None
+                if value is not None:
+                    rewrites["fold-"+op]+=1
+                    stack.append(self.intern(("const",value)))
+                else:
+                    stack.append(self.intern((op,a)))
                 continue
             b,a=stack.pop(),stack.pop()
+            if checked_constants and self.nodes[a][0]==self.nodes[b][0]=="const":
+                value=checked_constant(op,self.nodes[a][1],self.nodes[b][1])
+                if value is not None:
+                    rewrites["fold-"+op]+=1
+                    stack.append(self.intern(("const",value)))
+                    continue
             # Each selected rule discards only a proven literal and a total
             # identity operation. Never drop or duplicate the other operand.
             replacement=None
@@ -199,7 +257,7 @@ def result_base(function):
     return {"profile":PROFILE,"scope":SCOPE,"function":function,"status":"UNKNOWN"}
 
 
-def compare(before,after,function):
+def compare(before,after,function,*,checked_constants=False):
     r=result_base(function)
     try:
         require(len(before)<=sentinel.MAX_IR and len(after)<=sentinel.MAX_IR,"IR exceeds size limit")
@@ -208,11 +266,14 @@ def compare(before,after,function):
         right_version,(right_arity,right)=parse(after,function)
         require((left_version==8)==(right_version==8),"typed and legacy proof domains are separate")
         require(left_arity==right_arity,"different positional input arity")
-        if left_version==8:
+        if checked_constants:
+            require(left_version==8 and right_version==8,"checked constant profile requires canonical typed IR8")
+            r.update(profile=CONSTANT_PROFILE,scope=CONSTANT_SCOPE)
+        elif left_version==8:
             r.update(profile=TYPED_PROFILE,scope=TYPED_SCOPE)
         arena=Arena()
-        lhs,left_rewrites=arena.normalize(left)
-        rhs,right_rewrites=arena.normalize(right)
+        lhs,left_rewrites=arena.normalize(left,checked_constants)
+        rhs,right_rewrites=arena.normalize(right,checked_constants)
         r.update(arity=left_arity,before_ir_version=left_version,after_ir_version=right_version,
                  before_operations=len(left),after_operations=len(right),
                  before_rewrites=left_rewrites,after_rewrites=right_rewrites)
@@ -220,14 +281,14 @@ def compare(before,after,function):
         # not hash equality and not empirical differential testing.
         require(lhs==rhs,"different ordered normal forms; equivalence not established")
         normal=arena.wire(lhs)
-        r.update(status="VERIFIED_EQUIVALENT",proof_kind="ordered-neutral-identities",
+        r.update(status="VERIFIED_EQUIVALENT",proof_kind="ordered-checked-constants-and-identities" if checked_constants else "ordered-neutral-identities",
                  normal_form_sha256=digest(normal),normal_form_operations=normal.count(b"\n"))
     except (ValueError,TypeError) as error:
         r["reason"]=str(error)
     return r
 
 
-def compare_files(before_path,after_path,function,dur=None,before_source=None,after_source=None):
+def compare_files(before_path,after_path,function,dur=None,before_source=None,after_source=None,*,checked_constants=False):
     r=result_base(function)
     try:
         before=sentinel.read_bounded(before_path,sentinel.MAX_IR,"before IR")
@@ -261,7 +322,7 @@ def compare_files(before_path,after_path,function,dur=None,before_source=None,af
             r["source_replay_match"]=True
         else:
             r["source_replay_scope"]="not requested; only independent IR expression comparison"
-        r.update(compare(before,after,function))
+        r.update(compare(before,after,function,checked_constants=checked_constants))
     except (OSError,ValueError,subprocess.SubprocessError) as error:
         r["reason"]=str(error)
     return r
@@ -275,7 +336,8 @@ if __name__=="__main__":
     p.add_argument("--dur",type=Path,help="trusted local compiler for optional exact source replay")
     p.add_argument("--before-source",type=Path)
     p.add_argument("--after-source",type=Path)
+    p.add_argument("--checked-constants",action="store_true",help="opt into IR8 closed total constant proof profile v3")
     a=p.parse_args()
-    result=compare_files(a.before,a.after,a.function,a.dur,a.before_source,a.after_source)
+    result=compare_files(a.before,a.after,a.function,a.dur,a.before_source,a.after_source,checked_constants=a.checked_constants)
     print(json.dumps(result,sort_keys=True))
     sys.exit(0 if result["status"]=="VERIFIED_EQUIVALENT" else 2)

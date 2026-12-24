@@ -1,0 +1,57 @@
+DURIR 8 i64-bool-checked
+fn add 31 36 i64 a:i64 b:i64
+arg 0
+arg 1
+add
+ret
+end
+fn andbits 75 80 i64 a:i64 b:i64
+arg 0
+arg 1
+bitand
+ret
+end
+fn arg0 109 110 i64 a:i64
+arg 0
+ret
+end
+fn arg1 146 147 i64 a:i64 b:i64
+arg 1
+ret
+end
+fn constant 175 177 i64
+const 42
+ret
+end
+fn main 201 202 i64
+const 0
+ret
+end
+fn neg 230 232 i64 a:i64
+arg 0
+neg
+ret
+end
+fn notbits 264 266 i64 a:i64
+arg 0
+bitnot
+ret
+end
+fn orbits 304 309 i64 a:i64 b:i64
+arg 0
+arg 1
+bitor
+ret
+end
+fn sub 344 349 i64 a:i64 b:i64
+arg 0
+arg 1
+sub
+ret
+end
+fn xorbits 388 393 i64 a:i64 b:i64
+arg 0
+arg 1
+bitxor
+ret
+end

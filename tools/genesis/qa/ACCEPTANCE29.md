@@ -1,0 +1,17 @@
+# Nested immutable tuple and known-local i64 witness qualification
+
+```sh
+python3 tools/genesis/qa/acceptance29.py --dur /path/new/dur-genesis \
+  --reference /path/phase31/dur-genesis --rustc /path/rustc --go /path/official/go \
+  --report typed-nested.json
+python3 tools/genesis/qa/acceptance29_locals.py --dur /path/new/dur-genesis \
+  --reference /path/phase31/dur-genesis --rustc /path/rustc --go /path/official/go \
+  --report typed-known-locals.json
+python3 -m unittest discover -s tools/genesis/qa -p 'test_acceptance29.py'
+```
+
+The independently handwritten nested tuple oracle exercises 1,044 mixed signed/Bool finite cases: two/three-level flat scalar leaves, chained projections, projection call arguments, projections into later immutable tuple literals, eager depth-first field evaluation including unused fields, lazy terminal conditions and branch selection. A separate handwritten scalar-local monomorph must lower to identical canonical IR8 operation/function signature structure (source ranges excluded). Actual tuple source and wire reports match exactly; scalar/recovered execution preserves value/trap, fuel and before-op execution sequence. A mutation swaps two same-typed nested leaves, changing exactly 169 expected result indices including dependent call/main. A 47-vector representative corpus includes every function and every arithmetic trap category; actual host native C/Rust/Go/CPython exports of that same IR must match independently expected values or arithmetic failure, with five expected mutant differences per target. Twenty-two unsupported nested shapes/uses, the 32/33 leaf bound, one-field tuple bounds and prior flat wire/export compatibility are checked. `--skip-native` explicitly omits native reexports.
+
+The scoped L4 witnesses use the existing independent checkers, not a new proof mechanism: i64 straight-line neutral/constant verifier must return UNKNOWN for nested-tuple-lowered locals even when identical scalar form, and for removing/reordering an unused trapping field (actual VM counterexamples). The bounded all-Bool local truth-table checker verifies an eight-input-combination nested Bool leaf against plain logic, detects a deliberate mutant, and all 24 actual VM truth observations match. `--skip-l4` explicitly omits these scope checks. No machine-code or arbitrary ownership proof is claimed.
+
+The separate known-local Go/Rust lane builds 423 finite checked arithmetic witnesses per language (`+ - * / % << >>`) using explicit immutable earlier i64 bindings, preserves all `Bind`/`Local` operations and the arithmetic instruction (not constant-folded), and compares actual native original source plus imported source/canonical IR/recovered VM. A representative 25-vector sample is re-exported to actual C/Rust/Go/CPython. Mutants alter total operations only, with 116 expected changed indices in the full corpus and six in the representative corpus. Chained transitive known locals and MIN/MAX results are checked. Arithmetic trap/intermediate overflow, unknown parameters/call results, rebind/shadowing, untyped declarations, Go untyped-left nonconstant shifts, and unsafe dead branches are refused. Only trusted accepted fixtures are executed; rejected source is never native-executed. Reports pin exact candidate and preceding compiler hashes. These are finite qualification observations, not arbitrary integer language equivalence or generalized memory safety.

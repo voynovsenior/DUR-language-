@@ -253,7 +253,7 @@ def trace_before(report):
     return [(e['function'],e['pc'],e['op'],e['fuel_used']) for e in report['trace'] if e['phase']=='before']
 
 
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,reference_supports_flat_and_static_go=False,candidate_supports_nested_tuples=False,reference_supports_nested_tuples=False,candidate_supports_known_go_locals=False,reference_supports_known_go_locals=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     if not go:raise ValueError('Go compiler required for native original source')
     counts=collections.Counter();observations={};good,bad=static_corpus();trows=tuple_cases();tsub=tuple_representative(trows)
@@ -267,9 +267,17 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
         # Prior compiler must not accept new source features. Existing exact Go
         # mixed import and typed signed source remain byte-identical.
         baseline=root/'baseline.go';baseline.write_text('package main\nfunc main() int64 {return 6/2}\n')
-        typed('import-source',baseline,'--from','go',exe=reference,reject=True);check(True,'baseline','prior static quotient refused')
         prior_tuple=root/'baseline.dur';prior_tuple.write_text(TUPLE)
-        typed('ir',prior_tuple,exe=reference,reject=True);check(True,'baseline','prior tuple lowering refused')
+        if reference_supports_flat_and_static_go:
+            previous=typed('import-source',baseline,'--from','go',exe=reference)
+            check(previous==typed('import-source',baseline,'--from','go'),'baseline','previous static quotient source exact')
+            previous_go=root/'previous-static.dur';previous_go.write_bytes(previous)
+            for path,label in [(prior_tuple,'flat tuple'),(previous_go,'static Go')]:
+                for args in [('ir',path),('run',path),*[('convert',path,'--to',x) for x in ('c','rust','python','go')]]:
+                    check(typed(*args)==typed(*args,exe=reference),'baseline','previous '+label+' exact '+args[0])
+        else:
+            typed('import-source',baseline,'--from','go',exe=reference,reject=True);check(True,'baseline','prior static quotient refused')
+            typed('ir',prior_tuple,exe=reference,reject=True);check(True,'baseline','prior tuple lowering refused')
         import acceptance26 as previousqa
         baseline.write_text(previousqa.GO,encoding='ascii');previous=typed('import-source',baseline,'--from','go',exe=reference);current=typed('import-source',baseline,'--from','go')
         check(previous==current,'old-go','previous mixed source exact');old_dur=root/'previous-go.dur';old_dur.write_bytes(current)
@@ -293,6 +301,10 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
                 source=batch_source(batch,mutation);foreign=wd/'original.go';foreign.write_text(source,encoding='ascii');before=foreign.read_bytes()
                 imported=wd/'imported.dur';out=typed('import-source',foreign,'--from','go');typed('import-source',foreign,'--from','go','--out',imported)
                 check(imported.read_bytes()==out and foreign.read_bytes()==before,'go-import','stdout/file and source unchanged')
+                if reference_supports_flat_and_static_go:
+                    check(typed('import-source',foreign,'--from','go',exe=reference)==out,'previous-static-go','batch import exact')
+                    for args in [('ir',imported),('run',imported),*[('convert',imported,'--to',x) for x in ('c','rust','python','go')]]:
+                        check(typed(*args)==typed(*args,exe=reference),'previous-static-go','batch '+args[0]+' exact')
                 ir=wd/'source.durir';ir.write_bytes(typed('ir',imported));check(ir.read_bytes().startswith(b'DURIR 8 i64-bool-checked\n') and typed('ir',ir)==ir.read_bytes(),'go-wire','canonical IR')
                 recovered=wd/'restored.dur';typed('recover',ir,'--out',recovered);check(structural(typed('ir',recovered))==structural(ir.read_bytes()),'go-recovery','exact IR8 structure')
                 rows=[Case(r.name,(),r.result) for r in batch];orig=[r.result for r in batch];expect=[r.mutant_result if mutation else r.result for r in batch]
@@ -329,14 +341,28 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
         for expr,kind in bad:
             source=f'package main\nfunc main() int64 {{ return {expr} }}\n';badfile.write_text(source,encoding='ascii')
             typed('import-source',badfile,'--from','go','--out',dest,reject=True);check(not dest.exists() and badfile.read_text()==source,'go-static-refusal',(expr,kind))
+        admitted_local='func f(a int64) int64 {var x int64=2;return x/1}'
         for body in GO_DYNAMIC_BAD:
             source='package main\n'+body+'\nfunc main() int64 {return 0}\n';badfile.write_text(source,encoding='ascii')
-            typed('import-source',badfile,'--from','go','--out',dest,reject=True);check(not dest.exists(),'go-dynamic-refusal',body)
+            if candidate_supports_known_go_locals and body==admitted_local:
+                current=typed('import-source',badfile,'--from','go')
+                if reference_supports_known_go_locals:
+                    check(current==typed('import-source',badfile,'--from','go',exe=reference),'known-go-baseline','prior local import exact')
+                else:
+                    typed('import-source',badfile,'--from','go',exe=reference,reject=True);check(True,'known-go-baseline','prior local refusal')
+                wd=root/'known-go-admitted';wd.mkdir();d=wd/'source.dur';d.write_bytes(current);ir=wd/'source.durir';ir.write_bytes(typed('ir',d));rest=wd/'restored.dur';typed('recover',ir,'--out',rest)
+                row=Case('f',(7,),2);native=oldqa.native_observations(wd,source,'go',[(row.name,row.args,row.result)],go)
+                check(native==[2] and all(vm(binary,p,row)==2 for p in (d,ir,rest)) and structural(typed('ir',rest))==structural(ir.read_bytes()),'known-go-admitted','new native and three VM routes')
+            else:
+                typed('import-source',badfile,'--from','go','--out',dest,reject=True);check(not dest.exists(),'go-dynamic-refusal',body)
         # Typed immutable tuple projection is source-level flattening. Compare
         # independent handwritten scalar lowering, then actual VM/fuel/trace.
         for mutation in (False,True):
             wd=root/('tuple-mutant' if mutation else 'tuple-positive');wd.mkdir()
             src=wd/'source.dur';src.write_text(tuple_mutant(TUPLE) if mutation else TUPLE,encoding='ascii')
+            if reference_supports_flat_and_static_go:
+                for args in [('ir',src),('run',src),*[('convert',src,'--to',x) for x in ('c','rust','python','go')]]:
+                    check(typed(*args)==typed(*args,exe=reference),'previous-flat-tuple','exact '+args[0])
             mono=wd/'scalar.dur';mono.write_text(tuple_mutant(MONOMORPH,True) if mutation else MONOMORPH,encoding='ascii')
             ir=wd/'source.durir';ir.write_bytes(typed('ir',src));check(ir.read_bytes().startswith(b'DURIR 8 i64-bool-checked\n') and typed('ir',ir)==ir.read_bytes(),'tuple-wire','canonical IR8')
             check(structural(typed('ir',mono))==structural(ir.read_bytes()),'tuple-monomorph','independent scalar op structure')
@@ -361,16 +387,27 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
                 finally:tr.BOOL_FNS=original_fns
             observations[wd.name]=route
         badtuple=root/'bad-tuple.dur'
+        admitted='int main(){Tuple<Tuple<int,bool>,int> t=((1,true),2);return 0;}'
         for source in TUPLE_BAD:
-            badtuple.write_text(source,encoding='ascii');typed('ir',badtuple,'--out',dest,reject=True);check(not dest.exists(),'tuple-refusal',source)
+            badtuple.write_text(source,encoding='ascii')
+            if candidate_supports_nested_tuples and source==admitted:
+                current=typed('ir',badtuple)
+                if reference_supports_nested_tuples:
+                    check(current==typed('ir',badtuple,exe=reference),'nested-baseline','previous nested tuple exact')
+                else:
+                    typed('ir',badtuple,exe=reference,reject=True);check(True,'nested-baseline','prior nested tuple refusal')
+                wire=root/'nested-admitted.durir';wire.write_bytes(current);rec=root/'nested-admitted-restored.dur';typed('recover',wire,'--out',rec)
+                check(structural(typed('ir',rec))==structural(current) and all(vm(binary,p,Case('main',(),0))==0 for p in (badtuple,wire,rec)),'nested-admitted','new tuple source/IR/recovered')
+            else:
+                typed('ir',badtuple,'--out',dest,reject=True);check(not dest.exists(),'tuple-refusal',source)
     return {'binary_sha256':sha(binary.read_bytes()),'reference_sha256':sha(reference.read_bytes()),'counts':dict(counts),
             'go_static_vectors':len(good),'tuple_vectors':len(trows),'tuple_reexport_vectors':len(tsub),'observations':observations,'proof':False}
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-flat-and-static-go',action='store_true',help='reference admits flat tuple and static Go; compare exact bytes');p.add_argument('--candidate-supports-nested-tuples',action='store_true');p.add_argument('--reference-supports-nested-tuples',action='store_true');p.add_argument('--candidate-supports-known-go-locals',action='store_true');p.add_argument('--reference-supports-known-go-locals',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_flat_and_static_go,args.candidate_supports_nested_tuples,args.reference_supports_nested_tuples,args.candidate_supports_known_go_locals,args.reference_supports_known_go_locals);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

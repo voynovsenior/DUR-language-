@@ -258,7 +258,7 @@ func main() int64{return 0}",
 func f() int64{return 1}
 func main() int64{return f()+1}",
         "package main
-func main() int64{var x int64=1;return x+1}",
+func main() int64{var x int64=9223372036854775807;return x+1}",
         "package main
 func main() int64{return 9223372036854775807+1}",
         "package main
@@ -433,7 +433,7 @@ func main() int64{return 0}",
 func f(a int64) int64{return 0>>a}
 func main() int64{return 0}",
         "package main
-func main() int64{var a int64=2;return 8/a}",
+func main() int64{var a int64=0;return 8/a}",
         "package main
 func main() int64{return -9223372036854775808/(-1)}",
         "package main
@@ -476,5 +476,95 @@ func main() int64{return f()<<1}",
 func main() int64{var a int64=1;a<<=2;return a}",
     ] {
         assert!(import_go(s).is_err(), "accepted {s}");
+    }
+}
+
+#[test]
+fn go_known_i64_local_witnesses_preserve_operations_and_bindings() {
+    let source = "package main
+func main() int64 {
+    var a int64 = 20 + 1
+    var b int64 = a * 2
+    var c int64 = b / a
+    var d int64 = b % a
+    var shift int64 = c - 1
+    var shifted int64 = a << shift
+    var restored int64 = shifted >> shift
+    return -(-restored) + (b - a) + d
+}";
+    let text = import_go(source).unwrap();
+    let m = ir::lower(&text).unwrap();
+    let f = &m.functions[0];
+    assert_eq!(
+        f.ops
+            .iter()
+            .filter(|o| matches!(o, ir::Op::Bind(_)))
+            .count(),
+        7
+    );
+    for op in [
+        ir::Op::Add,
+        ir::Op::Sub,
+        ir::Op::Mul,
+        ir::Op::Div,
+        ir::Op::Rem,
+        ir::Op::Shl,
+        ir::Op::Shr,
+        ir::Op::Neg,
+        ir::Op::Local(0),
+    ] {
+        assert!(f.ops.contains(&op), "lost {op:?}");
+    }
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+    assert_eq!(text, import_go(source).unwrap());
+}
+#[test]
+fn go_witnesses_refuse_wrap_unknown_and_ambiguous_shift_context() {
+    for src in [
+        "func main() int64 {var x int64=9223372036854775807;return x+1}",
+        "func main() int64 {var x int64=-9223372036854775808;return -x}",
+        "func main() int64 {var x int64=-9223372036854775808;return x/-1}",
+        "func main() int64 {var x int64=-9223372036854775808;return x%-1}",
+        "func main() int64 {var x int64=0;return 7/x}",
+        "func main() int64 {var x int64=1;var n int64=63;return x<<n}",
+        "func main() int64 {var x int64=1;var n int64=64;return x>>n}",
+        "func main() int64 {var x int64=1;var n int64=-1;return x>>n}",
+        "func main() int64 {var n int64=2;return 1<<n}",
+        "func main() int64 {var n int64=2;if (1<<n)==4{return 42}else{return 0}}",
+        "func main() int64 {var n int64=2;return (1+1)<<(n+1)}",
+        "func f(a int64) int64 {var x int64=a;return x+1}\nfunc main() int64{return f(1)}",
+        "func f() int64{return 1}\nfunc main() int64 {var x int64=f();return x+1}",
+        "func main() int64 {var x int64=1;x=2;return x+1}",
+        "func main() int64 {var x int64=1;var x int64=2;return x}",
+        "func main() int64 {var x int64=0;if true{return 42}else{return 1/x}}",
+        "func f() int64 {var x int64=1;return x}\nfunc main() int64{return x+1}",
+    ] {
+        let source = format!("package main\n{src}");
+        assert!(import_go(&source).is_err(), "admitted {src}");
+    }
+}
+#[test]
+fn go_typed_known_local_boundary_operations() {
+    for (a, b, op, expected) in [
+        (-7, 3, "/", -2),
+        (-7, 3, "%", -1),
+        (i64::MIN, 63, ">>", -1),
+        (-1, 63, "<<", i64::MIN),
+        (i64::MAX, 0, "<<", i64::MAX),
+        (i64::MAX, 1, "-", i64::MAX - 1),
+        (0, 63, "<<", 0),
+        (42, 3, "&^", 40),
+    ] {
+        let source = format!(
+            "package main\nfunc main() int64 {{var a int64={a};var b int64={b};return a {op} b}}"
+        );
+        let m = ir::lower(&import_go(&source).unwrap()).unwrap();
+        assert_eq!(
+            vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+            vm::Outcome::Value(vm::Value::Int(expected))
+        );
     }
 }

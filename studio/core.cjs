@@ -598,6 +598,35 @@ async function runProjectInventory(binary,selectedRoot) {
   }));
 }
 
+// Source preview is bound to the exact previously verified inventory,
+// not a renderer filename. Replay actual locked inventory before and after
+// reading the one bounded reported regular file, and compare its raw SHA.
+// This is a read-only snapshot, not an OS-level concurrent-filesystem lock.
+async function previewProjectSource(binary,selectedRoot,expectedReport,index,stillCurrent) {
+  const started=Date.now();
+  const fail=stderr=>({ok:false,status:'error',file:null,sha256:null,text:'',stderr,elapsed:Date.now()-started});
+  let expected;
+  try{expected=validateProjectInventory(JSON.stringify(expectedReport)+'\n');}
+  catch{return fail('Некорректный проверенный состав.');}
+  if(!Number.isSafeInteger(index)||index<0||index>=expected.sources.length||typeof stillCurrent!=='function')
+    return fail('Некорректный номер исходника.');
+  const same=report=>report.ok&&report.status==='locked'&&JSON.stringify(report.report)===JSON.stringify(expected);
+  try{
+    if(!await stillCurrent())return fail('Снимок состава устарел.');
+    if(!same(await runProjectInventory(binary,selectedRoot)))return fail('Lock или состав изменился. Проверь состав заново.');
+    if(!await stillCurrent())return fail('Снимок состава устарел.');
+    const entry=expected.sources[index];
+    const bytes=await readImportSnapshot(path.join(selectedRoot,entry.file),'dur',LIMIT);
+    const digest=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    if(digest!==entry.sha256)return fail('Исходник не совпадает с проверенным SHA-256.');
+    if(!await stillCurrent())return fail('Снимок состава устарел.');
+    if(!same(await runProjectInventory(binary,selectedRoot)))return fail('Lock или состав изменился. Проверь состав заново.');
+    if(!await stillCurrent())return fail('Снимок состава устарел.');
+    return {ok:true,status:'previewed',file:entry.file,sha256:digest,
+      text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),stderr:'',elapsed:Date.now()-started};
+  }catch{return fail('Не удалось подтвердить или прочитать исходник.');}
+}
+
 async function indexProject(root) {
   const entries = [], skip = new Set(['node_modules','target','vendor','dist','build']);
   let truncated = false, visited = 0;
@@ -616,4 +645,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource };

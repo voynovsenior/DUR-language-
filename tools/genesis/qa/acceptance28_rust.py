@@ -47,7 +47,7 @@ BAD_DYNAMIC=[
 ]
 
 
-def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
+def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_static_rust=False,candidate_supports_known_rust_locals=False,reference_supports_known_rust_locals=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     import acceptance22 as oldqa
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import trinity_ir8 as tr
@@ -67,12 +67,22 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
         root=Path(td)
         def typed(*args,exe=binary,reject=False):return a.invoke([exe,'typed',*args],root,reject=reject)
         baseline=root/'baseline.rs';baseline.write_text('fn main()->i64{6i64/2i64}')
-        typed('import-source',baseline,'--from','rust',exe=reference,reject=True);check(True,'baseline','prior static Rust refusal')
+        if reference_supports_static_rust:
+            previous=typed('import-source',baseline,'--from','rust',exe=reference);check(previous==typed('import-source',baseline,'--from','rust'),'baseline','previous static Rust source exact')
+            prior=root/'previous-static.dur';prior.write_bytes(previous)
+            for args in [('ir',prior),('run',prior),*[('convert',prior,'--to',x) for x in ('c','rust','python','go')]]:
+                check(typed(*args)==typed(*args,exe=reference),'baseline','previous static Rust exact '+args[0])
+        else:
+            typed('import-source',baseline,'--from','rust',exe=reference,reject=True);check(True,'baseline','prior static Rust refusal')
         for mutation in (False,True):
             route={}
             for i,batch in enumerate(a.chunks(rows)):
                 wd=root/f'case-{int(mutation)}-{i}';wd.mkdir();foreign=wd/'original.rs';text=source(batch,mutation);foreign.write_text(text,encoding='ascii')
                 imported=wd/'source.dur';imported.write_bytes(typed('import-source',foreign,'--from','rust'))
+                if reference_supports_static_rust:
+                    check(imported.read_bytes()==typed('import-source',foreign,'--from','rust',exe=reference),'previous-static-rust','batch import exact')
+                    for args in [('ir',imported),('run',imported),*[('convert',imported,'--to',x) for x in ('c','rust','python','go')]]:
+                        check(typed(*args)==typed(*args,exe=reference),'previous-static-rust','batch '+args[0]+' exact')
                 ir=wd/'source.durir';ir.write_bytes(typed('ir',imported));restored=wd/'restored.dur';typed('recover',ir,'--out',restored)
                 check(a.structural(typed('ir',restored))==a.structural(ir.read_bytes()),'recovery','exact IR8 structure')
                 nrows=[(r.name,(),r.result) for r in batch]+[('main',(),0)]
@@ -96,13 +106,26 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
         badfile=root/'bad.rs';dest=root/'bad.dur'
         for expr,kind in bad:
             badfile.write_text(f'fn main()->i64{{{expr}}}');typed('import-source',badfile,'--from','rust','--out',dest,reject=True);check(not dest.exists(),'static-refusal',(expr,kind))
+        admitted_local='fn f(a:i64)->i64{let x:i64=2i64;x/1i64}'
         for body in BAD_DYNAMIC:
-            badfile.write_text(body+'\nfn main()->i64{0i64}');typed('import-source',badfile,'--from','rust','--out',dest,reject=True);check(not dest.exists(),'dynamic-refusal',body)
+            text=body+'\nfn main()->i64{0i64}';badfile.write_text(text)
+            if candidate_supports_known_rust_locals and body==admitted_local:
+                current=typed('import-source',badfile,'--from','rust')
+                if reference_supports_known_rust_locals:
+                    check(current==typed('import-source',badfile,'--from','rust',exe=reference),'known-rust-baseline','prior local import exact')
+                else:
+                    typed('import-source',badfile,'--from','rust',exe=reference,reject=True);check(True,'known-rust-baseline','prior local refusal')
+                wd=root/'known-rust-admitted';wd.mkdir();d=wd/'source.dur';d.write_bytes(current);ir=wd/'source.durir';ir.write_bytes(typed('ir',d));rest=wd/'restored.dur';typed('recover',ir,'--out',rest)
+                row=a.Case('f',(7,),2);native_source=wd/'native.rs';native_source.write_text('#![allow(unused_variables)]\n'+oldqa.native_source(text,'rust',[(row.name,row.args,row.result),('main',(),0)]));native_exe=wd/'native-run'
+                a.invoke([rustc,'-C','overflow-checks=yes',native_source,'-o',native_exe],wd)
+                check(a.invoke([native_exe],wd).decode().splitlines()==['2','0'] and all(a.vm(binary,p,row)==2 for p in (d,ir,rest)) and a.structural(typed('ir',rest))==a.structural(ir.read_bytes()),'known-rust-admitted','new native and three VM routes')
+            else:
+                typed('import-source',badfile,'--from','rust','--out',dest,reject=True);check(not dest.exists(),'dynamic-refusal',body)
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'observations':observations,'proof':False}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-static-rust',action='store_true',help='reference admits static Rust; compare exact bytes');p.add_argument('--candidate-supports-known-rust-locals',action='store_true');p.add_argument('--reference-supports-known-rust-locals',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_static_rust,args.candidate_supports_known_rust_locals,args.reference_supports_known_rust_locals);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

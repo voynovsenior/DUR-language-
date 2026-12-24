@@ -529,3 +529,22 @@ dur-genesis typed project inventory .
 heap и общей системы владения пока не заявлено. Go/Rust статические `/`, `%`,
 `<<`, `>>` принимаются лишь с доказуемо допустимыми i64 операндами. Inventory
 показывает фактический состав и хеши уже заблокированного typed проекта.
+
+### Phase32: вложенные кортежи, локальные значения, Sentinel
+
+```sh
+dur-genesis typed run examples/genesis/typed_nested_tuple_demo.dur
+dur-genesis typed import-source examples/genesis/import/typed_local_witness.go --from go --out local-go.dur
+dur-genesis typed import-source examples/genesis/import/typed_local_witness.rs --from rust --out local-rust.dur
+dur-genesis typed run local-go.dur
+dur-genesis typed run local-rust.dur
+```
+
+Все три примера возвращают 42. Вложенные неизменяемые кортежи содержат до
+трёх уровней и 32 скалярных листьев; обращение `pair.0.1` читает лист,
+все поля вычисляются в написанном порядке. Morph использует доказуемые
+значения ранее объявленных локальных i64 только для допуска операций, не
+выбрасывая их из IR. Studio показывает содержимое выбранного исходника
+из проверенного состава DPM; изменение любого файла делает снимок
+устаревшим. Sentinel L4/L5 в этой фазе ограничен независимыми узкими
+профилями, не сертификацией всех программ.

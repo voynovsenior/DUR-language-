@@ -1,0 +1,5 @@
+int main() {
+    Tuple<Tuple<int,bool>,Tuple<int,int>> pair = ((40, true),(2, 0));
+    if (pair.0.1) { return pair.0.0 + pair.1.0; }
+    else { return pair.1.1; }
+}

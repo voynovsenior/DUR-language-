@@ -309,3 +309,25 @@ non-equivalence. Exit 0 only for VERIFIED_EQUIVALENT, otherwise 2.
 [Exact finite truth-table checker](proof-l4-ir8-bool.md) certifies only return equivalence for a bounded pure Bool leaf across every Boolean input (up to 256 tuples), not machine code.
 
 The typed L4 verifier now supports canonical terminal Bool-only branch trees as a separate proof profile, exhaustively enumerating up to 256 input tuples. Legacy straight-line reports remain byte-identical. No integer arithmetic, calls, locals or machine proof.
+
+## Phase32: opt-in checked constant L4 profile
+
+`verify_ir_equivalence.py before.durir after.durir f --checked-constants`
+uses a separate canonical typed IR8 all-i64 expression profile. It proves
+only selected ordered value/first arithmetic trap equivalence with exact
+closed total constant folding plus neutral identities. Divide/remainder by
+zero, MIN/-1, invalid counts and overflow are not folded, and nonliteral
+operands are not erased. The default v1/v2 report semantics are unchanged.
+[Proof scope and assumptions](proof-l4-checked-constants.md). Finite
+native/VM tests are controls, not proofs of machine or source correctness.
+
+## Phase32: selected IR8 signed i64 ARM64 object leaves (L5)
+
+`sentinel_typed_i64.py program.durir program.o function --source program.dur --dur /trusted/compiler`
+admits only strict typed all-i64 leaf module inventory and exact LLVM19
+thin ARM64 Mach-O layout with the `_dur8_` symbol namespace. Current
+templates cover selected constants, argument copies, direct bitwise and
+checked add/sub/neg; not Bool, arbitrary IR8, other machine layouts,
+runtime or linked code. Source replay is optional and only binds exact
+canonical lowering by the explicitly trusted supplied compiler.
+[Proof scope and machine template argument](proof-l5-ir8-typed-i64.md).

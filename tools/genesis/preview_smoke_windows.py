@@ -257,6 +257,13 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
             static_ops=wd/('typed-static-'+lang+'.dur')
             dur('typed','import-source',examples/'import'/('typed_static_ops.'+suffix),'--from',lang,'--out',static_ops)
             record('typed '+lang+' static shift',json.loads(dur('typed','run',static_ops))['value']=={'int':'42'})
+        nested_tuple=examples/'typed_nested_tuple_demo.dur'
+        record('typed nested immutable tuple',json.loads(dur('typed','run',nested_tuple))['value']=={'int':'42'})
+        for lang,suffix in [('go','go'),('rust','rs')]:
+            local_witness=wd/('typed-local-'+lang+'.dur')
+            dur('typed','import-source',examples/'import'/('typed_local_witness.'+suffix),'--from',lang,'--out',local_witness)
+            wire=dur('typed','ir',local_witness)
+            record('typed '+lang+' local witness',json.loads(dur('typed','run',local_witness))['value']=={'int':'42'} and b'bind 0' in wire and b'local 0' in wire and b'shl' in wire)
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'

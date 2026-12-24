@@ -369,3 +369,28 @@ User changed future DUROS architecture to native Linux-first own userspace
 and hashed integrity, APK support separate isolated layer; actual initial
 Linux boot prototype now assigned in parallel, no device flash or fake OS.
 [Evidence](docs/GENESIS-PHASE31-EVIDENCE.md) · [ADR](docs/adr/0257-genesis-immutable-tuples-static-operations-inventory.md).
+
+## Phase32 — nested tuples, local witnesses, IR8 L4/L5, verified source preview
+
+Phase30 corrected exact qualification and Phase31 exact dedicated/full
+passed (778 / 788 frontend tests, zero failures; both dev refs advanced
+sequentially). Phase31 native Windows Studio artifact passed; Mac queued.
+Six Astra6.2 agents parallelized Core, Morph, L5, Studio, independent QA,
+and DUROS Linux-first; root added independent L4 closed constants and
+integrated. Nested immutable tuples depth3/leaves32, static earlier local
+i64 witnesses Go/Rust without operation erasure, opt-in L4 closed total
+constants, strict selected typed i64 ARM64 object L5, DPM verified
+read-only source preview. Exact candidate Genesis SHA
+`14cfc2222b0f55a150bd3f34740130d108ac66aa1053393f875780301c5b6356`.
+209 focused Rust +2 lib+5 separately executed external, strict Clippy.
+Independent7,948 positive+40 chain observations, 1,672 intended mutant
+differences, none unexpected; old regression5,104+1,712 positives.
+127 Sentinel actual compiler/LLVM, 11 selected L5 leaves and 1,696 bit
+mutations rejected. Studio100 Node + 5 packages + real sandboxed Linux GUI,
+Linux209, Windows host-harness240, extracted synthetic fixture208 checks.
+DUROS own custom-configured Linux x86 kernel built from authenticated source
+and booted, 6 distinct actual QEMU gates (stock/custom pair of positive and
+two refusal cases), no Android-base, no A51 port or physical flashing.
+New phase CI pending.
+[ADR](docs/adr/0258-genesis-nested-tuples-local-witnesses-machine-leaves.md)
+· [Evidence](docs/GENESIS-PHASE32-EVIDENCE.md).

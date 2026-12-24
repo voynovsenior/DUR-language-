@@ -38,7 +38,7 @@ async function harness(t){
   // Only test project metadata; the mocked core is not allowed to launch.
   await fs.writeFile(path.join(chosen,'main.dur'),'int main(){return 42;}');
   await fs.writeFile(path.join(second,'main.dur'),'int main(){return 0;}');
-  const handlers=new Map(),calls=[],inventoryCalls=[],dialogs=[],openQueue=[];
+  const handlers=new Map(),calls=[],inventoryCalls=[],previewCalls=[],dialogs=[],openQueue=[];
   const ready=deferred(); let window;
   class FakeWindow {
     constructor(){
@@ -64,10 +64,11 @@ async function harness(t){
   };
   let runner=async (binary,selected)=>({ok:true,status:'passed',report:{project:path.basename(selected)},stderr:'',elapsed:0});
   let inventoryRunner=async()=>({ok:true,status:'locked',report:{profile:'genesis-typed-project-inventory-v1'},stderr:'',elapsed:0});
+  let previewRunner=async()=>({ok:true,status:'previewed',file:'main.dur',sha256:'d'.repeat(64),text:'int main(){return 42;}',stderr:'',elapsed:0});
   const realCore=require(path.join(studio,'core.cjs'));
   const core={...realCore,runProjectTests:(binary,selected,...extra)=>{
     calls.push({binary,selected,extra}); return runner(binary,selected,...extra);
-  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);}};
+  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);},previewProjectSource:(...args)=>{previewCalls.push(args);return previewRunner(...args);}};
   // Actual packaged path; malicious development override must be ignored.
   const fakeProcess={argv:[],platform:process.platform,resourcesPath:path.join(root,'resources'),
     env:{DUR_GENESIS_PATH:path.join(root,'untrusted-compiler')},cwd:()=>root};
@@ -85,7 +86,7 @@ async function harness(t){
   const invoke=(name,...args)=>handlers.get('dur:'+name)(event,...args);
   const choose=(folder)=>openQueue.push({canceled:false,filePaths:[folder]});
   const cancel=()=>openQueue.push({canceled:true,filePaths:[]});
-  return {root,chosen,second,pinned,calls,inventoryCalls,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f};
+  return {root,chosen,second,pinned,calls,inventoryCalls,previewCalls,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f,setPreviewRunner:f=>previewRunner=f};
 }
 async function safeFailure(action){
   try{
@@ -175,4 +176,31 @@ test('actual inventory IPC requires typed picker, selected canonical path, singl
   gate.resolve({ok:true,status:'locked',report:{profile:'genesis-typed-project-inventory-v1'},stderr:'',elapsed:0});
   const stale=await pending;assert.equal(stale.status,'error');assert.equal(stale.report,null);
   assert.equal(h.calls.length,0);
+});
+
+test('actual source preview IPC uses retained report/index, rejects forgery and stale receipt during read',async t=>{
+  const h=await harness(t);
+  const report={profile:'genesis-typed-project-inventory-v1',project:'sample',version:'0.1.0',manifest_format:2,lock_verified:true,
+    manifest_sha256:'a'.repeat(64),ir_sha256:'b'.repeat(64),lock_sha256:'c'.repeat(64),sources:[{file:'main.dur',sha256:'d'.repeat(64)}]};
+  h.setInventoryRunner(async()=>({ok:true,status:'locked',report,stderr:'',elapsed:0}));
+  h.choose(h.chosen);await h.invoke('pickTestProject','typed');
+  const inventory=await h.invoke('inventoryProject','typed');assert.equal(inventory.ok,true);
+  const receipt=inventory.receipt;assert.match(receipt,/^[a-f0-9-]{36}$/);
+  for(const args of [[receipt,'main.dur'],[receipt,0,h.second],[receipt,8],['12345678-1234-1234-1234-123456789abc',0],[receipt,1]])
+    await safeFailure(()=>h.invoke('previewInventorySource',...args));
+  await safeFailure(()=>h.handlers.get('dur:previewInventorySource')({sender:{},senderFrame:h.event.senderFrame},receipt,0));
+  assert.equal(h.previewCalls.length,0);
+  const result=await h.invoke('previewInventorySource',receipt,0);assert.equal(result.ok,true);assert.equal(result.receipt,receipt);
+  assert.equal(h.previewCalls.length,1);assert.equal(h.previewCalls[0][0],h.pinned);assert.equal(h.previewCalls[0][1],await fs.realpath(h.chosen));
+  assert.deepEqual(h.previewCalls[0][2],report);assert.equal(h.previewCalls[0][3],0);assert.equal(typeof h.previewCalls[0][4],'function');
+  const gate=deferred();h.setPreviewRunner(()=>gate.promise);const pending=h.invoke('previewInventorySource',receipt,0);
+  for(let i=0;i<100&&h.previewCalls.length<2;i++)await new Promise(r=>setTimeout(r,2));
+  assert.equal(h.previewCalls.length,2);
+  await safeFailure(()=>h.invoke('inventoryProject','typed'));await safeFailure(()=>h.invoke('previewInventorySource',receipt,0));
+  await h.invoke('invalidateInventory');gate.resolve({ok:true,status:'previewed',file:'main.dur',sha256:'d'.repeat(64),text:'secret old',stderr:'',elapsed:0});
+  const stale=await pending;assert.equal(stale.ok,false);assert.equal(stale.text,'');
+  await safeFailure(()=>h.invoke('previewInventorySource',receipt,0));assert.equal(h.previewCalls.length,2);
+  const fresh=await h.invoke('inventoryProject','typed');assert.notEqual(fresh.receipt,receipt);
+  await h.invoke('dirty',true);await safeFailure(()=>h.invoke('previewInventorySource',fresh.receipt,0));
+  assert.equal(h.previewCalls.length,2);
 });

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -19,6 +19,8 @@ const genesisBin = (!distributed && process.env.DUR_GENESIS_PATH) ||
 const docs = new Map(), projectFiles = new Map();
 let win, root = null, busy = false, morphBusy = false, importBusy = false, inspectBusy = false, inspectSaveBusy=false, dirty = false;
 let dirtyVersion = 0, testSelection = null, testPicking = false, testBusy = false;
+let inventoryEpoch=0, inventorySnapshot=null;
+function invalidateProjectInventory(){inventoryEpoch++;inventorySnapshot=null;}
 // Never populated in normal operation; smoke creates only its own pinned
 // temporary fixtures internally. No environment or renderer path override.
 let smokeSelections = null, smokeImportSelections = null, smokeSaveSelections=null;
@@ -56,7 +58,7 @@ function handle(name, handler) {
 }
 handle('dirty', value => {
   const next = value === true;
-  if (next !== dirty) dirtyVersion++;
+  if (next !== dirty) {dirtyVersion++;invalidateProjectInventory();}
   dirty = next;
 });
 handle('confirmDrop', discarded);
@@ -157,6 +159,7 @@ handle('pickTestProject', async (...args) => {
   const tagged=result=>args.length?{...result,profile}:result;
   if (testBusy || testPicking || importBusy || inspectBusy || inspectSaveBusy) throw Error('Дождись завершения текущего действия.');
   testPicking = true;
+  invalidateProjectInventory();
   testSelection = null; // cancellation, error and prior selection cannot leak stale state
   try {
     const picked = smokeSelections !== null
@@ -185,6 +188,7 @@ handle('testProject', async (...args) => {
   if (!selected) return failed('Сначала выбери папку проекта.');
   if (selected.profile!==profile) { testSelection=null; return failed('Профиль проекта изменился. Выбери папку заново.'); }
   const version = dirtyVersion;
+  invalidateProjectInventory();
   testBusy = true;
   try {
     if (!await selectionStillCurrent(selected)) {
@@ -228,11 +232,12 @@ handle('inventoryProject',async (...args)=>{
   if(!selected)return failed('Сначала выбери папку проекта.');
   if(selected.profile!=='typed'){testSelection=null;return failed('Выбери папку в профиле Typed DPM заново.');}
   const version=dirtyVersion;
+  invalidateProjectInventory();const epoch=inventoryEpoch;
   testBusy=true;
   const stillCurrent=async()=>{
-    if(dirty||version!==dirtyVersion)return false;
+    if(dirty||version!==dirtyVersion||epoch!==inventoryEpoch)return false;
     const same=await selectionStillCurrent(selected);
-    return same&&!dirty&&version===dirtyVersion;
+    return same&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
   };
   try{
     if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
@@ -240,8 +245,44 @@ handle('inventoryProject',async (...args)=>{
     if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
     const r=await runProjectInventory(genesisBin,selected.root);
     if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
+    if(r.ok&&r.status==='locked'){
+      const receipt=randomUUID();
+      inventorySnapshot={receipt,selected,version,report:r.report};
+      return {ok:true,status:'locked',report:r.report,stderr:'',elapsed:r.elapsed,profile:'typed',receipt};
+    }
     return {ok:r.ok,status:r.status,report:r.report,stderr:r.stderr,elapsed:r.elapsed,profile:'typed'};
   }catch{return failed('Не удалось проверить состав проекта.');}
+  finally{testBusy=false;}
+});
+handle('invalidateInventory',(...args)=>{
+  if(args.length!==0)throw Error('Недопустимый запрос состава.');
+  invalidateProjectInventory();
+});
+// Receipt and ordinal only. The reported basename and digest are retained
+// in main. Revalidate actual inventory before/after bounded source read.
+handle('previewInventorySource',async (...args)=>{
+  if(args.length!==2||typeof args[0]!=='string'||!/^[a-f0-9-]{36}$/.test(args[0])||
+     !Number.isSafeInteger(args[1])||args[1]<0||args[1]>7)
+    throw Error('Недопустимый запрос просмотра исходника.');
+  const [receipt,index]=args,record=inventorySnapshot;
+  const fail=stderr=>({ok:false,status:'error',file:null,sha256:null,text:'',stderr,elapsed:0,profile:'typed',receipt});
+  if(!record||record.receipt!==receipt||!Array.isArray(record.report?.sources)||
+     index>=record.report.sources.length)return fail('Снимок состава устарел.');
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)
+    return fail('Компилятор или выбор папки уже работает.');
+  const current=async()=>{
+    if(inventorySnapshot!==record||dirty||record.version!==dirtyVersion||record.selected.profile!=='typed')return false;
+    const same=await selectionStillCurrent(record.selected);
+    return same&&inventorySnapshot===record&&!dirty&&record.version===dirtyVersion;
+  };
+  testBusy=true;
+  try{
+    if(!await current()){if(inventorySnapshot===record)invalidateProjectInventory();return fail('Снимок состава устарел.');}
+    const r=await previewProjectSource(genesisBin,record.selected.root,record.report,index,current);
+    if(!await current()){if(inventorySnapshot===record)invalidateProjectInventory();return fail('Снимок состава устарел.');}
+    if(!r.ok){invalidateProjectInventory();return fail(r.stderr||'Не удалось проверить исходник.');}
+    return {...r,profile:'typed',receipt};
+  }catch{if(inventorySnapshot===record)invalidateProjectInventory();return fail('Не удалось проверить исходник.');}
   finally{testBusy=false;}
 });
 handle('execute', async (...args) => {
@@ -633,7 +674,7 @@ async function smokeProjectInventory(){
       const target=path.join(folder,file);await fs.writeFile(target,text,{flag:'wx',mode:0o600});original.push([target,text]);
     }
     folders.push([folder,contents.map(x=>x[0]).sort().join(',')]);
-    return {folder,expected:{version,sources:files.map(([file,text])=>({file,sha256:sha(text)})),digests:[sha(manifest),sha(ir),sha(lock)]}};
+    return {folder,expected:{version,sources:files.map(([file,text])=>({file,sha256:sha(text)})),digests:[sha(manifest),sha(ir),sha(lock)],texts:files.map(x=>x[1])}};
   }
   try{
     const files=[['main.dur','int main(){return answer();}\n'],['alpha.dur','int answer(){return 42;}\n'],['beta.dur','int test_ok(){return 0;}\n']];
@@ -642,6 +683,7 @@ async function smokeProjectInventory(){
     const single=await makeFixture('inventory-v2',2,[['main.dur','int main(){return 42;}\n']],
       'DURIR 8 i64-bool-checked\nfn main 18 20 i64\nconst 42\nret\nend\n');
     const stale=await makeFixture('inventory-stale',3,files,ir,true);
+    const previewStale=await makeFixture('preview-stale',3,files,ir);
     smokeSelections=[...([multi,single,stale].map(item=>({canceled:false,filePaths:[item.folder]}))),{canceled:true,filePaths:[]}];
     const expected=[multi.expected,single.expected];
     await win.webContents.executeJavaScript(`(async()=>{
@@ -669,6 +711,19 @@ async function smokeProjectInventory(){
         }
         const digests=Array.from(results.querySelectorAll('.dpm-inventory-digest code')).map(el=>el.textContent);
         if(JSON.stringify(digests)!==JSON.stringify(expected[i].digests))throw Error('Lock/manifest/IR digest mismatch');
+        const editorSnapshot=editor.value,tabs=document.querySelector('#tabs').textContent;
+        const buttons=Array.from(results.querySelectorAll('.dpm-preview-button'));
+        if(buttons.length!==expected[i].sources.length)throw Error('Source preview controls absent');
+        for(const [j,button] of buttons.entries()){
+          button.click();await wait(()=>!button.disabled&&status.className==='ok'&&
+            status.textContent.includes(expected[i].sources[j].file),'Verified source preview');
+          const source=results.querySelector('.dpm-source-preview-text');
+          if(source?.textContent!==expected[i].texts[j]||
+             !results.querySelector('.dpm-source-preview-title')?.textContent.includes('SHA-256 совпадает'))
+            throw Error('Read-only source preview mismatch');
+          if(editor.value!==editorSnapshot||document.querySelector('#tabs').textContent!==tabs)
+            throw Error('Source preview changed editor');
+        }
       }
       pick.click();await wait(()=>!inventory.disabled&&selected.textContent==='inventory-stale','Stale chooser');
       inventory.click();await wait(()=>!inventory.disabled&&status.className==='error','Stale lock refusal');
@@ -678,9 +733,35 @@ async function smokeProjectInventory(){
       toggle.click();if(!panel.hidden||!inventory.disabled)throw Error('Inventory close failed');
     })()`);
     if(smokeSelections.length)throw Error('Inventory chooser sequence incomplete');
+    // Pick a valid V3 project, then deliberately mutate a different module
+    // in the smoke fixture before requesting preview of unchanged main.dur.
+    // The entire previously verified inventory must now be rejected.
+    smokeSelections=[{canceled:false,filePaths:[previewStale.folder]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const toggle=document.querySelector('#dpmToggle'),profile=document.querySelector('#dpmProfile');
+      const pick=document.querySelector('#dpmPick'),inventory=document.querySelector('#dpmInventory');
+      const status=document.querySelector('#dpmStatus'),selected=document.querySelector('#dpmSelected');
+      const wait=async(pred)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(status.textContent);};
+      toggle.click();profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+      pick.click();await wait(()=>!inventory.disabled&&selected.textContent==='preview-stale');
+      inventory.click();await wait(()=>!inventory.disabled&&status.className==='ok');
+    })()`);
+    const changed=path.join(previewStale.folder,'alpha.dur'),newSource='int answer(){return 41;}\n';
+    await fs.writeFile(changed,newSource);
+    original.find(row=>row[0]===changed)[1]=newSource; // deliberate test-only mutation
+    await win.webContents.executeJavaScript(`(async()=>{
+      const results=document.querySelector('#dpmResults'),inventory=document.querySelector('#dpmInventory'),status=document.querySelector('#dpmStatus');
+      const preview=results.querySelector('.dpm-preview-button');if(!preview)throw Error('Preview control missing');
+      preview.click();
+      for(let i=0;i<200&&inventory.disabled;i++)await new Promise(r=>setTimeout(r,100));
+      if(inventory.disabled||status.className!=='error'||results.textContent)throw Error('Stale preview exposed source or retained inventory');
+      document.querySelector('#dpmToggle').click();
+    })()`);
+    if(smokeSelections.length)throw Error('Preview stale chooser sequence incomplete');
+
     for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Inventory wrote project input');
     for(const [folder,names] of folders)if((await fs.readdir(folder)).sort().join(',')!==names)throw Error('Inventory created files');
-  }finally{smokeSelections=null;testSelection=null;await fs.rm(temp,{recursive:true,force:true});}
+  }finally{smokeSelections=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
 let phase = 'ready';
 const notes = [];
@@ -922,7 +1003,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-inventory' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-preview' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

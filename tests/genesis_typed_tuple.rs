@@ -63,7 +63,7 @@ fn refuse_unsupported_tuple_storage_and_original_type_errors() {
     for s in [
         "int main(){Tuple<int,bool> t=(true,1);return 0;}",
         "int main(){Tuple<int> t=(1,);return t.1;}",
-        "int main(){Tuple<Tuple<int>,bool> t=((1,),true);return 0;}",
+        "int main(){Tuple<Tuple<Tuple<Tuple<int>>>> t=((((1,),),),);return 0;}",
         "int main(){Tuple<int,char> t=(1,'a');return 0;}",
         "int main(){mut Tuple<int> t=(1,);return t.0;}",
         "int main(){Tuple<int> t=(1,);Tuple<int> u=t;return u.0;}",
@@ -79,5 +79,71 @@ fn refuse_unsupported_tuple_storage_and_original_type_errors() {
         "int main(){Tuple<bool> t=(false && true,);if(t.0){return 1;}else{return 0;}}",
     ] {
         assert!(ir::lower(s).is_err(), "admitted unsupported tuple: {s}");
+    }
+}
+
+#[test]
+fn nested_named_projections_and_scalar_flattening() {
+    let source = "int twice(int x){return x+x;} int main(){Tuple<Tuple<int,bool>,Tuple<Tuple<bool,int>,int>> t=((twice(10),true),((false,21),1));Tuple<Tuple<int,bool>,int> u=((t.0.0+t.1.0.1,t.0.1),t.1.1);if(u.0.1&&!t.1.0.0){return u.0.0+u.1;}else{return 0;}}";
+    let scalar = "int twice(int x){return x+x;} int main(){int a=twice(10);bool b=true;bool c=false;int d=21;int e=1;int f=a+d;bool g=b;int h=e;if(g&&!c){return f+h;}else{return 0;}}";
+    assert!(durc::next::check(source).is_ok());
+    let m = ir::lower(source).unwrap();
+    let n = ir::lower(scalar).unwrap();
+    for (x, y) in m.functions.iter().zip(n.functions.iter()) {
+        assert_eq!(
+            (&x.name, &x.params, x.ret, &x.ops),
+            (&y.name, &y.params, y.ret, &y.ops)
+        );
+    }
+    assert_eq!(m, ir::decode(&m.encode()).unwrap());
+    assert_eq!(run(source), vm::Outcome::Value(vm::Value::Int(42)));
+}
+#[test]
+fn nested_depth_first_evaluation_and_bounds() {
+    for (s, k) in [
+        (
+            "int main(){Tuple<Tuple<int>,int> t=((1/0,),9223372036854775807+1);return 42;}",
+            vm::TrapKind::DivisionByZero,
+        ),
+        (
+            "int main(){Tuple<int,Tuple<int>> t=(9223372036854775807+1,(1/0,));return 42;}",
+            vm::TrapKind::Overflow,
+        ),
+    ] {
+        assert!(durc::next::check(s).is_ok());
+        let vm::Outcome::Trap(t) = run(s) else {
+            panic!("lost nested leaf trap")
+        };
+        assert_eq!(t.kind, k);
+    }
+    let group_type = "Tuple<int,int,int,int,int,int,int,int>";
+    let group_value = "(1,2,3,4,5,6,7,42)";
+    let types = [group_type; 4].join(",");
+    let values = [group_value; 4].join(",");
+    let max = format!("int main(){{Tuple<{types}> t=({values});return t.3.7;}}");
+    assert!(durc::next::check(&max).is_ok());
+    assert_eq!(run(&max), vm::Outcome::Value(vm::Value::Int(42)));
+    let excess = format!("int main(){{Tuple<{types},int> t=({values},0);return t.3.7;}}");
+    assert!(durc::next::check(&excess).is_ok());
+    assert!(ir::lower(&excess).unwrap_err().contains("leaf bound"));
+    let depth4 = "int main(){Tuple<Tuple<Tuple<Tuple<int>>>> t=((((1,),),),);return t.0.0.0.0;}";
+    assert!(ir::lower(depth4).is_err());
+}
+#[test]
+fn nested_aggregate_escape_or_shape_invalid_refused() {
+    for s in [
+        "int main(){Tuple<Tuple<int>,bool> t=((1,),true);Tuple<int> a=t.0;return a.0;}",
+        "int main(){Tuple<Tuple<int>,bool> t=((1,),true);Tuple<Tuple<int>,bool> a=(t.0,t.1);return a.0.0;}",
+        "int main(){Tuple<Tuple<int>,bool> t=((1,),true);return t.0;}",
+        "int main(){Tuple<Tuple<int>,bool> t=((1,),true);return t.0.1;}",
+        "int main(){Tuple<Tuple<int>,bool> t=((true,),true);return 0;}",
+        "int main(){Tuple<Tuple<int>,bool> t=((1,),true);return ((1,),false).0.0;}",
+        "int main(){int genesis_tuple_1_0_0=1;Tuple<Tuple<int>,bool> t=((1,),true);return t.0.0;}",
+        "int main(){Tuple<Tuple<int>,bool> t=((1,),true);if(true){return t.0.0;}else{Tuple<int> a=t.0;return a.0;}}",
+    ] {
+        assert!(
+            ir::lower(s).is_err(),
+            "admitted unsupported nested tuple {s}"
+        );
     }
 }

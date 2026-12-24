@@ -1,0 +1,89 @@
+//! LLVM-text backend for the bounded Genesis scalar profile.
+//! Source types and operation ordering come from Genesis IR, not host C arithmetic.
+use super::genesis::{Module, Op};
+use std::fmt::Write;
+
+/// Fixed object families; no arbitrary target triple, raw LLVM, or compiler flags.
+pub fn triple(target: &str) -> Result<&'static str, String> {
+    match target {
+        "arm64-macos" | "arm64-apple-macosx11.0.0" => Ok("arm64-apple-macosx11.0.0"),
+        "arm64-linux" | "aarch64-unknown-linux-gnu" => Ok("aarch64-unknown-linux-gnu"),
+        "x86_64-linux" | "x86_64-unknown-linux-gnu" => Ok("x86_64-unknown-linux-gnu"),
+        _ => Err("Turbo: unsupported target; use arm64-macos, arm64-linux, or x86_64-linux".into()),
+    }
+}
+
+fn name_ok(name: &str) -> bool {
+    let mut b = name.bytes();
+    matches!(b.next(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
+        && b.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// Each C ABI entry returns 0 and initializes *out, or 1 on signed overflow
+/// without writing *out. The caller supplies one valid aligned writable i64.
+pub fn emit(module: &Module, target: &str) -> Result<String, String> {
+    module.validate()?;
+    let target = triple(target)?;
+    let mut s = format!(
+        "; DUR Genesis Turbo v1\nsource_filename = \"genesis\"\ntarget triple = \"{target}\"\n\n"
+    );
+    for i in ["sadd", "ssub", "smul"] {
+        writeln!(
+            s,
+            "declare {{ i64, i1 }} @llvm.{i}.with.overflow.i64(i64, i64)"
+        )
+        .unwrap();
+    }
+    for f in &module.functions {
+        if !name_ok(&f.name) {
+            return Err("Turbo: unsupported LLVM identifier".into());
+        }
+        let mut args = (0..f.params.len())
+            .map(|i| format!("i64 %a{i}"))
+            .collect::<Vec<_>>();
+        args.push("ptr %out".into());
+        writeln!(
+            s,
+            "\ndefine i32 @dur3_{}({}) {{\nentry:",
+            f.name,
+            args.join(", ")
+        )
+        .unwrap();
+        let mut stack = Vec::<String>::new();
+        let mut checked = false;
+        for (i, op) in f.ops.iter().enumerate() {
+            match op {
+                Op::Const(v) => stack.push(v.to_string()),
+                Op::Arg(j) if *j < f.params.len() => stack.push(format!("%a{j}")),
+                Op::Arg(_) => return Err("Turbo: argument index out of bounds".into()),
+                Op::Add | Op::Sub | Op::Mul | Op::Neg => {
+                    let right = stack.pop().ok_or("Turbo: missing operand")?;
+                    let (intr, left) = match op {
+                        Op::Neg => ("ssub", "0".into()),
+                        Op::Add => ("sadd", stack.pop().ok_or("Turbo: missing lhs")?),
+                        Op::Sub => ("ssub", stack.pop().ok_or("Turbo: missing lhs")?),
+                        Op::Mul => ("smul", stack.pop().ok_or("Turbo: missing lhs")?),
+                        _ => unreachable!(),
+                    };
+                    writeln!(s, "  %p{i} = call {{ i64, i1 }} @llvm.{intr}.with.overflow.i64(i64 {left}, i64 {right})\n  %of{i} = extractvalue {{ i64, i1 }} %p{i}, 1\n  br i1 %of{i}, label %overflow, label %ok{i}\nok{i}:\n  %v{i} = extractvalue {{ i64, i1 }} %p{i}, 0").unwrap();
+                    stack.push(format!("%v{i}"));
+                    checked = true;
+                }
+            }
+        }
+        if stack.len() != 1 {
+            return Err("Turbo: expression must produce exactly one value".into());
+        }
+        writeln!(
+            s,
+            "  store i64 {}, ptr %out, align 8\n  ret i32 0",
+            stack[0]
+        )
+        .unwrap();
+        if checked {
+            s.push_str("overflow:\n  ret i32 1\n");
+        }
+        s.push_str("}\n");
+    }
+    Ok(s)
+}

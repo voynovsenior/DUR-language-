@@ -1,0 +1,14 @@
+DURIR 1 i64-checked
+fn cube 59 68 x
+arg 0
+arg 0
+mul
+arg 0
+mul
+end
+fn identity 29 30 x
+arg 0
+end
+fn main 92 94
+const 42
+end

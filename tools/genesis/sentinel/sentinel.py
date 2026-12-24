@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Independent, bounded translation validator. Does not execute input code."""
+import argparse
+import hashlib
+import json
+import os
+import stat
+import re
+import struct
+import sys
+from pathlib import Path
+
+PROFILE = "dur3-leaf-copy-macho-arm64-v1"
+MASK = 2**64 - 1
+MAX_OBJECT = 16 * 1024 * 1024
+MAX_IR = 262144
+MAX_SOURCE = 65536
+MAX_COMMANDS = 1024
+MAX_SECTIONS = 256
+MAX_SYMBOLS = 32768
+MAX_SYMBOL_NAME = 1024
+
+
+class Unknown(ValueError):
+    def __init__(self, message, offset=None):
+        super().__init__(message)
+        self.offset = offset
+
+
+def require(ok, message, offset=None):
+    if not ok:
+        raise Unknown(message, offset)
+
+
+def part(b, off, size):
+    require(0 <= off <= len(b) and 0 <= size <= len(b) - off, "truncated object range")
+    return b[off:off+size]
+
+
+def unpack(fmt, buf, off=0):
+    return struct.unpack("<"+fmt, part(buf, off, struct.calcsize("<"+fmt)))
+
+
+def zname(table, off):
+    require(0 <= off < len(table), "invalid string-table index")
+    end = table.find(b"\0", off, off+MAX_SYMBOL_NAME+1)
+    require(end >= 0, "unterminated or oversized symbol name")
+    return table[off:end]
+
+
+def function_bytes(b, name):
+    magic, cpu, subtype, kind, ncmds, cmdlen, flags, reserved = unpack("8I", b)
+    require((magic,cpu,subtype,kind,reserved) == (0xfeedfacf,0x0100000c,0,1,0),
+            "requires a thin little-endian baseline ARM64 Mach-O relocatable object")
+    require(len(b) <= MAX_OBJECT and ncmds <= MAX_COMMANDS, "object metadata exceeds profile limits")
+    commands = part(b, 32, cmdlen)
+    pos = 0
+    sections = []
+    symtab = None
+    for _ in range(ncmds):
+        tag, size = unpack("II", commands, pos)
+        require(size >= 8 and size % 8 == 0, "malformed load command")
+        cmd = part(commands, pos, size)
+        if tag == 0x19:
+            n, = unpack("I", cmd, 64)
+            require(size == 72+80*n and len(sections)+n<=MAX_SECTIONS, "invalid or oversized segment section count")
+            for j in range(n):
+                s = 72+j*80
+                nm, seg, addr, length, off, align, reloff, nr, sf = unpack("16s16sQQIIIII", cmd, s)
+                sections.append((nm.rstrip(b'\0'), seg.rstrip(b'\0'), addr, length, off, nr, sf))
+        elif tag == 2:
+            require(symtab is None and size == 24, "invalid or duplicate symbol table")
+            symtab = unpack("4I", cmd, 8)
+        pos += size
+    require(pos == cmdlen and symtab is not None, "malformed commands or missing symbols")
+    symoff, nsyms, stroff, strlen = symtab
+    require(nsyms <= MAX_SYMBOLS, "symbol count exceeds profile limit")
+    entries = part(b, symoff, nsyms*16)
+    strings = part(b, stroff, strlen)
+    want = ("_dur3_"+name).encode("ascii")
+    symbols = [(zname(strings, ix), typ, sec, desc, value)
+               for ix,typ,sec,desc,value in struct.iter_unpack("<IBBHQ", entries)]
+    matches = [s for s in symbols if s[0] == want]
+    require(len(matches)==1, "expected exactly one matching external symbol")
+    _, typ, sec, desc, value = matches[0]
+    require(typ == 0xf and desc == 0 and 1 <= sec <= len(sections), "unsupported symbol linkage")
+    nm, seg, addr, length, off, nr, sf = sections[sec-1]
+    require((nm, seg)==(b"__text", b"__TEXT") and sf & 0x80000000 and not sf & 0xff and nr==0,
+            "requires regular pure-instruction __TEXT,__text with no relocations")
+    section = part(b, off, length)
+    start = value-addr
+    require(0 <= start < length and start%4==0, "invalid symbol start")
+    # No branches are accepted. Stop exactly at the first return, never scan
+    # into the next symbol to find a missing terminator.
+    following = [v-addr for _,t,k,d,v in symbols if t & 0xe == 0xe and k == sec and v>value]
+    end = min([length, *following])
+    return section[start:end], off+start
+
+
+def target(ir, name):
+    require(0 < len(ir) <= MAX_IR and ir.endswith(b"\n"), "invalid IR size or terminator")
+    lines = ir[:-1].decode("ascii").split("\n")
+    require(lines[0] == "DURIR 1 i64-checked", "unknown IR profile")
+    i, fn_count, prev, found, has_main = 1, 0, "", None, False
+    while i < len(lines):
+        h = lines[i].split(" ")
+        i += 1
+        require(4 <= len(h) <= 20 and h[0] == "fn", "invalid function signature")
+        fn_count += 1
+        params = h[4:]
+        require(fn_count <= 128 and h[1] > prev and len(set(params)) == len(params)
+                and all(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,127}",x) for x in [h[1], *params]),
+                "invalid function or parameter names")
+        prev = h[1]
+        if h[1] == "main":
+            has_main = True
+            require(not params, "main has parameters")
+        require(all(re.fullmatch(r"0|[1-9][0-9]{0,4}", n) for n in h[2:4]), "invalid source span")
+        span = list(map(int,h[2:4]))
+        require(span[0] < span[1] <= 65536, "invalid source span")
+        depth, num, expr = 0, 0, None
+        while i<len(lines) and lines[i]!="end":
+            row=lines[i]; i+=1; num+=1
+            require(num<=4096, "IR function too long")
+            if row in ("add","sub","mul","neg"):
+                needed=1 if row=="neg" else 2
+                require(depth>=needed, "IR stack underflow")
+                depth-=needed-1
+            else:
+                m = re.fullmatch(r"(arg|const) (0|-?[1-9][0-9]{0,18})",row)
+                require(m, "unknown or malformed IR instruction")
+                op,n=m[1],int(m[2])
+                require(0<=n<len(params) if op=="arg" else -(1<<63)<=n<(1<<63),
+                        "operand outside profile")
+                depth+=1
+                expr=(op,n if op=="arg" else n & MASK)
+        require(depth==1 and i<len(lines), "invalid or unterminated IR function")
+        i+=1
+        if h[1]==name:
+            require(len(params)<=7 and num==1, "only single-op leaves with <=7 args supported")
+            found=len(params),expr,span
+    require(has_main and found, "missing main or requested function")
+    return found
+
+
+def verify(code, count, expected):
+    regs = {i:("arg",i) for i in range(count)}
+    regs[count] = ("out",)
+    store = None
+    def read(r):
+        return ("const",0) if r==31 else regs.get(r)
+    for off in range(0, min(len(code), 128), 4):
+        w, = unpack("I", code, off)
+        rd = w & 31
+        if w == 0xd65f03c0:  # RET X30; no other return register allowed
+            require(store is not None, "return before output written", off)
+            require(store[0] == expected, "stored value not proven equal to DURIR result", store[1])
+            require(read(0) is not None and read(0)[0]=="const" and read(0)[1] & 0xffffffff == 0,
+                    "success status not established", off)
+            return off+4
+        if w & 0xffc00000 == 0xf9000000:  # STR Xt,[Xn,#imm12*8]
+            rn=(w>>5)&31
+            require(read(rn)==("out",) and (w>>10)&4095==0 and store is None,
+                    "unexpected memory address or duplicate store", off)
+            require(read(rd) is not None and read(rd)[0] in ("arg","const"), "unproven store data", off)
+            store=(read(rd), off)
+            continue
+        require(rd<=15, "writes outside allowed volatile registers x0..x15", off)
+        if w == 0x2a1f03e0:  # MOV W0,WZR
+            value=("const",0)
+        elif w & 0xffe0ffe0 == 0xaa0003e0:  # MOV Xd,Xm = ORR Xd,XZR,Xm
+            value=read((w>>16)&31)
+            require(value is not None, "unknown MOV source", off)
+        elif w & 0x7f800000 in (0x52800000,0x12800000,0x72800000):  # MOVZ/N/K
+            width=64 if w>>31 else 32
+            shift=16*((w>>21)&3)
+            require(shift<width, "invalid wide move shift", off)
+            imm=(w>>5)&65535
+            opc=(w>>29)&3
+            if opc==2:
+                val=imm<<shift
+            elif opc==0:
+                val=~(imm<<shift)
+            else:
+                prev=read(rd)
+                require(prev is not None and prev[0]=="const", "unknown wide move operand", off)
+                val=(prev[1]&~(65535<<shift)) | (imm<<shift)
+            value=("const", val & ((1<<width)-1))
+        else:
+            raise Unknown("instruction outside proof profile: 0x%08x"%w,off)
+        regs[rd]=value
+    raise Unknown("missing RET within function/proof bound")
+
+
+def result_base(name):
+    return {"profile":PROFILE, "scope":"DURIR to object function, not source lowering, linker or full program",
+            "symbol":"_dur3_"+name, "status":"UNVERIFIED"}
+
+
+def check(ir, obj, name, source=None):
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    r=result_base(name)
+    base=None
+    try:
+        # Apply resource bounds before even hashing in-memory input.
+        require(len(ir) <= MAX_IR, "IR exceeds size limit")
+        require(len(obj) <= MAX_OBJECT, "object exceeds size limit")
+        require(source is None or len(source) <= MAX_SOURCE, "source exceeds size limit")
+        r.update(ir_sha256=digest(ir),object_sha256=digest(obj))
+        if source is not None:
+            r["source_sha256"]=digest(source)
+        count, expected, span = target(ir,name)
+        r["source_span"]=span
+        if source is not None:
+            require(span[1] <= len(source), "source span exceeds supplied source")
+        code,base=function_bytes(obj,name)
+        size=verify(code,count,expected)
+        r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size)
+    except (Unknown,UnicodeError) as e:
+        r["reason"]=str(e)
+        if getattr(e,'offset',None) is not None:
+            r["instruction_offset"]=e.offset
+            r["object_offset"]=base+e.offset
+    return r
+
+
+def read_bounded(path, limit, label):
+    # Refuse non-regular input. O_NONBLOCK avoids blocking opening FIFOs;
+    # fstat applies to the actual opened handle, not a racy pathname check.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+        st=os.fstat(f.fileno())
+        require(stat.S_ISREG(st.st_mode), label+" must be a regular file")
+        require(st.st_size <= limit, label+" exceeds size limit")
+        data=f.read(limit+1)
+        require(len(data) <= limit, label+" exceeds size limit")
+        return data
+
+
+def check_files(ir_path, object_path, name, source_path=None):
+    try:
+        return check(read_bounded(ir_path, MAX_IR, "IR"),
+                     read_bounded(object_path, MAX_OBJECT, "object"),name,
+                     read_bounded(source_path, MAX_SOURCE, "source") if source_path is not None else None)
+    except (OSError, Unknown) as e:
+        r=result_base(name)
+        r["reason"]=str(e)
+        return r
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("ir",type=Path); p.add_argument("object",type=Path); p.add_argument("function")
+    p.add_argument("--source",type=Path)
+    a=p.parse_args()
+    result=check_files(a.ir,a.object,a.function,a.source)
+    print(json.dumps(result,sort_keys=True)); sys.exit(0 if result["status"]=="VERIFIED_LEAF" else 2)

@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#[path = "support/genesis_cli.rs"]
+mod genesis_cli;
 #[path = "support/ledger214.rs"]
 mod ledger214;
 #[path = "support/transaction214.rs"]
@@ -51,7 +53,18 @@ fn run_dur2(input: &str, fuel: u64) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    // New Genesis routes are opt-in. Existing VM/ledger commands are unaffected.
+    if let Some(first) = args.first_mut() {
+        match first.as_str() {
+            "convert" => return genesis_cli::run(&args).map_err(Into::into),
+            "genesis-ir" | "genesis-llvm" => {
+                *first = first.trim_start_matches("genesis-").to_owned();
+                return genesis_cli::run(&args).map_err(Into::into);
+            }
+            _ => {}
+        }
+    }
     match args.as_slice() {
         [cmd] if cmd == "--version" => println!("DUR {}", env!("CARGO_PKG_VERSION")),
         [cmd] if cmd == "--suite-version" => println!("{}", durc::SUITE_VERSION),
@@ -143,7 +156,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "usage: dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur run-dur3-args-v1 PROGRAM.durb STATE_IN.d3s ARGS_IN.d3s NEW_STATE.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur import-dur3-state-text INPUT.d3t NEW.d3s | dur export-dur3-state-text INPUT.d3s NEW.d3t | dur make-dur3-batch NEW.d3b FUEL PROGRAM.durb [FUEL PROGRAM.durb ...] | dur run-dur3-batch INPUT.d3b INPUT.d3s NEW.d3s | dur run-dur3-batch-args-v1 INPUT.d3b STATE_IN.d3s ARGS_IN.d3s NEW_STATE.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version | dur --protocol-json"
+                "usage: dur convert FILE.dur --to c|rust [--out NEW_FILE] | dur genesis-ir FILE.dur [--out NEW.durir] | dur genesis-llvm FILE.dur --target TARGET [--out NEW.ll] | dur check FILE.dur | dur build FILE.dur FILE.durb | dur check-flow FILE.dur | dur build-flow FILE.dur FILE.durb | dur check-loop FILE.dur | dur build-loop FILE.dur FILE.durb | dur check-transaction FILE.dur | dur build-transaction FILE.dur FILE.durb | dur verify FILE.durb | dur run FILE.durb [--fuel N] | dur run-dur2-v1 FILE.durb [--fuel N] | dur run-dur3-v1 PROGRAM.durb STATE_IN.d3s STATE_OUT.d3s [--fuel N] | dur run-dur3-args-v1 PROGRAM.durb STATE_IN.d3s ARGS_IN.d3s NEW_STATE.d3s [--fuel N] | dur make-dur3-state STATE_OUT.d3s [I64...] | dur inspect-dur3-state STATE_IN.d3s | dur import-dur3-state-text INPUT.d3t NEW.d3s | dur export-dur3-state-text INPUT.d3s NEW.d3t | dur make-dur3-batch NEW.d3b FUEL PROGRAM.durb [FUEL PROGRAM.durb ...] | dur run-dur3-batch INPUT.d3b INPUT.d3s NEW.d3s | dur run-dur3-batch-args-v1 INPUT.d3b STATE_IN.d3s ARGS_IN.d3s NEW_STATE.d3s | dur ledger-replay STATE.dls BATCH.dlt NEW_STATE.dls | dur --version | dur --suite-version | dur --protocol-json"
                     .into(),
             )
         }

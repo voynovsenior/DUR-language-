@@ -1,0 +1,9 @@
+int identity(int a) { return a; }
+int constant() { return 42; }
+int sum(int a, int b) { return a + b; }
+int difference(int a, int b) { return a - b; }
+int product(int a, int b) { return a * b; }
+int opposite(int a) { return -a; }
+int nested(int a, int b) { return (a + b) * (a - b); }
+int cancel(int a, int b) { return (a + b) - b; }
+int main() { return 7; }

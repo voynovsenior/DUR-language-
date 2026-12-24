@@ -1,0 +1,29 @@
+# Turbo: first Genesis LLVM object path
+
+`dur-genesis llvm INPUT.dur --target arm64-macos --out example.ll` writes standalone LLVM IR. LLVM is not required on the machine that runs this command. To additionally verify the LLVM module and lower it to a real relocatable object, install the LLVM tools **opt** and **llc** (tested on 19.1.7):
+
+```sh
+python3 tools/genesis/llvm/build_object.py tools/genesis/llvm/fixture.dur \
+    --dur target/debug/dur-genesis --target arm64-macos --out fixture.o
+```
+
+Use `--llvm-bin /path/to/llvm/bin` if the installation is not in PATH. Options are `arm64-macos` (Mach-O/macOS 11 deployment target), `arm64-linux` and `x86_64-linux` (ELF). This is an object generator, not an installer or platform SDK. It does not sign, link or launch the output. Existing destinations are never overwritten. Only module input accepted by the Genesis parser/IR verifier reaches LLVM; no free-form flags/shell are involved.
+
+C ABI: a DUR `int sum(int a,int b)` becomes
+`int32_t dur3_sum(int64_t a, int64_t b, int64_t *out);`. `out` must point to a valid writable, 8-byte aligned integer, even if the caller expects overflow. The caller owns its storage. On success the status is 0 and `*out` holds the answer. Checked operations branch to return 1 on overflow (including unary negation of the minimum value); failure does not store to `out`. No runtime library, IO or callbacks are needed for this profile.
+
+```sh
+python3 tools/genesis/llvm/smoke.py --dur target/debug/dur-genesis
+```
+
+Smoke verifies LLVM modules, checks three platform object headers, then links and executes the current host object (Linux x86_64/ARM64 or Darwin ARM64) against a Python arbitrary-precision oracle. Results from other targets are strictly cross-compilation, not hardware execution. LLVM's IR verifier checks well-formedness, **not** semantic equivalence, memory safety of a caller, or absence of LLVM bugs. A `.o` alone is not certified.
+
+ARM64 Linux can also run independently of native x86-64 ABI checks, without a Linux sysroot or libc. After building `arm64-linux.o` from the supplied fixture:
+
+```sh
+llvm-mc -triple=aarch64-unknown-linux-gnu -filetype=obj tools/genesis/llvm/arm64_linux_probe.s -o probe.o
+ld.lld -m aarch64linux -static -e _start probe.o arm64-linux.o -o probe-arm64-linux
+qemu-aarch64 ./probe-arm64-linux
+```
+
+Exit 0 means four direct call-and-check cases passed: multiply, minimum negation overflow, an overflowing intermediate which would otherwise cancel, and a nested expression. A nonzero exit identifies the first failing case (1–4). This is Linux userspace emulation, not macOS or physical M5 execution.

@@ -101,10 +101,7 @@ fn signed_shift_exports_via_dur_convert() {
                         ][..],
                     )
                 } else {
-                    (
-                        "rustc",
-                        &["-Copt-level=2", "-Dwarnings"][..],
-                    )
+                    ("rustc", &["-Copt-level=2", "-Dwarnings"][..])
                 };
                 let compile = Command::new(compiler)
                     .args(flags)
@@ -141,8 +138,8 @@ fn malformed_shift_ir_refused_and_source_only_shifts_rejected() {
     }
     for op in ["<<", ">>"] {
         let c = format!("#include <stdint.h>\nint64_t main(void) {{ return 1 {op} 2; }}");
-        let rust = format!("fn main()->i64 {{ 1i64 {op} 2i64 }}");
-        let python = format!("def main() -> int:\n    return 1 {op} 2\n");
+        let rust = format!("fn main()->i64 {{ 1i64 {op} 64i64 }}");
+        let python = format!("def main() -> int:\n    return 1 {op} 64\n");
         assert!(durc::next::genesis_import_c::import_c(&c).is_err());
         assert!(durc::next::genesis_import_rust::import_rust(&rust).is_err());
         assert!(durc::next::genesis_import_python::import_python(&python).is_err());

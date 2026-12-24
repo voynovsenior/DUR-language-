@@ -153,9 +153,9 @@ def qualify(binary,reference=None,cc="cc",rustc="rustc",baseline_only=False):
         # Foreign source-only imports do not silently map ordinary shift semantics.
         for lang,text in [
             ("c","int64_t main(void){return -1 << 2;}"),("c","int64_t main(void){return 1 >> 64;}"),
-            ("rust","fn main()->i64{1i64<<2i64}"),("rust","fn main()->i64{1i64.checked_shl(2i64).unwrap()}"),
-            ("python","def main() -> int:\n    return 1 << 2\n"),
-            ("python","def main() -> int:\n    return -1 >> 2\n"),
+            ("rust","fn main()->i64{1i64<<64i64}"),("rust","fn main()->i64{1i64.checked_shl(2i64).unwrap()}"),
+            ("python","def main() -> int:\n    return 1 << 64\n"),
+            ("python","def main() -> int:\n    return -1 >> -1\n"),
         ]:
             foreign=root/("foreign."+{"c":"c","rust":"rs","python":"py"}[lang]); foreign.write_text(text)
             dest=root/"refused.dur"

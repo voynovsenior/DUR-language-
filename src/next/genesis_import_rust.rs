@@ -3,6 +3,7 @@
 //! arithmetic has build-profile-dependent behavior and is not translated.
 //! Ordinary i64 bitwise operations are total and admitted in Rust precedence.
 use super::genesis;
+use super::genesis_import_shift::safe_literal_shift;
 use std::collections::BTreeSet;
 
 const MAX_SOURCE: usize = 65_536;
@@ -51,7 +52,7 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
             continue;
         } else if matches!(
             bytes.get(at..at + 2),
-            Some(b"->" | b"==" | b"!=" | b"<=" | b">=" | b"&&" | b"||")
+            Some(b"->" | b"==" | b"!=" | b"<=" | b">=" | b"&&" | b"||" | b"<<" | b">>")
         ) {
             at += 2;
         } else if b"(){}:,.;=<>-&|^!".contains(&ch) {
@@ -153,9 +154,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Rust binding power (highest to lowest): postfix, unary, &, ^, |,
-    /// comparison. Comparisons are separately admitted only as if conditions.
-    /// This accepts only total bitwise i64 operations, not logical ops, refs,
-    /// shifts, ordinary arithmetic or compound assignments.
+    /// comparison. Proven signed-literal shifts bind above &, ^, |.
+    /// Comparisons/logical operators are separately admitted only in if
+    /// conditions. Refs, dynamic shifts and unchecked arithmetic are rejected.
     fn bitwise(&mut self, depth: usize, minimum: u8) -> R<String> {
         if depth >= MAX_NESTING {
             return Err(self.error("expression nesting limit exceeded"));
@@ -167,6 +168,7 @@ impl<'a> Parser<'a> {
                 "|" => 1,
                 "^" => 2,
                 "&" => 3,
+                "<<" | ">>" => 4,
                 _ => break,
             };
             if priority < minimum {
@@ -176,6 +178,11 @@ impl<'a> Parser<'a> {
             // Each operator is left associative. RHS recursion is bounded by
             // this precedence ladder; parentheses separately consume depth.
             let rhs = self.bitwise(depth + 1, priority + 1)?;
+            if matches!(op, "<<" | ">>") && !safe_literal_shift(&lhs, &rhs, op) {
+                return Err(self.error(
+                    "shift requires two signed i64 literals, valid count and signed result",
+                ));
+            }
             if lhs.len() + rhs.len() + 5 > MAX_SOURCE {
                 return Err(self.error("translated expression exceeds limit"));
             }

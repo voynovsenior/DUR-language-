@@ -188,7 +188,7 @@ fn rejects_truthiness_chains_and_boolean_values() {
                 "1i64 < 2i64 < 3i64",
                 "(1i64 < 2i64) == (3i64 < 4i64)",
                 "(1i64 < 2i64) & (3i64 < 4i64)",
-                "1i64 << 2i64 == 4i64",
+                "1i64 << 64i64 == 4i64",
             ],
         ),
         (
@@ -200,7 +200,7 @@ fn rejects_truthiness_chains_and_boolean_values() {
                 "1 < 2 < 3",
                 "(1 < 2) == (3 < 4)",
                 "(1 < 2) & (3 < 4)",
-                "1 << 2 == 4",
+                "1 << 64 == 4",
             ],
         ),
     ] {

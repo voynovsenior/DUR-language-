@@ -158,6 +158,6 @@ fn unary_underflow_and_out_of_profile_imports_are_refused() {
     }
     assert!(durc::next::genesis_import_c::import_c("int64_t main(){return 3<<7;}").is_err());
     assert!(
-        durc::next::genesis_import_rust::import_rust("fn main() -> i64 { 3i64 << 7i64 }").is_err()
+        durc::next::genesis_import_rust::import_rust("fn main() -> i64 { 3i64 << 64i64 }").is_err()
     );
 }

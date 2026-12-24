@@ -177,11 +177,23 @@ def qualify(binary, examples, cc, rustc):
         record('source_import_ir6_python',wire.startswith(b'DURIR 6 i64-checked') and value(vm(imported),8) and value(vm(imported,'mask',(-1,0)),0))
 
         # Test the real locked project path, not a simulated package manager.
+        for lang,suffix in [('rust','rs'),('python','py')]:
+            dest=wd/f'literal-shift-{lang}.dur'
+            dur('import-source',examples/'import'/f'literal_shift.{suffix}','--from',lang,'--out',dest)
+            record(f'literal shift:{lang}',dur('ir',dest).startswith(b'DURIR 7 i64-checked') and value(vm(dest),42))
         project=wd/'dpm-smoke';dur('new',project)
         dur('project','lock',project);dur('project','check',project)
         dur('project','build',project)
         result=json.loads(dur('project','run',project))
         record('dpm_locked_project',value(result,42) and value(vm(project/'project.durir'),42) and (project/'dur.lock').read_bytes().startswith(b'DURLOCK 1\n'))
+
+        suite=wd/'dpm-suite';dur('new',suite)
+        (suite/'main.dur').write_bytes(b'int test_b(){return 0;} int test_a(){return 7-7;} int main(){return 42;}\n')
+        dur('project','lock',suite)
+        before={p.name:p.read_bytes() for p in suite.iterdir()}
+        report=json.loads(dur('project','test',suite))
+        record('dpm_test_suite',report['profile']=='genesis-project-test-v1' and report['status']=='passed' and report['passed']==2 and report['failed']==0 and [r['name'] for r in report['tests']]==['test_a','test_b'])
+        record('dpm_test_read_only',before=={p.name:p.read_bytes() for p in suite.iterdir()})
 
         # Signed shift counts and range semantics on the exact packaged CLI.
         shift='shift_demo.durir'

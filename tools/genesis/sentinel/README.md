@@ -233,3 +233,48 @@ symbol-prefix truncations, swapped operands/operators, noncanonical wire
 headers and compound declarations. Source replay uses an exact trusted
 compiler snapshot; agreement is necessary but does not independently prove
 the compiler frontend. IR7 aggregate verification is still refused.
+
+## Whole inventory of bounded local leaf results (IR1–7)
+
+The separate `verify_inventory.py` entrypoint accepts canonical IR1–7
+and inventories every declared function; it does not turn unsupported
+profiles into proofs. It snapshots IR, source, object and explicitly
+trusted compiler, invokes the existing source-replay gate **once** and
+requires exact canonical IR bytes before listing any individual leaf.
+A strictly bounded structural name/operation listing is checked in
+full before making any leaf report. Each report retains its actual
+independent `sentinel.check` profile, scope, status and hashes. The
+older IR1-only `verify_module.py` interface is unchanged.
+
+```sh
+python3 tools/genesis/sentinel/verify_inventory.py --dur /path/to/trusted/dur-genesis \
+    program.dur program.durir program.o
+```
+
+| Inventory status | Meaning | Exit |
+| --- | --- | --- |
+| ALL_LEAVES_VERIFIED | Every declared function individually meets a bounded leaf profile | 0 |
+| PARTIALLY_VERIFIED | At least one bounded leaf verified and at least one not verified | 2 |
+| UNVERIFIED | No bounded leaf verified, or input/provenance/structure refused | 2 |
+| SOURCE_IR_MISMATCH | Trusted replay did not exactly reproduce supplied IR; no leaf reports | 3 |
+
+Even ALL_LEAVES_VERIFIED is only a list of individual object-function
+leaf results under their own stated ABI and architecture assumptions.
+It is **not** a whole-program certificate, proof of arbitrary machine
+code, linker correctness, runtime interaction, or additional object
+symbols. Unsupported declarations remain visible as UNVERIFIED. The
+inventory contains no single common machine proof profile: each leaf's
+actual profile and proof scope are retained independently. A compiler
+snapshot is explicitly trusted for source provenance; deleting,
+fabricating or mutating input after snapshotting cannot change the
+bytes used by individual leaf checks. The structural listing is not
+a second complete frontend/type verifier.
+
+Pinned fixture results after genuine replay in the Phase19 integrated
+compiler: IR1 all-leaves 6/6, IR1 mixed profile 2/3, IR3 select 4/5,
+IR5 div/rem 2/3, IR6 direct bitwise 4/5, IR6 composition 7/8, IR7
+direct shifts 2/3. The extra plain main remains unsupported in those
+later profiles. IR2 and IR4 valid canonical modules are listed with no
+positive machine leaf proof. Mutating a shift function reduces IR7 to
+one positive; mutating both yields zero. Changed source, malformed
+inventory and replay mismatch produce no trusted positive reports.

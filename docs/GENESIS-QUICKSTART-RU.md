@@ -321,3 +321,21 @@ SOURCE_IR_MISMATCH. Это не обязательно ошибка компил
 Ответ `42`: при `false && ...` пропущено правое выражение, при `true || ...`
 тоже. Обе ветви тем не менее проверены до выполнения. Литералы
 не означают поддержку самостоятельных булевых переменных в Genesis.
+
+### Тестирование локального проекта
+
+```sh
+./bin/dur-genesis new demo-tests
+cat > demo-tests/main.dur <<'DUR'
+int test_arithmetic(){return 6*7-42;}
+int test_guard(){if(false && 1/0>0){return 1;}else{return 0;}}
+int main(){return 42;}
+DUR
+./bin/dur-genesis project lock demo-tests
+./bin/dur-genesis project test demo-tests
+```
+
+JSON содержит количество успешных и неуспешных тестов и точный расход fuel.
+Команда не запускает `main`, не меняет блокировку и не создаёт выходные
+файлы. Если тест возвращает ненулевое число либо trap, JSON всё равно
+показывает все результаты, а процесс завершится с кодом 1.

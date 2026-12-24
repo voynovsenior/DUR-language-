@@ -20,6 +20,7 @@ const MAX_LOCK: usize = 1024;
 const MAX_SOURCE: usize = 65_536;
 const STARTER: &[u8] = b"int main() { return 42; }\n";
 const FUEL: u64 = 65_536;
+const MAX_TESTS: usize = 32;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 type R<T> = Result<T, String>;
@@ -274,9 +275,8 @@ fn initialize(root: &Path) -> R<String> {
     Ok(format!("Created project {name}\n"))
 }
 
-fn run_report(module: &genesis::Module) -> R<String> {
-    let r = genesis_vm::execute(module, "main", &[], FUEL, 0)?;
-    let outcome = match r.outcome {
+fn outcome_json(outcome: &genesis_vm::Outcome) -> String {
+    match outcome {
         genesis_vm::Outcome::Value(n) => format!(r#""outcome":"returned","value":"{n}""#),
         genesis_vm::Outcome::Trap(t) => {
             let kind = match t.kind {
@@ -292,11 +292,78 @@ fn run_report(module: &genesis::Module) -> R<String> {
                 t.function, t.pc, t.span.0, t.span.1
             )
         }
-    };
+    }
+}
+
+fn run_report(module: &genesis::Module) -> R<String> {
+    let r = genesis_vm::execute(module, "main", &[], FUEL, 0)?;
+    let outcome = outcome_json(&r.outcome);
     Ok(format!(
         r#"{{"profile":"genesis-vm-v1",{outcome},"fuel_used":{},"trace_truncated":{},"trace":[]}}"#,
         r.fuel_used, r.trace_truncated
     ) + "\n")
+}
+
+/// A complete deterministic suite report is separate from command success:
+/// the CLI prints it even when a test returns nonzero or traps.
+pub struct TestSuiteReport {
+    pub json: String,
+    pub passed: bool,
+}
+
+fn suite_report(state: &Snapshot, fuel: u64) -> R<TestSuiteReport> {
+    let tests: Vec<_> = state
+        .module
+        .functions
+        .iter()
+        .filter(|f| f.name.starts_with("test_"))
+        .collect();
+    if tests.is_empty() || tests.len() > MAX_TESTS {
+        return Err(format!("DPM: expected 1..={MAX_TESTS} test_ functions"));
+    }
+    if tests.iter().any(|f| !f.params.is_empty()) {
+        return Err("DPM: every test_ function must be nullary signed int".into());
+    }
+    // Canonical module validation establishes strict function order, names
+    // and signatures before this point. No tests are skipped for failures;
+    // each receives an independent bounded budget, no trace or side effects.
+    let mut entries = Vec::with_capacity(tests.len());
+    let mut passed = 0usize;
+    let mut fuel_used = 0u64;
+    for f in &tests {
+        let r = genesis_vm::execute(&state.module, &f.name, &[], fuel, 0)?;
+        let ok = matches!(r.outcome, genesis_vm::Outcome::Value(0));
+        passed += usize::from(ok);
+        fuel_used = fuel_used
+            .checked_add(r.fuel_used)
+            .ok_or("DPM: suite fuel accounting overflow")?;
+        entries.push(format!(
+            r#"{{"name":"{}","status":"{}",{},"fuel_used":{}}}"#,
+            f.name,
+            if ok { "passed" } else { "failed" },
+            outcome_json(&r.outcome),
+            r.fuel_used
+        ));
+    }
+    let count = tests.len();
+    let failed = count - passed;
+    let all_passed = failed == 0;
+    let json = format!(
+        r#"{{"profile":"genesis-project-test-v1","project":"{}","version":"{}","status":"{}","total":{count},"passed":{passed},"failed":{failed},"max_tests":{MAX_TESTS},"fuel_per_test":{fuel},"fuel_used":{fuel_used},"tests":[{}]}}"#,
+        state.name,
+        state.version,
+        if all_passed { "passed" } else { "failed" },
+        entries.join(",")
+    ) + "\n";
+    Ok(TestSuiteReport {
+        json,
+        passed: all_passed,
+    })
+}
+
+/// Run a locked project's test functions from one admitted source snapshot.
+pub fn test_project(dir: &str) -> R<TestSuiteReport> {
+    suite_report(&locked(&normalized_root(dir)?)?, FUEL)
 }
 
 /// Dispatch only the exact DPM command shapes. Writes never take --out or
@@ -327,7 +394,31 @@ pub fn command(args: &[&str]) -> R<String> {
         }
         ["project", "run", dir] => run_report(&locked(&normalized_root(dir)?)?.module),
         _ => Err(
-            "DPM usage: dur-genesis new DIR | dur-genesis project lock/check/build/run DIR".into(),
+            "DPM usage: dur-genesis new DIR | dur-genesis project lock/check/build/run/test DIR"
+                .into(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn suite_reports_fuel_exhaustion_and_continues() {
+        let module = genesis::lower(
+            "int test_a(){return 1+2;} int test_z(){return 0;} int main(){return 0;}",
+        )
+        .unwrap();
+        let state = Snapshot {
+            name: "suite".into(),
+            version: "0.1.0".into(),
+            ir: module.encode(),
+            module,
+            lock: String::new(),
+        };
+        let r = suite_report(&state, 1).unwrap();
+        assert!(!r.passed);
+        assert!(r.json.contains(r#""kind":"fuel_exhausted""#));
+        assert!(r.json.contains(r#""name":"test_z","status":"passed""#));
     }
 }

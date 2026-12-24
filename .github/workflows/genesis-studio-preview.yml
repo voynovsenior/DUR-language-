@@ -1,7 +1,7 @@
-name: DUR Studio Genesis Boolean native preview
+name: DUR Studio Genesis phase20 native preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase19]
+    branches: [dev/dur-3.0-genesis-phase20]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase19'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase20'
     strategy:
       fail-fast: false
       matrix:

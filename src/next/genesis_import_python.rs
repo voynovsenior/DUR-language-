@@ -2,6 +2,7 @@
 //! the exact-i64 input contract, not a claim about arbitrary Python values.
 //! This parser never evaluates Python or launches an external parser.
 use super::genesis;
+use super::genesis_import_shift::safe_literal_shift;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SOURCE: usize = 65_536;
@@ -57,7 +58,7 @@ fn lines(source: &str) -> R<Vec<Line<'_>>> {
                 }
             } else if matches!(
                 bytes.get(at..at + 2),
-                Some(b"->" | b"==" | b"!=" | b"<=" | b">=")
+                Some(b"->" | b"==" | b"!=" | b"<=" | b">=" | b"<<" | b">>")
             ) {
                 at += 2;
             } else if b"(),:=<>-&|^~".contains(&bytes[at]) {
@@ -183,6 +184,7 @@ impl<'a, 'b> Expr<'a, 'b> {
                 "|" => 1,
                 "^" => 2,
                 "&" => 3,
+                "<<" | ">>" => 4,
                 _ => break,
             };
             if priority < minimum {
@@ -190,6 +192,11 @@ impl<'a, 'b> Expr<'a, 'b> {
             }
             self.at += 1;
             let rhs = self.bitwise(depth + 1, priority + 1)?;
+            if matches!(op, "<<" | ">>") && !safe_literal_shift(&lhs, &rhs, op) {
+                return Err(self.error(
+                    "shift requires two signed i64 literals, valid count and signed result",
+                ));
+            }
             if lhs.len() + rhs.len() + 5 > MAX_SOURCE {
                 return Err(self.error("translated expression exceeds limit"));
             }

@@ -28,7 +28,7 @@ EXAMPLES = {
 BASE = "examples/genesis/"
 SENTINEL = "tools/genesis/sentinel/"
 SENTINEL_PAYLOAD = {
-    SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"README.md",
+    SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"README.md",
     SENTINEL+"proof-divrem.md", SENTINEL+"fixtures/divrem.dur",
     SENTINEL+"fixtures/divrem.durir", SENTINEL+"fixtures/divrem.macho.b64",
     SENTINEL+"proof-bitwise.md", SENTINEL+"fixtures/bitwise.dur",
@@ -39,7 +39,7 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py",
            *(BASE+n+".dur" for n in EXAMPLES), *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -202,12 +202,29 @@ def smoke(data,target):
         dest=root/"python-source-mask.dur"
         run("import-source",root/BASE/"import/mask.py","--from","python","--out",dest)
         check(run("ir",dest).startswith(b"DURIR 6 i64-checked") and json.loads(run("run",dest))["value"]=="8","Python source import IR6")
+        for lang,suffix in [("rust","rs"),("python","py")]:
+            dest=root/f"literal-shift-{lang}.dur"
+            run("import-source",root/BASE/"import"/f"literal_shift.{suffix}","--from",lang,"--out",dest)
+            check(run("ir",dest).startswith(b"DURIR 7 i64-checked") and json.loads(run("run",dest))["value"]=="42",f"safe foreign literal shift {lang}")
         project=root/"dpm-smoke"
         run("new",project);run("project","lock",project);run("project","check",project);run("project","build",project)
         lock=(project/"dur.lock").read_bytes()
         check(lock.startswith(b"DURLOCK 1\n") and json.loads(run("project","run",project))["value"]=="42" and json.loads(run("run",project/"project.durir"))["value"]=="42","Genesis DPM locked project")
         run("project","lock",project,code=1)
         check((project/"dur.lock").read_bytes()==lock,"DPM no-clobber lock")
+        suite=root/"dpm-suite";run("new",suite)
+        (suite/"main.dur").write_bytes(b"int test_b(){return 0;} int test_a(){return 7-7;} int main(){return 42;}\n")
+        run("project","lock",suite)
+        before={p.name:p.read_bytes() for p in suite.iterdir()}
+        report=json.loads(run("project","test",suite))
+        check(report["profile"]=="genesis-project-test-v1" and report["status"]=="passed" and report["passed"]==2 and report["failed"]==0 and [r["name"] for r in report["tests"]]==["test_a","test_b"],"DPM actual test suite")
+        check(before=={p.name:p.read_bytes() for p in suite.iterdir()},"DPM tests read-only")
+        failed=root/"dpm-fail";run("new",failed)
+        (failed/"main.dur").write_bytes(b"int test_a(){return 1;} int test_b(){return 0;} int main(){return 42;}\n")
+        run("project","lock",failed)
+        bad=json.loads(run("project","test",failed,code=1))
+        check(bad["status"]=="failed" and bad["passed"]==1 and bad["failed"]==1 and bad["total"]==2,"DPM failed suite returns nonzero")
+
         shift=root/BASE/"shift_demo.dur"
         for fn,a,b,kind in [("shiftleft","1","63","overflow"),("shiftleft","1","-1","invalid_shift"),("shiftright","-1","64","invalid_shift")]:
             report=json.loads(run("run",shift,"--function",fn,"--arg",a,"--arg",b,"--trace","16"))
@@ -281,6 +298,14 @@ def smoke(data,target):
             changed=bytearray(object_bytes);changed[offset]^=1;obj.write_bytes(changed)
             refused=json.loads(run(*args,exe=sys.executable,code=2))
             check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused and "checked_bytes" not in refused,f"Sentinel rejects modified IR7 {fn}")
+        inventory=root/SENTINEL/"verify_inventory.py"
+        obj.write_bytes(object_bytes)
+        args=[inventory,"--dur",cli,fixture/"shifts.dur",fixture/"shifts.durir",obj]
+        partial=json.loads(run(*args,exe=sys.executable,code=2))
+        check(partial["status"]=="PARTIALLY_VERIFIED" and partial["counts"]=={"total":3,"verified":2,"unverified":1} and partial["source_ir_match"] is True,"inventory honest mixed shift coverage")
+        changed=bytearray(object_bytes);changed[392]^=1;obj.write_bytes(changed)
+        partial=json.loads(run(*args,exe=sys.executable,code=2))
+        check(partial["status"]=="PARTIALLY_VERIFIED" and partial["counts"]=={"total":3,"verified":1,"unverified":2},"inventory refuses altered leaf")
         shield=json.loads(run("shield",source))
         check(shield["max_fuel"]>=json.loads(run("run",source))["fuel_used"],"Shield static bound")
     return n

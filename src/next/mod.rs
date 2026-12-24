@@ -42,6 +42,7 @@ pub mod genesis_shield;
 pub mod genesis_import_c;
 pub mod genesis_import_python;
 pub mod genesis_import_rust;
+mod genesis_import_shift;
 pub mod genesis_project;
 
 use diagnostics::{Failure, Stage};

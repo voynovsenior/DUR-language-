@@ -112,8 +112,8 @@ fn rejects_unsupported_operators_types_and_bounds() {
     for expr in [
         "1i64 && 2i64",
         "1i64 || 2i64",
-        "1i64 << 1i64",
-        "1i64 >> 1i64",
+        "1i64 << 64i64",
+        "1i64 >> -1i64",
         "1i64 & 2i32",
         "1i64 | 2u64",
         "1i64 ^ 2",

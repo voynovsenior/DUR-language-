@@ -24,7 +24,8 @@ def main():
     cli.add_argument("--baseline",type=pathlib.Path,required=True)
     cli.add_argument("--rustc",type=pathlib.Path,required=True)
     a=cli.parse_args()
-    base,candidate,compiler=(p.resolve() for p in (a.baseline,a.candidate,a.rustc))
+    base,candidate=a.baseline.resolve(),a.candidate.resolve()
+    compiler=a.rustc.absolute()
     root=pathlib.Path(__file__).resolve().parents[2]
     fixture=(root/"tests/genesis_typed_import_rust_joins.rs").read_text()
     original=fixture.split('const SOURCE: &str = r#"',1)[1].split('"#;',1)[0]

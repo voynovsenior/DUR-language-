@@ -3,8 +3,11 @@
 //! bool within this closed, pure program, not Python's general truthiness.
 //! Int values are exact signed i64. Python bitwise operations preserve that
 //! domain; ordinary arithmetic is admitted only when each intermediate is
-//! statically proved representable. Dynamic Python arithmetic is refused.
-use super::genesis_typed::{lower, ScalarType};
+//! statically proved representable. Explicit immutable local constants retain
+//! their proof; parameters and call results remain unknown. Python floor
+//! division/remainder is admitted only where it agrees with IR8 truncation.
+//! Shift counts and signed left-shift representability are proved as well.
+use super::genesis_typed::{ScalarType, lower};
 use std::collections::BTreeMap;
 
 const MAX_SOURCE: usize = 65_536;
@@ -51,10 +54,10 @@ fn lines(source: &str) -> R<Vec<Line<'_>>> {
                 }
             } else if matches!(
                 bytes.get(at..at + 2),
-                Some(b"->" | b"==" | b"!=" | b"<=" | b">=")
+                Some(b"->" | b"==" | b"!=" | b"<=" | b">=" | b"//" | b"<<" | b">>")
             ) {
                 at += 2;
-            } else if b"(),:=-+*~&^|<>".contains(&bytes[at]) {
+            } else if b"(),:=-+*~&^|<>%".contains(&bytes[at]) {
                 at += 1;
             } else {
                 return Err(error(
@@ -129,17 +132,27 @@ fn type_name(ty: ScalarType) -> &'static str {
         ScalarType::Int => "int",
     }
 }
+#[derive(Clone, Copy)]
+struct Binding {
+    ty: ScalarType,
+    known: Option<i64>,
+}
+impl Binding {
+    fn parameter(ty: ScalarType) -> Self {
+        Self { ty, known: None }
+    }
+}
 struct Expr<'a, 'b> {
     words: &'b [&'a str],
     at: usize,
     line: usize,
-    scope: &'b BTreeMap<&'a str, ScalarType>,
+    scope: &'b BTreeMap<&'a str, Binding>,
     functions: &'b BTreeMap<&'a str, Signature>,
 }
 impl<'a, 'b> Expr<'a, 'b> {
     fn new(
         line: &'b Line<'a>,
-        scope: &'b BTreeMap<&'a str, ScalarType>,
+        scope: &'b BTreeMap<&'a str, Binding>,
         functions: &'b BTreeMap<&'a str, Signature>,
     ) -> Self {
         Self {
@@ -287,11 +300,16 @@ impl<'a, 'b> Expr<'a, 'b> {
                 sig.ret,
             ));
         }
-        let ty = *self
+        let binding = *self
             .scope
             .get(n)
             .ok_or_else(|| self.error("unbound scalar identifier"))?;
-        Ok(ValueExpr::simple(n, ty))
+        Ok(ValueExpr {
+            text: n.to_owned(),
+            ty: binding.ty,
+            lazy: false,
+            known: binding.known,
+        })
     }
     fn unary(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         self.bounded(depth)?;
@@ -354,6 +372,60 @@ impl<'a, 'b> Expr<'a, 'b> {
                     .ok_or_else(|| self.error("Python literal arithmetic exceeds i64"))?,
                 )
             }
+            "//" | "%" => {
+                let a = l
+                    .known
+                    .ok_or_else(|| self.error("dynamic Python floor division/remainder refused"))?;
+                let b = r
+                    .known
+                    .ok_or_else(|| self.error("dynamic Python floor division/remainder refused"))?;
+                if b == 0 {
+                    return Err(self.error("Python literal division/remainder by zero"));
+                }
+                if a == i64::MIN && b == -1 {
+                    return Err(
+                        self.error("Python MIN/-1 division/remainder differs from checked i64")
+                    );
+                }
+                // Rust's checked division and remainder have the same
+                // truncation-towards-zero semantics as typed IR8. Python's
+                // quotient instead floors; its remainder follows the divisor.
+                // With opposite signs and a nonzero truncating remainder both
+                // operations differ. Refuse rather than silently translate.
+                let q = a
+                    .checked_div(b)
+                    .ok_or_else(|| self.error("Python quotient outside checked i64"))?;
+                let rem = a
+                    .checked_rem(b)
+                    .ok_or_else(|| self.error("Python remainder outside checked i64"))?;
+                if rem != 0 && (a < 0) != (b < 0) {
+                    return Err(
+                        self.error("Python floor division/remainder differs from DUR truncation")
+                    );
+                }
+                Some(if op == "//" { q } else { rem })
+            }
+            "<<" | ">>" => {
+                let a = l
+                    .known
+                    .ok_or_else(|| self.error("dynamic Python shift refused"))?;
+                let b = r
+                    .known
+                    .ok_or_else(|| self.error("dynamic Python shift refused"))?;
+                if !(0..64).contains(&b) {
+                    return Err(self.error("Python shift count outside checked i64 0..63"));
+                }
+                let count = b as u32;
+                // For i64 a and count <=63, the signed i128 mathematical
+                // product cannot overflow i128. The checked narrowing proves
+                // Python's arbitrary-integer left shift has an i64 result.
+                Some(if op == "<<" {
+                    i64::try_from(i128::from(a) << count)
+                        .map_err(|_| self.error("Python left shift exceeds checked i64"))?
+                } else {
+                    a >> count
+                })
+            }
             "&" | "^" | "|" => l.known.zip(r.known).map(|(a, b)| match op {
                 "&" => a & b,
                 "^" => a ^ b,
@@ -362,20 +434,26 @@ impl<'a, 'b> Expr<'a, 'b> {
             _ => return Err(self.error("unsupported integer operator")),
         };
         Ok(ValueExpr {
-            text: format!("({} {op} {})", l.text, r.text),
+            text: format!(
+                "({} {} {})",
+                l.text,
+                if op == "//" { "/" } else { op },
+                r.text
+            ),
             ty: ScalarType::Int,
             lazy: false,
             known,
         })
     }
     fn binary_level(&mut self, depth: usize, allow_lazy: bool, level: usize) -> R<ValueExpr> {
-        // Python precedence from weakest to strongest: | ^ & +,- * unary.
+        // Python precedence from weakest to strongest: | ^ & shifts +,- * // % unary.
         let ops: &[&str] = match level {
             0 => &["|"],
             1 => &["^"],
             2 => &["&"],
-            3 => &["+", "-"],
-            4 => &["*"],
+            3 => &["<<", ">>"],
+            4 => &["+", "-"],
+            5 => &["*", "//", "%"],
             _ => return self.unary(depth, allow_lazy),
         };
         let mut lhs = self.binary_level(depth, allow_lazy, level + 1)?;
@@ -491,7 +569,7 @@ impl<'a> Parser<'a> {
         indent: usize,
         depth: usize,
         ret: ScalarType,
-        scope: &BTreeMap<&'a str, ScalarType>,
+        scope: &BTreeMap<&'a str, Binding>,
     ) -> R<()> {
         let mut e = Expr::new(self.line(indent)?, scope, &self.functions);
         let pad = " ".repeat(indent);
@@ -566,7 +644,11 @@ impl<'a> Parser<'a> {
         }
         e.need(":")?;
         e.end()?;
-        scope.extend(params.iter().copied());
+        scope.extend(
+            params
+                .iter()
+                .map(|(name, ty)| (*name, Binding::parameter(*ty))),
+        );
         let declaration = params
             .iter()
             .map(|(p, ty)| format!("{} {p}", type_name(*ty)))
@@ -589,9 +671,16 @@ impl<'a> Parser<'a> {
             local.need("=")?;
             let value = local.logical_not(0, false)?;
             local.expect_type(&value, ty)?;
+            let binding = Binding {
+                ty,
+                known: value.known,
+            };
             let value = value.text;
             local.end()?;
-            scope.insert(v, ty);
+            // This grammar allows a single root declaration for a name,
+            // no assignments/closures/aliasing or later mutation. Only a
+            // proved Int initializer can establish a known binding.
+            scope.insert(v, binding);
             self.append(&format!("    {} {v} = {value};\n", type_name(ty)))?;
             self.at += 1;
         }

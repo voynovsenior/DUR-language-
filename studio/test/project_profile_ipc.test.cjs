@@ -38,7 +38,7 @@ async function harness(t){
   // Only test project metadata; the mocked core is not allowed to launch.
   await fs.writeFile(path.join(chosen,'main.dur'),'int main(){return 42;}');
   await fs.writeFile(path.join(second,'main.dur'),'int main(){return 0;}');
-  const handlers=new Map(),calls=[],inventoryCalls=[],previewCalls=[],dialogs=[],openQueue=[];
+  const handlers=new Map(),calls=[],inventoryCalls=[],previewCalls=[],lockCalls=[],confirmations=[],dialogs=[],openQueue=[];
   const ready=deferred(); let window;
   class FakeWindow {
     constructor(){
@@ -57,7 +57,7 @@ async function harness(t){
     dialog:{showOpenDialog:async(_w,opts)=>{
       dialogs.push(opts); assert.ok(openQueue.length,'unexpected picker');
       return await openQueue.shift();
-    },showMessageBoxSync:()=>0},
+    },showMessageBox:async(_w,opts)=>{dialogs.push(opts);assert.ok(confirmations.length);return await confirmations.shift();},showMessageBoxSync:()=>0},
     ipcMain:{handle:(channel,fn)=>{assert.ok(!handlers.has(channel));handlers.set(channel,fn);}},
     session:{defaultSession:{setPermissionRequestHandler(){},webRequest:{onBeforeRequest(){}}}},
     Menu:{setApplicationMenu(){},buildFromTemplate:()=>[]}
@@ -68,7 +68,7 @@ async function harness(t){
   const realCore=require(path.join(studio,'core.cjs'));
   const core={...realCore,runProjectTests:(binary,selected,...extra)=>{
     calls.push({binary,selected,extra}); return runner(binary,selected,...extra);
-  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);},previewProjectSource:(...args)=>{previewCalls.push(args);return previewRunner(...args);}};
+  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);},previewProjectSource:(...args)=>{previewCalls.push(args);return previewRunner(...args);},createProjectLock:async(...args)=>{lockCalls.push(args);return {ok:true,status:"created",report:{lock_verified:true},stderr:"",elapsed:1};}};
   // Actual packaged path; malicious development override must be ignored.
   const fakeProcess={argv:[],platform:process.platform,resourcesPath:path.join(root,'resources'),
     env:{DUR_GENESIS_PATH:path.join(root,'untrusted-compiler')},cwd:()=>root};
@@ -86,7 +86,7 @@ async function harness(t){
   const invoke=(name,...args)=>handlers.get('dur:'+name)(event,...args);
   const choose=(folder)=>openQueue.push({canceled:false,filePaths:[folder]});
   const cancel=()=>openQueue.push({canceled:true,filePaths:[]});
-  return {root,chosen,second,pinned,calls,inventoryCalls,previewCalls,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f,setPreviewRunner:f=>previewRunner=f};
+  return {root,chosen,second,pinned,calls,inventoryCalls,previewCalls,lockCalls,confirmations,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f,setPreviewRunner:f=>previewRunner=f};
 }
 async function safeFailure(action){
   try{
@@ -148,6 +148,11 @@ test('actual preload allows only profile enum arguments, no path or extra argume
   await safeFailure(()=>publicApi.pickTestProject('/private/path'));
   await safeFailure(()=>publicApi.testProject('typed','--out'));
   assert.equal(calls.length,4);
+  await publicApi.createProjectLock("typed");
+  await safeFailure(()=>publicApi.createProjectLock("legacy"));
+  await safeFailure(()=>publicApi.createProjectLock("typed","/private/path"));
+  await safeFailure(()=>publicApi.createProjectLock());
+  assert.deepEqual(calls.at(-1),["dur:createProjectLock","typed"]);assert.equal(calls.length,5);
 });
 
 test('actual inventory IPC requires typed picker, selected canonical path, single flight and fresh disk snapshot',async t=>{
@@ -203,4 +208,29 @@ test('actual source preview IPC uses retained report/index, rejects forgery and 
   const fresh=await h.invoke('inventoryProject','typed');assert.notEqual(fresh.receipt,receipt);
   await h.invoke('dirty',true);await safeFailure(()=>h.invoke('previewInventorySource',fresh.receipt,0));
   assert.equal(h.previewCalls.length,2);
+});
+test('first lock IPC uses canonical root only, native confirmation defaults cancel; stale/dirty/existing rejected',async t=>{
+  const h=await harness(t);
+  await assert.rejects(h.invoke('createProjectLock',h.chosen));
+  await assert.rejects(h.invoke('createProjectLock','typed',h.chosen));
+  assert.equal((await h.invoke('createProjectLock','typed')).status,'error');
+  h.choose(h.chosen);await h.invoke('pickTestProject','legacy');
+  assert.equal((await h.invoke('createProjectLock','typed')).status,'error');
+  h.choose(h.chosen);await h.invoke('pickTestProject','typed');
+  assert.equal(h.lockCalls.length,0);
+  await h.invoke('dirty',true);assert.equal((await h.invoke('createProjectLock','typed')).status,'error');await h.invoke('dirty',false);
+  h.confirmations.push({response:0});assert.equal((await h.invoke('createProjectLock','typed')).status,'cancelled');
+  assert.equal(h.lockCalls.length,0);assert.equal(h.dialogs.at(-1).defaultId,0);assert.equal(h.dialogs.at(-1).cancelId,0);
+  assert.match(h.dialogs.at(-1).detail,/dur.lock|lock/);
+  const lock=path.join(h.chosen,'dur.lock');await fs.writeFile(lock,'prior');
+  assert.equal((await h.invoke('createProjectLock','typed')).status,'exists');assert.equal(await fs.readFile(lock,'utf8'),'prior');await fs.unlink(lock);
+  const confirmation=deferred();h.confirmations.push(confirmation.promise);
+  const pending=h.invoke('createProjectLock','typed');
+  while(h.confirmations.length)await settle();
+  await h.invoke('invalidateInventory');confirmation.resolve({response:1});
+  assert.equal((await pending).status,'error');assert.equal(h.lockCalls.length,0);
+  h.confirmations.push({response:1});const created=await h.invoke('createProjectLock','typed');
+  assert.equal(created.status,'created');
+  assert.equal(h.lockCalls[0][0],h.pinned);assert.equal(h.lockCalls[0][1],await fs.realpath(h.chosen));
+  assert.equal(typeof h.lockCalls[0][2],'function');
 });

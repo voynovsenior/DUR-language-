@@ -638,6 +638,51 @@ fn typed_inventory(state: &TypedSnapshot) -> R<String> {
         state.name,state.version,state.manifest_format,state.manifest_sha256,digest(state.ir.as_bytes()),digest(state.lock.as_bytes()),rows.join(","))+"\n")
 }
 
+/// Verify a built project against a lock digest obtained through a separate
+/// trusted channel. Local self-consistency alone cannot authenticate a lock.
+/// The artifact is compared byte-for-byte, never executed or treated as a
+/// source of authority. Running uses the same admitted in-memory snapshot
+/// after all checks, not a second disk read.
+fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool) -> R<String> {
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
+        return Err("DPM typed: expected lock SHA256 must be 64 lowercase hex characters".into());
+    }
+    if budget.is_empty() || budget.len() > 5 || !budget.bytes().all(|b| b.is_ascii_digit()) ||
+        (budget.len() > 1 && budget.starts_with('0')) {
+        return Err("DPM typed: budget must be canonical decimal in 1..=65536".into());
+    }
+    let budget: u64 = budget.parse().map_err(|_| "DPM typed: invalid budget")?;
+    if !(1..=FUEL).contains(&budget) {
+        return Err("DPM typed: budget must be in 1..=65536".into());
+    }
+    let state = typed_locked(root)?;
+    let lock_sha = digest(state.lock.as_bytes());
+    if lock_sha != expected {
+        return Err("DPM typed: independently pinned lock SHA256 mismatch".into());
+    }
+    // A validated Module's encoded wire is already bounded. Its exact
+    // length is a tighter allocation/read bound than a global artifact cap.
+    let artifact = read_regular(&root.join(ARTIFACT), state.ir.len())?;
+    if artifact != state.ir.as_bytes() {
+        return Err("DPM typed: artifact differs from canonical locked IR".into());
+    }
+    let plan = super::genesis_typed_aux::plan(&state.module, "main")?;
+    plan.require_budget(budget)?;
+    let artifact_sha = digest(&artifact);
+    let mut report = format!(r#"{{"profile":"genesis-typed-project-verified-v1","project":"{}","version":"{}","manifest_format":{},"lock_sha256":"{}","ir_sha256":"{}","artifact_verified":true,"scope":"pure typed IR; not authentication or OS isolation","function":"main","budget":{},"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"executed":{}"#,
+        state.name, state.version, state.manifest_format, lock_sha, artifact_sha, budget,
+        plan.max_fuel, plan.max_call_depth, plan.max_frame_stack, plan.max_frame_locals,run);
+    if run {
+        let outcome = genesis_typed_vm::execute(&state.module, "main", &[], budget, 0)?;
+        if outcome.fuel_used > plan.max_fuel || outcome.fuel_used > budget {
+            return Err("DPM typed: VM exceeded verified resource envelope".into());
+        }
+        report.push_str(&format!(",{},\"fuel_used\":{}", typed_outcome_json(&outcome.outcome,true)?,outcome.fuel_used));
+    }
+    report.push_str("}\n");
+    Ok(report)
+}
+
 fn typed_initialize(root: &Path) -> R<String> {
     let name = root
         .file_name()
@@ -766,6 +811,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("OK typed project {} {} ({}; locked; no machine certification)\n",
                 state.name,state.version,state.ir.lines().next().ok_or("DPM typed: missing IR header")?))
         }
+        ["project",op @ ("verify"|"run-verified"),dir,"--lock-sha256",sha,"--budget",budget]=>typed_verified_project(&normalized_root(dir)?,sha,budget,*op=="run-verified"),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
             let root=&normalized_root(dir)?;
@@ -774,7 +820,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/build/run/test DIR".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/build/run/test DIR | typed project verify/run-verified DIR --lock-sha256 HEX --budget N".into()),
     }
 }
 

@@ -181,7 +181,8 @@ def qualify(binary, examples, cc, rustc):
         nested_tuple=examples/'typed_nested_tuple_demo.dur'
         record('typed nested immutable tuple',json.loads(dur('typed','run',nested_tuple))['value']=={'int':'42'})
         record('typed immutable record',json.loads(dur('typed','run',examples/'typed_record_demo.dur'))['value']=={'int':'42'})
-        for lang,suffix in [('go','go'),('rust','rs'),('c','c')]:
+        record('typed immutable array',json.loads(dur('typed','run',examples/'typed_array_demo.dur'))['value']=={'int':'42'})
+        for lang,suffix in [('go','go'),('rust','rs'),('c','c'),('python','py')]:
             local_witness=wd/('typed-local-'+lang+'.dur')
             dur('typed','import-source',examples/'import'/('typed_local_witness.'+suffix),'--from',lang,'--out',local_witness)
             wire=dur('typed','ir',local_witness)
@@ -198,6 +199,12 @@ def qualify(binary, examples, cc, rustc):
         record('typed project test',suite['profile']=='genesis-typed-project-test-v1' and suite['passed']==1)
         dur('typed','project','build',project)
         record('typed project artifact',json.loads(dur('typed','run',project/'project.durir'))['value']=={'int':'42'})
+        locked=(project/'dur.lock').read_bytes()
+        pin=hashlib.sha256(locked).hexdigest()
+        verified=json.loads(dur('typed','project','verify',project,'--lock-sha256',pin,'--budget','100'))
+        executed=json.loads(dur('typed','project','run-verified',project,'--lock-sha256',pin,'--budget','100'))
+        record('typed pinned project verify and run',verified['executed'] is False and verified['lock_sha256']==pin and verified['artifact_verified'] and executed['executed'] is True and executed['value']=={'int':'42'} and executed['fuel_used']<=verified['max_fuel'] and (project/'dur.lock').read_bytes()==locked)
+
         dpm3=wd/'typed-multi-source-smoke';dpm3.mkdir()
         (dpm3/'dur.project').write_bytes(b'DURPROJECT 3\nname smoke\nversion 0.1.0\nprofile typed\nentry main.dur\nmodule lib.dur\n')
         (dpm3/'main.dur').write_bytes(b'int main(){return answer();}')

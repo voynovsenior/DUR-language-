@@ -2,9 +2,9 @@
 #[path = "support/temp_dir.rs"]
 mod temp_dir;
 use durc::next::{
-    genesis_typed::{decode, lower, Op},
+    genesis_typed::{Op, decode, lower},
     genesis_typed_import_python::import_python,
-    genesis_typed_vm::{execute, Outcome, Value},
+    genesis_typed_vm::{Outcome, Value, execute},
 };
 use std::{fs, process::Command};
 fn fixtures() -> Vec<(String, i64)> {
@@ -49,10 +49,33 @@ fn fixtures() -> Vec<(String, i64)> {
         ("~9223372036854775807", i64::MIN),
         ("(2 | 4) + (3 & 1)", 7),
         ("1 + 2 & 7 ^ 4 | 8", 15),
+        ("7 // 3", 2),
+        ("-7 // -3", 2),
+        ("7 % 3", 1),
+        ("-7 % -3", -1),
+        ("-6 // 2", -3),
+        ("6 // -2", -3),
+        ("-6 % 2", 0),
+        ("6 % -2", 0),
+        ("-9223372036854775808 // 1", i64::MIN),
+        ("9223372036854775807 % -1", 0),
+        ("-7 >> 1", -4),
+        ("-1 >> 63", -1),
+        ("-1 << 63", i64::MIN),
+        ("1 << 2 + 3", 32),
+        ("8 >> 1 * 2", 2),
+        ("1 | 2 << 1", 5),
+        ("(8 // 3) << 2", 8),
     ] {
         cases.push((format!("def main() -> int:\n    return {expr}\n"), want));
     }
     cases.push(("def select(x: int) -> bool:\n    return x >= 0 and x <= 7\ndef main() -> int:\n    if select(7):\n        return 2 * 21\n    else:\n        return 0\n".to_owned(),42));
+    cases.push(("def main() -> int:\n    x: int = -7\n    y: int = -3\n    q: int = x // y\n    r: int = x % y\n    return (q << 2) + r\n".to_owned(),7));
+    cases.push((
+        "def main() -> int:\n    a: int = 1\n    b: int = a + 1\n    return b * 21\n".to_owned(),
+        42,
+    ));
+
     cases
 }
 #[test]
@@ -71,10 +94,12 @@ fn typed_python_canonical_and_vm() {
         lower(&import_python("def main() -> int:\n    return -9223372036854775808\n").unwrap())
             .unwrap();
     assert_eq!(min.functions[0].ops, vec![Op::Const(i64::MIN), Op::Ret]);
-    assert!(durc::next::genesis_import_python::import_python(
-        "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n"
-    )
-    .is_err());
+    assert!(
+        durc::next::genesis_import_python::import_python(
+            "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n"
+        )
+        .is_err()
+    );
 }
 #[test]
 fn lazy_trace_visits_only_needed_call() {
@@ -85,33 +110,59 @@ fn lazy_trace_visits_only_needed_call() {
         ("False or helper(False)", true, true),
         ("not (False and helper(True))", true, false),
     ] {
-        let source=format!("def helper(x: bool) -> bool:\n    return not x\ndef gate() -> bool:\n    return {expr}\ndef main() -> int:\n    if gate():\n        return 42\n    else:\n        return 0\n");
+        let source = format!(
+            "def helper(x: bool) -> bool:\n    return not x\ndef gate() -> bool:\n    return {expr}\ndef main() -> int:\n    if gate():\n        return 42\n    else:\n        return 0\n"
+        );
         let ir = lower(&import_python(&source).unwrap()).unwrap();
         let report = execute(&ir, "gate", &[], 65536, 4096).unwrap();
         assert_eq!(report.outcome, Outcome::Value(Value::Bool(want)));
         assert_eq!(report.trace.iter().any(|e| e.function == "helper"), visits);
-        assert!(ir
-            .functions
-            .iter()
-            .find(|f| f.name == "gate")
-            .unwrap()
-            .ops
-            .iter()
-            .any(|op| matches!(op, Op::BranchFalse(_))));
+        assert!(
+            ir.functions
+                .iter()
+                .find(|f| f.name == "gate")
+                .unwrap()
+                .ops
+                .iter()
+                .any(|op| matches!(op, Op::BranchFalse(_)))
+        );
     }
 }
 #[test]
 fn typed_python_strict_refusal() {
     for source in [
-        "def main():\n    return 0\n","def main(x: bool) -> int:\n    return 0\n","def main() -> bool:\n    return True\n",
-        "def main() -> int:\n return 0\n","def main() -> int:\n\treturn 0\n","def main() -> int: return 0\n","def main() -> int:\n    return 0; print(1)\n",
-        "def main() -> int:\n    return 9223372036854775808\n","def main() -> int:\n    return -9223372036854775809\n","def main() -> int:\n    return 01\n","def main() -> int:\n    return 1_000\n","def main() -> int:\n    return 0x10\n","def main() -> int:\n    return 1.0\n","def main() -> int:\n    return +1\n","def main() -> int:\n    return True\n","def main() -> int:\n    return True and False\n",
+        "def main():\n    return 0\n",
+        "def main(x: bool) -> int:\n    return 0\n",
+        "def main() -> bool:\n    return True\n",
+        "def main() -> int:\n return 0\n",
+        "def main() -> int:\n\treturn 0\n",
+        "def main() -> int: return 0\n",
+        "def main() -> int:\n    return 0; print(1)\n",
+        "def main() -> int:\n    return 9223372036854775808\n",
+        "def main() -> int:\n    return -9223372036854775809\n",
+        "def main() -> int:\n    return 01\n",
+        "def main() -> int:\n    return 1_000\n",
+        "def main() -> int:\n    return 0x10\n",
+        "def main() -> int:\n    return 1.0\n",
+        "def main() -> int:\n    return +1\n",
+        "def main() -> int:\n    return True\n",
+        "def main() -> int:\n    return True and False\n",
         "def main() -> int:\n    if 1:\n        return 1\n    else:\n        return 0\n",
-        "def main() -> int:\n    if True:\n        return 1\n","def main() -> int:\n    return 0\n    return 1\n","def main() -> int:\n    return 0\nmain()\n",
-        "@decorator\ndef main() -> int:\n    return 0\n","import os\ndef main() -> int:\n    return 0\n","# coding: utf-7\ndef main() -> int:\n    return 0\n","def main() -> int:\n    return 0 # comment\n","def main() -> int:\n    return \\\n0\n","def main() -> int:\r    return 0\r","def main() -> int:\n    return 0\0\n",
+        "def main() -> int:\n    if True:\n        return 1\n",
+        "def main() -> int:\n    return 0\n    return 1\n",
+        "def main() -> int:\n    return 0\nmain()\n",
+        "@decorator\ndef main() -> int:\n    return 0\n",
+        "import os\ndef main() -> int:\n    return 0\n",
+        "# coding: utf-7\ndef main() -> int:\n    return 0\n",
+        "def main() -> int:\n    return 0 # comment\n",
+        "def main() -> int:\n    return \\\n0\n",
+        "def main() -> int:\r    return 0\r",
+        "def main() -> int:\n    return 0\0\n",
         "def bool(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
-        "def f(x: bool = True) -> bool:\n    return x\ndef main() -> int:\n    return 0\n","def f(x: bool, /) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
-        "def f(x: bool) -> bool:\n    return f(x)\ndef main() -> int:\n    return 0\n","def f(x: bool) -> bool:\n    return g(x)\ndef g(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool = True) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool, /) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return f(x)\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return g(x)\ndef g(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
         "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    if f(x=True):\n        return 1\n    else:\n        return 0\n",
         "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    if f(True, False):\n        return 1\n    else:\n        return 0\n",
         "def f(x: bool) -> bool:\n    return x\ndef g(x: bool) -> bool:\n    return f(x or False)\ndef main() -> int:\n    return 0\n",
@@ -134,7 +185,7 @@ fn typed_python_strict_refusal() {
         "def main() -> int:\n    return -9223372036854775808 - 1\n",
         "def main() -> int:\n    return -9223372036854775808 * -1\n",
         "def main() -> int:\n    return -(-9223372036854775808)\n",
-        "def main() -> int:\n    return 7 // 3\n","def main() -> int:\n    return 7 % 3\n","def main() -> int:\n    return 2 ** 3\n","def main() -> int:\n    return 1 << 2\n",
+        "def main() -> int:\n    return 2 ** 3\n",
         "def f(x: int) -> int:\n    return x + 1\ndef main() -> int:\n    return f(0)\n",
         "def f(x: int) -> int:\n    return x * 0\ndef main() -> int:\n    return f(0)\n",
         "def f(x: int) -> int:\n    return -x\ndef main() -> int:\n    return f(0)\n",
@@ -146,7 +197,9 @@ fn typed_python_strict_refusal() {
         "def f(x: bool) -> int:\n    return x\ndef main() -> int:\n    return 0\n",
         "def main() -> int:\n    x: int = False\n    return x\n",
         "def main() -> int:\n    return ~True\n",
-    ]{assert!(import_python(source).is_err(),"admitted {source}");}
+    ] {
+        assert!(import_python(source).is_err(), "admitted {source}");
+    }
     let depth = format!(
         "def f(x: bool) -> bool:\n    return {}x\ndef main() -> int:\n    return 0\n",
         "not ".repeat(100)
@@ -188,4 +241,108 @@ fn typed_python_native_differential() {
         );
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn python_static_floor_rem_shift_and_local_proof_matrix() {
+    let grid = [i64::MIN, -42, -1, 0, 1, 42, i64::MAX];
+    let evaluate = |a: i64, op: &str, b: i64, expected: Option<i64>| {
+        for locals in [false, true] {
+            let source = if locals {
+                format!(
+                    "def main() -> int:\n    a: int = {a}\n    b: int = {b}\n    return a {op} b\n"
+                )
+            } else {
+                format!("def main() -> int:\n    return ({a}) {op} ({b})\n")
+            };
+            if let Some(want) = expected {
+                let dur = import_python(&source).unwrap_or_else(|e| panic!("{a} {op} {b}: {e}"));
+                let module = lower(&dur).unwrap();
+                assert_eq!(decode(&module.encode()).unwrap(), module);
+                let kind = match op {
+                    "//" => Op::Div,
+                    "%" => Op::Rem,
+                    "<<" => Op::Shl,
+                    ">>" => Op::Shr,
+                    _ => unreachable!(),
+                };
+                assert!(
+                    module.functions[0].ops.contains(&kind),
+                    "missing checked op {source}"
+                );
+                assert_eq!(
+                    execute(&module, "main", &[], 65536, 0).unwrap().outcome,
+                    Outcome::Value(Value::Int(want)),
+                    "{source}"
+                );
+            } else {
+                assert!(
+                    import_python(&source).is_err(),
+                    "admitted discrepancy {source}"
+                );
+            }
+        }
+    };
+    for a in grid {
+        for b in grid {
+            // Compare the foreign floor domain to truncation, not merely
+            // whether the arbitrary-precision Python result fits i64.
+            let q = a.checked_div(b);
+            let r = a.checked_rem(b);
+            let agree = r.is_some_and(|r| r == 0 || (a < 0) == (b < 0));
+            evaluate(a, "//", b, if agree { q } else { None });
+            evaluate(a, "%", b, if agree { r } else { None });
+        }
+        for b in [-1, 0, 1, 31, 32, 62, 63, 64, i64::MAX] {
+            let valid = (0..64).contains(&b);
+            evaluate(
+                a,
+                "<<",
+                b,
+                if valid {
+                    i64::try_from(i128::from(a) << (b as u32)).ok()
+                } else {
+                    None
+                },
+            );
+            evaluate(a, ">>", b, if valid { Some(a >> (b as u32)) } else { None });
+        }
+    }
+}
+
+#[test]
+fn python_refuses_unknown_local_values_and_floor_discrepancies() {
+    for s in [
+        "def main() -> int:\n    return -7 // 3\n",
+        "def main() -> int:\n    return 7 // -3\n",
+        "def main() -> int:\n    return -7 % 3\n",
+        "def main() -> int:\n    return 7 % -3\n",
+        "def main() -> int:\n    return -9223372036854775808 // -1\n",
+        "def main() -> int:\n    return -9223372036854775808 % -1\n",
+        "def main() -> int:\n    return 0 // 0\n",
+        "def main() -> int:\n    return 0 % 0\n",
+        "def main() -> int:\n    return 1 << 63\n",
+        "def main() -> int:\n    return (1 << 63) - 1\n",
+        "def main() -> int:\n    return -2 << 63\n",
+        "def main() -> int:\n    return -1 >> 64\n",
+        "def main() -> int:\n    return 0 << 64\n",
+        "def main() -> int:\n    return 1 >> -1\n",
+        "def main() -> int:\n    return 1 << -1\n",
+        "def main() -> int:\n    return 1 / 2\n",
+        "def main() -> int:\n    return True // 2\n",
+        "def main() -> int:\n    return 1 << True\n",
+        "def f(x: int) -> int:\n    a: int = x\n    return a // 2\ndef main() -> int:\n    return f(0)\n",
+        "def f(x: int) -> int:\n    a: int = 2\n    return x % a\ndef main() -> int:\n    return f(0)\n",
+        "def f(x: int) -> int:\n    a: int = 2\n    return a << x\ndef main() -> int:\n    return f(0)\n",
+        "def f(x: int) -> int:\n    a: int = x\n    return a >> 0\ndef main() -> int:\n    return f(0)\n",
+        "def f() -> int:\n    return 2\ndef main() -> int:\n    a: int = f()\n    return a + 1\n",
+        "def f() -> int:\n    return 2\ndef main() -> int:\n    a: int = f()\n    return 1 // a\n",
+        "def main() -> int:\n    a: int = 2\n    a = 1\n    return a // 2\n",
+        "def main() -> int:\n    a: int = 2\n    a: int = 1\n    return a // 2\n",
+        "def main() -> int:\n    a: int = 9223372036854775807\n    b: int = a + 1\n    return b - 1\n",
+        "def main() -> int:\n    a: int = -7\n    b: int = 3\n    return a % b\n",
+        "def main() -> int:\n    if True:\n        return 42\n    else:\n        return 1 // 0\n",
+    ] {
+        assert!(import_python(s).is_err(), "accepted {s}");
+    }
 }

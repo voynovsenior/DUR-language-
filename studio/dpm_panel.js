@@ -25,7 +25,7 @@
     }
     return {equal:locked===editor,removed,added,rows};
   }
-  function createDpmPanel({api, panel, toggle, pick, run, inventory, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, createLock, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
     let receipt=null,previewButtons=[],previewBox=null,diffBox=null;
     const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
@@ -36,7 +36,7 @@
       status.textContent=message;
     };
     const clear=()=>{
-      const revoke=receipt!==null||busy==='inventory'||busy==='preview';
+      const revoke=receipt!==null||busy==='inventory'||busy==='preview'||busy==='lock';
       receipt=null;previewButtons=[];previewBox=null;diffBox=null;results.replaceChildren();
       if(revoke)Promise.resolve(api.invalidateInventory?.()).catch(()=>{});
     };
@@ -52,6 +52,7 @@
       profileSelect.setAttribute('data-profile',profile);
       pick.disabled=!!busy||!visible;
       run.disabled=!!busy||!visible||!selected||dirty;
+      if(createLock)createLock.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       if(inventory)inventory.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       for(const button of previewButtons)button.disabled=!!busy||!visible||dirty||profile!=='typed'||receipt===null;
       panel.setAttribute('aria-busy',String(!!busy));
@@ -238,6 +239,22 @@
       }catch{if(visible&&request===revision){clear();setStatus('Не удалось проверить исходник.','error');}}
       finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
     }
+    async function lockProject(){
+      if(!visible||busy||dirty||!selected||profile!=='typed')return;
+      clear();busy='lock';const request=++revision;
+      setStatus('Подтверждение создания lock…');sync();
+      try{
+        const result=await api.createProjectLock('typed');
+        if(!visible||request!==revision)return;
+        if(result?.profile==='typed'&&result.ok===true&&result.status==='created'&&result.report?.lock_verified===true&&
+           result.report.profile==='genesis-typed-project-inventory-v1'&&result.stderr===''){
+          setStatus('dur.lock создан и проверен · Проверь lock / состав','ok');
+        }else if(result?.status==='cancelled'&&result.ok===false&&result.profile==='typed'){
+          setStatus('Создание отменено.');
+        }else setStatus('Lock не создан или не подтверждён: '+clipped(result?.stderr||'Некорректный результат.'),'error');
+      }catch{if(visible&&request===revision)setStatus('Создание не подтверждено. Проверь наличие dur.lock.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
     async function inspectInventory(){
       if(!visible||busy||dirty||!selected||profile!=='typed')return;
       clear();busy='inventory';const request=++revision;
@@ -263,7 +280,7 @@
         sync();
       }
     }
-    pick.onclick=choose;run.onclick=execute;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
+    pick.onclick=choose;run.onclick=execute;if(createLock)createLock.onclick=lockProject;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
     return Object.freeze({open,close,setDirty,invalidateComparison});
   }
   if(typeof module==='object'&&module.exports)module.exports={createDpmPanel,sourceDiff};

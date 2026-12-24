@@ -413,3 +413,21 @@ source-built ARM64 generic virt QEMU boot, 9 distinct total boot gates,
 not A51 physical port. New stage CI pending.
 [ADR](docs/adr/0259-genesis-local-records-c-witnesses-elf-diff.md)
 · [Evidence](docs/GENESIS-PHASE33-EVIDENCE.md).
+
+## Phase34 — local fixed arrays, Python witness, pinned DPM, checked L5
+
+Phase32 accepted exact 796 frontend tests, both dev refs advanced.
+Phase33 exact qualification pending, native Windows Studio preview passed.
+Phase34 local fixed arrays1..64 constant index, Python exact source-only
+witnesses, independently pinned built typed project verify and bounded run,
+two selected checked typed machine profiles, explicit Studio first-lock
+creation (no overwrite). Exact Genesis27a7c64611424d034f96e3e3a211037cd28c183a78681e7e9baf20293553cdb8.
+225 focused+2 lib+5 external, strict Clippy; independent6,012 positives,
+1,120 intended mutations no unexpected, DPM126 checks, previous16,880
+positive/2,404 intended changes. Sentinel143 actual,12 checked leaves
+both targets,3480 bit mutations refused and981 native x86 controls.
+Studio107+5 actual GUI, Linux214, Windows dev245, package26 unit and263
+actual extracted tests. New stage CI pending. User now prioritizes DUR 3.0
+entirely, DUROS paused at0.1.21. All six Astra6.2 agents work on Genesis.
+[ADR](docs/adr/0260-genesis-local-arrays-python-checked-ops-pinned-dpm.md)
+· [Evidence](docs/GENESIS-PHASE34-EVIDENCE.md).

@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase33 read-only verified source diff
+name: DUR Studio Genesis phase34 explicit no-clobber first lock
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase33]
+    branches: [dev/dur-3.0-genesis-phase34]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase33'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase34'
     strategy:
       fail-fast: false
       matrix:

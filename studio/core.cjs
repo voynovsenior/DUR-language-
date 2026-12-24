@@ -598,6 +598,52 @@ async function runProjectInventory(binary,selectedRoot) {
   }));
 }
 
+// Explicit first lock only. The compiler stages and publishes via exclusive
+// hard link, never overwriting an existing file. Directory identity checks
+// bound the normal path; they are not a concurrent-filesystem sandbox.
+async function createProjectLock(binary,selectedRoot,stillCurrent) {
+  const started=Date.now();
+  const result=(status,stderr,report=null)=>({ok:status==='created',status,stderr,report,elapsed:Date.now()-started});
+  if(typeof binary!=='string'||!binary||typeof selectedRoot!=='string'||!path.isAbsolute(selectedRoot)||
+     typeof stillCurrent!=='function')return result('error','Выбери проект заново.');
+  let executable,root;
+  const absent=async()=>{try{await fs.lstat(path.join(root,'dur.lock'));return false;}catch(e){if(e.code==='ENOENT')return true;throw e;}};
+  try{
+    const file=path.resolve(binary),folder=path.resolve(selectedRoot);
+    const fileBefore=await fs.lstat(file,{bigint:true}),rootBefore=await fs.lstat(folder,{bigint:true});
+    if(!fileBefore.isFile()||!rootBefore.isDirectory())return result('error','Компилятор или папка недоступны.');
+    executable=await fs.realpath(file);root=await fs.realpath(folder);
+    if(root!==folder)return result('error','Путь проекта изменился.');
+    if(!await absent())return result('exists','dur.lock уже существует. Перезапись запрещена.');
+    const fileAfter=await fs.lstat(executable,{bigint:true}),rootAfter=await fs.lstat(root,{bigint:true});
+    if(!fileAfter.isFile()||!rootAfter.isDirectory()||fileAfter.dev!==fileBefore.dev||fileAfter.ino!==fileBefore.ino||
+       rootAfter.dev!==rootBefore.dev||rootAfter.ino!==rootBefore.ino||!await stillCurrent())
+      return result('error','Проект или буфер изменился. Выбери папку заново.');
+  }catch{return result('error','Невозможно безопасно начать создание lock.');}
+  // From launch onwards, a timeout/stale view cannot guarantee absence of
+  // a committed lock. Never retry or delete on uncertain result.
+  let child;
+  try{
+    child=await new Promise(resolve=>execFile(executable,['typed','project','lock',root],{
+      cwd:path.dirname(executable),timeout:10000,maxBuffer:16384,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    if(!await stillCurrent())return result('unconfirmed','Проект или буфер изменился. Lock мог быть создан; проверь состав заново.');
+    const decode=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+    const out=decode.decode(child.stdout),err=decode.decode(child.stderr);
+    if(child.error){
+      if(child.error.code===1&&!child.error.killed&&!child.error.signal&&out===''&&await absent())
+        return result('error','Компилятор не создал lock. Проверь dur.project и исходники.');
+      return result('unconfirmed','Создание не подтверждено. Проверь наличие dur.lock; перезапись запрещена.');
+    }
+    const match=/^Locked typed project ([a-z][a-z0-9_-]{0,63})\r?\n$/.exec(out);
+    if(err!==''||!match)return result('unconfirmed','Не удалось подтвердить результат создания lock.');
+    const inventory=await runProjectInventory(executable,root);
+    if(!await stillCurrent()||!inventory.ok||inventory.report.project!==match[1])
+      return result('unconfirmed','Lock мог быть создан, но проверка состава не прошла. Проверь проект.');
+    return result('created','',inventory.report);
+  }catch{return result('unconfirmed','Создание не подтверждено. Проверь наличие dur.lock; не повторяй вслепую.');}
+}
+
 // Source preview is bound to the exact previously verified inventory,
 // not a renderer filename. Replay actual locked inventory before and after
 // reading the one bounded reported regular file, and compare its raw SHA.
@@ -645,4 +691,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock };

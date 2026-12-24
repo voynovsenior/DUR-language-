@@ -57,6 +57,7 @@ pub mod genesis_typed_import_go;
 mod genesis_typed_specialize;
 mod genesis_typed_tuple;
 mod genesis_typed_record;
+mod genesis_typed_array;
 pub mod genesis_typed_llvm;
 
 use diagnostics::{Failure, Stage};

@@ -35,6 +35,10 @@ api.saveInspection=(...args)=>{
     throw Error('Недопустимый запрос сохранения.');
   return ipcRenderer.invoke('dur:saveInspection',args[0]);
 };
+api.createProjectLock=(...args)=>{
+  if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль создания lock.');
+  return ipcRenderer.invoke('dur:createProjectLock','typed');
+};
 api.inventoryProject=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль состава.');
   return ipcRenderer.invoke('dur:inventoryProject','typed');

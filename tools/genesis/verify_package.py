@@ -31,6 +31,9 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"verify_ir_equivalence.py", SENTINEL+"proof-l4-neutral-identities.md", SENTINEL+"proof-l4-checked-constants.md", SENTINEL+"verify_typed_boolean_equivalence.py", SENTINEL+"proof-l4-ir8-bool.md", SENTINEL+"README.md",
     SENTINEL+"sentinel_typed_i64.py", SENTINEL+"proof-l5-ir8-typed-i64.md",
     SENTINEL+"sentinel_typed_i64_elf.py", SENTINEL+"proof-l5-ir8-typed-i64-elf.md", SENTINEL+"fixtures/typed-i64-leaves.elf.b64",
+    SENTINEL+"sentinel_typed_i64_checked.py", SENTINEL+"proof-l5-ir8-typed-i64-checked.md",
+    SENTINEL+"fixtures/typed-i64-checked.dur", SENTINEL+"fixtures/typed-i64-checked.durir",
+    SENTINEL+"fixtures/typed-i64-checked.macho.b64", SENTINEL+"fixtures/typed-i64-checked.elf.b64",
     SENTINEL+"fixtures/typed-i64-leaves.dur", SENTINEL+"fixtures/typed-i64-leaves.durir",
     SENTINEL+"fixtures/typed-i64-leaves.macho.b64",
     SENTINEL+"proof-divrem.md", SENTINEL+"fixtures/divrem.dur",
@@ -43,8 +46,8 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go", BASE+"import/typed_local_witness.c",
-           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", BASE+"typed_record_demo.dur", *SENTINEL_PAYLOAD}
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go", BASE+"import/typed_local_witness.c", BASE+"import/typed_local_witness.py",
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", BASE+"typed_record_demo.dur", BASE+"typed_array_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -279,7 +282,8 @@ def smoke(data,target):
         nested_tuple=root/BASE/"typed_nested_tuple_demo.dur"
         check(json.loads(run("typed","run",nested_tuple))["value"]=={"int":"42"},"typed nested immutable tuple")
         check(json.loads(run("typed","run",root/BASE/"typed_record_demo.dur"))["value"]=={"int":"42"},"typed immutable record")
-        for lang,suffix in [("go","go"),("rust","rs"),("c","c")]:
+        check(json.loads(run("typed","run",root/BASE/"typed_array_demo.dur"))["value"]=={"int":"42"},"typed immutable array")
+        for lang,suffix in [("go","go"),("rust","rs"),("c","c"),("python","py")]:
             local_witness=root/f"typed-local-{lang}.dur"
             run("typed","import-source",root/BASE/"import"/f"typed_local_witness.{suffix}","--from",lang,"--out",local_witness)
             wire=run("typed","ir",local_witness)
@@ -307,6 +311,13 @@ def smoke(data,target):
         run("typed","project","check",dpm3);run("typed","project","build",dpm3)
         check(json.loads(run("typed","project","run",dpm3))["value"]=={"int":"42"} and json.loads(run("typed","run",dpm3/"project.durir"))["value"]=={"int":"42"},"typed project v3 cross-file run")
         check(json.loads(run("typed","project","test",dpm3))["passed"]==1,"typed project v3 cross-file suite")
+        external_pin=sha(lock3)
+        verified=json.loads(run("typed","project","verify",dpm3,"--lock-sha256",external_pin,"--budget","100"))
+        executed=json.loads(run("typed","project","run-verified",dpm3,"--lock-sha256",external_pin,"--budget","100"))
+        check(verified["lock_sha256"]==external_pin and verified["executed"] is False and verified["artifact_verified"] and executed["executed"] is True and executed["value"]=={"int":"42"} and executed["fuel_used"]<=verified["max_fuel"],"typed DPM3 pinned verify and bounded run")
+        run("typed","project","verify",dpm3,"--lock-sha256","0"*64,"--budget","100",code=1)
+        check((dpm3/"dur.lock").read_bytes()==lock3,"typed DPM3 wrong independent pin refused without mutation")
+
         inventory=json.loads(run("typed","project","inventory",dpm3))
         check(inventory["manifest_format"]==3 and inventory["lock_verified"] and inventory["lock_sha256"]==sha(lock3) and [x["file"] for x in inventory["sources"]]==["main.dur","lib.dur"],"typed project v3 exact inventory")
         (dpm3/"lib.dur").write_bytes((dpm3/"lib.dur").read_bytes()+b"\n")
@@ -457,6 +468,20 @@ def smoke(data,target):
             mutant=bytearray(elf_bytes);mutant[offset]^=1;elf.write_bytes(mutant)
             refused=json.loads(run(*args,exe=sys.executable,code=2))
             check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused,f"typed IR8 changed ELF leaf {symbol} refused")
+        checked_machine=root/SENTINEL/"sentinel_typed_i64_checked.py"
+        targets=[("arm64-macos","macho","ae22a20c7a3ffe045b11b88a7d6031b1f71974a6da66196744ff67f523ca21d4",[("leftshift",392,44),("main",436,16),("product",452,36),("quotient",488,48),("remainder",536,52),("rightshift",588,36)]),("x86_64-linux","elf","b35f1d4ac98b13e5b5100ac56de51b09512a60896f891701b2b1f75112f78fd1",[("leftshift",64,38),("main",112,10),("product",128,18),("quotient",160,57),("remainder",224,57),("rightshift",288,23)])]
+        for target,suffix,expected,leaves in targets:
+            objbytes=base64.b64decode((fixture/f"typed-i64-checked.{suffix}.b64").read_bytes())
+            check(sha(objbytes)==expected,f"pinned checked typed IR8 {target} object digest")
+            obj=root/f"typed-checked-{suffix}.o"
+            for symbol,offset,sz in leaves:
+                obj.write_bytes(objbytes)
+                args=[checked_machine,fixture/"typed-i64-checked.durir",obj,symbol,"--target",target,"--source",fixture/"typed-i64-checked.dur","--dur",cli]
+                proof=json.loads(run(*args,exe=sys.executable))
+                check(proof["status"]=="VERIFIED_LEAF" and proof["source_ir_match"] is True and proof["object_offset"]==offset and proof["checked_bytes"]==sz and proof["object_sha256"]==expected and proof["compiler_sha256"]==sha(data[BIN]),f"typed IR8 checked leaf {target} {symbol}")
+                mutant=bytearray(objbytes);mutant[offset]^=1;obj.write_bytes(mutant)
+                refused=json.loads(run(*args,exe=sys.executable,code=2))
+                check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused,f"typed IR8 checked changed leaf {target} {symbol} refused")
         bool_checker=root/SENTINEL/"verify_typed_boolean_equivalence.py"
         before.write_bytes(b"bool proof(bool a,bool b){return !(a==b);} int main(){return 0;}\n")
         after.write_bytes(b"bool proof(bool a,bool b){return a!=b;} int main(){return 0;}\n")

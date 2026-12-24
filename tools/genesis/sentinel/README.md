@@ -339,3 +339,10 @@ admits the same narrow typed signed i64 leaf IR but independently checks
 exact x86-64 machine templates and ELF section/symbol/relocation ranges.
 Not linked code, Windows ABI, all IR8 or whole-program certification.
 [Proof scope](proof-l5-ir8-typed-i64-elf.md).
+
+## Phase34: separate direct checked typed i64 L5 profiles
+
+`sentinel_typed_i64_checked.py program.durir program.o function --target arm64-macos|x86_64-linux --source program.dur --dur /trusted/compiler`
+admits direct checked multiplication, division/remainder and shifts with
+strict complete object symbol interval checks and machine guards.
+[Proof scope](proof-l5-ir8-typed-i64-checked.md).

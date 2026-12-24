@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -23,7 +23,7 @@ let inventoryEpoch=0, inventorySnapshot=null;
 function invalidateProjectInventory(){inventoryEpoch++;inventorySnapshot=null;}
 // Never populated in normal operation; smoke creates only its own pinned
 // temporary fixtures internally. No environment or renderer path override.
-let smokeSelections = null, smokeImportSelections = null, smokeSaveSelections=null;
+let smokeSelections = null, smokeImportSelections = null, smokeSaveSelections=null, smokeLockConfirmations=null;
 let inspectionEpoch=0, inspectionExport=null;
 function remember(file, content) {
   for (const [id, value] of docs) if (value.file === file) { return {id,name:path.basename(file),content}; }
@@ -252,6 +252,42 @@ handle('inventoryProject',async (...args)=>{
     }
     return {ok:r.ok,status:r.status,report:r.report,stderr:r.stderr,elapsed:r.elapsed,profile:'typed'};
   }catch{return failed('Не удалось проверить состав проекта.');}
+  finally{testBusy=false;}
+});
+// Only first-lock creation, with a native confirmation tied to the
+// selected canonical folder. No renderer path, arbitrary args or overwrite.
+handle('createProjectLock',async (...args)=>{
+  if(args.length!==1||args[0]!=='typed')throw Error('Создание lock доступно только в Typed DPM.');
+  const reply=(status,stderr)=>({ok:false,status,report:null,stderr,elapsed:0,profile:'typed'});
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return reply('error','Компилятор уже работает.');
+  if(dirty)return reply('error','Сначала сохрани изменённые файлы.');
+  const selected=testSelection;
+  if(!selected||selected.profile!=='typed')return reply('error','Выбери папку Typed DPM заново.');
+  invalidateProjectInventory();
+  const version=dirtyVersion,epoch=inventoryEpoch;
+  testBusy=true;
+  const current=async()=>{
+    if(dirty||version!==dirtyVersion||epoch!==inventoryEpoch)return false;
+    return await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  };
+  try{
+    if(!await current())return reply('error','Проект изменился.');
+    // Refuse existing destination before bothering the owner with a dialog.
+    try{await fs.lstat(path.join(selected.root,'dur.lock'));return reply('exists','dur.lock уже существует. Перезапись запрещена.');}
+    catch(e){if(e.code!=='ENOENT')return reply('error','Не удалось проверить наличие dur.lock.');}
+    const answer=smokeLockConfirmations!==null
+      ? {response:smokeLockConfirmations.shift()??0}
+      : await dialog.showMessageBox(win,{type:'question',title:'DUR Studio · Typed DPM',
+          message:'Создать первый dur.lock?',detail:'Папка: '+selected.root+'\nБудут проверены сохранённые исходники. Существующий lock не будет заменён.',
+          buttons:['Отмена','Создать dur.lock'],defaultId:0,cancelId:0,noLink:true});
+    if(answer.response!==1)return reply('cancelled','Создание отменено.');
+    if(!await current())return reply('error','Проект или буфер изменился. Создание отменено.');
+    const r=await createProjectLock(genesisBin,selected.root,current);
+    // If writing already happened, a stale response is never presented as
+    // an ordinary cancellation or used to delete/retry the output.
+    if(!await current())return reply('unconfirmed','Проект изменился. Lock мог быть создан; проверь его отдельно.');
+    return {...r,profile:'typed'};
+  }catch{return reply('error','Не удалось создать dur.lock. Проверь проект.');}
   finally{testBusy=false;}
 });
 handle('invalidateInventory',(...args)=>{
@@ -659,6 +695,68 @@ async function smokeInspectionSave(){
 }
 // Trusted smoke-only fixtures with pinned canonical IR. Inventory must
 // report exact lock/digests and ordered sources, without changing files.
+async function smokeCreateProjectLock(){
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-lock-smoke-'));
+  const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
+  const originals=[];
+  async function fixture(name,version){
+    const folder=path.join(temp,name);await fs.mkdir(folder,{mode:0o700});
+    const manifest='DURPROJECT '+version+'\nname '+name+'\nversion 0.1.0\nprofile typed\nentry main.dur\n'+(version===3?'module alpha.dur\n':'');
+    const files=[['dur.project',manifest],['main.dur',version===3?'int main(){return answer();}\n':'int main(){return 42;}\n']];
+    if(version===3)files.push(['alpha.dur','int answer(){return 42;}\n']);
+    for(const [name,text] of files){const file=path.join(folder,name);await fs.writeFile(file,text,{flag:'wx'});originals.push([file,text]);}
+    return folder;
+  }
+  try{
+    const v2=await fixture('lock-v2',2),v3=await fixture('lock-v3',3);
+    smokeSelections=[{canceled:false,filePaths:[v2]},{canceled:false,filePaths:[v3]}];
+    smokeLockConfirmations=[0,1,1];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const editor=document.querySelector('#source');
+      editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
+      const toggle=document.querySelector('#dpmToggle'),profile=document.querySelector('#dpmProfile');
+      const pick=document.querySelector('#dpmPick'),create=document.querySelector('#dpmCreateLock'),inventory=document.querySelector('#dpmInventory');
+      const status=document.querySelector('#dpmStatus'),selected=document.querySelector('#dpmSelected');
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+      toggle.click();profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!create.disabled)throw Error('Legacy lock creation allowed');
+      profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+      pick.click();await wait(()=>!create.disabled&&selected.textContent==='lock-v2','Lock picker');
+      await window.studio.dirty(true);
+      const refused=await window.studio.createProjectLock('typed');
+      if(refused.ok||refused.status!=='error')throw Error('Dirty lock request not refused');
+      await window.studio.dirty(false);
+      create.click();await wait(()=>!create.disabled&&status.textContent==='Создание отменено.','Cancel lock');
+    })()`);
+    if(await fs.lstat(path.join(v2,'dur.lock')).catch(e=>{if(e.code==='ENOENT')return null;throw e;}))throw Error('Cancelled lock was created');
+    await win.webContents.executeJavaScript(`(async()=>{
+      const create=document.querySelector('#dpmCreateLock'),inventory=document.querySelector('#dpmInventory');
+      const status=document.querySelector('#dpmStatus');
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+      create.click();await wait(()=>!create.disabled&&status.className==='ok'&&status.textContent.includes('dur.lock создан'),'Create lock V2');
+      inventory.click();await wait(()=>!inventory.disabled&&status.className==='ok'&&status.textContent.includes('DURPROJECT 2'),'Actual V2 inventory');
+    })()`);
+    const oldLock=await fs.readFile(path.join(v2,'dur.lock'),'utf8');
+    await win.webContents.executeJavaScript(`(async()=>{
+      const create=document.querySelector('#dpmCreateLock'),inventory=document.querySelector('#dpmInventory');
+      const pick=document.querySelector('#dpmPick'),status=document.querySelector('#dpmStatus'),selected=document.querySelector('#dpmSelected');
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+      create.click();await wait(()=>!create.disabled&&status.className==='error'&&status.textContent.includes('уже существует'),'Existing lock refusal');
+      pick.click();await wait(()=>!create.disabled&&selected.textContent==='lock-v3','Lock V3 picker');
+      create.click();await wait(()=>!create.disabled&&status.className==='ok'&&status.textContent.includes('dur.lock создан'),'Create lock V3');
+      inventory.click();await wait(()=>!inventory.disabled&&status.className==='ok'&&status.textContent.includes('DURPROJECT 3'),'Actual V3 inventory');
+      document.querySelector('#dpmToggle').click();
+    })()`);
+    if(smokeSelections.length||smokeLockConfirmations.length)throw Error('Lock smoke sequence incomplete');
+    if(await fs.readFile(path.join(v2,'dur.lock'),'utf8')!==oldLock)throw Error('Lock overwrite');
+    for(const [folder,version,expectedFiles] of [[v2,2,'dur.lock,dur.project,main.dur'],[v3,3,'alpha.dur,dur.lock,dur.project,main.dur']]){
+      const report=await runProjectInventory(genesisBin,await fs.realpath(folder));
+      if(!report.ok||report.report.manifest_format!==version||report.report.lock_sha256!==sha(await fs.readFile(path.join(folder,'dur.lock'),'utf8')))throw Error('Lock hash mismatch');
+      if((await fs.readdir(folder)).sort().join(',')!==expectedFiles)throw Error('Lock creation wrote unexpected files');
+    }
+    for(const [file,text] of originals)if(await fs.readFile(file,'utf8')!==text)throw Error('Lock creation changed source');
+  }finally{smokeSelections=null;smokeLockConfirmations=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeProjectInventory(){
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-inventory-smoke-'));
   const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
@@ -1014,9 +1112,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-diff' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-lock' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

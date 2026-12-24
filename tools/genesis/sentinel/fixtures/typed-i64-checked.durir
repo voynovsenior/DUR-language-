@@ -1,0 +1,35 @@
+DURIR 8 i64-bool-checked
+fn leftshift 197 203 i64 a:i64 b:i64
+arg 0
+arg 1
+shl
+ret
+end
+fn main 20 21 i64
+const 0
+ret
+end
+fn product 60 65 i64 a:i64 b:i64
+arg 0
+arg 1
+mul
+ret
+end
+fn quotient 105 110 i64 a:i64 b:i64
+arg 0
+arg 1
+div
+ret
+end
+fn remainder 151 156 i64 a:i64 b:i64
+arg 0
+arg 1
+rem
+ret
+end
+fn rightshift 245 251 i64 a:i64 b:i64
+arg 0
+arg 1
+shr
+ret
+end

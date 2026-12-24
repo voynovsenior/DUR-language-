@@ -60,7 +60,7 @@ BAD=[
  'int64_t f(void){const int64_t x=INT64_C(1);if(true){return x;}else{return x/INT64_C(0);}}',
 ]
 
-def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
+def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_known_c=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import trinity_ir8 as tr
     rows,bad=corpus();subset=l.representative(rows);counts=collections.Counter();observations={}
@@ -79,7 +79,12 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
         root=Path(td)
         def typed(*args,exe=binary,reject=False):return a.invoke([exe,'typed',*args],root,reject=reject)
         p=root/'chain.c';p.write_text(CHAIN,encoding='ascii')
-        typed('import-source',p,'--from','c',exe=reference,reject=True);check(True,'baseline','prior known C refusal')
+        if reference_supports_known_c:
+            imported=typed('import-source',p,'--from','c')
+            check(imported==typed('import-source',p,'--from','c',exe=reference),'prior-local-source-bytes','c')
+            prior=root/'prior-c.dur';prior.write_bytes(imported)
+            check(typed('ir',prior)==typed('ir',prior,exe=reference),'prior-local-ir-bytes','c')
+        else:typed('import-source',p,'--from','c',exe=reference,reject=True);check(True,'baseline','prior known C refusal')
         wd=root/'chain';wd.mkdir();d=wd/'source.dur';d.write_bytes(typed('import-source',p,'--from','c'));ir=wd/'source.durir';ir.write_bytes(typed('ir',d));rest=wd/'restored.dur';typed('recover',ir,'--out',rest)
         check(a.structural(typed('ir',rest))==a.structural(ir.read_bytes()),'chain-recovery','exact IR')
         vals=c.native_c(wd,CHAIN,CHAIN_ROWS,cc)
@@ -116,8 +121,8 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'reexport_vectors':len(subset),'observations':observations,'proof':False}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-known-c',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_known_c);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

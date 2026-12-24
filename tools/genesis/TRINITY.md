@@ -223,3 +223,39 @@ The lane can also be requested on the existing IR6 driver by
 reported `python_source_lane` object; prior IR6 report fields and the C/Rust
 `--source-only` gate are unchanged. Keep vector/observation counts separate
 when reporting since some test input sets overlap.
+
+## IR7: checked signed shifts
+
+    python3 tools/genesis/test_trinity_ir7.py
+    python3 tools/genesis/trinity_ir7.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --report ir7.json
+    python3 tools/genesis/trinity_ir7.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --negative-control --report ir7-mutant.json
+
+The oracle checks the count is between 0 and 63, multiplies by a positive
+power of two for signed checked left shift, and uses mathematical floor
+division for signed arithmetic right shift. It does not evaluate target shift
+instructions. Eight functions cover all 64 valid counts and six extreme
+invalid counts for each of seven direct signed edge inputs, plus six
+composition functions over eleven signed values and twelve counts. This
+produces 1,772 distinct function/input vectors: 1,089 values, 374 overflow,
+288 invalid shift, and 21 division-by-zero outcomes. Selected arithmetic
+failure, first-error eager operand evaluation and lazy nested branches are
+included.
+
+Eight default observations per vector cover the reference VM, actual C,
+Rust and Python exports, linked LLVM host object and VM execution after
+direct recovery and canonical C/Rust imports. Structural recovery ignores
+only source spans. LLVM failure must have status 1 and leave output untouched;
+C/Rust/Python/LLVM arithmetic failures collapse to a single status, but the
+VM must distinguish the three trap kinds. The deliberate semantic mutant
+changes one arithmetic-right function to a logical-right implementation
+for valid nonzero counts, preserving the original count trap and count-zero
+identity. This affects the function and its caller on 224 specific vectors.
+Each observation must match the independent altered oracle exactly, with no
+unexpected disparities. No native arbitrary source or unverified file is
+executed by the suite; only fixed trusted fixtures are used.
+
+When LLVM tools or a supported native host are absent, pass
+`--without-llvm` explicitly. The report marks `llvm_requested:false` and
+contains seven, not eight execution paths. Neither this limited test nor the
+default finite corpus is a formal proof or machine certification. IR1–6
+preservation is covered by the separate existing regression suites.

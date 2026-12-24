@@ -282,6 +282,7 @@ fn run_report(module: &genesis::Module) -> R<String> {
             let kind = match t.kind {
                 genesis_vm::TrapKind::Overflow => "overflow",
                 genesis_vm::TrapKind::DivisionByZero => "division_by_zero",
+                genesis_vm::TrapKind::InvalidShift => "invalid_shift",
                 genesis_vm::TrapKind::FuelExhausted => "fuel_exhausted",
             };
             // Canonical IR admission ensures ASCII identifiers with no quote

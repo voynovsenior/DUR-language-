@@ -1,0 +1,10 @@
+int left_shift(int a, int b) { return a << b; }
+int right_shift(int a, int b) { return a >> b; }
+int compound(int a, int b) { return (a << b) + (a >> b); }
+int chained(int a, int b) { return (a << b) >> b; }
+int guard(int a, int b) {
+    if (b < 0) { return 7; } else {
+        if (b > 63) { return 9; } else { return a >> b; }
+    }
+}
+int main() { return guard(-1,-1); }

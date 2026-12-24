@@ -111,6 +111,7 @@ fn report_json(report: &genesis_vm::RunReport) -> String {
             quote(match t.kind {
                 TrapKind::Overflow => "overflow",
                 TrapKind::DivisionByZero => "division_by_zero",
+                TrapKind::InvalidShift => "invalid_shift",
                 TrapKind::FuelExhausted => "fuel_exhausted",
             }),
             quote(&t.function),
@@ -206,14 +207,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         x => (x, None),
     };
     let text = match argv {
-        ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6 experimental)\n".to_owned(),
+        ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6/IR7 experimental)\n".to_owned(),
         ["--help" | "-h"] if out.is_none() => format!("{USAGE}\n"),
         ["check", input] if out.is_none() => {
             let module = load(input)?;
             let encoded = module.encode();
             format!("OK {} ({} functions; no machine certification)\n", encoded.lines().next().ok_or("missing IR profile")?, module.functions.len())
         }
-        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked","DURIR 4 i64-checked","DURIR 5 i64-checked","DURIR 6 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg/div/rem; signed i64 bitwise and/or/xor/not; signed comparisons and nested terminal lazy conditionals (depth <= 16)","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","reference_executor":"genesis-vm-v1","trace":"bounded before/after snapshots","shield":"pure scalar static resource envelope; not OS isolation","metadata_recovery":true,"canonical_c_rust_import":true,"bounded_source_import":["c","rust","python"],"local_project":"single-entry content-locked; no resolved dependencies or network","universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
+        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked","DURIR 4 i64-checked","DURIR 5 i64-checked","DURIR 6 i64-checked","DURIR 7 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg/div/rem; signed i64 bitwise and/or/xor/not; checked signed shl/shr (counts 0..63, signed left overflow traps); signed comparisons and nested terminal lazy conditionals (depth <= 16)","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","reference_executor":"genesis-vm-v1","trace":"bounded before/after snapshots","shield":"pure scalar static resource envelope; not OS isolation","metadata_recovery":true,"canonical_c_rust_import":true,"bounded_source_import":["c","rust","python"],"local_project":"single-entry content-locked; no resolved dependencies or network","universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
         ["new", _] | ["project", "lock" | "check" | "build" | "run", _] if out.is_none() => genesis_project::command(argv)?,
         ["run", input, flags @ ..] => vm_command(input, flags)?,
         ["shield", input, flags @ ..] => shield_command(input, flags)?,

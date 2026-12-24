@@ -53,6 +53,7 @@ class PreviewPackaging(unittest.TestCase):
                 p.docs(folder,win)
                 self.assertIn("Live Morph",(folder/"START-HERE.txt").read_text(encoding="utf-8"))
                 self.assertEqual((folder/"example/ir6.dur").read_text(encoding="utf-8"),p.IR6)
+                self.assertEqual((folder/"example/ir7.dur").read_text(encoding="utf-8"),p.IR7)
         self.assertNotIn("Alpha",p.name_for("macOS-arm64"))
 
     def test_header_refuses_wrong_arch_dll_invalid_offset(self):
@@ -77,8 +78,8 @@ class PreviewPackaging(unittest.TestCase):
             with self.assertRaises(ValueError): p.header(native,"macOS-arm64")
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
-        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir6",1,False),
-                                 ("ok:genesis-ir6",0,True)):
+        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",1,False),
+                                 ("ok:genesis-ir7",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):

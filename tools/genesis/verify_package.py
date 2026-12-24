@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parents[2]
 BIN = "bin/dur-genesis"
 EXAMPLES = {
     "morph_demo": (1,42), "calls_demo": (2,49), "branch_demo": (3,42),
-    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11),
+    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11), "shift_demo": (7,22),
 }
 BASE = "examples/genesis/"
 SENTINEL = "tools/genesis/sentinel/"
@@ -201,6 +201,10 @@ def smoke(data,target):
         check(lock.startswith(b"DURLOCK 1\n") and json.loads(run("project","run",project))["value"]=="42" and json.loads(run("run",project/"project.durir"))["value"]=="42","Genesis DPM locked project")
         run("project","lock",project,code=1)
         check((project/"dur.lock").read_bytes()==lock,"DPM no-clobber lock")
+        shift=root/BASE/"shift_demo.dur"
+        for fn,a,b,kind in [("shiftleft","1","63","overflow"),("shiftleft","1","-1","invalid_shift"),("shiftright","-1","64","invalid_shift")]:
+            report=json.loads(run("run",shift,"--function",fn,"--arg",a,"--arg",b,"--trace","16"))
+            check(report["outcome"]=="trapped" and report["trap"]["kind"]==kind,f"IR7 {fn}: {kind}")
         source=root/BASE/"divrem_demo.dur"
         for fn in ("quotient","remainder"):
             for a,b,kind in [("7","0","division_by_zero"),("-9223372036854775808","-1","overflow")]:

@@ -102,3 +102,13 @@ two's-complement i64 bitwise operations are total; prior checked arithmetic
 retains status 1 and leaves the output untouched on failure. The separate
 `arm64_linux_probe_ir6.s` can be linked with the AArch64 Linux object of
 `fixture-ir6.dur` for eight direct-call checks in userspace emulation.
+
+### Checked signed shifts (IR7)
+
+`python3 tools/genesis/llvm/smoke_ir7.py --dur /path/to/dur-genesis --llvm-bin /path/to/llvm/bin`
+checks generated LLVM objects and native numeric ABI results. A count outside
+0..63 fails before shifting. Left shift fails if the mathematical product
+is outside signed i64; right shift uses signed arithmetic floor semantics.
+The ABI returns status 1 and preserves the output on arithmetic failure.
+The standalone oracle checks all 64 valid counts, invalid counts, signed
+representability boundaries, compound arithmetic and lazy selection.

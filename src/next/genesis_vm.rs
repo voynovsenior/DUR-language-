@@ -1,4 +1,4 @@
-//! Bounded, deterministic reference execution of admitted Genesis IR1/2/3.
+//! Bounded, deterministic reference execution of admitted Genesis IR1–7.
 //! This is an experimental interpreter, not the consensus DVM.
 use super::genesis::{Function, Module, Op};
 
@@ -20,6 +20,7 @@ pub enum Phase {
 pub enum TrapKind {
     Overflow,
     DivisionByZero,
+    InvalidShift,
     FuelExhausted,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -165,6 +166,27 @@ impl Run<'_> {
                         Op::BitOr => left | right,
                         Op::BitXor => left ^ right,
                         _ => unreachable!(),
+                    };
+                    frame.stack.push(Value::Int(value));
+                }
+                Op::Shl | Op::Shr => {
+                    let (left, right) = frame.operands();
+                    if !(0..=63).contains(&right) {
+                        return Err(frame.trap(TrapKind::InvalidShift));
+                    }
+                    let count = right as u32;
+                    let value = if op == Op::Shl {
+                        // ADR 0131: count checked above; the low word alone
+                        // is insufficient. A sign-extending inverse shift
+                        // recovers the original iff mathematical a*2^n fits.
+                        let candidate = left.wrapping_shl(count);
+                        if candidate >> count != left {
+                            return Err(frame.trap(TrapKind::Overflow));
+                        }
+                        candidate
+                    } else {
+                        // Rust signed right shift extends the sign.
+                        left >> count
                     };
                     frame.stack.push(Value::Int(value));
                 }

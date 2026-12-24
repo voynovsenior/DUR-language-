@@ -24,12 +24,22 @@ pub fn emit(module: &Module) -> Result<String, String> {
     let mut out = PRELUDE.to_owned();
     let has_div = module.functions.iter().any(|f| f.ops.contains(&Op::Div));
     let has_rem = module.functions.iter().any(|f| f.ops.contains(&Op::Rem));
-    let trap = if has_div || has_rem {
+    let has_shl = module.functions.iter().any(|f| f.ops.contains(&Op::Shl));
+    let has_shr = module.functions.iter().any(|f| f.ops.contains(&Op::Shr));
+    if has_div || has_rem {
         // Keep the historical exception class for callable API compatibility.
         out.push_str("\n\ndef dur_div(a, b):\n    if b == 0 or (a == -(1 << 63) and b == -1):\n        raise DurOverflow()\n    q = abs(a) // abs(b)\n    return -q if (a < 0) != (b < 0) else q\n");
         if has_rem {
             out.push_str("\n\ndef dur_rem(a, b):\n    return a - dur_div(a, b) * b\n");
         }
+    }
+    if has_shl {
+        out.push_str("\n\ndef dur_shl(a, b):\n    if not 0 <= b <= 63:\n        raise DurOverflow()\n    return dur_checked(a << b)\n");
+    }
+    if has_shr {
+        out.push_str("\n\ndef dur_shr(a, b):\n    if not 0 <= b <= 63:\n        raise DurOverflow()\n    return dur_checked(a >> b)\n");
+    }
+    let trap = if has_div || has_rem || has_shl || has_shr {
         "DUR: arithmetic trap"
     } else {
         "DUR: arithmetic trap: overflow"
@@ -99,6 +109,13 @@ pub fn emit(module: &Module) -> Result<String, String> {
                         format!("({lhs}) {sym} ({rhs})")
                     };
                     writeln!(out, "{indent}t{i} = dur_checked({expr})").unwrap();
+                    format!("t{i}")
+                }
+                Op::Shl | Op::Shr => {
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let lhs = stack.pop().ok_or_else(bad)?;
+                    let helper = if matches!(op, Op::Shl) { "shl" } else { "shr" };
+                    writeln!(out, "{indent}t{i} = dur_{helper}({lhs}, {rhs})").unwrap();
                     format!("t{i}")
                 }
                 Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot => {

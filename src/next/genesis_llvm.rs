@@ -142,6 +142,23 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     writeln!(s, "  %v{i} = {inst} i64 {left}, {right}").unwrap();
                     stack.push(format!("%v{i}"));
                 }
+                Op::Shl | Op::Shr => {
+                    let right = stack.pop().ok_or("Turbo: missing shift count")?;
+                    let left = stack.pop().ok_or("Turbo: missing shift operand")?;
+                    // Unsigned comparison rejects both negative counts and counts >=64.
+                    // The LLVM shift must be emitted only in the guarded successor.
+                    writeln!(s, "  %badshift{i} = icmp ugt i64 {right}, 63\n  br i1 %badshift{i}, label %overflow, label %shift{i}\nshift{i}:").unwrap();
+                    if matches!(op, Op::Shl) {
+                        // An unflagged shl has modulo-2^64 semantics. Signed
+                        // representability is exactly restored by arithmetic
+                        // shifting the result back by the same valid count.
+                        writeln!(s, "  %v{i} = shl i64 {left}, {right}\n  %back{i} = ashr i64 %v{i}, {right}\n  %leftoverflow{i} = icmp ne i64 %back{i}, {left}\n  br i1 %leftoverflow{i}, label %overflow, label %ok{i}\nok{i}:").unwrap();
+                    } else {
+                        writeln!(s, "  %v{i} = ashr i64 {left}, {right}").unwrap();
+                    }
+                    stack.push(format!("%v{i}"));
+                    checked = true;
+                }
                 Op::Div | Op::Rem => {
                     let right = stack.pop().ok_or("Turbo: missing divisor")?;
                     let left = stack.pop().ok_or("Turbo: missing dividend")?;

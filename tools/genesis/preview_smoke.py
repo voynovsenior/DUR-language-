@@ -22,6 +22,7 @@ EXAMPLES = (
     ('nested_demo.dur', 4, 4),
     ('divrem_demo.dur', 5, -32),
     ('bitwise_demo.dur', 6, 11),
+    ('shift_demo.dur', 7, 22),
 )
 MIN = -(1 << 63)
 MAX = (1 << 63) - 1
@@ -83,7 +84,7 @@ def qualify(binary, examples, cc, rustc):
             return obs.get('outcome')=='trapped' and obs.get('trap',{}).get('kind')==kind
 
         version=dur('--version').decode('ascii').strip()
-        record('version',version=='DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6 experimental)')
+        record('version',version=='DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6/IR7 experimental)')
         tools={'cc':cmd([cc,'--version'],wd).decode(errors='replace').splitlines()[0],
                'rustc':cmd([rustc,'--version'],wd).decode(errors='replace').splitlines()[0],
                'python':sys.version.split()[0]}
@@ -175,9 +176,16 @@ def qualify(binary, examples, cc, rustc):
         result=json.loads(dur('project','run',project))
         record('dpm_locked_project',value(result,42) and value(vm(project/'project.durir'),42) and (project/'dur.lock').read_bytes().startswith(b'DURLOCK 1\n'))
 
+        # Signed shift counts and range semantics on the exact packaged CLI.
+        shift='shift_demo.durir'
+        for fn,args,want in [('shiftleft',(-1,63),MIN),('shiftleft',(MAX,0),MAX),('shiftright',(-7,1),-4),('shiftright',(MIN,63),-1),('shiftright',(MAX,63),0)]:
+            record(f'IR7:{fn}:{args}',value(vm(shift,fn,args),want))
+        for fn,args,kind in [('shiftleft',(1,63),'overflow'),('shiftleft',(1,-1),'invalid_shift'),('shiftright',(-1,64),'invalid_shift'),('shiftleft',(MIN,1),'overflow')]:
+            record(f'IR7:{fn}:{args}:{kind}',trapped(vm(shift,fn,args),kind))
+
         # Native executables are generated exclusively from shipped demo data
         # and the release compiler. Each target must produce the exact decimal.
-        for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32),('bitwise_demo.durir',11)]:
+        for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32),('bitwise_demo.durir',11),('shift_demo.durir',22)]:
             for lang,ext in [('c','c'),('rust','rs'),('python','py')]:
                 emitted=wd/(Path(src).stem+'.'+ext)
                 dur('convert',src,'--to',lang,'--out',emitted)

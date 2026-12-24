@@ -114,8 +114,6 @@ fn malformed_stack_and_unsupported_source_fail_closed() {
         assert!(decode(&wire(s)).is_err(), "{s:?}");
     }
     for s in [
-        "int main(){return 1<<2;}",
-        "int main(){return -1>>1;}",
         "int main(){mut int a=1;a&=3;return a;}",
         "int main(){return ~true;}",
     ] {
@@ -144,4 +142,13 @@ fn integrates_nested_lazy_call_and_resource_bounds() {
         panic!()
     };
     assert_eq!(t.kind, TrapKind::DivisionByZero);
+}
+
+#[test]
+fn shifts_now_require_ir7_not_ir6() {
+    for source in ["int main(){return 1<<2;}", "int main(){return -1>>1;}"] {
+        let m = lower(source).unwrap();
+        assert!(m.encode().starts_with("DURIR 7 "));
+        assert!(decode(&m.encode().replacen("DURIR 7", "DURIR 6", 1)).is_err());
+    }
 }

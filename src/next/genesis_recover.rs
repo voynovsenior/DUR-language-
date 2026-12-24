@@ -90,6 +90,8 @@ pub fn recover(module: &Module) -> R<String> {
                 Op::BitAnd => binary(&mut stack, " & ")?,
                 Op::BitOr => binary(&mut stack, " | ")?,
                 Op::BitXor => binary(&mut stack, " ^ ")?,
+                Op::Shl => binary(&mut stack, " << ")?,
+                Op::Shr => binary(&mut stack, " >> ")?,
 
                 Op::Eq => binary(&mut stack, " == ")?,
                 Op::Ne => binary(&mut stack, " != ")?,

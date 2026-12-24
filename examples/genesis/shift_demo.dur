@@ -1,0 +1,4 @@
+// Checked signed i64 shifts (IR7). Invalid count and overflow trap separately.
+int shiftleft(int a,int b) { return a << b; }
+int shiftright(int a,int b) { return a >> b; }
+int main() { return shiftleft(3,3) + shiftright(-16,3); }

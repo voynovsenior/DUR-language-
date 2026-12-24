@@ -9,6 +9,7 @@ const HEADER3: &str = "DURIR 3 i64-checked";
 const HEADER4: &str = "DURIR 4 i64-checked";
 const HEADER5: &str = "DURIR 5 i64-checked";
 const HEADER6: &str = "DURIR 6 i64-checked";
+const HEADER7: &str = "DURIR 7 i64-checked";
 const MAX_BRANCH_DEPTH: usize = 16;
 const MAX_CALL_DEPTH: usize = 32;
 const MAX_EXPANDED_OPS: usize = 65536;
@@ -43,6 +44,8 @@ pub enum Op {
     BitOr,
     BitXor,
     BitNot,
+    Shl,
+    Shr,
     Neg,
     Bind(usize),
     Local(usize),
@@ -189,6 +192,8 @@ impl Module {
                     | Op::BitAnd
                     | Op::BitOr
                     | Op::BitXor
+                    | Op::Shl
+                    | Op::Shr
                         if depth >= 2 =>
                     {
                         depth -= 1
@@ -275,7 +280,14 @@ impl Module {
             .iter()
             .flat_map(|f| &f.ops)
             .any(|op| matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot));
-        let mut out = String::from(if ir6 {
+        let ir7 = self
+            .functions
+            .iter()
+            .flat_map(|f| &f.ops)
+            .any(|op| matches!(op, Op::Shl | Op::Shr));
+        let mut out = String::from(if ir7 {
+            HEADER7
+        } else if ir6 {
             HEADER6
         } else if ir5 {
             HEADER5
@@ -309,6 +321,8 @@ impl Module {
                     Op::BitOr => out.push_str("bitor\n"),
                     Op::BitXor => out.push_str("bitxor\n"),
                     Op::BitNot => out.push_str("bitnot\n"),
+                    Op::Shl => out.push_str("shl\n"),
+                    Op::Shr => out.push_str("shr\n"),
                     Op::Neg => out.push_str("neg\n"),
                     Op::Bind(i) => writeln!(out, "bind {i}").unwrap(),
                     Op::Local(i) => writeln!(out, "local {i}").unwrap(),
@@ -377,6 +391,8 @@ fn lower_expr(
                 Binary::BitAnd => Op::BitAnd,
                 Binary::BitOr => Op::BitOr,
                 Binary::BitXor => Op::BitXor,
+                Binary::Shl => Op::Shl,
+                Binary::Shr => Op::Shr,
                 _ => return Err("IR1 unsupported binary operation".into()),
             };
             lower_expr(left, params, locals, functions, ops)?;
@@ -533,7 +549,7 @@ pub fn decode(text: &str) -> Result<Module, String> {
         .split('\n');
     if !matches!(
         rows.next(),
-        Some(HEADER | HEADER2 | HEADER3 | HEADER4 | HEADER5 | HEADER6)
+        Some(HEADER | HEADER2 | HEADER3 | HEADER4 | HEADER5 | HEADER6 | HEADER7)
     ) {
         return Err("IR1 unknown header/version".into());
     }
@@ -578,6 +594,8 @@ pub fn decode(text: &str) -> Result<Module, String> {
                 "bitor" => Op::BitOr,
                 "bitxor" => Op::BitXor,
                 "bitnot" => Op::BitNot,
+                "shl" => Op::Shl,
+                "shr" => Op::Shr,
                 "neg" => Op::Neg,
                 "eq" => Op::Eq,
                 "ne" => Op::Ne,

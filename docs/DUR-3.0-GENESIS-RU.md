@@ -174,3 +174,7 @@ IR5 в целом не является сертифицированным ма�
 ### Первый локальный DPM-контур
 
 Реальные `new`, `project lock/check/build/run` для одного Genesis-файла, SHA-256 lock и no-clobber артефакты. Сетевой DPM и компиляция зависимостей не готовы; отдельный офлайн-адаптер уже проверяет pinned registry/graph и canonical workspace envelope. [Руководство](GENESIS-DPM-LOCAL-PROJECT-RU.md) · [ADR](adr/0243-genesis-local-project-and-dependencies.md).
+
+### IR7 — проверяемые знаковые сдвиги
+
+`<<` и `>>` над i64 принимают количество 0–63; иначе `invalid_shift`. Левый сдвиг — математическое умножение на степень двух с проверкой диапазона i64, иначе `overflow`; правый расширяет знак. `-1 << 63` возвращает MIN, `1 << 63` вызывает overflow, `-7 >> 1` возвращает -4. Старые IR1–6 сохраняют байты. Экспорт C/Rust/Python, LLVM, recovery, VM/Shield/Time Machine и DPM поддерживают этот узкий профиль. Импорт обычных чужих сдвигов без метаданных всё ещё отклоняется. Sentinel IR7 не сертифицирует. [ADR 0244](adr/0244-genesis-ir7-checked-signed-shifts.md).

@@ -99,3 +99,7 @@ the headless environment. This validates the app/runtime resource integration
 on Linux headlessly; it does not demonstrate a visible desktop, GPU draw,
 a macOS/Windows archive, personal Mac install or native Mac/Windows smoke.
 Those actual artifacts still require the separate native CI runs.
+
+## Phase17 extension (IR7)
+
+New native preview workflow is guarded to the separate `dev/dur-3.0-genesis-phase17` branch. In addition to prior IR6, it requires real IR7 wire and VM22, C/Rust/Python export and `ok:genesis-ir7` extracted UI marker. An actual Linux headless temporary resource injection of both final debug binaries and official Electron45.8.2 passed exit0 with that new marker, sandbox on. Native Mac/Windows archive qualification must still pass separately. Phase15 Windows native archive previously succeeded; this new preview is not an update to an installed user's app until delivered and tested. [IR7 evidence](GENESIS-PHASE17-EVIDENCE.md).

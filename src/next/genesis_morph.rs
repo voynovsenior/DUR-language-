@@ -93,7 +93,9 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     };
     let has_div = module.functions.iter().any(|f| f.ops.contains(&Op::Div));
     let has_rem = module.functions.iter().any(|f| f.ops.contains(&Op::Rem));
-    let trap = if has_div || has_rem {
+    let has_shl = module.functions.iter().any(|f| f.ops.contains(&Op::Shl));
+    let has_shr = module.functions.iter().any(|f| f.ops.contains(&Op::Shr));
+    let trap = if has_div || has_rem || has_shl || has_shr {
         "DUR: arithmetic trap"
     } else {
         "DUR: arithmetic trap: overflow"
@@ -104,14 +106,27 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if c && has_rem {
         out.push_str("static inline dur_result dur_rem(int64_t a, int64_t b) {\n    if (b == 0 || (a == INT64_MIN && b == -1)) return dur_overflow();\n    return dur_ok(a % b);\n}\n");
     }
-    if c && module.functions.iter().any(|f| {
-        f.ops
-            .iter()
-            .any(|op| matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot))
-    }) {
+    if c && (has_shl
+        || has_shr
+        || module.functions.iter().any(|f| {
+            f.ops
+                .iter()
+                .any(|op| matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot))
+        }))
+    {
         // uint64_t conversion is modulo 2^64. Reconstruct the signed value
         // without converting an out-of-range unsigned integer to int64_t.
         out.push_str("static inline int64_t dur_from_bits(uint64_t u) {\n    if (u <= (uint64_t)INT64_MAX) return (int64_t)u;\n    return -INT64_C(1) - (int64_t)(UINT64_MAX - u);\n}\n");
+    }
+    if c && has_shl {
+        // Bounds are on unsigned magnitudes, never a signed left shift.
+        // The negative magnitude has one extra admissible value (2^63).
+        out.push_str("static inline dur_result dur_shl(int64_t a, int64_t b) {\n    if (b < 0 || b > 63) return dur_overflow();\n    uint64_t magnitude = a < 0 ? UINT64_C(0) - (uint64_t)a : (uint64_t)a;\n    uint64_t bound = a < 0 ? (UINT64_C(1) << 63) : (uint64_t)INT64_MAX;\n    if (magnitude > (bound >> b)) return dur_overflow();\n    return dur_ok(dur_from_bits((uint64_t)a << b));\n}\n");
+    }
+    if c && has_shr {
+        // Explicit sign extension: never shift a signed negative integer;
+        // zero count must not evaluate a shift by 64 to form the sign mask.
+        out.push_str("static inline dur_result dur_shr(int64_t a, int64_t b) {\n    if (b < 0 || b > 63) return dur_overflow();\n    uint64_t bits = (uint64_t)a >> b;\n    if (a < 0 && b != 0) bits |= UINT64_MAX << (64 - b);\n    return dur_ok(dur_from_bits(bits));\n}\n");
     }
     // IR2 calls may target functions defined after the caller. Emit prototypes
     // only when needed so legacy call-free IR1 text is unchanged.
@@ -272,6 +287,29 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 Op::Const(n) => {
                     writeln!(out, "{indent}let t{i}: i64 = {n};").unwrap();
                     format!("t{i}")
+                }
+                Op::Shl | Op::Shr => {
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let lhs = stack.pop().ok_or_else(bad)?;
+                    if c {
+                        let helper = if matches!(op, Op::Shl) { "shl" } else { "shr" };
+                        writeln!(out, "{indent}const dur_result t{i} = dur_{helper}({lhs}, {rhs});\n{indent}if (!t{i}.ok) return t{i};").unwrap();
+                        format!("t{i}.value")
+                    } else {
+                        // Rust checked_shl checks the count, not signed overflow.
+                        // A widened i128 shift is exact for every i64 and count <=63.
+                        writeln!(
+                            out,
+                            "{indent}if !(0..=63).contains(&{rhs}) {{ return None; }}"
+                        )
+                        .unwrap();
+                        if matches!(op, Op::Shl) {
+                            writeln!(out, "{indent}let t{i} = <i64 as std::convert::TryFrom<i128>>::try_from(({lhs} as i128) << ({rhs} as u32)).ok()?;").unwrap();
+                        } else {
+                            writeln!(out, "{indent}let t{i} = {lhs} >> ({rhs} as u32);").unwrap();
+                        }
+                        format!("t{i}")
+                    }
                 }
                 Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot => {
                     let rhs = stack.pop().ok_or_else(bad)?;

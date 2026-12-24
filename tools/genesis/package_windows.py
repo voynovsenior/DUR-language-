@@ -20,7 +20,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "3.0.0-dev"
-VERSION_STDOUT = b"DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6 experimental)\n"
+VERSION_STDOUT = b"DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6/IR7 experimental)\n"
 SCHEMA = "dur-genesis-package-v1"
 PLATFORM = "Windows-x64"
 BINARY_PATH = "bin/dur-genesis.exe"
@@ -32,6 +32,7 @@ PAYLOAD = (
     "docs/GENESIS-QUICKSTART-RU.md",
     "docs/GENESIS-WINDOWS-PREVIEW-RU.md",
     "examples/genesis/bitwise_demo.dur",
+    "examples/genesis/shift_demo.dur",
     "examples/genesis/branch_demo.dur",
     "examples/genesis/calls_demo.dur",
     "examples/genesis/divrem_demo.dur",
@@ -165,7 +166,7 @@ def validate_binary(binary):
     result = subprocess.run([str(binary.absolute()), "--version"],
                             capture_output=True, check=True, timeout=15)
     if result.stdout not in (VERSION_STDOUT, VERSION_STDOUT[:-1]+b"\r\n") or result.stderr:
-        raise ValueError("binary is not the expected IR1–IR6 Genesis preview")
+        raise ValueError("binary is not the expected IR1–IR7 Genesis preview")
     if read_regular(binary, MAX_BINARY) != data:
         raise ValueError("binary changed during validation")
     return data

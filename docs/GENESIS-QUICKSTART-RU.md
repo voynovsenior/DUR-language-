@@ -282,3 +282,13 @@ SOURCE_IR_MISMATCH. Это не обязательно ошибка компил
 ```
 
 `42` — ожидаемое значение результата VM. Создаётся `project.durir`, не нативный исполняемый файл. Manifest, исходник и IR связаны SHA-256 lock: изменённый или отсутствующий lock блокирует проверку/сборку/запуск. Выходы не перезаписываются. [Ограничения](GENESIS-DPM-LOCAL-PROJECT-RU.md), [отдельный офлайн-разрешитель зависимостей](GENESIS-DPM-OFFLINE-DEPS-RU.md).
+
+### IR7: проверяемые знаковые сдвиги
+
+```sh
+./bin/dur-genesis run examples/genesis/shift_demo.dur
+./bin/dur-genesis run examples/genesis/shift_demo.dur --function shiftleft --arg 1 --arg 63
+./bin/dur-genesis run examples/genesis/shift_demo.dur --function shiftright --arg -1 --arg 64
+```
+
+Первый пример возвращает `22`; второй `overflow`, третий `invalid_shift`. VM отличает неверное количество битов и переполнение. Экспорт и нативный ABI используют единый статус арифметической ошибки. [Семантика](adr/0244-genesis-ir7-checked-signed-shifts.md).

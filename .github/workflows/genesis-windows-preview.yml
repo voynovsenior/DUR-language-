@@ -59,7 +59,7 @@ jobs:
         run: |
           # Excludes old tests that invoke Unix-only cc/python3 or extensionless binaries.
           # The dedicated Windows smoke below executes actual C/Rust/Python exports.
-          cargo test --locked --offline --test genesis_ir --test genesis_ir4 --test genesis_ir5 --test genesis_ir6 --test genesis_import_c --test genesis_import_rust --test genesis_llvm --test genesis_llvm_ir4 --test genesis_llvm_ir5 --test genesis_llvm_ir6 --test genesis_morph_import --test genesis_recover --test genesis_recover_ir4 --test genesis_recover_ir5 --test genesis_shield --test genesis_vm --test genesis_vm_ir4
+          cargo test --locked --offline --test genesis_ir --test genesis_ir4 --test genesis_ir5 --test genesis_ir6 --test genesis_ir7 --test genesis_aux_ir7 --test genesis_import_c --test genesis_import_rust --test genesis_llvm --test genesis_llvm_ir4 --test genesis_llvm_ir5 --test genesis_llvm_ir6 --test genesis_llvm_ir7 --test genesis_morph_import --test genesis_recover --test genesis_recover_ir4 --test genesis_recover_ir5 --test genesis_shield --test genesis_vm --test genesis_vm_ir4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Strict Genesis lint
         run: |

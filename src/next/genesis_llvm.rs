@@ -20,7 +20,7 @@ fn name_ok(name: &str) -> bool {
         && b.all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-/// Each C ABI entry returns 0 and initializes *out, or 1 on signed overflow
+/// Each C ABI entry returns 0 and initializes *out, or 1 on checked arithmetic failure
 /// without writing *out. The caller supplies one valid aligned writable i64.
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     module.validate()?;
@@ -129,6 +129,20 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     let value = stack.pop().ok_or("Turbo: missing explicit return value")?;
                     writeln!(s, "  store i64 {value}, ptr %out, align 8\n  ret i32 0").unwrap();
                     explicit_ret = true;
+                }
+                Op::Div | Op::Rem => {
+                    let right = stack.pop().ok_or("Turbo: missing divisor")?;
+                    let left = stack.pop().ok_or("Turbo: missing dividend")?;
+                    let inst = if matches!(op, Op::Div) {
+                        "sdiv"
+                    } else {
+                        "srem"
+                    };
+                    // Both checked operators reject zero and MIN/-1. The actual
+                    // LLVM instruction exists only in the guarded success block.
+                    writeln!(s, "  %zero{i} = icmp eq i64 {right}, 0\n  %min{i} = icmp eq i64 {left}, -9223372036854775808\n  %negone{i} = icmp eq i64 {right}, -1\n  %badpair{i} = and i1 %min{i}, %negone{i}\n  %baddiv{i} = or i1 %zero{i}, %badpair{i}\n  br i1 %baddiv{i}, label %overflow, label %ok{i}\nok{i}:\n  %v{i} = {inst} i64 {left}, {right}").unwrap();
+                    stack.push(format!("%v{i}"));
+                    checked = true;
                 }
                 Op::Add | Op::Sub | Op::Mul | Op::Neg => {
                     let right = stack.pop().ok_or("Turbo: missing operand")?;

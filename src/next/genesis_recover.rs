@@ -81,6 +81,8 @@ pub fn recover(module: &Module) -> R<String> {
                 Op::Add => binary(&mut stack, " + ")?,
                 Op::Sub => binary(&mut stack, " - ")?,
                 Op::Mul => binary(&mut stack, " * ")?,
+                Op::Div => binary(&mut stack, " / ")?,
+                Op::Rem => binary(&mut stack, " % ")?,
                 Op::Eq => binary(&mut stack, " == ")?,
                 Op::Ne => binary(&mut stack, " != ")?,
                 Op::Lt => binary(&mut stack, " < ")?,

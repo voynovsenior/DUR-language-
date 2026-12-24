@@ -1,0 +1,13 @@
+int divi(int a, int b) { return a / b; }
+int remi(int a, int b) { return a % b; }
+int mixed(int a, int b) {
+    return divi(a,b) + remi(a,b);
+}
+int guard(int a, int b) {
+    if (b == 0) { return 9; } else {
+        if (a < 0) { return remi(a,b); } else { return divi(a,b); }
+    }
+}
+int expr(int a, int b) { return (a + 1) / (b - 1); }
+int modexpr(int a, int b) { return (a - 1) % (b + 1); }
+int main() { return guard(-7,0); }

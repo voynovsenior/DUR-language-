@@ -22,6 +22,18 @@ fn ident(prefix: &str, name: &str) -> String {
 pub fn emit(module: &Module) -> Result<String, String> {
     module.validate()?;
     let mut out = PRELUDE.to_owned();
+    let has_div = module.functions.iter().any(|f| f.ops.contains(&Op::Div));
+    let has_rem = module.functions.iter().any(|f| f.ops.contains(&Op::Rem));
+    let trap = if has_div || has_rem {
+        // Keep the historical exception class for callable API compatibility.
+        out.push_str("\n\ndef dur_div(a, b):\n    if b == 0 or (a == -(1 << 63) and b == -1):\n        raise DurOverflow()\n    q = abs(a) // abs(b)\n    return -q if (a < 0) != (b < 0) else q\n");
+        if has_rem {
+            out.push_str("\n\ndef dur_rem(a, b):\n    return a - dur_div(a, b) * b\n");
+        }
+        "DUR: arithmetic trap"
+    } else {
+        "DUR: arithmetic trap: overflow"
+    };
     for f in &module.functions {
         let params: Vec<_> = f.params.iter().map(|p| ident("dur_arg_", p)).collect();
         writeln!(
@@ -89,6 +101,13 @@ pub fn emit(module: &Module) -> Result<String, String> {
                     writeln!(out, "{indent}t{i} = dur_checked({expr})").unwrap();
                     format!("t{i}")
                 }
+                Op::Div | Op::Rem => {
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let lhs = stack.pop().ok_or_else(bad)?;
+                    let helper = if matches!(op, Op::Div) { "div" } else { "rem" };
+                    writeln!(out, "{indent}t{i} = dur_{helper}({lhs}, {rhs})").unwrap();
+                    format!("t{i}")
+                }
                 Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                     let rhs = stack.pop().ok_or_else(bad)?;
                     let lhs = stack.pop().ok_or_else(bad)?;
@@ -126,6 +145,7 @@ pub fn emit(module: &Module) -> Result<String, String> {
             writeln!(out, "    return {}", stack[0]).unwrap();
         }
     }
-    out.push_str("\n\nif __name__ == '__main__':\n    import sys\n    try:\n        print(dur_fn_main())\n    except DurOverflow:\n        print('DUR: arithmetic trap: overflow', file=sys.stderr)\n        sys.exit(1)\n");
+    let entry = "\n\nif __name__ == '__main__':\n    import sys\n    try:\n        print(dur_fn_main())\n    except DurOverflow:\n        print('DUR: arithmetic trap: overflow', file=sys.stderr)\n        sys.exit(1)\n";
+    out.push_str(&entry.replace("DUR: arithmetic trap: overflow", trap));
     Ok(out)
 }

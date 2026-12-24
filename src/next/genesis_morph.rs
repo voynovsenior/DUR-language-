@@ -91,6 +91,19 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     } else {
         "// DUR Genesis Morph: editable Rust, checked signed 64-bit arithmetic.\n#![allow(non_snake_case, unused_variables)]\n".into()
     };
+    let has_div = module.functions.iter().any(|f| f.ops.contains(&Op::Div));
+    let has_rem = module.functions.iter().any(|f| f.ops.contains(&Op::Rem));
+    let trap = if has_div || has_rem {
+        "DUR: arithmetic trap"
+    } else {
+        "DUR: arithmetic trap: overflow"
+    };
+    if c && has_div {
+        out.push_str("static inline dur_result dur_div(int64_t a, int64_t b) {\n    if (b == 0 || (a == INT64_MIN && b == -1)) return dur_overflow();\n    return dur_ok(a / b);\n}\n");
+    }
+    if c && has_rem {
+        out.push_str("static inline dur_result dur_rem(int64_t a, int64_t b) {\n    if (b == 0 || (a == INT64_MIN && b == -1)) return dur_overflow();\n    return dur_ok(a % b);\n}\n");
+    }
     // IR2 calls may target functions defined after the caller. Emit prototypes
     // only when needed so legacy call-free IR1 text is unchanged.
     if c && module
@@ -251,11 +264,13 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     writeln!(out, "{indent}let t{i}: i64 = {n};").unwrap();
                     format!("t{i}")
                 }
-                Op::Add | Op::Sub | Op::Mul | Op::Neg => {
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Neg => {
                     let operator = match op {
                         Op::Add => "add",
                         Op::Sub => "sub",
                         Op::Mul => "mul",
+                        Op::Div => "div",
+                        Op::Rem => "rem",
                         _ => "neg",
                     };
                     let r = stack.pop().ok_or_else(bad)?;
@@ -301,10 +316,11 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if !has_main {
         return Err("Morph: missing main".into());
     }
-    if c {
-        out.push_str("\nint main(void) {\n    const dur_result r = dur_fn_main();\n    if (!r.ok) { fputs(\"DUR: arithmetic trap: overflow\\n\", stderr); return 1; }\n    printf(\"%\" PRId64 \"\\n\", r.value);\n    return 0;\n}\n");
+    let entry = if c {
+        "\nint main(void) {\n    const dur_result r = dur_fn_main();\n    if (!r.ok) { fputs(\"DUR: arithmetic trap: overflow\\n\", stderr); return 1; }\n    printf(\"%\" PRId64 \"\\n\", r.value);\n    return 0;\n}\n"
     } else {
-        out.push_str("\nfn main() {\n    match dur_fn_main() {\n        Some(value) => println!(\"{}\", value),\n        None => { eprintln!(\"DUR: arithmetic trap: overflow\"); std::process::exit(1); }\n    }\n}\n");
-    }
+        "\nfn main() {\n    match dur_fn_main() {\n        Some(value) => println!(\"{}\", value),\n        None => { eprintln!(\"DUR: arithmetic trap: overflow\"); std::process::exit(1); }\n    }\n}\n"
+    };
+    out.push_str(&entry.replace("DUR: arithmetic trap: overflow", trap));
     Ok(out)
 }

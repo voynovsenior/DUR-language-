@@ -19,6 +19,7 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrapKind {
     Overflow,
+    DivisionByZero,
     FuelExhausted,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -141,12 +142,17 @@ impl Run<'_> {
             match op {
                 Op::Arg(i) => frame.stack.push(Value::Int(frame.args[i])),
                 Op::Const(i) => frame.stack.push(Value::Int(i)),
-                Op::Add | Op::Sub | Op::Mul => {
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => {
                     let (left, right) = frame.operands();
+                    if matches!(op, Op::Div | Op::Rem) && right == 0 {
+                        return Err(frame.trap(TrapKind::DivisionByZero));
+                    }
                     let value = match op {
                         Op::Add => left.checked_add(right),
                         Op::Sub => left.checked_sub(right),
                         Op::Mul => left.checked_mul(right),
+                        Op::Div => left.checked_div(right),
+                        Op::Rem => left.checked_rem(right),
                         _ => unreachable!(),
                     }
                     .ok_or_else(|| frame.trap(TrapKind::Overflow))?;

@@ -142,3 +142,27 @@ It is a successful harness test only when all seven routes detect that exact
 set. The two original foreign-language inputs are fixtures, not arbitrary
 external binaries; the suite does not claim C equivalence for signed
 overflow. A finite match is not a proof or certification.
+
+## Phase 8: IR5 checked integer division and remainder
+
+    python3 tools/genesis/test_trinity_ir5.py
+    python3 tools/genesis/trinity_ir5.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --report ir5.json
+    python3 tools/genesis/trinity_ir5.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --negative-control --report ir5-mutant.json
+
+The independent checked oracle calculates truncation toward zero with
+unsigned magnitude division and computes remainder from the reconstruction
+identity, checking both zero denominators and MIN/-1 before either operation.
+Six functions exercise all 121 pairs of eleven signed edge inputs (726
+vectors), including exact VM first-error ordering, calls and lazy nested
+branches. Eight paths compare the DUR VM, compiled C and Rust exports,
+executed Python exports, locally linked LLVM host object (including status
+and unchanged output on failure), VM after C and Rust source-only imports,
+and VM after recovery. C/Rust/Python/LLVM arithmetic failure is deliberately
+collapsed to one status, unlike VM which must distinguish division by zero
+from overflow. The three source routes also compare recovered IR structurally,
+ignoring only source spans. The mutant actually replaces the quotient
+function in every source language with floor division, preserving traps.
+It must disagree exactly on nonintegral opposite-sign quotients, including
+the dependent calling function. Original C expressions are not executed
+on undefined signed division/remainder inputs. This suite is finite testing,
+not a formal equivalence proof; LLVM execution is for the host only.

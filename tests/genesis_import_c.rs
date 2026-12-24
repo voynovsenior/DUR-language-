@@ -55,7 +55,7 @@ fn unsupported_c_and_host_effects_fail_closed() {
         "int64_t main(){int64_t a=1;a=2;return a;}",
         "int64_t main(){int64_t a=1;return --a;}",
         "int64_t main(){return (1<<2);}",
-        "int64_t main(){return 1/2;}",
+        "int64_t main(){return 1%0;}",
         "int64_t main(){return 1==2;}",
         "int64_t main(){if(1){return 1;}else{return 0;}}",
         "int64_t main(){while(1){return 1;}return 0;}",

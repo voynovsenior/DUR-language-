@@ -79,3 +79,17 @@ For a separate AArch64 Linux execution check, repeat the static `llvm-mc`,
 `fixture-ir4.dur` and the probe source `arm64_linux_probe_ir4.s`. Eight cases
 cover all four decision-tree leaves, overflow output preservation, skipped
 and evaluated nested conditions, and signed negation. Exit 0 means success.
+
+### Signed division and remainder (IR5)
+
+`python3 tools/genesis/llvm/smoke_ir5.py --dur /path/to/dur-genesis --llvm-bin /path/to/llvm/bin`
+checks all three relocatable object targets with LLVM and compares host calls
+against integer quotient/remainder oracles (truncation toward zero). Both
+operators reject division by zero and INT64_MIN/-1, including remainder.
+The conditional guard must prevent execution of an unselected failing arm.
+Any arithmetic failure returns status 1 without writing the output.
+
+The static AArch64 Linux example can likewise use `fixture-ir5.dur` and
+`arm64_linux_probe_ir5.s`; exit 0 means all eight direct calls passed,
+including signed remainder, both arithmetic traps, call propagation, and
+lazy guard behavior. This is Linux userspace emulation, not an M5 test.

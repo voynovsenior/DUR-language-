@@ -80,7 +80,7 @@ def event(obj):
     fields(obj, ("function", "pc", "span", "op", "phase", "depth", "fuel_used", "stack", "locals"), ("args",))
     position(obj)
     op = text(obj["op"], "op", 128)
-    if op not in ("Add", "Sub", "Mul", "Neg", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ret"):
+    if op not in ("Add", "Sub", "Mul", "Div", "Rem", "Neg", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ret"):
         match = re.fullmatch(r"(Const|Arg|Bind|Local|Call|BranchFalse)\(([^()]+)\)", op)
         require(match is not None, "invalid IR op")
         tag, num = match.groups()
@@ -126,7 +126,7 @@ class Timeline:
             require("trap" in report and "value" not in report, "trapped outcome requires trap only")
             trap = report["trap"]
             fields(trap, ("kind", "function", "pc", "span"))
-            require(trap["kind"] in ("overflow", "fuel_exhausted"), "invalid trap kind")
+            require(trap["kind"] in ("overflow", "division_by_zero", "fuel_exhausted"), "invalid trap kind")
             position(trap)
         integer(report["fuel_used"], MAX_FUEL, "report fuel_used")
         require(type(report["trace_truncated"]) is bool, "invalid trace_truncated flag")

@@ -29,3 +29,5 @@ out-of-range values and snapshots/aggregate cell counts exceeding VM caps.
 These checks do not prove that the report is genuine or that transitions
 are valid, and they do not recover omitted snapshots. There is no native
 execution rewind, state mutation, DVM consensus, or cryptographic proof.
+
+IR5 also admits `Div`, `Rem` snapshots. `division_by_zero` is a distinct trap kind from signed overflow or exhausted fuel; the failing instruction has a before snapshot, but no successful after snapshot.

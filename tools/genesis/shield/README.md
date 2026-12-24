@@ -1,4 +1,4 @@
-# Genesis Shield: static resource envelope (IR1–IR4)
+# Genesis Shield: static resource envelope (IR1–IR5)
 
 `dur-genesis shield INPUT.dur --function main --budget 100` validates the
 whole module and derives a conservative plan for the selected function.

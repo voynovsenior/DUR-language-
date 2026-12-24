@@ -1,4 +1,4 @@
-//! Static resource envelope for the admitted pure Genesis IR1–4 scalar profile.
+//! Static resource envelope for the admitted pure Genesis IR1–5 scalar profile.
 //! No OS isolation, external-program restrictions, or native memory safety claim.
 use super::genesis::{Module, Op};
 
@@ -38,9 +38,17 @@ fn function_plan(module: &Module, index: usize, memo: &mut [Option<Plan>]) -> Re
     for op in &f.ops {
         let (pops, pushes) = match op {
             Op::Arg(_) | Op::Const(_) | Op::Local(_) => (0, 1),
-            Op::Add | Op::Sub | Op::Mul | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                (2, 1)
-            }
+            Op::Add
+            | Op::Sub
+            | Op::Mul
+            | Op::Div
+            | Op::Rem
+            | Op::Eq
+            | Op::Ne
+            | Op::Lt
+            | Op::Le
+            | Op::Gt
+            | Op::Ge => (2, 1),
             Op::Neg => (1, 1),
             Op::Bind(_) => {
                 locals = locals

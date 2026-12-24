@@ -7,6 +7,7 @@ const HEADER: &str = "DURIR 1 i64-checked";
 const HEADER2: &str = "DURIR 2 i64-checked";
 const HEADER3: &str = "DURIR 3 i64-checked";
 const HEADER4: &str = "DURIR 4 i64-checked";
+const HEADER5: &str = "DURIR 5 i64-checked";
 const MAX_BRANCH_DEPTH: usize = 16;
 const MAX_CALL_DEPTH: usize = 32;
 const MAX_EXPANDED_OPS: usize = 65536;
@@ -35,6 +36,8 @@ pub enum Op {
     Add,
     Sub,
     Mul,
+    Div,
+    Rem,
     Neg,
     Bind(usize),
     Local(usize),
@@ -173,7 +176,7 @@ impl Module {
                         depth = 0;
                     }
                     Op::Neg if depth >= 1 => (),
-                    Op::Add | Op::Sub | Op::Mul if depth >= 2 => depth -= 1,
+                    Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem if depth >= 2 => depth -= 1,
                     _ => return Err("IR1 operand stack underflow".into()),
                 }
             }
@@ -246,7 +249,14 @@ impl Module {
                 .nth(1)
                 .is_some()
         });
-        let mut out = String::from(if ir4 {
+        let ir5 = self
+            .functions
+            .iter()
+            .flat_map(|f| &f.ops)
+            .any(|op| matches!(op, Op::Div | Op::Rem));
+        let mut out = String::from(if ir5 {
+            HEADER5
+        } else if ir4 {
             HEADER4
         } else if ir3 {
             HEADER3
@@ -270,6 +280,8 @@ impl Module {
                     Op::Add => out.push_str("add\n"),
                     Op::Sub => out.push_str("sub\n"),
                     Op::Mul => out.push_str("mul\n"),
+                    Op::Div => out.push_str("div\n"),
+                    Op::Rem => out.push_str("rem\n"),
                     Op::Neg => out.push_str("neg\n"),
                     Op::Bind(i) => writeln!(out, "bind {i}").unwrap(),
                     Op::Local(i) => writeln!(out, "local {i}").unwrap(),
@@ -329,6 +341,8 @@ fn lower_expr(
                 Binary::Add => Op::Add,
                 Binary::Sub => Op::Sub,
                 Binary::Mul => Op::Mul,
+                Binary::Div => Op::Div,
+                Binary::Rem => Op::Rem,
                 _ => return Err("IR1 unsupported binary operation".into()),
             };
             lower_expr(left, params, locals, functions, ops)?;
@@ -483,7 +497,10 @@ pub fn decode(text: &str) -> Result<Module, String> {
         .strip_suffix('\n')
         .ok_or("IR1 missing final LF")?
         .split('\n');
-    if !matches!(rows.next(), Some(HEADER | HEADER2 | HEADER3 | HEADER4)) {
+    if !matches!(
+        rows.next(),
+        Some(HEADER | HEADER2 | HEADER3 | HEADER4 | HEADER5)
+    ) {
         return Err("IR1 unknown header/version".into());
     }
     let mut fs = Vec::new();
@@ -521,6 +538,8 @@ pub fn decode(text: &str) -> Result<Module, String> {
                 "add" => Op::Add,
                 "sub" => Op::Sub,
                 "mul" => Op::Mul,
+                "div" => Op::Div,
+                "rem" => Op::Rem,
                 "neg" => Op::Neg,
                 "eq" => Op::Eq,
                 "ne" => Op::Ne,

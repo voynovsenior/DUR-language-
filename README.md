@@ -24,9 +24,9 @@ int main() {
 - [Codex instructions](AGENTS.md)
 - [License](LICENSE)
 
-## DUR 3.0 Genesis — experimental IR1 / IR2 / IR3 / IR4
+## DUR 3.0 Genesis — experimental IR1 / IR2 / IR3 / IR4 / IR5
 
-This development branch starts from DUR 2.1.5-dev without replacing its VM, compiler or release labels. [Genesis roadmap and limits (Russian)](docs/DUR-3.0-GENESIS-RU.md) · [First checkpoint evidence](docs/GENESIS-FIRST-SLICE-EVIDENCE.md). IR1 admits checked signed `int64`, parameters/constants and `+`, `-`, `*`, unary `-` in one return expression per function. IR2 adds immutable signed-integer locals and bounded acyclic direct calls. IR3 adds one terminal lazy conditional and six signed comparisons. IR4 adds nested terminal conditional trees (up to 16 levels); immutable locals remain restricted to the root prefix. All profiles reject unsupported constructs. [IR2 evidence](docs/GENESIS-IR2-EVIDENCE.md) · [IR3 evidence](docs/GENESIS-IR3-EVIDENCE.md) · [IR4 evidence](docs/GENESIS-IR4-EVIDENCE.md).
+This development branch starts from DUR 2.1.5-dev without replacing its VM, compiler or release labels. [Genesis roadmap and limits (Russian)](docs/DUR-3.0-GENESIS-RU.md) · [First checkpoint evidence](docs/GENESIS-FIRST-SLICE-EVIDENCE.md). IR1 admits checked signed `int64`, parameters/constants and `+`, `-`, `*`, unary `-` in one return expression per function. IR2 adds immutable signed-integer locals and bounded acyclic direct calls. IR3 adds one terminal lazy conditional and six signed comparisons. IR4 adds nested terminal conditional trees (up to 16 levels); immutable locals remain restricted to the root prefix. IR5 adds checked signed division and remainder; the reference VM distinguishes zero divisor from overflow. All profiles reject unsupported constructs. [IR2 evidence](docs/GENESIS-IR2-EVIDENCE.md) · [IR3 evidence](docs/GENESIS-IR3-EVIDENCE.md) · [IR4 evidence](docs/GENESIS-IR4-EVIDENCE.md) · [IR5 evidence](docs/GENESIS-IR5-EVIDENCE.md).
 
 ```sh
 cargo build --locked --bin dur-genesis --bin dur
@@ -39,7 +39,7 @@ rustc --edition 2021 demo.rs -o demo-rs && ./demo-rs
 ./target/debug/dur-genesis llvm examples/genesis/morph_demo.dur --target arm64-macos --out demo.ll
 ```
 
-Both IR1 example exports print `42`. The [IR2 calls example](examples/genesis/calls_demo.dur) prints `49` and [IR3 branch example](examples/genesis/branch_demo.dur) prints `42`; conditionally untaken operations are not executed. Use `dur-genesis check` and `capabilities` to inspect admission and implemented scope. [Trinity differential checks](tools/genesis/TRINITY.md) compare tested inputs and reject demonstrated mismatches; [Sentinel](tools/genesis/sentinel/README.md) independently verifies only an intentionally narrow ARM64 leaf-instruction subset (copy/constant and direct checked ADD/SUB/NEG/MUL patterns and four direct signed conditionals). Anything outside the model is **unverified**, not certified. Apple Silicon object generation on Linux is not a native M5 run. General source import, Live Morph, full Sentinel (IR4 remains unverified), OS-isolating Shield, AI, Studio 3.0 and complete DURchain remain roadmap goals.
+Both IR1 example exports print `42`. The [IR2 calls example](examples/genesis/calls_demo.dur) prints `49` and [IR3 branch example](examples/genesis/branch_demo.dur) prints `42`; conditionally untaken operations are not executed. Use `dur-genesis check` and `capabilities` to inspect admission and implemented scope. [Trinity differential checks](tools/genesis/TRINITY.md) compare tested inputs and reject demonstrated mismatches; [Sentinel](tools/genesis/sentinel/README.md) independently verifies only an intentionally narrow ARM64 leaf-instruction subset (copy/constant and direct checked ADD/SUB/NEG/MUL patterns and four direct signed conditionals). Anything outside the model is **unverified**, not certified. Apple Silicon object generation on Linux is not a native M5 run. General source import, Live Morph, full Sentinel (IR4/IR5 remain unverified), OS-isolating Shield, AI, Studio 3.0 and complete DURchain remain roadmap goals.
 
 ### Morph reverse recovery (metadata-backed)
 

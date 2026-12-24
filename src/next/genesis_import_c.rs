@@ -3,8 +3,10 @@
 //! Signed overflow is checked in DUR, whereas plain C has undefined behavior.
 //! Equivalence is limited to defined C inputs; this is not a general C parser.
 //! The selected LP64/LLP64-like targets (ARM64/x86-64) have 32-bit int and
-//! signed 64-bit int64_t. Pure int32 literal expressions must not overflow;
-//! checked i64 semantics apply where the C expression has signed 64-bit type.
+//! signed 64-bit int64_t. Pure int32 literal expressions must not overflow
+//! or divide by zero. Division/remainder use signed truncation toward zero;
+//! checked i64 semantics apply where the C expression has signed 64-bit type,
+//! including traps for the zero divisor and MIN / -1 or MIN % -1.
 //! A headerless fragment assumes int64_t is already defined. Its logical
 //! int64_t main is DUR's entry function, not an ISO C hosted main signature.
 use super::genesis::lower;
@@ -81,7 +83,7 @@ fn lex(mut source: &str) -> R<Vec<Token<'_>>> {
         } else {
             let tail = &source[i..];
             if [
-                "++", "--", "->", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=",
+                "++", "--", "->", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=",
             ]
             .iter()
             .any(|op| tail.starts_with(op))
@@ -95,7 +97,7 @@ fn lex(mut source: &str) -> R<Vec<Token<'_>>> {
                 .any(|op| tail.starts_with(op))
             {
                 i += 2;
-            } else if b"(){};,+-*<>=".contains(&c) {
+            } else if b"(){};,+-*/%<>=".contains(&c) {
                 i += 1;
             } else {
                 return Err(format!("unsupported C character at byte {start}"));
@@ -329,7 +331,7 @@ impl<'a> Parser<'a> {
             let prec = match op {
                 "==" | "!=" | "<" | "<=" | ">" | ">=" => 1,
                 "+" | "-" => 2,
-                "*" => 3,
+                "*" | "/" | "%" => 3,
                 _ => break,
             };
             if prec < min_prec {
@@ -351,6 +353,14 @@ impl<'a> Parser<'a> {
                 (Some(a), Some(b), "*") => Some(
                     a.checked_mul(b)
                         .ok_or("C int32 literal expression overflow")?,
+                ),
+                (Some(a), Some(b), "/") => Some(
+                    a.checked_div(b)
+                        .ok_or("C int32 literal division overflow or zero divisor")?,
+                ),
+                (Some(a), Some(b), "%") => Some(
+                    a.checked_rem(b)
+                        .ok_or("C int32 literal remainder overflow or zero divisor")?,
                 ),
                 _ => None,
             };

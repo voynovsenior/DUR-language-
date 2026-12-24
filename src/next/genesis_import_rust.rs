@@ -205,8 +205,10 @@ impl<'a> Parser<'a> {
                 "checked_add" => ("+", false),
                 "checked_sub" => ("-", false),
                 "checked_mul" => ("*", false),
+                "checked_div" => ("/", false),
+                "checked_rem" => ("%", false),
                 "checked_neg" => ("-", true),
-                _ => return Err(self.error("only checked_add/sub/mul/neg are supported")),
+                _ => return Err(self.error("only checked_add/sub/mul/div/rem/neg are supported")),
             };
             self.at += 1;
             self.need("(")?;

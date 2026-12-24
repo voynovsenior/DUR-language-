@@ -56,6 +56,7 @@ class PreviewPackaging(unittest.TestCase):
                 self.assertEqual((folder/"example/ir7.dur").read_text(encoding="utf-8"),p.IR7)
                 self.assertEqual((folder/"example/logical.dur").read_text(encoding="utf-8"),p.LOGICAL)
                 self.assertEqual((folder/"example/bool.dur").read_text(encoding="utf-8"),p.BOOL)
+                self.assertEqual((folder/"example/typed.dur").read_text(encoding="utf-8"),p.TYPED)
                 self.assertEqual((folder/"example/studio-dpm-demo/main.dur").read_bytes(),p.DPM_EXAMPLE)
                 self.assertEqual((folder/"example/studio-dpm-demo/dur.project").read_bytes(),p.DPM_MANIFEST)
         self.assertNotIn("Alpha",p.name_for("macOS-arm64"))
@@ -82,8 +83,8 @@ class PreviewPackaging(unittest.TestCase):
             with self.assertRaises(ValueError): p.header(native,"macOS-arm64")
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
-        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",0,False),("ok:genesis-go",1,False),
-                                 ("ok:genesis-go",0,True)):
+        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",0,False),("ok:genesis-go",0,False),("ok:genesis-ir8",1,False),
+                                 ("ok:genesis-ir8",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):

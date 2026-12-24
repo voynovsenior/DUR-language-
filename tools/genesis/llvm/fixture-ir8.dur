@@ -1,0 +1,44 @@
+bool flip(bool a) { return !a; }
+bool truth() { return true; }
+bool same(bool a, bool b) { return a == b; }
+bool different(bool a, bool b) { return a != b; }
+bool signed_less(int a, int b) { return a < b; }
+bool signed_order(int a, int b) { return a >= b; }
+bool signed_greater(int a, int b) { return a > b; }
+bool unequal_int(int a, int b) { return a != b; }
+bool cascade(bool x, int a, int b, bool c) {
+    bool q = signed_less(a,b);
+    bool p = same(x,q);
+    return p != c;
+}
+int select_num(bool take, int a, int b) {
+    bool take_right = flip(take);
+    if (take_right) { return a >> b; } else { return a << b; }
+}
+bool checked_pred(bool take, int a, int b) {
+    if (take) { return a/b == 0; } else { return false; }
+}
+int predicate_call(bool take, int a, int b) {
+    bool answer = checked_pred(take,a,b);
+    if (answer) { return 7; } else { return 9; }
+}
+bool numeric_call(bool take, int a, int b) {
+    int answer = select_num(take,a,b);
+    return answer <= 0;
+}
+bool logical_guard(bool a, bool b, int n) {
+    if (a && (b || n / 0 == 1)) { return true; } else { return false; }
+}
+bool unused_bool(bool a) { return true; }
+int add_num(int a, int b) { return a+b; }
+int sub_num(int a, int b) { return a-b; }
+int mul_num(int a, int b) { return a*b; }
+int rem_num(int a, int b) { return a%b; }
+int neg_num(int a) { return -a; }
+int and_num(int a, int b) { return a&b; }
+int or_num(int a, int b) { return a|b; }
+int xor_num(int a, int b) { return a^b; }
+int invert_num(int a) { return ~a; }
+int main() {
+    if (truth()) { return select_num(true,3,2); } else { return 0; }
+}

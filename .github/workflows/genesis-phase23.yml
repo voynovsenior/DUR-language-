@@ -1,0 +1,101 @@
+name: Genesis phase23 explicit typed Bool/i64 IR8 qualification
+on:
+  push:
+    branches: [dev/dur-3.0-genesis-phase23]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase23'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin compiler and reference
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = defd847da7bb296981adeab8e69ce4acba290612
+          rustc -vV
+          cargo fetch --locked
+          mkdir -p "$RUNNER_TEMP/genesis-reference"
+          git archive HEAD^ | tar -xf - -C "$RUNNER_TEMP/genesis-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-reference/Cargo.toml" --bin dur-genesis --bin dur-next
+      - name: Build and verify Genesis
+        run: |
+          cargo test --locked --offline --test 'genesis_*'
+          cargo test --locked --offline --lib genesis_project::tests
+          cargo clippy --locked --offline --all-targets -- -D warnings
+          cargo build --locked --offline --bin dur-genesis --bin dur --bin dur-next
+      - name: Pinned actual Go SDK and native export gate
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 -o "$RUNNER_TEMP/genesis-go.tar.gz" https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+          echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  $RUNNER_TEMP/genesis-go.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/genesis-go"
+          tar -xf "$RUNNER_TEMP/genesis-go.tar.gz" -C "$RUNNER_TEMP/genesis-go"
+          test "$("$RUNNER_TEMP/genesis-go/go/bin/go" version)" = "go version go1.27.5 linux/amd64"
+          DUR_GO_PATH="$RUNNER_TEMP/genesis-go/go/bin/go" cargo test --locked --offline --test genesis_morph_go -- --ignored
+          DUR_GO_PATH="$RUNNER_TEMP/genesis-go/go/bin/go" cargo test --locked --offline --test genesis_typed_morph -- --ignored
+      - name: Native source import differential and Studio API
+        run: |
+          set -euo pipefail
+          python3 tools/genesis/qa/acceptance20.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance19.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --legacy target/debug/dur-next --oldlegacy "$RUNNER_TEMP/genesis-reference/target/debug/dur-next"
+          python3 tools/genesis/qa/acceptance18.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --dur target/debug/dur
+          GENESIS_PROJECT_DUR="$PWD/target/debug/dur-genesis" python3 -m unittest discover -s tools/genesis -p test_project_suite_independent.py
+          python3 tools/genesis/qa/acceptance17.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance16.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance15.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --resolver tools/genesis/dpm_resolve.py
+          python3 -m unittest discover -s tools/genesis -p 'test_dpm_resolve.py'
+          python3 -m unittest discover -s tools/workspace -p 'test_resolve.py'
+          DUR_COMPILER_PATH="$PWD/target/debug/dur" DUR_GENESIS_PATH="$PWD/target/debug/dur-genesis" node --test studio/test/*.test.cjs
+          GENESIS_SENTINEL_DUR="$PWD/target/debug/dur-genesis" python3 -m unittest discover -s tools/genesis/sentinel -p 'test_*.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir6.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_python_source.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir7.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_short_circuit.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_bool_literals.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_foreign_literal_shift.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir_equivalence.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_time_machine*.py'
+          python3 -m unittest discover -s tools/release -p 'test_studio_genesis_preview.py'
+          python3 -m unittest discover -s tools/studio -p 'test_*.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_*package*.py'
+      - name: Install LLVM 19
+        run: |
+          if [ ! -x /usr/lib/llvm-19/bin/llc ] || [ ! -x /usr/lib/llvm-19/bin/opt ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends llvm-19
+          fi
+      - name: Actual host LLVM and translation comparisons
+        run: |
+          GENESIS_SENTINEL_DUR="$PWD/target/debug/dur-genesis" GENESIS_SENTINEL_LLVM_BIN=/usr/lib/llvm-19/bin python3 -m unittest discover -s tools/genesis/sentinel -p "test_*.py"
+          python3 tools/genesis/llvm/smoke_ir8.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/qa/acceptance20.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --source-only --python-source-only
+          python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --source-only --python-source-only --negative-control
+          python3 tools/genesis/trinity_ir7.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_ir7.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --negative-control
+          python3 tools/genesis/trinity_short_circuit.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_short_circuit.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --negative-control
+          python3 tools/genesis/trinity_bool_literals.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_bool_literals.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --negative-control
+          python3 tools/genesis/trinity_foreign_literal_shift.py --dur target/debug/dur-genesis
+          python3 tools/genesis/trinity_foreign_literal_shift.py --dur target/debug/dur-genesis --negative-control
+          python3 tools/genesis/trinity_ir_equivalence.py --dur target/debug/dur-genesis
+          python3 tools/genesis/qa/branch_resources.py --dur target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --repo "$RUNNER_TEMP/genesis-reference" --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/llvm/smoke_ir7.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/bench/bitwise_compare.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --iterations 10000 --repeats 1
+          python3 tools/genesis/preview_smoke.py --dur "$PWD/target/debug/dur-genesis" --examples "$PWD/examples/genesis"

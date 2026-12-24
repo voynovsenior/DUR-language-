@@ -407,6 +407,20 @@ app.whenReady().then(async()=>{
           await expect('boolgate','def ');
           target.value='go';target.dispatchEvent(new Event('change',{bubbles:true}));
           await expect('boolgate','package main');
+          const profile=document.querySelector('#morphProfile');
+          editor.value='bool typedgate(bool b){return !b;} int main(){if(typedgate(false)){return 42;}else{return 0;}}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));
+          profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typedgate','package main','bool');
+          target.value='c';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typedgate','_Bool');
+          target.value='rust';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typedgate','bool','fn ');
+          target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typedgate','bool','def ');
+          profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
+          if(status.className!=='error'||code.textContent)throw Error('Legacy profile silently admitted typed source');
           editor.value='int main(){return unknown;}';
           editor.dispatchEvent(new Event('input',{bubbles:true}));
           for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
@@ -420,7 +434,7 @@ app.whenReady().then(async()=>{
         await smokeDpm();
       }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-go' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

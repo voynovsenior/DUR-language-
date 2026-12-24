@@ -40,7 +40,7 @@ SENTINEL_PAYLOAD = {
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
            "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py",
-           *(BASE+n+".dur" for n in EXAMPLES), *SENTINEL_PAYLOAD}
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -183,6 +183,27 @@ def smoke(data,target):
                 else:
                     result_text=run(dest,exe=sys.executable)
                 check(result_text==f"{result}\n".encode(),f"native {lang} {stage}")
+        typed=root/BASE/"typed_demo.dur"
+        typed_wire=root/"typed.durir"; typed_wire.write_bytes(run("typed","ir",typed))
+        check(typed_wire.read_bytes().startswith(b"DURIR 8 i64-bool-checked\n"),"typed IR8 wire")
+        check(json.loads(run("typed","run",typed))["value"]=={"int":"42"},"typed main value")
+        check(json.loads(run("typed","run",typed_wire,"--function","flip","--arg","false"))["value"]=={"bool":True},"typed Boolean return")
+        check(json.loads(run("typed","run",typed_wire,"--function","guard","--arg","false","--arg","0"))["value"]=={"bool":False},"typed lazy path")
+        check(json.loads(run("typed","run",typed_wire,"--function","guard","--arg","true","--arg","0"))["trap"]["kind"]=="division_by_zero","typed selected trap")
+        run("typed","run",typed_wire,"--function","flip","--arg","0",code=1)
+        run("check",typed_wire,code=1)
+        recovered=root/"typed-recovered.dur";run("typed","recover",typed_wire,"--out",recovered)
+        check(json.loads(run("typed","run",recovered))["value"]=={"int":"42"},"typed recovery")
+        check(json.loads(run("typed","shield",typed_wire))["profile"]=="genesis-typed-shield-v1","typed Shield report")
+        for lang,suffix,compiler in [("c","c","cc"),("rust","rs","rustc"),("python","py",None)]:
+            dest=root/f"typed-{lang}.{suffix}"
+            run("typed","convert",typed_wire,"--to",lang,"--out",dest)
+            if compiler:
+                native=root/f"typed-{lang}"; extra=["--crate-name","typed_smoke"] if lang=="rust" else ["-std=c11"]
+                run(dest,*extra,"-o",native,exe=compiler);native_output=run(exe=native)
+            else:native_output=run(dest,exe=sys.executable)
+            check(native_output==b"42\n",f"typed native {lang}")
+        check(b"package main" in run("typed","convert",typed_wire,"--to","go"),"typed Go text")
         logical=root/BASE/"logical_demo.dur"
         for fn,x,want in [("guard",0,21),("guard",2,21),("guard",3,0),
                           ("andguard",0,0),("andguard",2,21),("andguard",3,0)]:

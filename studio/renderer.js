@@ -9,7 +9,7 @@
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
     pick:$('#dpmPick'),run:$('#dpmRun'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults')});
-  const morphPanel=$('#morphPanel'), morphTarget=$('#morphTarget'), morphStatus=$('#morphStatus'),
+  const morphPanel=$('#morphPanel'), morphTarget=$('#morphTarget'), morphProfile=$('#morphProfile'), morphStatus=$('#morphStatus'),
     morphCode=$('#morphCode');
   const morphScheduler=window.createMorphScheduler({
     request:(target,text)=>api.morphPreview(target,text),
@@ -21,7 +21,7 @@
         'Экспорт недоступен: '+String(value.stderr||'ошибка преобразования').slice(0,4096);
     }
   });
-  function refreshMorph(){if(morphOpen&&active)morphScheduler.refresh(morphTarget.value,active.text);}
+  function refreshMorph(){if(morphOpen&&active)morphScheduler.refresh((morphProfile.value==='typed'?'typed:':'')+morphTarget.value,active.text);}
   function setMorph(open){
     morphOpen=open;morphPanel.hidden=!open;
     $('#morphToggle').setAttribute('aria-expanded',String(open));
@@ -37,6 +37,7 @@
     else dpm.close();
   };
   morphTarget.onchange=refreshMorph;
+  morphProfile.onchange=refreshMorph;
   function log(cls,txt){while(consoleBox.childElementCount>=250)consoleBox.firstElementChild.remove();consoleBox.append(el('div', 'log-'+cls,txt));consoleBox.scrollTop=consoleBox.scrollHeight;}
   function state(txt){$('#state').textContent=txt;}
   function report(e){const msg=String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,'');log('error',msg);state('Ошибка');}
@@ -48,7 +49,7 @@
   function syncScroll(){colour.scrollTop=source.scrollTop;colour.scrollLeft=source.scrollLeft;gutter.scrollTop=source.scrollTop;}
   function paint(){
     const txt=source.value, parts=document.createDocumentFragment();
-    const rx=/(\/\/[^\n]*|"(?:(?:\\.)|[^"\\\n])*"|\b(?:int|main|return)\b|\b[0-9]+\b)/g;
+    const rx=/(\/\/[^\n]*|"(?:(?:\\.)|[^"\\\n])*"|\b(?:int|bool|true|false|if|else|main|return)\b|\b[0-9]+\b)/g;
     let last=0;
     for(const m of txt.matchAll(rx)){parts.append(document.createTextNode(txt.slice(last,m.index)));const token=m[0];parts.append(el('span',token.startsWith('//')?'comment':token.startsWith('"')?'str':/^\d/.test(token)?'num':token==='main'?'fn':'kw',token));last=m.index+token.length;}
     parts.append(document.createTextNode(txt.slice(last)+'\n'));colour.replaceChildren(parts);

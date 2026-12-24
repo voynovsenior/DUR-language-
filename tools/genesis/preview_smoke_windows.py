@@ -195,6 +195,18 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         for fname,_,_ in EXAMPLES:
             go=dur('convert',wd/(Path(fname).stem+'.durir'),'--to','go')
             record(f'go export:{fname}',b'package main' in go and b'func ' in go)
+        typed=wd/'typed_demo.dur';shutil.copyfile(examples/'typed_demo.dur',typed)
+        typed_wire=wd/'typed_demo.durir';typed_wire.write_bytes(dur('typed','ir',typed))
+        record('typed IR8 header',typed_wire.read_bytes().startswith(b'DURIR 8 i64-bool-checked\n'))
+        record('typed main',json.loads(dur('typed','run',typed_wire))['value']=={'int':'42'})
+        record('typed genuine Bool',json.loads(dur('typed','run',typed_wire,'--function','flip','--arg','false'))['value']=={'bool':True})
+        record('typed lazy skipped trap',json.loads(dur('typed','run',typed_wire,'--function','guard','--arg','false','--arg','0'))['value']=={'bool':False})
+        record('typed selected trap',json.loads(dur('typed','run',typed_wire,'--function','guard','--arg','true','--arg','0'))['trap']['kind']=='division_by_zero')
+        restored=wd/'typed-restored.dur';dur('typed','recover',typed_wire,'--out',restored)
+        record('typed recovery structure',structural_ir(dur('typed','ir',restored))==structural_ir(typed_wire.read_bytes()))
+        record('typed Shield',json.loads(dur('typed','shield',typed_wire))['profile']=='genesis-typed-shield-v1')
+        for lang,marker in [('c','int64_t'),('rust','fn '),('python','def '),('go','package main')]:
+            record(f'typed export:{lang}',marker.encode() in dur('typed','convert',typed_wire,'--to',lang))
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))

@@ -34,3 +34,7 @@ Genesis CLI. Показаны число пройденных/непройден
 несохранённом редакторе запуск отклоняется. Закрытие/отмена очищают старый
 результат. Не запускает тест автоматически, не меняет файлы и не
 пересоздаёт dur.lock. Это не полноценное управление зависимостями.
+
+### Explicit typed IR8 Live Morph
+
+The Live Morph profile selector routes C/Rust/Python/Go to an explicit typed CLI allowlist when selected. Legacy Run/DPM unchanged; no implicit fallback. Local real Electron Linux smoke `ok:genesis-ir8` passed. Native packaging must pass the same extracted-app smoke; no native stage23 result yet. [Evidence](GENESIS-PHASE23-EVIDENCE.md).

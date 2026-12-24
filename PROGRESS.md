@@ -123,3 +123,25 @@ Stage22 exact CI pending. DUROS 0.1.8 source includes old Eclipse Pure and
 separate actual Eclipse Power Preview 0.1.2 APK (22 static checks, v2/v3,
 no permissions; user received), full host64/64,6583 JVM,505 Java/Python
 battery policy parity, no physical Android test or firmware.
+
+## Phase23 — explicit typed scalar profile (IR8)
+
+Phase21 fixed stage accepted: exact 58c0f657, full frontend 702/702 and
+dedicated qualification passed. Phase22 exact defd847da7bb296981adeab8e69ce4acba290612
+accepted: [frontend](https://github.com/voynovsenior/DUR-language-/actions/runs/51587252903)
+709 passed, one separately executed Go gate; [dedicated](https://github.com/voynovsenior/DUR-language-/actions/runs/51587253114)
+passed. Both development branches promoted. Main and 2.1.5 untouched.
+
+Six Astra 6.2 agents implemented typed core, VM/auxiliary services, Morph,
+LLVM, independent QA and Studio; root integrated and verified.
+Explicit typed IR8 adds Bool parameters, returns, local bindings, direct
+calls, and short-circuit conditions. Distinct CLI and ABI, no silent
+conversion, no typed DPM or L5 proof. Exact local 83d49069193d2b0748aa1397d0b5c98adc052fcbe11f3b0b159856052b64a8b5:
+145 focused Rust tests passed, three external gates explicitly run and
+passed; strict Clippy. Independent QA 2410/2410; LLVM x64 8952/8952,
+cross-target objects only for ARM64; 76 actual typed target runs C/Rust/Python/Go.
+Existing Sentinel suite 90/90, not IR8 proof. Time Machine 10/10.
+Portable smoke171, extracted local ZIP141, Windows test harness202 on Linux,
+package26, Node37/37, actual sandboxed Electron45.8.2 Linux x64
+marker ok:genesis-ir8. No native Mac/Windows IR8 app or stable release yet.
+[Evidence](docs/GENESIS-PHASE23-EVIDENCE.md) · [ADR](docs/adr/0249-genesis-explicit-typed-scalar-profile.md).

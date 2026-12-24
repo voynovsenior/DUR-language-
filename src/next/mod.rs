@@ -45,6 +45,11 @@ pub mod genesis_import_python;
 pub mod genesis_import_rust;
 mod genesis_import_shift;
 pub mod genesis_project;
+pub mod genesis_typed;
+pub mod genesis_typed_vm;
+pub mod genesis_typed_aux;
+pub mod genesis_typed_morph;
+pub mod genesis_typed_llvm;
 
 use diagnostics::{Failure, Stage};
 use std::path::Path;

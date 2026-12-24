@@ -1,0 +1,20 @@
+bool flip(bool value) {
+    bool answer = !value;
+    return answer;
+}
+
+bool negative(int value) { return value < 0; }
+
+bool guard(bool flag, int divisor) {
+    if (flag && 1 / divisor > 0) {
+        return true;
+    } else {
+        return false;
+    }
+}
+
+int choose(bool good, int value) {
+    if (good || negative(value)) { return 42; } else { return 0; }
+}
+
+int main() { return choose(flip(false), 0); }

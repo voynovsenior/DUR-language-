@@ -46,16 +46,28 @@ async function execute(binary, mode, text) {
 }
 // A separate bounded Genesis conversion path; target and source are the only
 // renderer inputs. Never execute generated output or renderer-chosen files.
+const MORPH_TARGETS = new Map([
+  ['c',{typed:false,lang:'c'}],['rust',{typed:false,lang:'rust'}],
+  ['python',{typed:false,lang:'python'}],['go',{typed:false,lang:'go'}],
+  ['typed:c',{typed:true,lang:'c'}],['typed:rust',{typed:true,lang:'rust'}],
+  ['typed:python',{typed:true,lang:'python'}],['typed:go',{typed:true,lang:'go'}],
+]);
 async function morphPreview(binary, target, text) {
   validateText(text);
-  if (!['c', 'rust', 'python', 'go'].includes(target)) throw Error('Неизвестный язык Morph.');
+  // Renderer keys are exact, closed choices; never split unchecked strings,
+  // infer a profile from source, or retry a refusal via another profile.
+  const selected = MORPH_TARGETS.get(target);
+  if (!selected) throw Error('Неизвестный язык Morph.');
   if (typeof binary !== 'string' || !binary) throw Error('DUR Genesis недоступен.');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dur-morph-'));
   const started = Date.now();
   try {
     const source = path.join(dir, 'buffer.dur');
     await fs.writeFile(source, text, { flag: 'wx', mode: 0o600 });
-    const result = await call(path.resolve(binary), ['convert', source, '--to', target], dir);
+    const args = selected.typed
+      ? ['typed', 'convert', source, '--to', selected.lang]
+      : ['convert', source, '--to', selected.lang];
+    const result = await call(path.resolve(binary), args, dir);
     // Do not display a partial conversion if a child exceeded the timeout or
     // output limit. Fail closed and allow the next preview to try again.
     return { ok: result.ok, stdout: result.ok ? result.stdout : '',

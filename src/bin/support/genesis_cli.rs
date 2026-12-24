@@ -3,13 +3,16 @@ use durc::next::{
     genesis, genesis_go, genesis_import_c, genesis_import_python, genesis_import_rust,
     genesis_llvm, genesis_morph, genesis_morph_import, genesis_project, genesis_python,
     genesis_recover, genesis_shield, genesis_vm,
+    genesis_typed, genesis_typed_vm, genesis_typed_aux, genesis_typed_morph, genesis_typed_llvm,
 };
 use std::{
     fs,
     io::{self, Read, Write},
 };
 
-pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run|test DIR | dur-genesis test DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python|go [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
+const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
+
+pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run|test DIR | dur-genesis test DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python|go [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version | dur-genesis typed --help";
 
 fn load(input: &str) -> Result<genesis::Module, String> {
     let path = std::path::Path::new(input);
@@ -199,6 +202,102 @@ fn shield_command(input: &str, flags: &[&str]) -> Result<String, String> {
     ) + "\n")
 }
 
+fn load_typed(input: &str) -> Result<genesis_typed::Module, String> {
+    match std::path::Path::new(input).extension().and_then(|v| v.to_str()) {
+        Some("dur") => genesis_typed::lower(&read_text(input, 65_536)?),
+        Some("durir") => genesis_typed::decode(&read_text(input, 262_144)?),
+        _ => Err("Typed Genesis requires .dur or .durir file".into()),
+    }
+}
+
+fn typed_arg(text: &str) -> Result<genesis_typed_vm::Value, String> {
+    use genesis_typed_vm::Value;
+    match text {
+        "true" => Ok(Value::Bool(true)),
+        "false" => Ok(Value::Bool(false)),
+        _ => {
+            let n = text.parse::<i64>().map_err(|_| "Typed Genesis arg must be true, false or canonical signed i64")?;
+            if n.to_string() != text { return Err("Typed Genesis arg must be canonical signed i64".into()); }
+            Ok(Value::Int(n))
+        }
+    }
+}
+
+fn typed_value_json(v: &genesis_typed_vm::Value) -> String {
+    match v {
+        genesis_typed_vm::Value::Int(n) => format!(r#"{{"int":{}}}"#, quote(&n.to_string())),
+        genesis_typed_vm::Value::Bool(b) => format!(r#"{{"bool":{b}}}"#),
+    }
+}
+
+fn typed_report_json(report: &genesis_typed_vm::RunReport) -> String {
+    use genesis_typed_vm::{Outcome, Phase, TrapKind};
+    let outcome = match &report.outcome {
+        Outcome::Value(v) => format!(r#""outcome":"returned","value":{}"#, typed_value_json(v)),
+        Outcome::Trap(t) => format!(r#""outcome":"trapped","trap":{{"kind":{},"function":{},"pc":{},"span":{}}}"#,
+            quote(match t.kind { TrapKind::Overflow=>"overflow",TrapKind::DivisionByZero=>"division_by_zero",TrapKind::InvalidShift=>"invalid_shift",TrapKind::FuelExhausted=>"fuel_exhausted" }),
+            quote(&t.function),t.pc,span_json(t.span)),
+    };
+    let events=report.trace.iter().map(|e|format!(r#"{{"function":{},"pc":{},"span":{},"op":{},"phase":{},"depth":{},"fuel_used":{},"stack":[{}],"locals":[{}]}}"#,
+        quote(&e.function),e.pc,span_json(e.span),quote(&format!("{:?}",e.op)),quote(match e.phase { Phase::Before=>"before",Phase::After=>"after" }),e.depth,e.fuel_used,
+        e.stack.iter().map(typed_value_json).collect::<Vec<_>>().join(","), e.locals.iter().map(typed_value_json).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(",");
+    format!(r#"{{"profile":"genesis-typed-vm-v1",{outcome},"fuel_used":{},"trace_truncated":{},"trace":[{events}]}}"#,report.fuel_used,report.trace_truncated)+"\n"
+}
+
+fn typed_run(input: &str, flags: &[&str]) -> Result<String, String> {
+    let mut function = None;
+    let mut values = Vec::new();
+    let mut fuel = None;
+    let mut trace = None;
+    let (pairs,remainder)=flags.as_chunks::<2>();
+    if !remainder.is_empty(){return Err(TYPED_USAGE.into());}
+    for entry in pairs {
+        match entry {
+            ["--function",v] if function.is_none()=>function=Some(*v),
+            ["--arg",v] if values.len()<16 =>values.push(typed_arg(v)?),
+            ["--fuel",v] if fuel.is_none()=>fuel=Some(unsigned(v,"fuel")?),
+            ["--trace",v] if trace.is_none()=>trace=Some(usize::try_from(unsigned(v,"trace")?).map_err(|_|"invalid trace limit")?),
+            _=>return Err(TYPED_USAGE.into()),
+        }
+    }
+    let report=genesis_typed_vm::execute(&load_typed(input)?,function.unwrap_or("main"),&values,fuel.unwrap_or(65536),trace.unwrap_or(0))?;
+    Ok(typed_report_json(&report))
+}
+
+fn typed_shield(input: &str, flags: &[&str]) -> Result<String,String> {
+    let mut function=None;
+    let mut budget=None;
+    let (pairs,remainder)=flags.as_chunks::<2>();
+    if !remainder.is_empty(){return Err(TYPED_USAGE.into());}
+    for entry in pairs {
+        match entry {
+            ["--function",v] if function.is_none()=>function=Some(*v),
+            ["--budget",v] if budget.is_none()=>budget=Some(unsigned(v,"budget")?),
+            _=>return Err(TYPED_USAGE.into()),
+        }
+    }
+    let function=function.unwrap_or("main");
+    let plan=genesis_typed_aux::plan(&load_typed(input)?,function)?;
+    if let Some(b)=budget{plan.require_budget(b)?;}
+    Ok(format!(r#"{{"profile":"genesis-typed-shield-v1","scope":"admitted pure typed scalar IR; not OS isolation","function":{},"effects":[],"capabilities":[],"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"budget":{}}}"#,
+        quote(function),plan.max_fuel,plan.max_call_depth,plan.max_frame_stack,plan.max_frame_locals,budget.map_or("null".to_owned(),|v|v.to_string()))+"\n")
+}
+
+fn typed_command(args:&[&str],out:Option<&str>)->Result<String,String>{
+    match args {
+        ["--help"|"-h"] if out.is_none()=>Ok(format!("{TYPED_USAGE}\n")),
+        ["capabilities"] if out.is_none()=>Ok(concat!(r#"{"stage":"experimental","format":"DURIR 8 i64-bool-checked","types":["i64","bool"],"source":"typed signatures, immutable root bindings, direct bounded calls and terminal branches; no implicit conversions; short-circuit conditions only","export":["c","rust","python","go"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"reference_executor":"genesis-typed-vm-v1","shield":"pure typed scalar envelope; not OS isolation","legacy_compatibility":"separate explicit command; IR1-7 bytes unchanged","source_import":false,"project_manager":false,"machine_certification":false}"#,"\n").into()),
+        ["check",input] if out.is_none()=>{let m=load_typed(input)?;Ok(format!("OK DURIR 8 i64-bool-checked ({} functions; no machine certification)\n",m.functions.len()))},
+        ["ir",input]=>Ok(load_typed(input)?.encode()),
+        ["run",input,flags @ ..]=>typed_run(input,flags),
+        ["shield",input,flags @ ..]=>typed_shield(input,flags),
+        ["convert",input,"--to",target @ ("c"|"rust"|"python"|"go")]=>genesis_typed_morph::emit(&load_typed(input)?,target),
+        ["recover",input]=>genesis_typed_aux::recover(&genesis_typed::decode(&ir_text(input)?)?),
+        ["llvm",input,"--target",target @ ("arm64-macos"|"arm64-linux"|"x86_64-linux")]=>genesis_typed_llvm::emit(&load_typed(input)?,target),
+        _=>Err(TYPED_USAGE.into()),
+    }
+}
+
 // Always admit the exact source or canonical wire before emitting anything. No external program is executed here.
 pub fn run(args: &[String]) -> Result<(), String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -207,6 +306,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         x => (x, None),
     };
     let text = match argv {
+        ["typed", rest @ ..] => typed_command(rest,out)?,
         ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6/IR7 experimental)\n".to_owned(),
         ["--help" | "-h"] if out.is_none() => format!("{USAGE}\n"),
         ["check", input] if out.is_none() => {

@@ -122,3 +122,7 @@ fixtures are not a production path override. Linux headless Electron45.8.2
 passed with the sandbox enabled and marker `ok:genesis-dpm`. Native
 macOS/Windows must pass exact subsequent CI; earlier native previews do not
 establish this new panel's platform behavior.
+
+### Explicit typed IR8 Live Morph
+
+The Live Morph profile selector routes C/Rust/Python/Go to an explicit typed CLI allowlist when selected. Legacy Run/DPM unchanged; no implicit fallback. Local real Electron Linux smoke `ok:genesis-ir8` passed. Native packaging must pass the same extracted-app smoke; no native stage23 result yet. [Evidence](GENESIS-PHASE23-EVIDENCE.md).

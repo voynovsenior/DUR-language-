@@ -5,7 +5,7 @@
 #morphPanel{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;background:#1a1e26;border-left:1px solid var(--stroke)}
 .morphHead{display:flex;gap:8px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--stroke);font:10px var(--mono);flex-shrink:0}
 .morphHead strong{color:var(--green);letter-spacing:.8px}.morphHead span{color:var(--soft);white-space:nowrap}
-#morphTarget{background:#272c35;color:var(--ink);border:1px solid var(--stroke);border-radius:4px;padding:3px 6px;font:12px var(--mono)}
+#morphTarget,#morphProfile{background:#272c35;color:var(--ink);border:1px solid var(--stroke);border-radius:4px;padding:3px 6px;font:12px var(--mono)}
 #morphToggle[aria-expanded=true]{background:#244537;color:#b8f5d0;border-color:#3e7457}
 #morphStatus{flex-shrink:0;padding:7px 10px;color:var(--soft);font-size:11px;line-height:1.35;overflow-wrap:anywhere;max-height:100px;overflow:auto}
 #morphStatus.error{color:#ffb1b1}#morphStatus.ok{color:var(--green)}

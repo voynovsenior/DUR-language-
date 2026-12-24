@@ -30,6 +30,7 @@ IR6 = "int combine(int a,int b){return (a & b) | (a ^ b);} int main(){return com
 IR7 = "int shiftleft(int a,int b){return a << b;} int shiftright(int a,int b){return a >> b;} int main(){return shiftleft(3,3)+shiftright(-16,3);}\n"
 LOGICAL = (ROOT/"examples/genesis/logical_demo.dur").read_text(encoding="utf-8")
 BOOL = (ROOT/"examples/genesis/bool_demo.dur").read_text(encoding="utf-8")
+TYPED = (ROOT/"examples/genesis/typed_demo.dur").read_text(encoding="utf-8")
 DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
 DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
 EXPECTED_TARGETS = {"c":"int64_t", "rust":"fn ", "python":"def ", "go":"package main"}
@@ -109,6 +110,7 @@ def docs(folder,win):
     (folder/"example/ir7.dur").write_text(IR7,encoding="utf-8")
     (folder/"example/logical.dur").write_text(LOGICAL,encoding="utf-8")
     (folder/"example/bool.dur").write_text(BOOL,encoding="utf-8")
+    (folder/"example/typed.dur").write_text(TYPED,encoding="utf-8")
     project=folder/"example/studio-dpm-demo"
     project.mkdir()
     (project/"dur.project").write_bytes(DPM_MANIFEST)
@@ -122,6 +124,7 @@ def docs(folder,win):
         "и экспериментальный dur-genesis (Live Morph).\n"
         "Откройте example/hello.dur и нажмите Run: 42.\n"
         "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust, Python 3 или Go. "
+        "Для example/typed.dur выберите профиль IR8 Bool в панели Live Morph и целевой язык. "
         "Правая панель только для чтения; не запускает сгенерированный код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
         "Для реального запуска DPM-тестов выберите папку example/studio-dpm-demo в панели тестов и нажмите запуск. "
@@ -220,6 +223,20 @@ def compiler_smoke(legacy,genesis,work):
     print("Bundled Genesis: Boolean example + VM 42 + C/Rust/Python export",flush=True)
 
 
+    typed=work/"typed bool preview.dur"
+    typed.write_text(TYPED,encoding="utf-8")
+    wire=run([genesis,"typed","ir",typed],capture_output=True).stdout
+    require(wire.startswith(b"DURIR 8 i64-bool-checked\n"),"typed IR8 wire missing")
+    result=json.loads(run([genesis,"typed","run",typed],capture_output=True).stdout)
+    require(result.get("outcome")=="returned" and result.get("value")=={"int":"42"},"typed main VM mismatch")
+    boolean=json.loads(run([genesis,"typed","run",typed,"--function","flip","--arg","false"],capture_output=True).stdout)
+    require(boolean.get("outcome")=="returned" and boolean.get("value")=={"bool":True},"typed Bool VM mismatch")
+    for language,needle in EXPECTED_TARGETS.items():
+        out=run([genesis,"typed","convert",typed,"--to",language],capture_output=True).stdout
+        require(b"flip" in out and needle.encode() in out,"typed conversion missing expected output")
+    print("Bundled typed IR8: VM42 and Bool true; C/Rust/Python/Go export",flush=True)
+
+
 def ui_smoke(executable,folder,work):
     marker=work/"ui.result"
     logfile=work/"electron.log"
@@ -236,10 +253,10 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-go":
+    if failure or observed!="ok:genesis-ir8":
         print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
-    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; bad buffer rejected; real DPM project tests.",flush=True)
+    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph, bad buffer rejected; real DPM project tests.",flush=True)
 
 
 def smoke_zip(artifact,variant,expected):
@@ -254,7 +271,7 @@ def smoke_zip(artifact,variant,expected):
         exe,resources=paths(folder,win)
         compilers=compiler_paths(resources,win)
         require(exe.is_file(),"missing packaged application")
-        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL and (folder/"example/bool.dur").read_text(encoding="utf-8")==BOOL,
+        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL and (folder/"example/bool.dur").read_text(encoding="utf-8")==BOOL and (folder/"example/typed.dur").read_text(encoding="utf-8")==TYPED,
                 "missing preview quick start/example")
         require(json.loads((resources/"app/package.json").read_text(encoding="utf-8"))["productName"]==DISPLAY,
                 "incorrect preview identity")
@@ -317,7 +334,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

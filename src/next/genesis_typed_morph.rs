@@ -1,0 +1,496 @@
+//! Separate typed scalar Morph export; no foreign importer or legacy wire changes.
+use super::genesis_morph::BranchLayout;
+use super::genesis_typed::{Module, Op, ScalarType};
+use std::fmt::Write as _;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    C,
+    Rust,
+    Python,
+    Go,
+}
+impl Target {
+    fn ty(self, t: ScalarType) -> &'static str {
+        match (self, t) {
+            (Self::C, ScalarType::Int) => "int64_t",
+            (Self::C, ScalarType::Bool) => "_Bool",
+            (Self::Rust, ScalarType::Int) => "i64",
+            (Self::Go, ScalarType::Int) => "int64",
+            (Self::Python, ScalarType::Int) => "int",
+            (_, ScalarType::Bool) => "bool",
+        }
+    }
+    fn literal(self, n: i64) -> String {
+        match self {
+            Self::C if n == i64::MIN => "INT64_MIN".into(),
+            Self::C if n < 0 => format!("(-INT64_C({}))", -n),
+            Self::C => format!("INT64_C({n})"),
+            Self::Rust if n == i64::MIN => "i64::MIN".into(),
+            Self::Rust => format!("{n}i64"),
+            Self::Go => format!("int64({n})"),
+            Self::Python => n.to_string(),
+        }
+    }
+    fn boolean(self, b: bool) -> &'static str {
+        match (self, b) {
+            (Self::Python, true) => "True",
+            (Self::Python, false) => "False",
+            (_, true) => "true",
+            (_, false) => "false",
+        }
+    }
+    fn decl(self, name: &str, ty: ScalarType, expr: &str) -> String {
+        match self {
+            Self::C => format!("{} {name} = {expr}; (void){name};", self.ty(ty)),
+            Self::Rust => format!("let {name}: {} = {expr};", self.ty(ty)),
+            Self::Python => format!("{name} = {expr}"),
+            Self::Go => format!("var {name} {} = {expr}; _ = {name}", self.ty(ty)),
+        }
+    }
+    fn signature(self, f: &super::genesis_typed::Function) -> String {
+        let name = ident("dur_fn_", &f.name);
+        let args = f
+            .params
+            .iter()
+            .map(|(p, t)| {
+                let p = ident("dur_arg_", p);
+                match self {
+                    Self::C => format!("{} {p}", self.ty(*t)),
+                    Self::Go => format!("{p} {}", self.ty(*t)),
+                    _ => format!("{p}: {}", self.ty(*t)),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let ret = self.ty(f.ret);
+        match self {
+            Self::C => format!(
+                "{ret} {name}({})",
+                if args.is_empty() { "void" } else { &args }
+            ),
+            Self::Rust => format!("fn {name}({args}) -> {ret}"),
+            Self::Python => format!("def {name}({args}) -> {ret}"),
+            Self::Go => format!("func {name}({args}) {ret}"),
+        }
+    }
+}
+fn ident(prefix: &str, name: &str) -> String {
+    let mut s = prefix.to_owned();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() {
+            s.push(char::from(b));
+        } else {
+            write!(s, "_{b:02x}").unwrap();
+        }
+    }
+    s
+}
+const C_HELPERS: &str = concat!(
+    include_str!("genesis_morph/checked.c.inc"),
+    r#"
+#include <stdlib.h>
+static inline int64_t dur_take(dur_result r) { if (!r.ok) { fputs("DUR: arithmetic trap\n",stderr); exit(1); } return r.value; }
+static inline dur_result dur_div(int64_t a,int64_t b) { if (!b || (a==INT64_MIN && b==-1)) return dur_overflow(); return dur_ok(a/b); }
+static inline dur_result dur_rem(int64_t a,int64_t b) { if (!b || (a==INT64_MIN && b==-1)) return dur_overflow(); return dur_ok(a%b); }
+static inline int64_t dur_from_bits(uint64_t u) { if (u <= (uint64_t)INT64_MAX) return (int64_t)u; return -INT64_C(1) - (int64_t)(UINT64_MAX-u); }
+static inline dur_result dur_shl(int64_t a,int64_t b) {
+    if (b<0 || b>63) return dur_overflow();
+    uint64_t magnitude=a<0 ? UINT64_C(0)-(uint64_t)a : (uint64_t)a;
+    uint64_t bound=a<0 ? UINT64_C(1)<<63 : (uint64_t)INT64_MAX;
+    if (magnitude > (bound>>b)) return dur_overflow();
+    return dur_ok(dur_from_bits((uint64_t)a<<b));
+}
+static inline dur_result dur_shr(int64_t a,int64_t b) {
+    if (b<0 || b>63) return dur_overflow();
+    uint64_t bits=(uint64_t)a>>b;
+    if(a<0 && b!=0) bits|=UINT64_MAX<<(64-b);
+    return dur_ok(dur_from_bits(bits));
+}
+"#
+);
+const RUST_HELPERS: &str = r#"// DUR Genesis typed scalar export: checked i64 and bool.
+#![allow(dead_code, unused_variables, non_snake_case)]
+fn dur_take(x: Option<i64>) -> i64 { match x { Some(n) => n, None => { eprintln!("DUR: arithmetic trap"); std::process::exit(1) } } }
+fn dur_shl(a:i64,b:i64)->Option<i64> {
+    if !(0..=63).contains(&b) { return None; }
+    <i64 as std::convert::TryFrom<i128>>::try_from((a as i128) << (b as u32)).ok()
+}
+fn dur_shr(a:i64,b:i64)->Option<i64> { if !(0..=63).contains(&b) {None} else {Some(a>>(b as u32))} }
+"#;
+const PY_HELPERS: &str = r#"# DUR Genesis typed scalar export: checked i64 and bool.
+class DurTrap(ArithmeticError):
+    pass
+
+def dur_checked(value):
+    if type(value) is not int:
+        raise TypeError('DUR: exact int required')
+    if not -(1<<63) <= value <= (1<<63)-1:
+        raise DurTrap()
+    return value
+
+def dur_bool(value):
+    if type(value) is not bool:
+        raise TypeError('DUR: exact bool required')
+
+def dur_div(a,b):
+    if b == 0 or (a == -(1<<63) and b == -1):
+        raise DurTrap()
+    q = abs(a)//abs(b)
+    return -q if (a<0)!=(b<0) else q
+
+def dur_rem(a,b):
+    return a-dur_div(a,b)*b
+
+def dur_shl(a,b):
+    if not 0<=b<=63:
+        raise DurTrap()
+    return dur_checked(a<<b)
+
+def dur_shr(a,b):
+    if not 0<=b<=63:
+        raise DurTrap()
+    return dur_checked(a>>b)
+"#;
+const GO_HELPERS: &str = r#"// DUR Genesis Morph: editable Go, checked signed 64-bit arithmetic.
+package main
+
+import (
+    "fmt"
+    "os"
+)
+
+const durMin int64 = -9223372036854775808
+const durMax int64 = 9223372036854775807
+
+func durAdd(a, b int64) (int64, bool) {
+    if (b > 0 && a > durMax-b) || (b < 0 && a < durMin-b) {
+        return 0, false
+    }
+    return a+b, true
+}
+
+func durSub(a, b int64) (int64, bool) {
+    if (b > 0 && a < durMin+b) || (b < 0 && a > durMax+b) {
+        return 0, false
+    }
+    return a-b, true
+}
+
+func durMul(a, b int64) (int64, bool) {
+    if (a > 0 && b > 0 && a > durMax/b) ||
+        (a > 0 && b < 0 && b < durMin/a) ||
+        (a < 0 && b > 0 && a < durMin/b) ||
+        (a < 0 && b < 0 && a < durMax/b) {
+        return 0, false
+    }
+    return a*b, true
+}
+
+func durNeg(a int64) (int64, bool) {
+    if a == durMin { return 0, false }
+    return -a, true
+}
+
+func durDiv(a, b int64) (int64, bool) {
+    if b == 0 || (a == durMin && b == -1) { return 0, false }
+    return a/b, true
+}
+
+func durRem(a, b int64) (int64, bool) {
+    if b == 0 || (a == durMin && b == -1) { return 0, false }
+    return a%b, true
+}
+
+func durShl(a, b int64) (int64, bool) {
+    if b < 0 || b > 63 { return 0, false }
+    magnitude := uint64(a)
+    bound := uint64(durMax)
+    if a < 0 {
+        magnitude = uint64(0) - magnitude
+        bound = uint64(1) << 63
+    }
+    if magnitude > (bound >> uint(b)) { return 0, false }
+    return int64(uint64(a) << uint(b)), true
+}
+
+func durShr(a, b int64) (int64, bool) {
+    if b < 0 || b > 63 { return 0, false }
+    return a >> uint(b), true
+}
+"#;
+
+const GO_TAKE: &str = r#"
+func durTake(v int64, ok bool) int64 { if !ok { fmt.Fprintln(os.Stderr, "DUR: arithmetic trap"); os.Exit(1) }; return v }
+"#;
+
+pub fn emit(module: &Module, target: &str) -> Result<String, String> {
+    module.validate()?;
+    let t = match target {
+        "c" => Target::C,
+        "rust" => Target::Rust,
+        "python" => Target::Python,
+        "go" => Target::Go,
+        _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
+    };
+    let mut out = match t {
+        Target::C => C_HELPERS.to_owned(),
+        Target::Rust => RUST_HELPERS.to_owned(),
+        Target::Python => PY_HELPERS.to_owned(),
+        Target::Go => format!("{GO_HELPERS}{GO_TAKE}"),
+    };
+    if t == Target::C {
+        for f in &module.functions {
+            writeln!(out, "{};", t.signature(f)).unwrap();
+        }
+    }
+    for f in &module.functions {
+        let signature = t.signature(f);
+        writeln!(
+            out,
+            "\n{signature}{}",
+            if t == Target::Python { ":" } else { " {" }
+        )
+        .unwrap();
+        let mut stack = Vec::<(String, ScalarType)>::new();
+        let mut locals = std::collections::BTreeMap::<usize, ScalarType>::new();
+        let mut layout = BranchLayout::default();
+        for (p, ty) in &f.params {
+            let p = ident("dur_arg_", p);
+            match t {
+                Target::C => writeln!(out, "    (void){p};").unwrap(),
+                Target::Python => writeln!(
+                    out,
+                    "    {}({p})",
+                    if *ty == ScalarType::Int {
+                        "dur_checked"
+                    } else {
+                        "dur_bool"
+                    }
+                )
+                .unwrap(),
+                _ => {}
+            }
+        }
+        for (i, op) in f.ops.iter().enumerate() {
+            layout.advance(i, |depth, is_else| boundary(t, &mut out, depth, is_else));
+            let indent = "    ".repeat(1 + layout.depth());
+            let bad = || format!("Typed Morph: {} op {i}: invalid operand stack", f.name);
+            let mut materialize = true;
+            let (expr, ty) = match op {
+                Op::Arg(idx) => {
+                    let (p, ty) = f.params.get(*idx).ok_or_else(bad)?;
+                    materialize = false;
+                    (ident("dur_arg_", p), *ty)
+                }
+                Op::Const(n) => {
+                    materialize = false;
+                    (t.literal(*n), ScalarType::Int)
+                }
+                Op::Bool(b) => {
+                    materialize = false;
+                    (t.boolean(*b).into(), ScalarType::Bool)
+                }
+                Op::Local(idx) => {
+                    materialize = false;
+                    (
+                        format!("dur_local_{idx}"),
+                        *locals.get(idx).ok_or_else(bad)?,
+                    )
+                }
+                Op::Bind(idx) => {
+                    let (v, ty) = stack.pop().ok_or_else(bad)?;
+                    locals.insert(*idx, ty);
+                    writeln!(
+                        out,
+                        "{indent}{}",
+                        t.decl(&format!("dur_local_{idx}"), ty, &v)
+                    )
+                    .unwrap();
+                    continue;
+                }
+                Op::Call(idx) => {
+                    let callee = module.functions.get(*idx).ok_or_else(bad)?;
+                    let base = stack
+                        .len()
+                        .checked_sub(callee.params.len())
+                        .ok_or_else(bad)?;
+                    let args = stack
+                        .split_off(base)
+                        .into_iter()
+                        .map(|(v, _)| v)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (
+                        format!("{}({args})", ident("dur_fn_", &callee.name)),
+                        callee.ret,
+                    )
+                }
+                Op::BranchFalse(idx) => {
+                    let (v, _) = stack.pop().ok_or_else(bad)?;
+                    writeln!(
+                        out,
+                        "{indent}{}",
+                        match t {
+                            Target::C => format!("if ({v}) {{"),
+                            Target::Python => format!("if {v}:"),
+                            _ => format!("if {v} {{"),
+                        }
+                    )
+                    .unwrap();
+                    layout.enter(*idx, f.ops.len());
+                    continue;
+                }
+                Op::Ret => {
+                    let (v, _) = stack.pop().ok_or_else(bad)?;
+                    writeln!(
+                        out,
+                        "{indent}return {v}{}",
+                        if matches!(t, Target::C | Target::Rust) {
+                            ";"
+                        } else {
+                            ""
+                        }
+                    )
+                    .unwrap();
+                    continue;
+                }
+                Op::Not => {
+                    let (v, _) = stack.pop().ok_or_else(bad)?;
+                    (
+                        format!("{}({v})", if t == Target::Python { "not " } else { "!" }),
+                        ScalarType::Bool,
+                    )
+                }
+                Op::BitNot => {
+                    let (v, _) = stack.pop().ok_or_else(bad)?;
+                    (
+                        match t {
+                            Target::C => format!("dur_from_bits(~(uint64_t)({v}))"),
+                            Target::Rust => format!("!({v})"),
+                            Target::Go => format!("^({v})"),
+                            Target::Python => format!("~({v})"),
+                        },
+                        ScalarType::Int,
+                    )
+                }
+                Op::Neg => {
+                    let (v, _) = stack.pop().ok_or_else(bad)?;
+                    (arith(t, "neg", &v, None), ScalarType::Int)
+                }
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Shl | Op::Shr => {
+                    let (b, _) = stack.pop().ok_or_else(bad)?;
+                    let (a, _) = stack.pop().ok_or_else(bad)?;
+                    let name = match op {
+                        Op::Add => "add",
+                        Op::Sub => "sub",
+                        Op::Mul => "mul",
+                        Op::Div => "div",
+                        Op::Rem => "rem",
+                        Op::Shl => "shl",
+                        Op::Shr => "shr",
+                        _ => unreachable!(),
+                    };
+                    (arith(t, name, &a, Some(&b)), ScalarType::Int)
+                }
+                Op::BitAnd
+                | Op::BitOr
+                | Op::BitXor
+                | Op::Eq
+                | Op::Ne
+                | Op::Lt
+                | Op::Le
+                | Op::Gt
+                | Op::Ge => {
+                    let (b, _) = stack.pop().ok_or_else(bad)?;
+                    let (a, _) = stack.pop().ok_or_else(bad)?;
+                    let sym = match op {
+                        Op::BitAnd => "&",
+                        Op::BitOr => "|",
+                        Op::BitXor => "^",
+                        Op::Eq => "==",
+                        Op::Ne => "!=",
+                        Op::Lt => "<",
+                        Op::Le => "<=",
+                        Op::Gt => ">",
+                        Op::Ge => ">=",
+                        _ => unreachable!(),
+                    };
+                    let bit = matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor);
+                    (
+                        if bit && t == Target::C {
+                            format!("dur_from_bits((uint64_t)({a}) {sym} (uint64_t)({b}))")
+                        } else {
+                            format!("({a}) {sym} ({b})")
+                        },
+                        if bit {
+                            ScalarType::Int
+                        } else {
+                            ScalarType::Bool
+                        },
+                    )
+                }
+            };
+            if materialize {
+                let n = format!("t{i}");
+                writeln!(out, "{indent}{}", t.decl(&n, ty, &expr)).unwrap();
+                stack.push((n, ty));
+            } else {
+                stack.push((expr, ty));
+            }
+        }
+        layout.advance(f.ops.len(), |depth, is_else| {
+            boundary(t, &mut out, depth, is_else)
+        });
+        if t != Target::Python {
+            out.push_str("}\n");
+        }
+    }
+    out.push_str(match t {
+        Target::C=>"\nint main(void) { int64_t v=dur_fn_main(); printf(\"%\" PRId64 \"\\n\",v); return 0; }\n",
+        Target::Rust=>"\nfn main() { println!(\"{}\", dur_fn_main()); }\n",
+        Target::Go=>"\nfunc main() { fmt.Println(dur_fn_main()) }\n",
+        Target::Python=>"\nif __name__ == '__main__':\n    import sys\n    try:\n        print(dur_fn_main())\n    except DurTrap:\n        print('DUR: arithmetic trap', file=sys.stderr)\n        sys.exit(1)\n",
+    });
+    Ok(out)
+}
+fn boundary(t: Target, out: &mut String, depth: usize, is_else: bool) {
+    let pad = "    ".repeat(1 + depth);
+    if t == Target::Python {
+        if is_else {
+            writeln!(out, "{pad}else:").unwrap();
+        }
+    } else {
+        writeln!(out, "{pad}{}", if is_else { "} else {" } else { "}" }).unwrap();
+    }
+}
+fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
+    let args = b.map_or_else(|| a.to_owned(), |b| format!("{a}, {b}"));
+    match t {
+        Target::C => format!("dur_take(dur_{name}({args}))"),
+        Target::Go => {
+            let mut chars = name.chars();
+            let cap = chars.next().unwrap().to_ascii_uppercase();
+            format!("durTake(dur{cap}{}({args}))", chars.as_str())
+        }
+        Target::Rust => {
+            if matches!(name, "shl" | "shr") {
+                format!("dur_take(dur_{name}({args}))")
+            } else {
+                format!("dur_take(({a}).checked_{name}({}))", b.unwrap_or(""))
+            }
+        }
+        Target::Python => match name {
+            "neg" => format!("dur_checked(-({a}))"),
+            "add" | "sub" | "mul" => {
+                let sym = match name {
+                    "add" => "+",
+                    "sub" => "-",
+                    _ => "*",
+                };
+                format!("dur_checked(({a}) {sym} ({}))", b.unwrap())
+            }
+            _ => format!("dur_{name}({args})"),
+        },
+    }
+}

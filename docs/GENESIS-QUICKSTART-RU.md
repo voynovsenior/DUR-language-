@@ -352,3 +352,7 @@ go run generic.go
 сам экспорт не требует SDK. В Studio Live Morph Go только отображает
 код и не исполняет его. Восстановление generic-примера возвращает
 специализированные int-подписи, а не оригинальный шаблон.
+
+## Экспериментальный типизированный IR8
+
+`dur-genesis typed run examples/genesis/typed_demo.dur` даёт 42; `--function flip --arg false` возвращает типизированный Bool. `typed convert ... --to go` экспортирует ограниченный профиль. Явное включение; старые команды и IR1–7 не меняются. См. [ADR 0249](adr/0249-genesis-explicit-typed-scalar-profile.md) и [результаты](GENESIS-PHASE23-EVIDENCE.md). Циклы, общее владение, typed DPM и доказательство машинного кода IR8 пока не реализованы.

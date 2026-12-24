@@ -76,11 +76,27 @@ def position(obj):
     integer(span[1], 65536, "span end", span[0] + 1)
 
 
-def event(obj):
+def typed_cell(cell, field):
+    require(type(cell) is dict and len(cell) == 1, f"invalid typed {field} cell")
+    if "int" in cell:
+        i64(cell["int"], f"{field} int")
+    else:
+        require("bool" in cell and type(cell["bool"]) is bool, f"invalid {field} Boolean")
+
+
+def typed_vector(values, limit, field):
+    require(type(values) is list and len(values) <= limit, f"invalid {field}")
+    for cell in values:
+        typed_cell(cell, field)
+
+
+def event(obj, typed=False):
     fields(obj, ("function", "pc", "span", "op", "phase", "depth", "fuel_used", "stack", "locals"), ("args",))
     position(obj)
     op = text(obj["op"], "op", 128)
-    if op not in ("Add", "Sub", "Mul", "Div", "Rem", "Neg", "BitAnd", "BitOr", "BitXor", "BitNot", "Shl", "Shr", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ret"):
+    if typed and op in ("Bool(true)","Bool(false)","Not"):
+        pass
+    elif op not in ("Add", "Sub", "Mul", "Div", "Rem", "Neg", "BitAnd", "BitOr", "BitXor", "BitNot", "Shl", "Shr", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ret"):
         match = re.fullmatch(r"(Const|Arg|Bind|Local|Call|BranchFalse)\(([^()]+)\)", op)
         require(match is not None, "invalid IR op")
         tag, num = match.groups()
@@ -101,9 +117,10 @@ def event(obj):
             i64(cell["int"], "stack int")
         else:
             require("bool" in cell and type(cell["bool"]) is bool, "invalid stack Boolean")
-    vector(obj["locals"], MAX_LOCALS, "locals")
+    vector_fn = typed_vector if typed else vector
+    vector_fn(obj["locals"], MAX_LOCALS, "locals")
     if "args" in obj:
-        vector(obj["args"], MAX_ARGS, "args")
+        vector_fn(obj["args"], MAX_ARGS, "args")
 
 
 def unique_pairs(pairs):
@@ -117,11 +134,15 @@ def unique_pairs(pairs):
 class Timeline:
     def __init__(self, report):
         fields(report, ("profile", "outcome", "fuel_used", "trace_truncated", "trace"), ("value", "trap"))
-        require(report["profile"] == "genesis-vm-v1", "unsupported VM report profile")
+        require(report["profile"] in ("genesis-vm-v1", "genesis-typed-vm-v1"), "unsupported VM report profile")
+        self.typed = report["profile"] == "genesis-typed-vm-v1"
         require(report["outcome"] in ("returned", "trapped"), "invalid VM outcome")
         if report["outcome"] == "returned":
             require("value" in report and "trap" not in report, "returned outcome requires value only")
-            i64(report["value"], "return value")
+            if self.typed:
+                typed_cell(report["value"], "return value")
+            else:
+                i64(report["value"], "return value")
         else:
             require("trap" in report and "value" not in report, "trapped outcome requires trap only")
             trap = report["trap"]
@@ -135,7 +156,7 @@ class Timeline:
         last = 0
         cells = 0
         for obj in trace:
-            event(obj)
+            event(obj, self.typed)
             require(last <= obj["fuel_used"] <= report["fuel_used"], "non-monotonic event fuel_used")
             last = obj["fuel_used"]
             cells += len(obj["stack"]) + len(obj["locals"]) + len(obj.get("args", []))
@@ -181,23 +202,30 @@ class Timeline:
         require(occurrence < len(found), "matching recorded snapshot unavailable")
         return self.move(found[occurrence])
 
+    @staticmethod
+    def format_cell(cell):
+        return f"i64:{cell['int']}" if "int" in cell else f"bool:{str(cell['bool']).lower()}"
+
     def render(self):
         truncation = " (TRUNCATED; only recorded prefix is available)" if self.report["trace_truncated"] else ""
         header = f"Genesis Time Machine | {len(self.trace)} snapshots{truncation} | outcome: {self.report['outcome']}"
         if self.report["outcome"] == "returned":
-            header += f" ({self.report['value']})"
+            value = self.report['value']
+            header += f" ({self.format_cell(value) if self.typed else value})"
         else:
             trap = self.report["trap"]
             header += f" ({trap['kind']} at {trap['function']} pc={trap['pc']})"
         if self.index is None:
             return header + "\nNo recorded snapshots."
         ev = self.trace[self.index]
-        stack = [f"i64:{x['int']}" if 'int' in x else f"bool:{str(x['bool']).lower()}" for x in ev["stack"]]
+        stack = [self.format_cell(x) for x in ev["stack"]]
+        locals_text = [self.format_cell(x) for x in ev["locals"]] if self.typed else ev["locals"]
         rows = [header, f"event {self.index} | {ev['function']} pc={ev['pc']} {ev['phase']} | {ev['op']}",
                 f"source bytes {ev['span'][0]}..{ev['span'][1]} | depth={ev['depth']} | fuel={ev['fuel_used']}",
-                "stack: [" + ", ".join(stack) + "]", "locals: [" + ", ".join(ev["locals"]) + "]"]
+                "stack: [" + ", ".join(stack) + "]", "locals: [" + ", ".join(locals_text) + "]"]
         if "args" in ev:
-            rows.append("args: [" + ", ".join(ev["args"]) + "]")
+            args_text = [self.format_cell(x) for x in ev["args"]] if self.typed else ev["args"]
+            rows.append("args: [" + ", ".join(args_text) + "]")
         return "\n".join(rows)
 
 

@@ -278,3 +278,28 @@ later profiles. IR2 and IR4 valid canonical modules are listed with no
 positive machine leaf proof. Mutating a shift function reduces IR7 to
 one positive; mutating both yields zero. Changed source, malformed
 inventory and replay mismatch produce no trusted positive reports.
+
+## L4: bounded IR equivalence by neutral identities
+
+`verify_ir_equivalence.py` is separate from L5 object leaf checking and
+the inventory. It independently admits only an ordered pure scalar
+stack expression, compares the normalized expressions structurally
+and reports `VERIFIED_EQUIVALENT` or `UNKNOWN`. See
+[proof-l4-neutral-identities.md](proof-l4-neutral-identities.md).
+It does not optimize code or certify compiler output, native code or
+whole modules.
+
+```sh
+python3 tools/genesis/sentinel/verify_ir_equivalence.py before.durir after.durir f
+# Optional exact source provenance replay for both inputs:
+python3 tools/genesis/sentinel/verify_ir_equivalence.py before.durir after.durir f \
+  --dur /path/to/trusted/dur-genesis \
+  --before-source before.dur --after-source after.dur
+```
+
+The proven statement is the same returned signed i64, or the same first
+arithmetic trap category for every positional signed i64 argument.
+Fuel, trace, operation/source offsets and performance are explicitly
+excluded. This is a conservative equality check; disagreement of
+normal forms or unsupported input is UNKNOWN, not a proof of
+non-equivalence. Exit 0 only for VERIFIED_EQUIVALENT, otherwise 2.

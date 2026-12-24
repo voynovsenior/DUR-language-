@@ -1,5 +1,5 @@
 //! Bounded, opt-in DUR 3.0 interchange profile. See ADR 0231.
-use super::ast::{Binary, Expr, Stmt, Type, Unary};
+use super::ast::{Binary, Expr, Program, Stmt, Type, Unary};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -599,8 +599,152 @@ fn lower_terminal(
     Ok(span)
 }
 
+// A deliberately narrow Genesis specialization, not general generics.
+// The real ordinary frontend must first accept the original template
+// program unchanged. Only direct scalar annotations are then rewritten,
+// and the entire concrete result is checked again by the normal deterministic
+// frontend. Restricting every formal position to Int or the single T and
+// requiring at least one direct T input makes every surviving call an i64
+// instantiation, even when its type argument was originally inferred.
+fn specialize_i64(ty: &mut Type, parameter: Option<&str>) -> Result<(), String> {
+    if *ty == Type::Int {
+        return Ok(());
+    }
+    if matches!(ty,Type::Param(name)|Type::Named(name) if parameter==Some(name.as_str())) {
+        *ty = Type::Int;
+        Ok(())
+    } else {
+        Err("Genesis generic profile requires direct int or its one scalar type parameter".into())
+    }
+}
+
+fn specialize_expr(expr: &mut Expr, templates: &BTreeSet<String>) -> Result<(), String> {
+    match expr {
+        Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
+        Expr::Unary(_, value) => specialize_expr(value, templates),
+        Expr::Binary(_, left, right) => {
+            specialize_expr(left, templates)?;
+            specialize_expr(right, templates)
+        }
+        Expr::Call(name, args, _) => {
+            if let Some((callee, signature)) = super::associated::explicit_call_parts(name) {
+                if !templates.contains(callee)
+                    || super::associated::explicit_scalar(signature) != Some(Type::Int)
+                {
+                    return Err(
+                        "Genesis explicit generic calls require the single int argument".into(),
+                    );
+                }
+                *name = callee.to_owned();
+            }
+            for arg in args {
+                specialize_expr(arg, templates)?;
+            }
+            Ok(())
+        }
+        _ => Err("Genesis generic profile does not admit this expression".into()),
+    }
+}
+
+fn specialize_terminal(stmt: &mut Stmt, templates: &BTreeSet<String>) -> Result<(), String> {
+    match stmt {
+        Stmt::Return(expr, _) => specialize_expr(expr, templates),
+        Stmt::If { cond, yes, no, .. } => {
+            let ([a], [b]) = (yes.as_mut_slice(), no.as_mut_slice()) else {
+                return Err("Genesis generic profile expects one terminal in each arm".into());
+            };
+            specialize_expr(cond, templates)?;
+            specialize_terminal(a, templates)?;
+            specialize_terminal(b, templates)
+        }
+        _ => Err("Genesis generic profile requires terminal return or if/else".into()),
+    }
+}
+
+fn specialize_genesis(program: &mut Program) -> Result<(), String> {
+    // Includes type checking, auto-local materialization, ordinary ownership
+    // and generic instance/cycle audits. Never accept a template merely
+    // because substituting int would make an otherwise illegal source pass.
+    super::check_program(program).map_err(|why| why.message)?;
+    if !program.record_templates.is_empty()
+        || !program.enum_templates.is_empty()
+        || !program.traits.is_empty()
+        || !program.trait_parents.is_empty()
+        || !program.static_methods.is_empty()
+        || !program.associated_types.is_empty()
+        || !program.impls.is_empty()
+        || !program.structs.is_empty()
+        || !program.enums.is_empty()
+    {
+        return Err("Genesis generic profile admits only ordinary functions".into());
+    }
+    let templates: BTreeSet<_> = program
+        .functions
+        .iter()
+        .filter(|f| !f.type_params.is_empty())
+        .map(|f| f.name.clone())
+        .collect();
+    for f in &mut program.functions {
+        let parameter =
+            match f.type_params.as_slice() {
+                [] => None,
+                [name]
+                    if f.type_bounds.is_empty()
+                        && f.bound_equalities.is_empty()
+                        && f.return_borrow.is_none()
+                        && !f.has_concrete_projections
+                        && f.params.iter().any(
+                            |(ty, _)| matches!(ty,Type::Param(t)|Type::Named(t) if t==name),
+                        ) =>
+                {
+                    Some(name.clone())
+                }
+                _ => return Err(format!(
+                    "Genesis {}: expected one unbounded directly inferred scalar type parameter",
+                    f.name
+                )),
+            };
+        let parameter = parameter.as_deref();
+        if parameter.is_some() {
+            specialize_i64(&mut f.ret, parameter)?;
+            for (ty, _) in &mut f.params {
+                specialize_i64(ty, parameter)?;
+            }
+        }
+        // Every declaration, including unused functions and dead arms,
+        // stays subject to the same immutable prefix and terminal grammar.
+        let Some((terminal, prefix)) = f.body.split_last_mut() else {
+            return Err("Genesis generic profile requires a terminal body".into());
+        };
+        for stmt in prefix {
+            match stmt {
+                Stmt::Let {
+                    mutable: false,
+                    ty,
+                    value,
+                    ..
+                } => {
+                    specialize_i64(ty, parameter)?;
+                    specialize_expr(value, &templates)?;
+                }
+                _ => {
+                    return Err(
+                        "Genesis generic profile permits only immutable root bindings".into(),
+                    )
+                }
+            }
+        }
+        specialize_terminal(terminal, &templates)?;
+        f.type_params.clear();
+    }
+    Ok(())
+}
+
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
+    if ast.functions.iter().any(|f| !f.type_params.is_empty()) {
+        specialize_genesis(&mut ast)?;
+    }
     super::check_deterministic_program(&mut ast)?;
     if !ast.record_templates.is_empty()
         || !ast.enum_templates.is_empty()

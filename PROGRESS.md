@@ -90,3 +90,36 @@ Phase19 exact primary accepted [694/694](https://github.com/voynovsenior/DUR-lan
 Six Astra6.2 agents: secure core DPM runner and toolchain; main/preload explicit picker/IPC and real GUI; DPM visual panel; independent IPC/runner/UI audit; actual foreign shift Trinity; independent DUROS Identity. Root integrated and added real packaged demo project with compiler-generated lock and extracted 2/2 verifier. Actual UI uses selected folder retained main-only, fixed CLI, bounded validated report, no autoexecution, no lock/source modifications, stale/cancel/dirty and failed suite handled. Node32/32, 10/10 independent actual IPC/core/UI tests incl genuine CLI, package5, actual demo2/2 no writes. Real sandboxed official Linux Electron45.8.2 BrowserWindow/IPC `ok:genesis-dpm` exit0: pass2/2, failure1/3 nonzero+div0, cancel/close, unchanged fixtures, legacy Run42 and Live Morph still pass. Compiler unchanged exact bea64a…/legacy d69cf…; no native Mac/Win claim for new panel. Independent Trinity new Rust/Python literal shift lane 1144 unique vectors, 13,728/13,728 actual 12-route observations, 296 refusals, 24 structural recovery and12 cross-language IR, mutant24 intended deviations, no unexpected, no LLVM lane in local run. [Evidence](docs/GENESIS-PHASE21-EVIDENCE.md). DUROS 0.1.7 Identity domain-separated signed challenge, external pending snapshot, 6 new groups, overall64/64 host, no actual device identity or persistent anti-replay. First 2h user report delivered with this source. Exact stage CI pending.
 
 Phase21 native Windows qualification exposed a test-harness canonical path mismatch: the actual UI passes the canonical folder from the main-process picker; two independent tests used raw temporary Windows folder aliases. The real production core and its strict alias rejection stay unchanged. Fixed only test setup to obtain canonical realpath exactly like the picker, canonical expected executable/cwd, add real alias refusal guard/diagnostics. Local independent 10/10 pass again. Native rerun required; earlier failed Windows attempt is not delivery evidence.
+
+## Phase22 — first restricted generic specialization, Go backend, actual L4 proof
+
+Stage21 native Windows first attempt failed two independent harness tests
+because raw temporary Windows folder aliases were passed to a strict core
+that expects canonical picker paths. Follow-up `58c0f657` corrects only the
+test fixture, production unchanged, local suite32/32; native requalification
+pending. Stage20 primary accepted [702/702](https://github.com/voynovsenior/DUR-language-/actions/runs/51583492424).
+
+Six Astra6.2 agents: first restricted T→i64 specialization with original
+and concrete checks, independent generic QA, Go emitter and official SDK
+tests, standalone Sentinel L4 identity verifier, independent Trinity L4,
+DUROS source and battery parity. Root integrated actual CLI/Studio and
+portable preview. 123 focused Rust pass + explicit separately executed
+Go SDK gate1/1 (42 Go outputs:27 values15 traps), strict Clippy. Generic
+355/355 independent incl original legacy frontends, 9 example wires unchanged;
+Go source-only import not admitted. L4 strict selected expression equivalence,
+value + first trap only, UNKNOWN on unsupported/different, excludes fuel,
+trace and native code. 6 L4 groups, 89 Sentinel passed +1 optional LLVM
+fixture skipped, prior direct shift proof unchanged. Independent 25,480/25,480
+actual VM/C/Rust/Python observations, 48 supported source and8 canonical
+proofs,17 UNKNOWN, 392 extra VM,10 structure controls, first-trap mutant
+detected. Exact integrated SHA53a84f85e0956aaf460dff001f6f8a8c4029baac4234116a5be5b9528cda7910.
+Linux portable160, extracted130, Windows harness191 on Linux, package26,
+Node33/33, actual sandboxed Linux Electron45.8.2 Run/Morph/Go/DPM marker
+ok:genesis-go exit0. [Evidence](docs/GENESIS-PHASE22-EVIDENCE.md).
+[Generic ADR](docs/adr/0248-genesis-single-scalar-specialization.md),
+[Go](docs/GENESIS-MORPH-GO-RU.md),
+[L4 proof](tools/genesis/sentinel/proof-l4-neutral-identities.md).
+Stage22 exact CI pending. DUROS 0.1.8 source includes old Eclipse Pure and
+separate actual Eclipse Power Preview 0.1.2 APK (22 static checks, v2/v3,
+no permissions; user received), full host64/64,6583 JVM,505 Java/Python
+battery policy parity, no physical Android test or firmware.

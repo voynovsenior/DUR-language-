@@ -53,6 +53,13 @@ test('real Genesis Boolean literal guards render all three targets',{skip:!genes
     assert.ok(result.stdout.includes(marker));
   }
 });
+test('real Genesis Go target renders checked Boolean guard',{skip:!genesis},async()=>{
+  const text='int select(int x){if(x==0 || 1/x>0){return 42;}else{return 0;}} int main(){return select(0);}';
+  const result=await core.morphPreview(genesis,'go',text);
+  assert.equal(result.ok,true,result.stderr);
+  assert.match(result.stdout,/package main/);
+  assert.match(result.stdout,/select/);
+});
 function schedulerFixture(){
   let serial=0,pending=0;const timers=new Map(),requests=[],shown=[];
   const scheduler=createMorphScheduler({

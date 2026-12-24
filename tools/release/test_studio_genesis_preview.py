@@ -82,8 +82,8 @@ class PreviewPackaging(unittest.TestCase):
             with self.assertRaises(ValueError): p.header(native,"macOS-arm64")
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
-        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",1,False),
-                                 ("ok:genesis-dpm",0,True)):
+        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",0,False),("ok:genesis-go",1,False),
+                                 ("ok:genesis-go",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):

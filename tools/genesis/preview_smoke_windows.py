@@ -28,6 +28,7 @@ EXAMPLES = (
     ('shift_demo.dur', 7, 22),
     ('logical_demo.dur', 5, 42),
     ('bool_demo.dur', 5, 42),
+    ('generic_demo.dur', 2, 42),
 )
 MIN = -(1 << 63)
 MAX = (1 << 63) - 1
@@ -190,6 +191,10 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
             record(f'logical:{fn}:{x}',value(vm('logical_demo.durir',fn,(x,)),want))
         for x in (0,1,-1):
             record(f'bool literal short circuit:{x}',value(vm('bool_demo.durir','choose',(x,)),42))
+        record('generic concrete instantiation',value(vm('generic_demo.durir','keep',(23,)),23))
+        for fname,_,_ in EXAMPLES:
+            go=dur('convert',wd/(Path(fname).stem+'.durir'),'--to','go')
+            record(f'go export:{fname}',b'package main' in go and b'func ' in go)
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))

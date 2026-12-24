@@ -366,3 +366,42 @@ dynamic or computed operands; and incompatible integer/Boolean operands)
 must fail without publishing output. Two ordinary C shifts must remain
 outside the source-only C import subset. These are bounded witnesses, not a
 machine-code proof or a guarantee about arbitrary source programs.
+
+## L4 restricted ordered neutral identities: independent finite witnesses
+
+    python3 tools/genesis/test_trinity_ir_equivalence.py
+    python3 tools/genesis/trinity_ir_equivalence.py --dur target/debug/dur-genesis --report l4-equivalence.json
+
+The witness harness independently evaluates checked arithmetic, in strict
+left-to-right order, and actually lowers/runs original and proposed rewrite
+source. Four operand expressions (argument, checked division, checked shift,
+and ordered addition/division) are wrapped in each of fourteen mathematically
+neutral identities. Fifty-six such source pairs and nine deliberately
+unsupported/inequal pairs produce 3,185 distinct function/input vectors per
+side over seven signed edge values. All eight standard observations
+(before/after VM and actual C/Rust/Python exports) must match the independent
+oracle; an optional `--llvm-bin` adds actual host LLVM observations. VM
+distinguishes first-trap categories; native exports intentionally collapse
+arithmetic failure to one status.
+
+Forty-eight neutral source pairs use exactly the checker's admitted
+syntactic reductions. Eight source AND-minus-one cases lower minus one as
+`const 1; neg` and must remain UNKNOWN because this narrow checker does not
+fold arbitrary unary expressions. The harness separately constructs and
+validates direct, canonical `const -1` IR variants for those eight identities,
+checks them through the L4 comparer and executes each on the actual VM.
+It does not falsely label those manually validated wire cases as proofs of
+the source lowering. Nine other source pairs must remain UNKNOWN, even when
+some finite observations agree. They include erasing a trapping expression,
+unsafe cancellation/reassociation, invalid shift, swapped trap order and
+conservatively unsupported commutation/annihilation.
+
+Ten structural/scope negative controls reject branch/call/local expressions,
+extra functions, changed arity, malformed wire, header and operand variants.
+The source-replay control checks an actual matching source pair, then verifies
+a changed source produces no positive proof. Another control demonstrates
+that a valid mathematical identity changes VM fuel usage from 3 to 1 and
+therefore can change a fuel-limited outcome and trace. The L4 scope explicitly
+excludes fuel/trace and trap/source offsets; the independent checker is not a
+linked native or whole-program certificate. All empirical observations are
+separate finite witnesses, never the basis of a formal claim.

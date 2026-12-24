@@ -1,0 +1,6 @@
+T keep<T>(T value) {
+    T copy = value;
+    return copy;
+}
+
+int main() { return keep::<int>(42); }

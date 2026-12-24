@@ -48,7 +48,7 @@ async function execute(binary, mode, text) {
 // renderer inputs. Never execute generated output or renderer-chosen files.
 async function morphPreview(binary, target, text) {
   validateText(text);
-  if (!['c', 'rust', 'python'].includes(target)) throw Error('Неизвестный язык Morph.');
+  if (!['c', 'rust', 'python', 'go'].includes(target)) throw Error('Неизвестный язык Morph.');
   if (typeof binary !== 'string' || !binary) throw Error('DUR Genesis недоступен.');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dur-morph-'));
   const started = Date.now();

@@ -33,6 +33,7 @@ mod scalar_ir;
 // Opt-in DUR 3.0 Genesis experiment; the 2.1.5 routes remain unchanged.
 pub mod genesis;
 pub mod genesis_morph;
+pub mod genesis_go;
 pub mod genesis_llvm;
 pub mod genesis_recover;
 pub mod genesis_morph_import;

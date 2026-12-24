@@ -25,6 +25,7 @@ EXAMPLES = (
     ('shift_demo.dur', 7, 22),
     ('logical_demo.dur', 5, 42),
     ('bool_demo.dur', 5, 42),
+    ('generic_demo.dur', 2, 42),
 )
 MIN = -(1 << 63)
 MAX = (1 << 63) - 1
@@ -111,6 +112,10 @@ def qualify(binary, examples, cc, rustc):
             record(f'logical:{fn}:{x}',value(vm('logical_demo.durir',fn,(x,)),want))
         for x in (0,1,-1):
             record(f'bool literal short circuit:{x}',value(vm('bool_demo.durir','choose',(x,)),42))
+        record('generic concrete instantiation',value(vm('generic_demo.durir','keep',(23,)),23))
+        for fname,_,_ in EXAMPLES:
+            go=dur('convert',wd/(Path(fname).stem+'.durir'),'--to','go')
+            record(f'go export:{fname}',b'package main' in go and b'func ' in go)
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))
@@ -204,7 +209,7 @@ def qualify(binary, examples, cc, rustc):
 
         # Native executables are generated exclusively from shipped demo data
         # and the release compiler. Each target must produce the exact decimal.
-        for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32),('bitwise_demo.durir',11),('shift_demo.durir',22),('logical_demo.durir',42),('bool_demo.durir',42)]:
+        for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32),('bitwise_demo.durir',11),('shift_demo.durir',22),('logical_demo.durir',42),('bool_demo.durir',42),('generic_demo.durir',42)]:
             for lang,ext in [('c','c'),('rust','rs'),('python','py')]:
                 emitted=wd/(Path(src).stem+'.'+ext)
                 dur('convert',src,'--to',lang,'--out',emitted)

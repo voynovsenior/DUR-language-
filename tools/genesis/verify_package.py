@@ -23,12 +23,12 @@ HERE = Path(__file__).resolve().parents[2]
 BIN = "bin/dur-genesis"
 EXAMPLES = {
     "morph_demo": (1,42), "calls_demo": (2,49), "branch_demo": (3,42),
-    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11), "shift_demo": (7,22), "logical_demo": (5,42), "bool_demo": (5,42),
+    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11), "shift_demo": (7,22), "logical_demo": (5,42), "bool_demo": (5,42), "generic_demo": (2,42),
 }
 BASE = "examples/genesis/"
 SENTINEL = "tools/genesis/sentinel/"
 SENTINEL_PAYLOAD = {
-    SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"README.md",
+    SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"verify_ir_equivalence.py", SENTINEL+"proof-l4-neutral-identities.md", SENTINEL+"README.md",
     SENTINEL+"proof-divrem.md", SENTINEL+"fixtures/divrem.dur",
     SENTINEL+"fixtures/divrem.durir", SENTINEL+"fixtures/divrem.macho.b64",
     SENTINEL+"proof-bitwise.md", SENTINEL+"fixtures/bitwise.dur",
@@ -170,6 +170,8 @@ def smoke(data,target):
             wire=run("ir",source)
             check(wire.startswith(f"DURIR {version} ".encode()),"canonical profile")
             check(json.loads(run("run",source))["value"]==str(result),"VM value")
+            go=run("convert",source,"--to","go")
+            check(b"package main" in go and b"func " in go,f"Go export text {stage}")
             for lang,suffix,compiler in [("c","c","cc"),("rust","rs","rustc"),("python","py",None)]:
                 dest=root/f"{stage}-{lang}.{suffix}"
                 run("convert",source,"--to",lang,"--out",dest)
@@ -306,6 +308,18 @@ def smoke(data,target):
         changed=bytearray(object_bytes);changed[392]^=1;obj.write_bytes(changed)
         partial=json.loads(run(*args,exe=sys.executable,code=2))
         check(partial["status"]=="PARTIALLY_VERIFIED" and partial["counts"]=={"total":3,"verified":1,"unverified":2},"inventory refuses altered leaf")
+        l4=root/SENTINEL/"verify_ir_equivalence.py"
+        before=root/"l4-before.dur";after=root/"l4-after.dur"
+        before.write_bytes(b"int f(int x,int y){return 0+(x/y)*1;} int main(){return 0;}\n")
+        after.write_bytes(b"int f(int x,int y){return x/y;} int main(){return 0;}\n")
+        left=root/"before.durir";right=root/"after.durir"
+        left.write_bytes(run("ir",before));right.write_bytes(run("ir",after))
+        report=json.loads(run(l4,left,right,"f","--dur",cli,"--before-source",before,"--after-source",after,exe=sys.executable))
+        check(report["status"]=="VERIFIED_EQUIVALENT" and report["source_replay_match"] is True,"L4 actual source replay and neutral identity")
+        after.write_bytes(b"int f(int x,int y){return 0;} int main(){return 0;}\n")
+        right.write_bytes(run("ir",after))
+        report=json.loads(run(l4,left,right,"f","--dur",cli,"--before-source",before,"--after-source",after,exe=sys.executable,code=2))
+        check(report["status"]=="UNKNOWN" and "proof_kind" not in report,"L4 refuses removed arithmetic trap")
         shield=json.loads(run("shield",source))
         check(shield["max_fuel"]>=json.loads(run("run",source))["fuel_used"],"Shield static bound")
     return n

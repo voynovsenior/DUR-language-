@@ -405,6 +405,8 @@ app.whenReady().then(async()=>{
           await expect('boolgate','fn ');
           target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
           await expect('boolgate','def ');
+          target.value='go';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('boolgate','package main');
           editor.value='int main(){return unknown;}';
           editor.dispatchEvent(new Event('input',{bubbles:true}));
           for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
@@ -418,7 +420,7 @@ app.whenReady().then(async()=>{
         await smokeDpm();
       }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-go' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

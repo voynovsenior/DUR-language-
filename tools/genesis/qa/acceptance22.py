@@ -264,7 +264,7 @@ RUST_BAD_MAIN=[('main_bool','fn main()->bool{false}'),
                ('missing_main','fn f(a:bool)->bool{a}')]
 
 
-def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False):
+def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False,candidate_supports_mutable_rust=False,reference_supports_mutable_rust=False):
     counts=collections.Counter();routes={};binary=binary.resolve(strict=True)
     def check(ok,category,detail):
         if not ok: raise AssertionError(f'{category}: {detail}')
@@ -334,6 +334,25 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False):
         admitted_rust={'integer_not':('f',(42,),~42),'ordered_comparison':('f',(-1,42),True)}
         for lang,name,body in failures:
             src=root/('bad.rs' if lang=='rust' else 'bad.c');dest=root/'bad-output.dur';src.write_text(body,encoding='ascii')
+            if candidate_supports_mutable_rust and lang=='rust' and name=='mutable_local':
+                assert body == 'fn f(a:bool)->bool{let mut x:bool=a;x=false;x}\n'+main_rust
+                new=typed('import-source',src,'--from',lang)
+                admitted=root/'admitted-mut-rust.dur';admitted.write_bytes(new)
+                ir=root/'admitted-mut-rust.durir';ir.write_bytes(typed('ir',admitted))
+                check(typed('ir',ir)==ir.read_bytes(),'mutable-rust-wire','canonical IR')
+                restored=root/'admitted-mut-rust-restored.dur';typed('recover',ir,'--out',restored)
+                check(structural(typed('ir',restored))==structural(ir.read_bytes()),'mutable-rust-recovery','exact IR structure')
+                if reference:
+                    if reference_supports_mutable_rust:
+                        check(new==typed('import-source',src,'--from',lang,exe=reference) and typed('ir',admitted,exe=reference)==ir.read_bytes(),'mutable-rust-prior','same prior admitted source/IR')
+                    else:
+                        typed('import-source',src,'--from',lang,exe=reference,reject=True);check(True,'mutable-rust-prior','prior refusal')
+                rows=[('f',(True,),False),('f',(False,),False),('main',(),0)]
+                for path in (admitted,ir,restored):
+                    for fn,args,want in rows:check(same(vm(path,fn,args),want),'mutable-rust-vm',(fn,args))
+                actual=native_observations(root,'#![allow(unused_assignments)]\n'+body,'rust',rows,cc,rustc)
+                check(all(same(v,w) for v,(_,_,w) in zip(actual,rows)),'mutable-rust-native','actual Rust both Boolean inputs')
+                continue
             if lang=='rust' and name in admitted_rust:
                 # Explicit expansion: require new source import/VM/native
                 # result and verify previous refusal or exact byte compatibility.
@@ -378,8 +397,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path)
     p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc')
-    p.add_argument('--baseline-only',action='store_true');p.add_argument('--report',type=Path)
-    a=p.parse_args();result=qualify(a.dur,a.reference.resolve(strict=True) if a.reference else None,a.cc,a.rustc,a.baseline_only)
+    p.add_argument('--candidate-supports-mutable-rust',action='store_true');p.add_argument('--reference-supports-mutable-rust',action='store_true');p.add_argument('--baseline-only',action='store_true');p.add_argument('--report',type=Path)
+    a=p.parse_args();result=qualify(a.dur,a.reference.resolve(strict=True) if a.reference else None,a.cc,a.rustc,a.baseline_only,a.candidate_supports_mutable_rust,a.reference_supports_mutable_rust)
     output=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if a.report:
         with a.report.open('x') as file:file.write(output)

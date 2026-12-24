@@ -66,3 +66,14 @@ qualification, not a completed full-frontend CI claim.
 DUROS stays paused at delivered 0.1.21 while Genesis is prioritized. No
 new stable installers, physical device, general Rust source conversion,
 full OS authority enforcement or broad performance claim.
+
+First dedicated CI attempt failed a historical `acceptance22.py` expected
+refusal: the previously unsupported explicit mutable Bool local is now
+intentionally admitted. The test-only successor adds a narrowly named
+candidate flag, verifies native Rust and all three VM routes including
+old-reference rejection and canonical recovered IR. Actual full
+acceptance22 rerun on unchanged candidate/reference pins passed, including
+74 clean refusals and nine new VM observations. An independent scan of
+292 static historical refusal fixtures found only the three already
+accounted Phase37 admissions. No compiler, proof tool or Studio behavior
+was changed; this successor must still pass exact full and dedicated CI.

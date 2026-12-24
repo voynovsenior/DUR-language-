@@ -487,3 +487,8 @@ host harness253 on Linux only; 26 package unit. New CI pending. No Stable or
 full self-host claim. DUROS paused as requested.
 [ADR](docs/adr/0263-genesis-bounded-ranges-rust-mutation-selfhost-diagnostics.md)
 · [Evidence](docs/GENESIS-PHASE37-EVIDENCE.md).
+
+Phase37 first dedicated CI stopped at an old Rust mutable Bool refusal.
+The test-only successor qualifies that explicit fixture through actual Rust,
+source, IR, recovery and historical reference instead; all other historical
+refusals remain. Actual acceptance22 rerun passed. New exact CI required.

@@ -34,6 +34,9 @@ mod scalar_ir;
 pub mod genesis;
 pub mod genesis_morph;
 pub mod genesis_llvm;
+pub mod genesis_recover;
+pub mod genesis_morph_import;
+pub mod genesis_python;
 
 use diagnostics::{Failure, Stage};
 use std::path::Path;

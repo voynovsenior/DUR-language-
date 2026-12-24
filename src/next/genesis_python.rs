@@ -1,0 +1,129 @@
+//! Editable Python 3 export of bounded Genesis IR, preserving checked i64 semantics.
+use super::genesis::{Module, Op};
+use std::fmt::Write as _;
+
+const PRELUDE: &str = "# DUR Genesis Morph: editable Python 3, checked signed 64-bit arithmetic.\n\nclass DurOverflow(ArithmeticError):\n    pass\n\n\ndef dur_checked(value):\n    if type(value) is not int:\n        raise TypeError('DUR: expected an exact int')\n    if not -(1 << 63) <= value <= (1 << 63) - 1:\n        raise DurOverflow()\n    return value\n";
+
+fn ident(prefix: &str, name: &str) -> String {
+    let mut result = prefix.to_owned();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() {
+            result.push(char::from(b));
+        } else {
+            write!(result, "_{b:02x}").unwrap();
+        }
+    }
+    result
+}
+
+/// All public functions require exact signed 64-bit Python integers (not bool,
+/// subclasses, floats or coerced values). Overflow raises DurOverflow.
+pub fn emit(module: &Module) -> Result<String, String> {
+    module.validate()?;
+    let mut out = PRELUDE.to_owned();
+    for f in &module.functions {
+        let params: Vec<_> = f.params.iter().map(|p| ident("dur_arg_", p)).collect();
+        writeln!(
+            out,
+            "\n\n# DUR source byte range [{}..{}).\ndef {}({}):",
+            f.span.0,
+            f.span.1,
+            ident("dur_fn_", &f.name),
+            params.join(", ")
+        )
+        .unwrap();
+        // Reject values outside the domain even if they are unused by the callee.
+        for p in &params {
+            writeln!(out, "    dur_checked({p})").unwrap();
+        }
+        let mut stack = Vec::<String>::new();
+        let mut indent = "    ";
+        let mut else_at = None;
+        let mut returned = false;
+        for (i, op) in f.ops.iter().enumerate() {
+            if else_at == Some(i) {
+                out.push_str("    else:\n");
+            }
+            let bad = || format!("Morph Python: {} at op {i}: invalid operand stack", f.name);
+            let name = match op {
+                Op::Arg(idx) => params.get(*idx).ok_or_else(bad)?.clone(),
+                Op::Const(n) => n.to_string(),
+                Op::Bind(idx) => {
+                    let value = stack.pop().ok_or_else(bad)?;
+                    writeln!(out, "{indent}dur_local_{idx} = {value}").unwrap();
+                    continue;
+                }
+                Op::Local(idx) => format!("dur_local_{idx}"),
+                Op::Call(idx) => {
+                    let callee = module.functions.get(*idx).ok_or_else(bad)?;
+                    let base = stack
+                        .len()
+                        .checked_sub(callee.params.len())
+                        .ok_or_else(bad)?;
+                    let args = stack.split_off(base).join(", ");
+                    writeln!(
+                        out,
+                        "{indent}t{i} = {}({args})",
+                        ident("dur_fn_", &callee.name)
+                    )
+                    .unwrap();
+                    format!("t{i}")
+                }
+                Op::Add | Op::Sub | Op::Mul | Op::Neg => {
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let expr = if matches!(op, Op::Neg) {
+                        format!("-({rhs})")
+                    } else {
+                        let lhs = stack.pop().ok_or_else(bad)?;
+                        let sym = match op {
+                            Op::Add => "+",
+                            Op::Sub => "-",
+                            Op::Mul => "*",
+                            _ => unreachable!(),
+                        };
+                        format!("({lhs}) {sym} ({rhs})")
+                    };
+                    writeln!(out, "{indent}t{i} = dur_checked({expr})").unwrap();
+                    format!("t{i}")
+                }
+                Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let lhs = stack.pop().ok_or_else(bad)?;
+                    let sym = match op {
+                        Op::Eq => "==",
+                        Op::Ne => "!=",
+                        Op::Lt => "<",
+                        Op::Le => "<=",
+                        Op::Gt => ">",
+                        Op::Ge => ">=",
+                        _ => unreachable!(),
+                    };
+                    writeln!(out, "{indent}t{i} = ({lhs}) {sym} ({rhs})").unwrap();
+                    format!("t{i}")
+                }
+                Op::BranchFalse(idx) => {
+                    let condition = stack.pop().ok_or_else(bad)?;
+                    writeln!(out, "{indent}if {condition}:").unwrap();
+                    indent = "        ";
+                    else_at = Some(*idx);
+                    continue;
+                }
+                Op::Ret => {
+                    let value = stack.pop().ok_or_else(bad)?;
+                    writeln!(out, "{indent}return {value}").unwrap();
+                    returned = true;
+                    continue;
+                }
+            };
+            stack.push(name);
+        }
+        if !returned {
+            if stack.len() != 1 {
+                return Err("Morph Python: missing return value".into());
+            }
+            writeln!(out, "{indent}return {}", stack[0]).unwrap();
+        }
+    }
+    out.push_str("\n\nif __name__ == '__main__':\n    import sys\n    try:\n        print(dur_fn_main())\n    except DurOverflow:\n        print('DUR: arithmetic trap: overflow', file=sys.stderr)\n        sys.exit(1)\n");
+    Ok(out)
+}

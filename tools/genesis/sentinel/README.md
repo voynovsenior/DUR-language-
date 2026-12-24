@@ -48,3 +48,18 @@ Pinned `fixtures/checked32.dur` / `.durir` / `.macho.b64` contain the actual pri
 
 
 Phase 3 additionally pins `fixtures/checked-neg-mul.dur` / `.durir` / `.macho.b64` from the actual original DURIR 1 compiler and LLVM 19.1.7 optimized arm64-macos object build, SHA-256 `2384d6040d11d405d8f5d6cf4c328bc96e4ac6ffcc4a323cc3b2219097706000`. Verified paths are 28 bytes (negation) and 36 bytes (multiplication); all 512 single-bit mutations across these bodies are rejected, with every truncated prefix, wrong expression, and IR3 also rejected. This is cross-generated object code, not native M5 execution.
+
+## Source replay (Phase 4)
+
+```sh
+python3 tools/genesis/sentinel/verify_source.py --dur /absolute/path/to/dur-genesis \
+  source.dur module.durir module.o negate
+```
+
+This optional front-end wrapper reads bounded snapshots of the source, supplied canonical IR, object and explicitly chosen **trusted, locally runnable** compiler (max 128 MiB). It executes a temporary, byte-identical compiler copy with fixed argv `ir input.dur` and the snapshotted source in a private temporary directory; no shell, no inherited environment or stdin, no supplied files overwritten. The deadline is ten seconds and stdout is capped at the IR size limit. If compiler output differs byte-for-byte, including source spans, the result is SOURCE_IR_MISMATCH (exit 3). Failed invocation, oversized inputs/output, unsupported machine profile or other errors produce UNVERIFIED (exit 2). A success requires matching replay plus the existing narrow machine check (exit 0). IR2/3 source may replay successfully but machine verification remains unsupported. Reports include hashes of successfully read inputs, compiler bytes and reproduced IR where available, and distinguish source-IR match from machine proof. This binds the provenance of the IR to specific source and compiler bytes; it does not independently prove source-frontend correctness, hash dynamic runtime dependencies, certify arbitrary executable code, or sandbox an untrusted compiler. The selected compiler must work from a copied executable with standard system dependencies.
+
+To exercise the genuine source replay test in addition to the synthetic process/cap tests:
+
+```sh
+GENESIS_SENTINEL_DUR=/absolute/path/to/dur-genesis python3 -m unittest discover -s tools/genesis/sentinel -p 'test_*.py'
+```

@@ -39,7 +39,11 @@ rustc --edition 2021 demo.rs -o demo-rs && ./demo-rs
 ./target/debug/dur-genesis llvm examples/genesis/morph_demo.dur --target arm64-macos --out demo.ll
 ```
 
-Both IR1 example exports print `42`. The [IR2 calls example](examples/genesis/calls_demo.dur) prints `49` and [IR3 branch example](examples/genesis/branch_demo.dur) prints `42`; conditionally untaken operations are not executed. Use `dur-genesis check` and `capabilities` to inspect admission and implemented scope. [Trinity differential checks](tools/genesis/TRINITY.md) compare tested inputs and reject demonstrated mismatches; [Sentinel](tools/genesis/sentinel/README.md) independently verifies only an intentionally narrow ARM64 leaf-instruction subset (copy/constant and direct checked ADD/SUB/NEG/MUL patterns). Anything outside the model is **unverified**, not certified. Apple Silicon object generation on Linux is not a native M5 run. General import, Live Morph, full Sentinel, Shield, AI, Studio 3.0 and complete DURchain remain roadmap goals.
+Both IR1 example exports print `42`. The [IR2 calls example](examples/genesis/calls_demo.dur) prints `49` and [IR3 branch example](examples/genesis/branch_demo.dur) prints `42`; conditionally untaken operations are not executed. Use `dur-genesis check` and `capabilities` to inspect admission and implemented scope. [Trinity differential checks](tools/genesis/TRINITY.md) compare tested inputs and reject demonstrated mismatches; [Sentinel](tools/genesis/sentinel/README.md) independently verifies only an intentionally narrow ARM64 leaf-instruction subset (copy/constant and direct checked ADD/SUB/NEG/MUL patterns). Anything outside the model is **unverified**, not certified. Apple Silicon object generation on Linux is not a native M5 run. General source import, Live Morph, full Sentinel, Shield, AI, Studio 3.0 and complete DURchain remain roadmap goals.
+
+### Morph reverse recovery (metadata-backed)
+
+[Recovery evidence](docs/GENESIS-MORPH-RECOVERY-EVIDENCE.md). Keep a canonical `.durir` alongside a generated C11/Rust source file. `dur-genesis recover FILE.durir --out restored.dur` rebuilds readable checked DUR, and `dur-genesis import generated.c --from c --ir FILE.durir --out restored.dur` additionally requires exact regenerable target bytes. Any modified C/Rust source is refused; this is not universal import. `dur-genesis convert restored.dur --to python --out restored.py` emits an independently runnable Python 3 translation with explicit i64 checks. No target code executes during import.
 
 ## Try the existing alpha
 ```sh

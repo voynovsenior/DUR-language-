@@ -58,3 +58,27 @@ overflow, common bindings, and calls to branching functions. Mutants reverse
 the signed less-than comparison and swap the return arms of an independent
 function. Eleven malformed source/wire cases are checked. DVM is excluded
 from this profile; no path completeness or formal proof is claimed.
+
+## Canonical recovery + Python target (IR1–IR3)
+
+```sh
+python3 tools/genesis/test_trinity_recovery.py
+python3 tools/genesis/trinity_recovery.py --dur target/debug/dur-genesis --report trinity-recovery.json
+python3 tools/genesis/trinity_recovery.py --dur target/debug/dur-genesis --negative-control --report trinity-recovery-mutant.json
+```
+
+All 4,891 deterministic IR1/2/3 vectors use the original independent source
+oracles. Each source module is compiled through C and Rust and executed
+natively, and through Python and executed by an actual Python interpreter.
+Canonical recovery from the IR and verified C/Rust imports each produce DUR
+that is lowered again and independently compared structurally (only source
+span numbers are discarded), re-exported to Python, and actually executed
+against the original oracle. Source-versus-IR direct exports must match.
+Edited canonical target bytes, a mismatched valid sidecar, and malformed IR
+must all fail without writing a recovered file.
+
+This suite checks metadata-backed own exports, **not** arbitrary C/Rust
+import or machine code decompilation. The Python runner executes only
+fresh outputs generated from its fixed fixture corpus. No DVM results
+are claimed for IR2/3. Negative controls mutate source while keeping the
+reference unchanged, so the resulting report should fail.

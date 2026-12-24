@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -288,6 +288,30 @@ handle('createProjectLock',async (...args)=>{
     if(!await current())return reply('unconfirmed','Проект изменился. Lock мог быть создан; проверь его отдельно.');
     return {...r,profile:'typed'};
   }catch{return reply('error','Не удалось создать dur.lock. Проверь проект.');}
+  finally{testBusy=false;}
+});
+// Renderer supplies only a typed enum, independently entered digest and
+// decimal budget. No path, execution mode, CLI options or auto-build.
+handle('verifyProjectPinned',async (...args)=>{
+  if(args.length!==3||args[0]!=='typed'||!validProjectPin(args[1],args[2]))throw Error('Некорректный pin или бюджет.');
+  const failed=msg=>({...testError(msg),profile:'typed'});
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return failed('Компилятор уже работает.');
+  if(dirty)return failed('Сначала сохрани изменённые файлы.');
+  const selected=testSelection;
+  if(!selected||selected.profile!=='typed')return failed('Выбери папку Typed DPM заново.');
+  invalidateProjectInventory();
+  const version=dirtyVersion,epoch=inventoryEpoch;
+  testBusy=true;
+  const current=async()=>{
+    if(dirty||version!==dirtyVersion||epoch!==inventoryEpoch)return false;
+    return await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  };
+  try{
+    if(!await current())return failed('Проект изменился.');
+    const r=await verifyProjectPinned(genesisBin,selected.root,args[1],args[2],current);
+    if(!await current())return failed('Проект или буфер изменился.');
+    return {...r,profile:'typed'};
+  }catch{return failed('Не удалось проверить сборку.');}
   finally{testBusy=false;}
 });
 handle('invalidateInventory',(...args)=>{
@@ -695,6 +719,53 @@ async function smokeInspectionSave(){
 }
 // Trusted smoke-only fixtures with pinned canonical IR. Inventory must
 // report exact lock/digests and ordered sources, without changing files.
+async function smokeVerifyPinnedProject(){
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-pin-smoke-'));
+  const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
+  try{
+    const manifest='DURPROJECT 2\nname pin-demo\nversion 0.1.0\nprofile typed\nentry main.dur\n';
+    const source='int main(){return 42;}\n';
+    const ir='DURIR 8 i64-bool-checked\nfn main 18 20 i64\nconst 42\nret\nend\n';
+    const lock='DURLOCK 2\nprofile typed\nmanifest '+sha(manifest)+'\nsource '+sha(source)+'\nir '+sha(ir)+'\n';
+    const pin=sha(lock),files=[['dur.project',manifest],['main.dur',source],['dur.lock',lock],['project.durir',ir]];
+    for(const [name,text] of files)await fs.writeFile(path.join(temp,name),text,{flag:'wx'});
+    smokeSelections=[{canceled:false,filePaths:[temp]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const toggle=document.querySelector('#dpmToggle'),profile=document.querySelector('#dpmProfile'),pick=document.querySelector('#dpmPick');
+      const pin=document.querySelector('#dpmPin'),budget=document.querySelector('#dpmBudget'),verify=document.querySelector('#dpmVerify');
+      const status=document.querySelector('#dpmStatus'),results=document.querySelector('#dpmResults');
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+      const value=(input,text)=>{input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));};
+      const expected=${JSON.stringify(pin)};
+      toggle.click();profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+      pick.click();await wait(()=>!pick.disabled&&!pin.disabled,'Pin picker');
+      if(pin.value||budget.value||!verify.disabled)throw Error('Implicit trust pin or budget');
+      value(pin,'0'.repeat(64));value(budget,'2');verify.click();
+      await wait(()=>!verify.disabled&&status.className==='error','Wrong independent pin');
+      if(results.textContent)throw Error('Wrong pin exposed report');
+      value(pin,expected);value(budget,'1');verify.click();
+      await wait(()=>!verify.disabled&&status.className==='error','Insufficient budget');
+      if(results.textContent)throw Error('Low budget exposed report');
+      value(budget,'2');verify.click();await wait(()=>!verify.disabled&&status.className==='ok','Pinned verification');
+      const values=Array.from(results.querySelectorAll('.dpm-verify-value')).map(n=>n.textContent);
+      if(JSON.stringify(values)!==JSON.stringify([expected,${JSON.stringify(sha(ir))},'main','2','2','1','1','0'])||
+         !status.textContent.includes('Код не запускался'))throw Error('Verified report fields mismatch');
+      value(budget,'3');if(results.textContent||status.className==='ok')throw Error('Pin change retained result');
+      value(budget,'2');
+    })()`);
+    for(const [name,text] of files)if(await fs.readFile(path.join(temp,name),'utf8')!==text)throw Error('Verify mutated fixture');
+    if((await fs.readdir(temp)).sort().join(',')!==files.map(x=>x[0]).sort().join(','))throw Error('Verify wrote files');
+    await fs.writeFile(path.join(temp,'project.durir'),ir.replace('42','41'));
+    await win.webContents.executeJavaScript(`(async()=>{
+      const verify=document.querySelector('#dpmVerify'),status=document.querySelector('#dpmStatus'),results=document.querySelector('#dpmResults');
+      verify.click();
+      for(let i=0;i<200;i++){if(!verify.disabled&&status.className==='error'){if(results.textContent)throw Error('Tampered artifact report exposed');document.querySelector('#dpmToggle').click();return;}await new Promise(r=>setTimeout(r,100));}
+      throw Error('Tampered artifact was not rejected');
+    })()`);
+    if(smokeSelections.length)throw Error('Pin picker sequence incomplete');
+    for(const [name,text] of files)if(await fs.readFile(path.join(temp,name),'utf8')!==(name==='project.durir'?ir.replace('42','41'):text))throw Error('Verify mutated tampered fixture');
+  }finally{smokeSelections=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeCreateProjectLock(){
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-lock-smoke-'));
   const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
@@ -1112,9 +1183,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-lock' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-pin' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

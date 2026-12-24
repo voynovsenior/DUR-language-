@@ -346,3 +346,106 @@ fn python_refuses_unknown_local_values_and_floor_discrepancies() {
         assert!(import_python(s).is_err(), "accepted {s}");
     }
 }
+
+fn tuple_fixtures() -> Vec<(String, i64)> {
+    let mut cases = vec![
+        ("def main() -> int:\n    t: tuple[int] = (42,)\n    return t[0]\n".to_owned(), 42),
+        ("def main() -> int:\n    t: tuple[int, bool] = (42, True,)\n    if t[1]:\n        return t[0]\n    else:\n        return 0\n".to_owned(), 42),
+        ("def main() -> int:\n    t: tuple[tuple[int], bool] = ((42,), True)\n    u: tuple[bool, int] = (t[1], t[0][0])\n    if u[0]:\n        return u[1]\n    else:\n        return 0\n".to_owned(), 42),
+        ("def main() -> int:\n    t: tuple[tuple[tuple[int]]] = (((42,),),)\n    return t[0][0][0]\n".to_owned(), 42),
+        ("def main() -> int:\n    t: tuple[int,int] = (-6,2)\n    return t[0] // t[1]\n".to_owned(), -3),
+    ];
+    let types = ["tuple[int,int,int,int,int,int,int,int]"; 4].join(",");
+    let vals = ["(1,2,3,4,5,6,7,42)"; 4].join(",");
+    cases.push((
+        format!("def main() -> int:\n    t: tuple[{types}] = ({vals})\n    return t[3][7]\n"),
+        42,
+    ));
+    for n in [i64::MIN, -42, -1, 0, 1, 42, i64::MAX] {
+        for b in [true, false] {
+            let py = if b { "True" } else { "False" };
+            cases.push((format!("def flip(x: bool) -> bool:\n    return not x\ndef probe(x: int, b: bool) -> int:\n    t: tuple[tuple[int,bool],int] = ((x,flip(b)),~x)\n    if t[0][1] and not b:\n        return t[0][0]\n    else:\n        return t[1]\ndef main() -> int:\n    return probe({n},{py})\n"), if b {!n} else {n}));
+        }
+    }
+    cases
+}
+#[test]
+#[ignore = "requires actual CPython 3; explicit differential gate"]
+fn python_tuple_native_cpython_vm_and_export() {
+    let dir = temp_dir::reserve("typed-python-tuple-native");
+    fs::create_dir_all(&dir).unwrap();
+    let original = dir.join("original.py");
+    let exported = dir.join("exported.py");
+    for (source, want) in tuple_fixtures() {
+        let dur = import_python(&source).unwrap_or_else(|e| panic!("{source}: {e}"));
+        assert!(dur.contains("Tuple<"));
+        let ir = lower(&dur).unwrap();
+        assert_eq!(decode(&ir.encode()).unwrap(), ir);
+        assert!(
+            ir.functions
+                .iter()
+                .any(|f| f.ops.iter().any(|op| matches!(op, Op::Bind(_))))
+        );
+        assert_eq!(
+            execute(&ir, "main", &[], 65536, 0).unwrap().outcome,
+            Outcome::Value(Value::Int(want))
+        );
+        fs::write(&original, format!("{source}\nprint(main())\n")).unwrap();
+        let py = Command::new("python3")
+            .arg("-I")
+            .arg(&original)
+            .output()
+            .unwrap();
+        assert!(py.status.success(), "{source}: {py:?}");
+        assert_eq!(py.stdout, format!("{want}\n").as_bytes());
+        let generated = durc::next::genesis_typed_morph::emit(&ir, "python").unwrap();
+        fs::write(&exported, generated).unwrap();
+        let actual = Command::new("python3")
+            .arg("-I")
+            .arg(&exported)
+            .output()
+            .unwrap();
+        assert!(actual.status.success(), "{dur}: {actual:?}");
+        assert_eq!(actual.stdout, py.stdout);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn python_tuple_refusals() {
+    let types = ["tuple[int,int,int,int,int,int,int,int]"; 4].join(",");
+    let vals = ["(1,2,3,4,5,6,7,42)"; 4].join(",");
+    let too_many =
+        format!("def main() -> int:\n    t: tuple[{types},int] = ({vals},0)\n    return t[0][0]\n");
+    assert!(import_python(&too_many).is_err());
+    for src in [
+        "def main() -> int:\n    t: tuple[int] = (42)\n    return t[0]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    return t[-1]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    return t[0:1]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    return t[True]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    return t[1]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    return t[0+0]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    return t\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    return t[0][0]\n",
+        "def main() -> int:\n    t: tuple[int,bool] = (True,42)\n    return 42\n",
+        "def main() -> int:\n    t: tuple[int,bool] = (42,)\n    return 42\n",
+        "def main() -> int:\n    t: tuple[int] = (42,43,)\n    return 42\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    u: tuple[int] = t\n    return u[0]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    t[0] = 7\n    return t[0]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    t: tuple[int] = (7,)\n    return t[0]\n",
+        "def main() -> int:\n    t: tuple[int] = (42,)\n    u: tuple[tuple[int]] = (t,)\n    return u[0][0]\n",
+        "def main() -> int:\n    t: tuple[tuple[tuple[tuple[int]]]] = ((((42,),),),)\n    return 0\n",
+        "def main() -> int:\n    t: tuple[int,int,int,int,int,int,int,int,int] = (1,2,3,4,5,6,7,8,9)\n    return 0\n",
+        "def main() -> int:\n    t: tuple[int] = (9223372036854775807+1,)\n    return 42\n",
+        "def main() -> int:\n    t: tuple[int] = (-7 // 3,)\n    return 42\n",
+        "def f(x: int) -> int:\n    t: tuple[int] = (x,)\n    return t[0]+1\ndef main() -> int:\n    return f(0)\n",
+        "def f(x: tuple[int]) -> int:\n    return x[0]\ndef main() -> int:\n    return 42\n",
+        "def f() -> tuple[int]:\n    return (42,)\ndef main() -> int:\n    return 42\n",
+        "def main() -> int:\n    t: tuple[int] = [42]\n    return t[0]\n",
+        "def main() -> int:\n    t: tuple[] = ()\n    return 42\n",
+    ] {
+        assert!(
+            import_python(src).is_err(),
+            "admitted unsupported tuple: {src}"
+        );
+    }
+}

@@ -1,0 +1,8 @@
+int f(int x, int y) {
+    int a = x;
+    int b = 21;
+    int c = a / y;
+    int d = b * 2;
+    return c + d;
+}
+int main() { return 0; }

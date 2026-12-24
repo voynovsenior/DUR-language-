@@ -346,3 +346,11 @@ Not linked code, Windows ABI, all IR8 or whole-program certification.
 admits direct checked multiplication, division/remainder and shifts with
 strict complete object symbol interval checks and machine guards.
 [Proof scope](proof-l5-ir8-typed-i64-checked.md).
+
+## Phase35: ordered linear i64 local L4 profile
+
+`verify_typed_i64_locals.py before.durir after.durir f` independently
+compares all eagerly evaluated binding expressions in exact order plus
+terminal return with bounded total constant and neutral rewrites.
+No elimination of unused binding, substitution/inlining or reordering.
+[Proof scope](proof-l4-ir8-i64-linear-locals.md).

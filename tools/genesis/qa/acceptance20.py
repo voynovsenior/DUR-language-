@@ -43,7 +43,7 @@ def structure(raw):
             for x in raw.decode().splitlines()]
 
 
-def qualify(binary,reference=None,cc="cc",rustc="rustc",go=None,llvm_bin=None,baseline_only=False):
+def qualify(binary,reference=None,cc="cc",rustc="rustc",go=None,llvm_bin=None,baseline_only=False,mutable_root_supported=False):
     counts=collections.Counter()
     def check(ok,category,detail):
         if not ok: raise AssertionError(f"{category}: {detail}")
@@ -154,10 +154,17 @@ def qualify(binary,reference=None,cc="cc",rustc="rustc",go=None,llvm_bin=None,ba
             "bool f(bool a){return a;} int main(){if(f(1)){return 1;}else{return 0;}}",
             "int f(int a){return a;} int main(){return f(true);}",
             "bool f(bool a){return a;} int main(){return f(true);}",
-            "bool f(bool a){return a;} int main(){mut bool x=f(true);return 0;}",
             "T id<T>(T a){return a;} int main(){return id(42);}",
             "int main(){if(true){bool x=true;return 1;}else{return 0;}}",
         ]
+        mutable_fixture="bool f(bool a){return a;} int main(){mut bool x=f(true);return 0;}"
+        if mutable_root_supported:
+            src.write_text(mutable_fixture)
+            wire=typed("ir",src);ir.write_bytes(wire)
+            check(vm(src)["value"]=={"int":"0"} and vm(ir)["value"]=={"int":"0"},"mutable-root","historical mutable root now admitted")
+            scalar=root/"mutable-scalar.dur";scalar.write_text(mutable_fixture.replace("mut bool","bool"))
+            check(structure(typed("ir",scalar))==structure(wire),"mutable-root","immutable equivalent scalar operations")
+        else:bad_sources.append(mutable_fixture)
         for body in bad_sources:
             src.write_text(body);dest=root/"badout.durir"
             typed("ir",src,"--out",dest,deny=True)
@@ -307,9 +314,9 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("genesis",type=Path);p.add_argument("--reference",type=Path)
     p.add_argument("--cc",default="cc");p.add_argument("--rustc",default="rustc");p.add_argument("--go")
-    p.add_argument("--llvm-bin",type=Path);p.add_argument("--baseline-only",action="store_true")
+    p.add_argument("--llvm-bin",type=Path);p.add_argument("--baseline-only",action="store_true");p.add_argument("--mutable-root-supported",action="store_true")
     a=p.parse_args()
     if not a.baseline_only and not a.reference:p.error("--reference required")
     counts=qualify(a.genesis.resolve(strict=True),a.reference.resolve(strict=True) if a.reference else None,
-                   a.cc,a.rustc,a.go,a.llvm_bin.resolve(strict=True) if a.llvm_bin else None,a.baseline_only)
+                   a.cc,a.rustc,a.go,a.llvm_bin.resolve(strict=True) if a.llvm_bin else None,a.baseline_only,a.mutable_root_supported)
     print(json.dumps({"result":"passed","checks":counts,"total":sum(counts.values()),"scope":"typed IR8 finite scalar behavior; no whole machine proof"},sort_keys=True))

@@ -182,6 +182,11 @@ def qualify(binary, examples, cc, rustc):
         record('typed nested immutable tuple',json.loads(dur('typed','run',nested_tuple))['value']=={'int':'42'})
         record('typed immutable record',json.loads(dur('typed','run',examples/'typed_record_demo.dur'))['value']=={'int':'42'})
         record('typed immutable array',json.loads(dur('typed','run',examples/'typed_array_demo.dur'))['value']=={'int':'42'})
+        record('typed mutable linear scalar',json.loads(dur('typed','run',examples/'typed_mutation_demo.dur'))['value']=={'int':'42'})
+        tuple_import=wd/'typed-python-tuple.dur'
+        dur('typed','import-source',examples/'import'/'typed_tuple_local.py','--from','python','--out',tuple_import)
+        record('typed Python immutable tuple source',json.loads(dur('typed','run',tuple_import))['value']=={'int':'42'})
+
         for lang,suffix in [('go','go'),('rust','rs'),('c','c'),('python','py')]:
             local_witness=wd/('typed-local-'+lang+'.dur')
             dur('typed','import-source',examples/'import'/('typed_local_witness.'+suffix),'--from',lang,'--out',local_witness)
@@ -204,6 +209,13 @@ def qualify(binary, examples, cc, rustc):
         verified=json.loads(dur('typed','project','verify',project,'--lock-sha256',pin,'--budget','100'))
         executed=json.loads(dur('typed','project','run-verified',project,'--lock-sha256',pin,'--budget','100'))
         record('typed pinned project verify and run',verified['executed'] is False and verified['lock_sha256']==pin and verified['artifact_verified'] and executed['executed'] is True and executed['value']=={'int':'42'} and executed['fuel_used']<=verified['max_fuel'] and (project/'dur.lock').read_bytes()==locked)
+        packed=json.loads(dur('typed','project','pack',project,'--lock-sha256',pin,'--budget','100'))
+        pkg=project/'project.durpkg';pinhash=hashlib.sha256(pkg.read_bytes()).hexdigest()
+        package_verified=json.loads(dur('typed','package','verify',pkg,'--sha256',pinhash,'--budget','100'))
+        into=wd/'reviewed-ir';into.mkdir()
+        imported_pkg=json.loads(dur('typed','package','import',pkg,'--sha256',pinhash,'--budget','100','--into',into))
+        record('typed portable pinned package',all(x['executed'] is False for x in (packed,package_verified,imported_pkg)) and package_verified['package_sha256']==pinhash and (into/'project.durir').read_bytes()==(project/'project.durir').read_bytes() and json.loads(dur('typed','run',into/'project.durir'))['value']=={'int':'42'})
+
 
         dpm3=wd/'typed-multi-source-smoke';dpm3.mkdir()
         (dpm3/'dur.project').write_bytes(b'DURPROJECT 3\nname smoke\nversion 0.1.0\nprofile typed\nentry main.dur\nmodule lib.dur\n')

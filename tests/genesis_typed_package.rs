@@ -1,0 +1,125 @@
+#![forbid(unsafe_code)]
+use durc::next::genesis_project::typed_command;
+use sha2::{Digest,Sha256};
+use std::{fs,path::{Path,PathBuf},sync::atomic::{AtomicU64,Ordering},process::Command};
+
+static N:AtomicU64=AtomicU64::new(0);
+struct Fixture(PathBuf);
+fn sha(bytes:&[u8])->String {format!("{:x}",Sha256::digest(bytes))}
+impl Fixture {
+    fn new(multi:bool)->Self {
+        let root=std::env::temp_dir().join(format!("genesis-typed-package-{}-{}",std::process::id(),N.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir(&root).unwrap();
+        let f=Self(root);
+        fs::write(f.0.join("dur.project"),format!("DURPROJECT {}\nname verify-test\nversion 0.1.0\nprofile typed\nentry main.dur\n{}",if multi {3}else{2},if multi {"module util.dur\n"}else{""})).unwrap();
+        fs::write(f.0.join("main.dur"),if multi {b"int main(){return helper();}".as_slice()}else{b"int main(){return 42;}" }).unwrap();
+        if multi {fs::write(f.0.join("util.dur"),b"int helper(){return 42;}").unwrap();}
+        f
+    }
+    fn cmd(&self,op:&str)->Result<String,String> {typed_command(&["project",op,self.0.to_str().unwrap()])}
+    fn build(&self)->String {self.cmd("lock").unwrap();self.cmd("build").unwrap();sha(&fs::read(self.0.join("dur.lock")).unwrap())}
+    fn pack(&self,pin:&str,budget:&str)->Result<String,String> {typed_command(&["project","pack",self.0.to_str().unwrap(),"--lock-sha256",pin,"--budget",budget])}
+    fn path(&self)->PathBuf{self.0.join("project.durpkg")}
+    fn verify(&self,pin:&str,budget:&str)->Result<String,String> {typed_command(&["package","verify",self.path().to_str().unwrap(),"--sha256",pin,"--budget",budget])}
+    fn import(&self,pin:&str,budget:&str,into:&Path)->Result<String,String> {typed_command(&["package","import",self.path().to_str().unwrap(),"--sha256",pin,"--budget",budget,"--into",into.to_str().unwrap()])}
+}
+impl Drop for Fixture {fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+
+fn field_ranges(bytes:&[u8])->Vec<std::ops::Range<usize>> {
+    assert!(bytes.starts_with(b"DURPKG 1\n"));
+    let mut i=9;let mut result=Vec::new();
+    while i<bytes.len(){
+        let n=u32::from_be_bytes(bytes[i..i+4].try_into().unwrap()) as usize;i+=4;
+        result.push(i..i+n);i+=n;
+    }
+    assert_eq!(i,bytes.len());result
+}
+#[test]
+fn reproducible_v2_v3_cross_copy_and_actual_cli_run() {
+    for multi in [false,true] {
+        let f=Fixture::new(multi);
+        let lock=f.build();
+        let out=f.pack(&lock,"100").unwrap();
+        let pkg=fs::read(f.path()).unwrap();
+        let pin=sha(&pkg);
+        assert!(out.contains(&pin));
+        assert!(f.pack(&lock,"100").is_err());
+        let next=Fixture::new(multi);
+        assert_eq!(next.build(),lock);
+        next.pack(&lock,"100").unwrap();
+        assert_eq!(fs::read(next.path()).unwrap(),pkg);
+        assert!(f.verify(&pin,"100").unwrap().contains("\"executed\":false"));
+        let dest=f.0.join("install");
+        fs::create_dir(&dest).unwrap();
+        let exe=env!("CARGO_BIN_EXE_dur-genesis");
+        let o=Command::new(exe).args(["typed","package","import",f.path().to_str().unwrap(),"--sha256",&pin,"--budget","100","--into",dest.to_str().unwrap()]).output().unwrap();
+        assert!(o.status.success(),"{:?}",o);
+        assert_eq!(fs::read(dest.join("project.durir")).unwrap(),fs::read(f.0.join("project.durir")).unwrap());
+        assert_eq!(fs::read_dir(&dest).unwrap().count(),1);
+        assert!(f.import(&pin,"100",&dest).is_err());
+        let run=Command::new(exe).arg("typed").arg("run").arg(dest.join("project.durir")).output().unwrap();
+        assert!(run.status.success());assert!(String::from_utf8_lossy(&run.stdout).contains("\"int\":\"42\""));
+    }
+}
+#[test]
+fn source_lock_ir_never_trusted_even_with_recomputed_package_pin(){
+    let f=Fixture::new(true);let lock=f.build();f.pack(&lock,"100").unwrap();
+    let pkg=fs::read(f.path()).unwrap();let pin=sha(&pkg);let fields=field_ranges(&pkg);
+    assert_eq!(fields.len(),5);
+    // Recomputed pin cannot bypass malformed internal source/lock/IR.
+    for field in [0,1,2,3,4] {
+        let mut tampered=pkg.clone();let r=fields[field].clone();
+        tampered[r.start]=b'X';
+        fs::write(f.path(),&tampered).unwrap();
+        assert!(f.verify(&pin,"100").is_err());
+        assert!(f.verify(&sha(&tampered),"100").is_err());
+    }
+    // A valid source with a changed value is also rejected by embedded lock.
+    let mut changed=pkg.clone();let range=fields[2].clone();
+    let i=changed[range.clone()].windows(2).position(|x|x==b"42").unwrap()+range.start;
+    changed[i+1]=b'3';fs::write(f.path(),&changed).unwrap();
+    assert!(f.verify(&sha(&changed),"100").unwrap_err().contains("lock mismatch"));
+}
+#[test]
+fn malformed_framing_sizes_and_budget_refuse() {
+    let f=Fixture::new(false);let lock=f.build();
+    assert!(f.pack(&lock,"1").is_err());assert!(!f.path().exists());f.pack(&lock,"100").unwrap();
+    let pkg=fs::read(f.path()).unwrap();let pin=sha(&pkg);
+    for b in ["0","1","65537","+100","00100"]{assert!(f.verify(&pin,b).is_err());}
+    for size in [0,1,8,9,10,12,pkg.len()-1] {
+        let bytes=&pkg[..size];fs::write(f.path(),bytes).unwrap();assert!(f.verify(&sha(bytes),"100").is_err());
+    }
+    let mut oversized=pkg.clone();oversized[9..13].copy_from_slice(&u32::MAX.to_be_bytes());
+    fs::write(f.path(),&oversized).unwrap();assert!(f.verify(&sha(&oversized),"100").is_err());
+    let mut trailing=pkg.clone();trailing.push(0);fs::write(f.path(),&trailing).unwrap();
+    assert!(f.verify(&sha(&trailing),"100").unwrap_err().contains("trailing bytes"));
+    let massive=vec![0;400_000];fs::write(f.path(),&massive).unwrap();assert!(f.verify(&sha(&massive),"100").is_err());
+}
+#[test]
+fn pack_requires_trusted_built_snapshot_and_import_does_not_clobber() {
+    let f=Fixture::new(false);let lock=f.build();
+    assert!(f.pack(&"a".repeat(64),"100").is_err());
+    let artifact=f.0.join("project.durir");
+    let bytes=fs::read(&artifact).unwrap();
+    fs::remove_file(&artifact).unwrap();assert!(f.pack(&lock,"100").is_err());
+    fs::write(&artifact,b"malformed").unwrap();assert!(f.pack(&lock,"100").is_err());assert!(!f.path().exists());
+    fs::write(&artifact,&bytes).unwrap();f.pack(&lock,"100").unwrap();
+    let pin=sha(&fs::read(f.path()).unwrap());
+    let dest=f.0.join("dest");fs::create_dir(&dest).unwrap();fs::write(dest.join("project.durir"),b"keep").unwrap();
+    assert!(f.import(&pin,"100",&dest).is_err());assert_eq!(fs::read(dest.join("project.durir")).unwrap(),b"keep");
+}
+#[cfg(unix)]
+#[test]
+fn symlink_input_and_destination_refusal(){
+    use std::os::unix::fs::symlink;
+    let f=Fixture::new(false);let lock=f.build();
+    f.pack(&lock,"100").unwrap();let pin=sha(&fs::read(f.path()).unwrap());
+    let real=f.0.join("real.durpkg");fs::rename(f.path(),&real).unwrap();symlink(&real,f.path()).unwrap();
+    assert!(f.verify(&pin,"100").is_err());fs::remove_file(f.path()).unwrap();fs::rename(&real,f.path()).unwrap();
+    let target=f.0.join("target");fs::create_dir(&target).unwrap();
+    let link=f.0.join("link");symlink(&target,&link).unwrap();
+    assert!(f.import(&pin,"100",&link).is_err());assert_eq!(fs::read_dir(&target).unwrap().count(),0);
+    let protected=f.0.join("protected");fs::write(&protected,b"keep").unwrap();
+    symlink(&protected,target.join("project.durir")).unwrap();
+    assert!(f.import(&pin,"100",&target).is_err());assert_eq!(fs::read(&protected).unwrap(),b"keep");
+}

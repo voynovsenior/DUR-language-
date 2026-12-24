@@ -507,7 +507,7 @@ fn parse_multi_manifest(bytes: &[u8]) -> R<MultiManifest<'_>> {
     })
 }
 
-fn typed_multi_snapshot(root: &Path, raw_manifest: &[u8]) -> R<TypedSnapshot> {
+fn typed_multi_snapshot(raw_manifest: &[u8], read: &mut impl FnMut(&str, usize)->R<Vec<u8>>) -> R<TypedSnapshot> {
     let manifest = parse_multi_manifest(raw_manifest)?;
     let mut source = String::new();
     let mut sources = String::new();
@@ -521,7 +521,8 @@ fn typed_multi_snapshot(root: &Path, raw_manifest: &[u8]) -> R<TypedSnapshot> {
             }
             source.push('\n');
         }
-        let bytes = read_regular(&root.join(file), MAX_SOURCE - source.len())?;
+        let bytes = read(file, MAX_SOURCE - source.len())?;
+        if bytes.len() > MAX_SOURCE - source.len() { return Err("DPM typed: aggregate source size limit".into()); }
         let unit = std::str::from_utf8(&bytes).map_err(|_| "DPM typed: module must be UTF-8")?;
         // Parse each unit independently to prevent a declaration or token from
         // continuing across a file boundary. Resolve/check all names only in
@@ -590,18 +591,23 @@ struct TypedSnapshot {
 fn typed_snapshot(root: &Path) -> R<TypedSnapshot> {
     root_directory(root)?;
     let raw_manifest = read_regular(&root.join(MANIFEST), MAX_MANIFEST)?;
+    typed_snapshot_from(&raw_manifest,&mut |file,limit|read_regular(&root.join(file),limit))
+}
+fn typed_snapshot_from(raw_manifest: &[u8], read: &mut impl FnMut(&str,usize)->R<Vec<u8>>) -> R<TypedSnapshot> {
+    if raw_manifest.len() > MAX_MANIFEST { return Err("DPM typed: manifest size limit".into()); }
     if raw_manifest.starts_with(b"DURPROJECT 3\n") {
-        return typed_multi_snapshot(root, &raw_manifest);
+        return typed_multi_snapshot(raw_manifest,read);
     }
-    let manifest = parse_typed_manifest(&raw_manifest)?;
-    let raw_source = read_regular(&root.join(manifest.entry), MAX_SOURCE)?;
+    let manifest = parse_typed_manifest(raw_manifest)?;
+    let raw_source = read(manifest.entry,MAX_SOURCE)?;
+    if raw_source.len() > MAX_SOURCE { return Err("DPM typed: source size limit".into()); }
     let source = std::str::from_utf8(&raw_source).map_err(|_| "DPM typed: entry must be UTF-8")?;
     let module =
         genesis_typed::lower(source).map_err(|e| format!("DPM typed: admission failed: {e}"))?;
     let ir = module.encode();
     let lock = format!(
         "DURLOCK 2\nprofile typed\nmanifest {}\nsource {}\nir {}\n",
-        digest(&raw_manifest),
+        digest(raw_manifest),
         digest(&raw_source),
         digest(ir.as_bytes())
     );
@@ -612,7 +618,7 @@ fn typed_snapshot(root: &Path) -> R<TypedSnapshot> {
         ir,
         lock,
         manifest_format: 2,
-        manifest_sha256: digest(&raw_manifest),
+        manifest_sha256: digest(raw_manifest),
         sources: vec![(manifest.entry.into(), digest(&raw_source))],
     })
 }
@@ -643,9 +649,9 @@ fn typed_inventory(state: &TypedSnapshot) -> R<String> {
 /// The artifact is compared byte-for-byte, never executed or treated as a
 /// source of authority. Running uses the same admitted in-memory snapshot
 /// after all checks, not a second disk read.
-fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool) -> R<String> {
+fn typed_pin_budget(expected: &str, budget: &str) -> R<u64> {
     if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
-        return Err("DPM typed: expected lock SHA256 must be 64 lowercase hex characters".into());
+        return Err("DPM typed: expected SHA256 must be 64 lowercase hex characters".into());
     }
     if budget.is_empty() || budget.len() > 5 || !budget.bytes().all(|b| b.is_ascii_digit()) ||
         (budget.len() > 1 && budget.starts_with('0')) {
@@ -655,6 +661,10 @@ fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool) 
     if !(1..=FUEL).contains(&budget) {
         return Err("DPM typed: budget must be in 1..=65536".into());
     }
+    Ok(budget)
+}
+fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool) -> R<String> {
+    let budget = typed_pin_budget(expected,budget)?;
     let state = typed_locked(root)?;
     let lock_sha = digest(state.lock.as_bytes());
     if lock_sha != expected {
@@ -681,6 +691,103 @@ fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool) 
     }
     report.push_str("}\n");
     Ok(report)
+}
+
+// A portable package is uncompressed with no path records or scripts:
+// fixed magic, big-endian u32 length + exact bytes for each field. Manifest
+// determines number and order of raw unit fields. There is only one possible
+// framing, and every trailing byte is rejected. All reads are bounded.
+const PACKAGE: &str = "project.durpkg";
+const PACKAGE_MAGIC: &[u8] = b"DURPKG 1\n";
+const MAX_PACKAGE_IR: usize = 262_144;
+const MAX_PACKAGE: usize = PACKAGE_MAGIC.len() + (MAX_AUX_MODULES + 4) * 4
+    + MAX_MANIFEST + MAX_SOURCE + MAX_MULTI_LOCK + MAX_PACKAGE_IR;
+
+fn package_append(out: &mut Vec<u8>, bytes: &[u8]) -> R<()> {
+    let len = u32::try_from(bytes.len()).map_err(|_| "DPM package: field overflow")?;
+    let total = out.len().checked_add(4).and_then(|n| n.checked_add(bytes.len()))
+        .ok_or("DPM package: size overflow")?;
+    if total > MAX_PACKAGE {return Err("DPM package: size limit".into());}
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn package_take<'a>(input: &mut &'a [u8], limit: usize) -> R<&'a [u8]> {
+    let (header, rest) = input.split_at_checked(4).ok_or("DPM package: truncated field length")?;
+    let len = u32::from_be_bytes(header.try_into().map_err(|_|"DPM package: malformed length")?) as usize;
+    if len > limit {return Err("DPM package: bounded field exceeded".into());}
+    let (bytes, remainder) = rest.split_at_checked(len).ok_or("DPM package: truncated field")?;
+    *input = remainder;
+    Ok(bytes)
+}
+
+fn package_report(state: &TypedSnapshot, sha: &str, budget: u64,
+    plan: &super::genesis_typed_aux::Plan, action: &str) -> String {
+    format!(r#"{{"profile":"genesis-typed-package-v1","action":"{action}","project":"{}","version":"{}","manifest_format":{},"source_count":{},"package_sha256":"{sha}","lock_sha256":"{}","ir_sha256":"{}","budget":{budget},"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"executed":false}}"#,
+        state.name,state.version,state.manifest_format,state.sources.len(),digest(state.lock.as_bytes()),digest(state.ir.as_bytes()),
+        plan.max_fuel,plan.max_call_depth,plan.max_frame_stack,plan.max_frame_locals)+"\n"
+}
+
+fn package_export(root: &Path, lock_pin: &str, budget: &str) -> R<String> {
+    let budget = typed_pin_budget(lock_pin,budget)?;
+    root_directory(root)?;
+    let manifest = read_regular(&root.join(MANIFEST),MAX_MANIFEST)?;
+    let mut pkg = PACKAGE_MAGIC.to_vec();
+    package_append(&mut pkg,&manifest)?;
+    let state = typed_snapshot_from(&manifest,&mut |file,limit|{
+        let bytes = read_regular(&root.join(file),limit)?;
+        package_append(&mut pkg,&bytes)?;
+        Ok(bytes)
+    })?;
+    if digest(state.lock.as_bytes()) != lock_pin {
+        return Err("DPM package: independently pinned lock SHA256 mismatch".into());
+    }
+    let raw_lock = read_regular(&root.join(LOCK),state.lock.len())?;
+    if raw_lock != state.lock.as_bytes(){return Err("DPM package: lock mismatch".into());}
+    let artifact = read_regular(&root.join(ARTIFACT),state.ir.len())?;
+    if artifact != state.ir.as_bytes(){return Err("DPM package: artifact differs from canonical locked IR".into());}
+    if artifact.len() > MAX_PACKAGE_IR {return Err("DPM package: IR size limit".into());}
+    let plan = super::genesis_typed_aux::plan(&state.module,"main")?;
+    plan.require_budget(budget)?;
+    package_append(&mut pkg,&raw_lock)?;
+    package_append(&mut pkg,&artifact)?;
+    let sha = digest(&pkg);
+    write_new(root,PACKAGE,&pkg)?;
+    Ok(package_report(&state,&sha,budget,&plan,"packed"))
+}
+
+fn package_admit(bytes: &[u8], pin: &str, budget: u64) -> R<(TypedSnapshot,super::genesis_typed_aux::Plan)> {
+    if bytes.len() > MAX_PACKAGE || digest(bytes) != pin {
+        return Err("DPM package: independently pinned package SHA256 mismatch or size limit".into());
+    }
+    let mut input = bytes.strip_prefix(PACKAGE_MAGIC).ok_or("DPM package: unsupported magic")?;
+    let manifest = package_take(&mut input,MAX_MANIFEST)?;
+    let state = typed_snapshot_from(manifest,&mut |_file,limit|Ok(package_take(&mut input,limit)?.to_vec()))?;
+    let lock = package_take(&mut input,state.lock.len())?;
+    if lock != state.lock.as_bytes() {return Err("DPM package: embedded lock mismatch".into());}
+    let ir = package_take(&mut input,state.ir.len())?;
+    if ir != state.ir.as_bytes(){return Err("DPM package: embedded IR mismatch".into());}
+    if !input.is_empty(){return Err("DPM package: trailing bytes".into());}
+    let plan = super::genesis_typed_aux::plan(&state.module,"main")?;
+    plan.require_budget(budget)?;
+    Ok((state,plan))
+}
+
+fn package_verify(path: &Path,pin: &str,budget: &str,output_root: Option<&Path>) -> R<String> {
+    let budget=typed_pin_budget(pin,budget)?;
+    if path.extension().and_then(|s|s.to_str()) != Some("durpkg") {
+        return Err("DPM package: expected .durpkg extension".into());
+    }
+    let bytes = read_regular(path,MAX_PACKAGE)?;
+    let (state,plan) = package_admit(&bytes,pin,budget)?;
+    if let Some(root)=output_root {
+        root_directory(root)?;
+        // Fixed basename, verified canonical generated IR; never extract any
+        // source path from package bytes. Publication cannot clobber.
+        write_new(root,ARTIFACT,state.ir.as_bytes())?;
+    }
+    Ok(package_report(&state,pin,budget,&plan,if output_root.is_some(){"imported-ir"}else{"verified"}))
 }
 
 fn typed_initialize(root: &Path) -> R<String> {
@@ -812,6 +919,9 @@ pub fn typed_command(args: &[&str]) -> R<String> {
                 state.name,state.version,state.ir.lines().next().ok_or("DPM typed: missing IR header")?))
         }
         ["project",op @ ("verify"|"run-verified"),dir,"--lock-sha256",sha,"--budget",budget]=>typed_verified_project(&normalized_root(dir)?,sha,budget,*op=="run-verified"),
+        ["project","pack",dir,"--lock-sha256",sha,"--budget",budget]=>package_export(&normalized_root(dir)?,sha,budget),
+        ["package","verify",file,"--sha256",sha,"--budget",budget]=>package_verify(&normalized_root(file)?,sha,budget,None),
+        ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
             let root=&normalized_root(dir)?;
@@ -820,7 +930,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/build/run/test DIR | typed project verify/run-verified DIR --lock-sha256 HEX --budget N".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR".into()),
     }
 }
 

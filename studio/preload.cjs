@@ -39,6 +39,11 @@ api.createProjectLock=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль создания lock.');
   return ipcRenderer.invoke('dur:createProjectLock','typed');
 };
+api.verifyProjectPinned=(...args)=>{
+  if(args.length!==3||args[0]!=='typed'||typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1])||
+     typeof args[2]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[2])||Number(args[2])>65536)throw Error('Некорректный pin или бюджет.');
+  return ipcRenderer.invoke('dur:verifyProjectPinned',...args);
+};
 api.inventoryProject=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль состава.');
   return ipcRenderer.invoke('dur:inventoryProject','typed');

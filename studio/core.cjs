@@ -598,6 +598,59 @@ async function runProjectInventory(binary,selectedRoot) {
   }));
 }
 
+// Read-only independent pin verification. The supplied expected digest is
+// never inferred from the current lock/inventory and the project is not run.
+function validProjectPin(sha,budget){
+  return typeof sha==='string'&&/^[a-f0-9]{64}$/.test(sha)&&typeof budget==='string'&&
+    /^[1-9][0-9]{0,4}$/.test(budget)&&Number(budget)<=65536;
+}
+function validateProjectVerification(raw,sha,budget){
+  const fail=()=>{throw Error('Некорректный отчёт проверки проекта.');};
+  if(!validProjectPin(sha,budget)||typeof raw!=='string'||Buffer.byteLength(raw,'utf8')>16384)fail();
+  let r;try{r=JSON.parse(raw);}catch{fail();}
+  const fields=['profile','project','version','manifest_format','lock_sha256','ir_sha256','artifact_verified','scope','function','budget','max_fuel','max_call_depth','max_frame_stack','max_frame_locals','executed'];
+  if(!exactFields(r,fields)||Object.keys(r).some((k,i)=>k!==fields[i])||JSON.stringify(r)+'\n'!==raw||
+     r.profile!=='genesis-typed-project-verified-v1'||!projectName(r.project)||!versionName(r.version)||
+     ![2,3].includes(r.manifest_format)||r.lock_sha256!==sha||typeof r.ir_sha256!=='string'||!/^[a-f0-9]{64}$/.test(r.ir_sha256)||
+     r.artifact_verified!==true||r.executed!==false||r.scope!=='pure typed IR; not authentication or OS isolation'||r.function!=='main'||
+     r.budget!==Number(budget)||!inRange(r.max_fuel,1,r.budget)||!inRange(r.max_call_depth,1,32)||
+     !inRange(r.max_frame_stack,1,4096)||!inRange(r.max_frame_locals,0,4096))fail();
+  return r;
+}
+async function verifyProjectPinned(binary,selectedRoot,sha,budget,stillCurrent){
+  const started=Date.now();
+  const fail=stderr=>({ok:false,status:'error',report:null,stderr,elapsed:Date.now()-started});
+  if(!validProjectPin(sha,budget)||typeof binary!=='string'||!binary||typeof selectedRoot!=='string'||
+     !path.isAbsolute(selectedRoot)||typeof stillCurrent!=='function')return fail('Нужны независимый SHA-256 и бюджет 1–65536.');
+  let executable,root;
+  try{
+    const file=path.resolve(binary),folder=path.resolve(selectedRoot);
+    const fileBefore=await fs.lstat(file,{bigint:true}),rootBefore=await fs.lstat(folder,{bigint:true});
+    if(!fileBefore.isFile()||!rootBefore.isDirectory())return fail('Компилятор или папка недоступны.');
+    executable=await fs.realpath(file);root=await fs.realpath(folder);
+    if(root!==folder)return fail('Путь выбранного проекта изменился.');
+    const fileAfter=await fs.lstat(executable,{bigint:true}),rootAfter=await fs.lstat(root,{bigint:true});
+    if(!fileAfter.isFile()||!rootAfter.isDirectory()||fileAfter.dev!==fileBefore.dev||fileAfter.ino!==fileBefore.ino||
+       rootAfter.dev!==rootBefore.dev||rootAfter.ino!==rootBefore.ino||!await stillCurrent())return fail('Проект или буфер изменился.');
+    const child=await new Promise(resolve=>execFile(executable,['typed','project','verify',root,'--lock-sha256',sha,'--budget',budget],{
+      cwd:path.dirname(executable),timeout:10000,maxBuffer:16384,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    if(!await stillCurrent())return fail('Проект или буфер изменился во время проверки.');
+    if(child.stdout.length>16384||child.stderr.length>16384)return fail('Отчёт слишком большой.');
+    const decode=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+    const out=decode.decode(child.stdout),err=decode.decode(child.stderr);
+    if(child.error){
+      if(child.error.code===1&&!child.error.killed&&!child.error.signal&&out===''){
+        if(err.includes('independently pinned lock SHA256 mismatch'))return fail('SHA-256 не совпадает с заданным pin.');
+        if(err.includes('budget')||err.includes('fuel'))return fail('Бюджет не покрывает подтверждённую верхнюю границу ресурсов.');
+      }
+      return fail('Проверка отклонена. Проверь dur.lock, project.durir и исходники.');
+    }
+    if(err!=='')return fail('Некорректный результат проверки.');
+    return {ok:true,status:'verified',report:validateProjectVerification(out,sha,budget),stderr:'',elapsed:Date.now()-started};
+  }catch{return fail('Не удалось подтвердить сборку проекта.');}
+}
+
 // Explicit first lock only. The compiler stages and publishes via exclusive
 // hard link, never overwriting an existing file. Directory identity checks
 // bound the normal path; they are not a concurrent-filesystem sandbox.
@@ -691,4 +744,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned };

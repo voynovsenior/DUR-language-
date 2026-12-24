@@ -628,6 +628,12 @@ fn terminal_span(stmt: &Stmt, depth: usize) -> Result<(u32, u32), String> {
 
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
+    if super::genesis_typed_mutation::has_root(&ast) {
+        if !ast.structs.is_empty() || super::genesis_typed_tuple::has_explicit_root(&ast) || super::genesis_typed_array::has_explicit_root(&ast) {
+            return Err("IR8 linear scalar mutation cannot be combined with aggregate roots".into());
+        }
+        super::genesis_typed_mutation::flatten(&mut ast)?;
+    }
     if super::genesis_typed_array::has_explicit_root(&ast) {
         if !ast.structs.is_empty() || super::genesis_typed_tuple::has_explicit_root(&ast) {
             return Err("IR8 array root bindings cannot be combined with record or tuple roots".into());

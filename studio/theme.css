@@ -76,3 +76,11 @@
 .dpm-diff-row.removed{background:#3a232b;color:#ffb1b8}
 .dpm-diff-number{min-width:52px;color:var(--soft);text-align:right}
 .dpm-diff-sign{width:8px}.dpm-diff-content{color:inherit}.dpm-diff-ending{color:var(--soft);font-size:10px}
+
+#dpmVerifyControls[hidden]{display:none}
+#dpmVerifyControls{padding:9px 12px;border-bottom:1px solid var(--stroke);display:grid;gap:5px;font:11px/1.35 var(--mono);flex-shrink:0}
+#dpmVerifyControls strong{color:#d4dbea}#dpmVerifyControls p{margin:0;color:var(--soft)}
+#dpmVerifyControls input{min-width:0;width:100%;padding:5px 7px;background:#15191f;color:var(--ink);border:1px solid var(--stroke);border-radius:4px;font:12px var(--mono)}
+.dpm-budget{display:flex;align-items:center;gap:8px}.dpm-budget input{max-width:90px}
+#dpmVerify{background:#272b34;border-color:#373b45;margin-left:auto}
+.dpm-verify-scope{color:var(--soft);font:11px/1.5 var(--mono);overflow-wrap:anywhere}

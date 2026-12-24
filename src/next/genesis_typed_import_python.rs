@@ -7,6 +7,8 @@
 //! their proof; parameters and call results remain unknown. Python floor
 //! division/remainder is admitted only where it agrees with IR8 truncation.
 //! Shift counts and signed left-shift representability are proved as well.
+//! Explicit immutable root tuple literals and scalar literal-index projections
+//! are admitted with the same bounded shape as Genesis tuple flattening.
 use super::genesis_typed::{ScalarType, lower};
 use std::collections::BTreeMap;
 
@@ -57,7 +59,7 @@ fn lines(source: &str) -> R<Vec<Line<'_>>> {
                 Some(b"->" | b"==" | b"!=" | b"<=" | b">=" | b"//" | b"<<" | b">>")
             ) {
                 at += 2;
-            } else if b"(),:=-+*~&^|<>%".contains(&bytes[at]) {
+            } else if b"()[],:=-+*~&^|<>%".contains(&bytes[at]) {
                 at += 1;
             } else {
                 return Err(error(
@@ -133,13 +135,32 @@ fn type_name(ty: ScalarType) -> &'static str {
     }
 }
 #[derive(Clone, Copy)]
-struct Binding {
+struct ScalarBinding {
     ty: ScalarType,
     known: Option<i64>,
 }
+enum Binding {
+    Scalar(ScalarBinding),
+    Tuple(BTreeMap<Vec<usize>, ScalarBinding>),
+}
 impl Binding {
     fn parameter(ty: ScalarType) -> Self {
-        Self { ty, known: None }
+        Self::Scalar(ScalarBinding { ty, known: None })
+    }
+}
+enum TupleType {
+    Scalar(ScalarType),
+    Tuple(Vec<TupleType>),
+}
+impl TupleType {
+    fn dur(&self) -> String {
+        match self {
+            Self::Scalar(ty) => type_name(*ty).to_owned(),
+            Self::Tuple(items) => format!(
+                "Tuple<{}>",
+                items.iter().map(Self::dur).collect::<Vec<_>>().join(",")
+            ),
+        }
     }
 }
 struct Expr<'a, 'b> {
@@ -206,6 +227,74 @@ impl<'a, 'b> Expr<'a, 'b> {
             Ok(ScalarType::Int)
         } else {
             Err(self.error("only exact bool/int annotations admitted"))
+        }
+    }
+    fn tuple_type(&mut self, depth: usize, leaves: &mut usize) -> R<TupleType> {
+        if self.eat("tuple") {
+            if depth >= 3 {
+                return Err(self.error("tuple nesting limit"));
+            }
+            self.need("[")?;
+            let mut items = Vec::new();
+            loop {
+                if items.len() >= 8 {
+                    return Err(self.error("tuple item limit"));
+                }
+                items.push(self.tuple_type(depth + 1, leaves)?);
+                if self.eat("]") {
+                    break;
+                }
+                self.need(",")?;
+            }
+            Ok(TupleType::Tuple(items))
+        } else {
+            *leaves += 1;
+            if *leaves > 32 {
+                return Err(self.error("tuple scalar leaf limit"));
+            }
+            Ok(TupleType::Scalar(self.ty()?))
+        }
+    }
+    fn tuple_literal(
+        &mut self,
+        shape: &TupleType,
+        path: &mut Vec<usize>,
+        fields: &mut BTreeMap<Vec<usize>, ScalarBinding>,
+    ) -> R<String> {
+        match shape {
+            TupleType::Scalar(ty) => {
+                let value = self.logical_not(0, false)?;
+                self.expect_type(&value, *ty)?;
+                fields.insert(
+                    path.clone(),
+                    ScalarBinding {
+                        ty: *ty,
+                        known: value.known,
+                    },
+                );
+                Ok(value.text)
+            }
+            TupleType::Tuple(items) => {
+                self.need("(")?;
+                let mut vals = Vec::with_capacity(items.len());
+                for (i, item) in items.iter().enumerate() {
+                    if i != 0 {
+                        self.need(",")?;
+                    }
+                    path.push(i);
+                    vals.push(self.tuple_literal(item, path, fields)?);
+                    path.pop();
+                }
+                // Python requires a comma for singleton tuple literals.
+                if items.len() == 1 {
+                    self.need(",")?;
+                } else {
+                    self.eat(",");
+                }
+                self.need(")")?;
+                let comma = if vals.len() == 1 { "," } else { "" };
+                Ok(format!("({}{comma})", vals.join(", ")))
+            }
         }
     }
     fn bounded(&self, depth: usize) -> R<()> {
@@ -300,15 +389,42 @@ impl<'a, 'b> Expr<'a, 'b> {
                 sig.ret,
             ));
         }
-        let binding = *self
+        let binding = self
             .scope
             .get(n)
             .ok_or_else(|| self.error("unbound scalar identifier"))?;
+        let mut text = n.to_owned();
+        let scalar = match binding {
+            Binding::Scalar(value) => *value,
+            Binding::Tuple(fields) => {
+                let mut path = Vec::new();
+                while self.eat("[") {
+                    let index = self.peek();
+                    // Strict nonnegative literal index, no computed or negative
+                    // Python indexing, slicing, nor bool-as-int index.
+                    if path.len() == 3 || index.len() != 1 || !index.as_bytes()[0].is_ascii_digit()
+                    {
+                        return Err(
+                            self.error("tuple projection requires a nonnegative literal index")
+                        );
+                    }
+                    self.at += 1;
+                    self.need("]")?;
+                    let k = (index.as_bytes()[0] - b'0') as usize;
+                    path.push(k);
+                    text.push('.');
+                    text.push_str(index);
+                }
+                *fields.get(&path).ok_or_else(|| {
+                    self.error("tuple projection must name an initialized scalar leaf")
+                })?
+            }
+        };
         Ok(ValueExpr {
-            text: n.to_owned(),
-            ty: binding.ty,
+            text,
+            ty: scalar.ty,
             lazy: false,
-            known: binding.known,
+            known: scalar.known,
         })
     }
     fn unary(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
@@ -667,21 +783,32 @@ impl<'a> Parser<'a> {
                 return Err(local.error("duplicate or shadowing local"));
             }
             local.need(":")?;
-            let ty = local.ty()?;
-            local.need("=")?;
-            let value = local.logical_not(0, false)?;
-            local.expect_type(&value, ty)?;
-            let binding = Binding {
-                ty,
-                known: value.known,
+            let (binding, declaration) = if local.peek() == "tuple" {
+                let shape = local.tuple_type(0, &mut 0)?;
+                local.need("=")?;
+                let mut fields = BTreeMap::new();
+                let value = local.tuple_literal(&shape, &mut Vec::new(), &mut fields)?;
+                (
+                    Binding::Tuple(fields),
+                    format!("    {} {v} = {value};\n", shape.dur()),
+                )
+            } else {
+                let ty = local.ty()?;
+                local.need("=")?;
+                let value = local.logical_not(0, false)?;
+                let binding = Binding::Scalar(ScalarBinding {
+                    ty,
+                    known: value.known,
+                });
+                local.expect_type(&value, ty)?;
+                (
+                    binding,
+                    format!("    {} {v} = {};\n", type_name(ty), value.text),
+                )
             };
-            let value = value.text;
             local.end()?;
-            // This grammar allows a single root declaration for a name,
-            // no assignments/closures/aliasing or later mutation. Only a
-            // proved Int initializer can establish a known binding.
             scope.insert(v, binding);
-            self.append(&format!("    {} {v} = {value};\n", type_name(ty)))?;
+            self.append(&declaration)?;
             self.at += 1;
         }
         self.terminal(4, 0, ret, &scope)?;

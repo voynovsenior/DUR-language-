@@ -431,3 +431,19 @@ actual extracted tests. New stage CI pending. User now prioritizes DUR 3.0
 entirely, DUROS paused at0.1.21. All six Astra6.2 agents work on Genesis.
 [ADR](docs/adr/0260-genesis-local-arrays-python-checked-ops-pinned-dpm.md)
 · [Evidence](docs/GENESIS-PHASE34-EVIDENCE.md).
+
+## Phase35 — linear scalar mutation, Python tuples, portable pinned packages
+
+Phase33 exact full and dedicated accepted (802 frontend tests), both dev refs advanced; Stage34 qualification pending.
+Exact Phase35 Genesis9ba1797c661002e232c6ecc285724cc6159f43c11ec11bba9a062242e2c1cb7b.
+Explicit initialized mutable scalar root locals and linear safe writes
+lowered to eager immutable versions. Source-only Python nested tuple
+locals, portable DURPKG1 with external SHA and independently regenerated
+IR+Shield, ordered local L4 equivalence, Studio independent pinned artifact
+verification without executing code. 234 focused +2 lib +6 external,
+strict Clippy; 6,712 independent positives/872 intended mutation,
+185 package checks, zero unexpected. Sentinel150 actual, Studio111+5
+actual GUI; Linux217, Windows host-harness248 on Linux, unit26, extracted
+synthetic93 members269 checks. All six Astra6.2 agents DUR, DUROS paused.
+[ADR](docs/adr/0261-genesis-linear-mutation-python-tuples-portable-packages.md)
+· [Evidence](docs/GENESIS-PHASE35-EVIDENCE.md).

@@ -15,7 +15,7 @@ def snapshot(root):
     # No symlink following; only synthetic local fixtures.
     return tuple((str(p.relative_to(root)),('link',str(p.readlink())) if p.is_symlink() else ('file',p.read_bytes()) if p.is_file() else ('dir',None)) for p in sorted(root.iterdir()))
 
-def qualify(binary,reference):
+def qualify(binary,reference,reference_supports_pinned=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();details={}
     def check(ok,k,why):
@@ -61,9 +61,15 @@ def qualify(binary,reference):
         pin=lock_build(local);verify_then_run(local,pin,42)
         multi=project('multi-lock','int main(){return helper(21);}', 'int helper(int x){return x+x;}')
         original=lock_build(multi);verify_then_run(multi,original,42)
-        # Prior compiler does not implement these authority commands.
+        # Historical phase33 lacked the authority command. Starting with
+        # phase34, match the exact prior report on the same immutable fixture.
         for op in ('verify','run-verified'):
-            observed(op,multi,original,100,reject=True,exe=reference);check(True,'baseline-refusal',op)
+            if reference_supports_pinned:
+                current=observed(op,multi,original,100)
+                prior=observed(op,multi,original,100,exe=reference)
+                check(current==prior,'baseline-exact',op)
+            else:
+                observed(op,multi,original,100,reject=True,exe=reference);check(True,'baseline-refusal',op)
         # Treat externally supplied old SHA as trust anchor even after a
         # malicious actor regenerates valid lock and IR for modified source.
         (multi/'helper.dur').write_text('int helper(int x){return x+x+1;}')
@@ -105,8 +111,8 @@ def qualify(binary,reference):
     return {'binary_sha256':sha(binary),'reference_sha256':sha(reference),'counts':dict(counts),'fixtures':details,'proof':False}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--reference-supports-pinned',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.reference_supports_pinned);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

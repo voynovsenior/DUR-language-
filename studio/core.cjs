@@ -524,6 +524,56 @@ async function recordTypedTimeline(binary,text){
   finally{await fs.rm(dir,{recursive:true,force:true});}
 }
 
+// Exact typed-check diagnostics only. A parser byte point is preserved
+// if it is in range and lies on a UTF-8 scalar boundary; semantic errors
+// without a compiler position are deliberately not given one.
+function classifyTypedDiagnostic(exitCode,stdout,stderr,source){
+  const base={profile:'typed',status:'unavailable',message:'Проверка IR8 недоступна.',byte:null,functions:null};
+  if(typeof source!=='string'||typeof stdout!=='string'||typeof stderr!=='string'||
+     Buffer.byteLength(source,'utf8')>LIMIT||Buffer.byteLength(stdout,'utf8')>4096||Buffer.byteLength(stderr,'utf8')>4096)return base;
+  if(exitCode===0&&stderr===''){
+    const match=/^OK DURIR 8 i64-bool-checked \(([1-9][0-9]{0,2}) functions; no machine certification\)\r?\n$/.exec(stdout);
+    if(match&&match[0]===stdout&&inRange(Number(match[1]),1,128))return {...base,status:'valid',message:'OK DURIR 8 i64-bool-checked',functions:Number(match[1])};
+  }else if(exitCode===1&&stdout===''){
+    const match=/^DUR Genesis: ([^\r\n\x00-\x1f\x7f]{1,2048})\r?\n$/.exec(stderr);
+    if(!match||match[0]!==stderr)return base;
+    const message=match[1];
+    // Known compiler diagnostic families only; never export OS errors,
+    // temp paths, arbitrary child diagnostics or partial output.
+    const parsed=/^byte (0|[1-9][0-9]{0,5}): (.+)$/.exec(message);
+    if(parsed){
+      const offset=Number(parsed[1]),bytes=Buffer.from(source,'utf8');
+      if(offset<=bytes.length&&(offset===bytes.length||(bytes[offset]&0xc0)!==0x80))
+        return {...base,status:'invalid',message,byte:offset};
+      return {...base,status:'invalid',message};
+    }
+    if(/^IR8(?: |:)/.test(message)||/^[A-Za-z_][A-Za-z0-9_]{0,127}: .+/.test(message)||
+       ['missing int main()','entry point must be int main() or int64 main()'].includes(message)||
+       /^duplicate top-level name: [A-Za-z_][A-Za-z0-9_]{0,127}$/.test(message))
+      return {...base,status:'invalid',message};
+  }
+  return base;
+}
+async function diagnoseTyped(binary,text){
+  const started=Date.now();
+  const fail=()=>({...classifyTypedDiagnostic(-1,'','',text),elapsed:Date.now()-started});
+  try{validateText(text);if(typeof binary!=='string'||!binary||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.from(text))!==text)return fail();}
+  catch{return fail();}
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-diagnostic-'));
+  try{
+    const source=path.join(dir,'buffer.dur');await fs.writeFile(source,text,{flag:'wx',mode:0o600});
+    const result=await new Promise(resolve=>execFile(path.resolve(binary),['typed','check',source],{
+      cwd:dir,timeout:10000,maxBuffer:4096,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    if(result.error&&(result.error.code!==1||result.error.killed||result.error.signal))return fail();
+    const decode=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+    const out=decode.decode(result.stdout),err=decode.decode(result.stderr);
+    if(out.includes(dir)||err.includes(dir))return fail();
+    return {...classifyTypedDiagnostic(result.error?1:0,out,err,text),elapsed:Date.now()-started};
+  }catch{return fail();}
+  finally{await fs.rm(dir,{recursive:true,force:true});}
+}
+
 async function executeTyped(binary, mode, text) {
   validateText(text);
   if (!['check','run'].includes(mode)) throw Error('Неизвестная команда.');
@@ -827,4 +877,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validateTypedTimeline, recordTypedTimeline };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };

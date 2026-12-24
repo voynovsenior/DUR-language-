@@ -53,8 +53,8 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go", BASE+"import/typed_local_witness.c", BASE+"import/typed_local_witness.py", BASE+"import/typed_tuple_local.py", BASE+"import/typed_rust_array.rs",
-           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", BASE+"typed_record_demo.dur", BASE+"typed_array_demo.dur", BASE+"typed_mutation_demo.dur", BASE+"typed_join_demo.dur", BASE+"typed_chain_contract.dur", *SENTINEL_PAYLOAD}
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go", BASE+"import/typed_local_witness.c", BASE+"import/typed_local_witness.py", BASE+"import/typed_tuple_local.py", BASE+"import/typed_rust_array.rs", BASE+"import/typed_rust_mutation.rs",
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", BASE+"typed_record_demo.dur", BASE+"typed_array_demo.dur", BASE+"typed_mutation_demo.dur", BASE+"typed_join_demo.dur", BASE+"typed_range_demo.dur", BASE+"typed_chain_contract.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -295,6 +295,10 @@ def smoke(data,target):
         run("typed","import-source",root/BASE/"import"/"typed_tuple_local.py","--from","python","--out",tuple_import)
         check(json.loads(run("typed","run",tuple_import))["value"]=={"int":"42"},"typed Python immutable tuple source")
         check(json.loads(run("typed","run",root/BASE/"typed_join_demo.dur"))["value"]=={"int":"42"},"typed bounded conditional join")
+        check(json.loads(run("typed","run",root/BASE/"typed_range_demo.dur"))["value"]=={"int":"42"},"typed bounded literal range")
+        rust_mutation=root/"typed-rust-mutation.dur"
+        run("typed","import-source",root/BASE/"import"/"typed_rust_mutation.rs","--from","rust","--out",rust_mutation)
+        check(json.loads(run("typed","run",rust_mutation))["value"]=={"int":"42"},"typed Rust linear mutation source")
         rust_array=root/"typed-rust-array.dur"
         run("typed","import-source",root/BASE/"import"/"typed_rust_array.rs","--from","rust","--out",rust_array)
         check(json.loads(run("typed","run",rust_array))["value"]=={"int":"42"},"typed Rust fixed array source")

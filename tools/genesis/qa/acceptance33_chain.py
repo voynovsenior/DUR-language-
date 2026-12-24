@@ -25,7 +25,7 @@ def fold(initial,inputs,mode):
         elif mode=='add':value=a.checked(value+operand);gas+=4
         else:raise ValueError(mode)
     return value,gas
-def qualify(binary,reference):
+def qualify(binary,reference,reference_supports_chain=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();details={}
     def check(ok,k,d):
@@ -66,6 +66,10 @@ def qualify(binary,reference):
             val,gas=fold(initial,inputs,mode);nextseq=seq+len(inputs);static=len(inputs)*(10 if mode=='branch' else 4)
             expected=state_next(ident,state.read_bytes(),raw,nextseq,val,gas);nextdir=mkdir(tag+'-next');r=replay(contract,state,wire,nextdir);nextstate=nextdir/'state.dcs'
             check(nextstate.read_bytes()==expected and r['profile']=='genesis-local-chain-v1' and r['action']=='replayed' and r['value']==str(val) and r['sequence']==str(nextseq) and r['head_sha256']==expected[-32:].hex() and r['state_sha256']==sha(expected) and r['static_gas']==static and r['gas_used']==gas,'canonical-replay',tag)
+            if reference_supports_chain:
+                priornext=mkdir(tag+'-prior-next')
+                priorreport=json.loads(run('replay',contract,state,wire,*flags(pins(contract,state,wire)),'--into',priornext,exe=reference))
+                check(priorreport==r and (priornext/'state.dcs').read_bytes()==expected,'prior-replay-bytes',tag)
             v=verify(contract,state,wire,nextstate)
             check(v['action']=='verified' and {k:x for k,x in v.items() if k!='action'}=={k:x for k,x in r.items() if k!='action'},'verified',tag)
             rep=mkdir(tag+'-repeat');rr=replay(contract,state,wire,rep)
@@ -74,7 +78,12 @@ def qualify(binary,reference):
             details[tag]={'value':val,'sequence':nextseq,'static_gas':static,'gas_used':gas,'state_sha256':sha(expected),'batch_sha256':sha(raw)}
             return nextstate,wire,val,nextseq
         path,ident=contract('branch','if(operand==0){return current;}else{return current+operand;}')
-        idir=mkdir('initial');init(path,ident.hex(),20,idir,reject=True,exe=reference);init(path,'0'*64,20,idir,reject=True)
+        idir=mkdir('initial')
+        if reference_supports_chain:
+            prior=mkdir('prior-initial');init(path,ident.hex(),20,prior,exe=reference)
+            check((prior/'state.dcs').read_bytes()==state0(ident,20),'prior-state-bytes','exact previous initial state')
+        else:init(path,ident.hex(),20,idir,reject=True,exe=reference)
+        init(path,'0'*64,20,idir,reject=True)
         r=init(path,ident.hex(),20,idir);s=idir/'state.dcs';raw=state0(ident,20)
         check(s.read_bytes()==raw and r['state_sha256']==sha(raw) and r['head_sha256']==raw[-32:].hex() and r['sequence']=='0','canonical-initial','branch')
         init(path,ident.hex(),21,idir,reject=True)
@@ -107,8 +116,8 @@ def qualify(binary,reference):
         run('replay',path,s,b1,*flags(goodpins),'--into',destalias,reject=True);check(not list(empty.iterdir()),'symlink-output-refusal','directory')
     return {'binary_sha256':sha(binary.read_bytes()),'reference_sha256':sha(reference.read_bytes()),'counts':dict(counts),'batches':details,'proof':False}
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--reference-supports-chain',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.reference_supports_chain);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

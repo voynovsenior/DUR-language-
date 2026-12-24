@@ -133,7 +133,7 @@ def ir_functions(raw):
     return funcs
 
 
-def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_known_locals=False):
+def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_known_locals=False,candidate_supports_mutable_rust=False,reference_supports_mutable_rust=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     import acceptance22 as rqa, acceptance24 as gqa
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import trinity_ir8 as tr
@@ -199,13 +199,26 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports
             for x,y,op,kind in bad:
                 row=LocalCase('f',x,y,op,0,op,0);badfile.write_text(source([row],lang));typed('import-source',badfile,'--from',lang,'--out',dest,reject=True);check(not dest.exists(),'arithmetic-refusal',(lang,x,y,op,kind))
             for body_text in GO_BAD if lang=='go' else RUST_BAD:
-                text='package main\n'+body_text+'\nfunc main() int64{return 0}\n' if lang=='go' else body_text+'\nfn main()->i64{0i64}\n';badfile.write_text(text);typed('import-source',badfile,'--from',lang,'--out',dest,reject=True);check(not dest.exists(),'unknown-refusal',(lang,body_text))
+                text='package main\n'+body_text+'\nfunc main() int64{return 0}\n' if lang=='go' else body_text+'\nfn main()->i64{0i64}\n';badfile.write_text(text)
+                if candidate_supports_mutable_rust and lang=='rust' and body_text=='fn f()->i64{let mut x:i64=1i64;x=2i64;x+1i64}':
+                    wd=root/'known-mutable-rust';wd.mkdir();current=typed('import-source',badfile,'--from','rust');d=wd/'source.dur';d.write_bytes(current);ir=wd/'source.durir';ir.write_bytes(typed('ir',d));rest=wd/'restored.dur';typed('recover',ir,'--out',rest)
+                    if reference_supports_mutable_rust:
+                        check(current==typed('import-source',badfile,'--from','rust',exe=reference) and typed('ir',d)==typed('ir',d,exe=reference),'mutable-baseline','exact prior source/IR')
+                    else:typed('import-source',badfile,'--from','rust',exe=reference,reject=True);check(True,'mutable-baseline','prior refusal')
+                    row=a.Case('f',(),3)
+                    # Original fixture initializes a value later overwritten;
+                    # suppress only unused assignment in trusted hosted driver.
+                    nativefile=wd/'native.rs';nativefile.write_text('#![allow(unused_assignments)]\n'+rqa.native_source(text,'rust',[(row.name,row.args,row.result),('main',(),0)]))
+                    exe=wd/'native-run';a.invoke([rustc,'-C','overflow-checks=yes',nativefile,'-o',exe],wd)
+                    check(a.invoke([exe],wd).decode().splitlines()==['3','0'] and all(a.value(a.vm(binary,x,row))==3 for x in (d,ir,rest)),'mutable-admitted','known Rust mut native/VM')
+                else:
+                    typed('import-source',badfile,'--from',lang,'--out',dest,reject=True);check(not dest.exists(),'unknown-refusal',(lang,body_text))
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),
             'vectors_per_language':len(rows),'reexport_vectors_per_language':len(subset),'observations':observations,'proof':False}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-known-locals',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_known_locals);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-known-locals',action='store_true');p.add_argument('--candidate-supports-mutable-rust',action='store_true');p.add_argument('--reference-supports-mutable-rust',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_known_locals,args.candidate_supports_mutable_rust,args.reference_supports_mutable_rust);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

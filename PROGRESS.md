@@ -467,3 +467,23 @@ all correctness counts identical, shared Linux x64 no general ranking.
 All six agents Genesis, DUROS paused. New stage CI pending.
 [ADR](docs/adr/0262-genesis-bounded-joins-rust-arrays-local-chain-smt-time.md)
 · [Evidence](docs/GENESIS-PHASE36-EVIDENCE.md).
+
+## Phase37 — bounded literal ranges, Rust mutation, DUR lexer, SMT trees
+
+Phase36 exact `f1b49622` accepted: 831 full frontend tests, no failures,
+6 explicit lanes, dedicated and Windows/macOS Studio native previews green;
+both development refs fast-forwarded. Six Astra 6.2 agents restored and
+independently verified Phase37; root integrated and retested. New exact
+Genesis `d4d9e3097121672bc4169ccc34f8ed92ea687693d1290681f40d87e6ed008bac`.
+250 focused Rust +2 library +6 explicit external; strict Clippy. Actual
+new differential 4,050 positive and 1,432 expected mutant differences;
+including historical rechecks 24,878 positive/4,177 expected differences,
+0 unexpected; 117 chain checks, 18 oracle tests. Separate native DUR-written
+bounded ASCII lexer: 1,000 dynamic cases and two authority gates, byte-identical
+scanner rebuilt from integrated compiler. Sentinel 162 actual tests, pinned
+Z3, 8 UNSAT/8 SAT replay; solver-relative only. Live Studio diagnostics
+119/119 Node +5 package and actual sandboxed GUI. Linux preview 222, Windows
+host harness253 on Linux only; 26 package unit. New CI pending. No Stable or
+full self-host claim. DUROS paused as requested.
+[ADR](docs/adr/0263-genesis-bounded-ranges-rust-mutation-selfhost-diagnostics.md)
+· [Evidence](docs/GENESIS-PHASE37-EVIDENCE.md).

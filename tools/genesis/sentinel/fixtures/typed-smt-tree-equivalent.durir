@@ -1,0 +1,17 @@
+DURIR 8 i64-bool-checked
+fn f 41 91 bool x:i64 y:i64 enabled:bool
+arg 2
+brfalse 8
+arg 0
+arg 1
+div
+const 0
+gt
+ret
+bool false
+ret
+end
+fn main 117 118 i64
+const 0
+ret
+end

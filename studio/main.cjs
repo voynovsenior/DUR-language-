@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, recordTypedTimeline } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, recordTypedTimeline, diagnoseTyped } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -360,6 +360,23 @@ handle('traceTyped',async (...args)=>{
     if(epoch!==traceEpoch)return fail('Снимок источника устарел.');
     return r;
   }catch{return fail('Не удалось записать VM.');}
+  finally{inspectBusy=false;}
+});
+// Opt-in live diagnostics: typed check of only the bounded editor text,
+// never a project path, build, execution, or user-supplied command.
+let diagnosticEpoch=0;
+handle('invalidateDiagnostics',(...args)=>{if(args.length)throw Error('Некорректный запрос диагностики.');diagnosticEpoch++;});
+handle('diagnoseTyped',async (...args)=>{
+  if(args.length!==1||typeof args[0]!=='string')throw Error('Некорректный запрос диагностики.');
+  validateText(args[0]);
+  const fail=message=>({profile:'typed',status:'unavailable',message,byte:null,functions:null,elapsed:0});
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return fail('Компилятор занят. Повтори проверку.');
+  const epoch=++diagnosticEpoch;inspectBusy=true;
+  try{
+    const r=await diagnoseTyped(genesisBin,args[0]);
+    if(epoch!==diagnosticEpoch)return fail('Снимок источника устарел.');
+    return r;
+  }catch{return fail('Не удалось проверить IR8.');}
   finally{inspectBusy=false;}
 });
 handle('execute', async (...args) => {
@@ -736,6 +753,36 @@ async function smokeInspectionSave(){
 }
 // Trusted smoke-only fixtures with pinned canonical IR. Inventory must
 // report exact lock/digests and ordered sources, without changing files.
+async function smokeLiveDiagnostics(){
+  const parser="// Привет 🌌\nint main(){int x=1 return x;}";
+  const semantic='int main(){return true;}';
+  const valid='int main(){return 1/0;}'; // valid check, would trap if run
+  const actualParser=await diagnoseTyped(genesisBin,parser),actualSemantic=await diagnoseTyped(genesisBin,semantic);
+  if(actualParser.status!=='invalid'||actualParser.byte!==40||actualSemantic.status!=='invalid'||actualSemantic.byte!==null)
+    throw Error('Compiler diagnostic fixtures changed');
+  await win.webContents.executeJavaScript(`(async()=>{
+    const editor=document.querySelector('#source'),toggle=document.querySelector('#diagnosticToggle'),panel=document.querySelector('#diagnosticPanel');
+    const status=document.querySelector('#diagnosticStatus'),detail=document.querySelector('#diagnosticDetail'),location=document.querySelector('#diagnosticLocation');
+    const jump=document.querySelector('#diagnosticJump');
+    const set=text=>{editor.value=text;editor.dispatchEvent(new Event('input',{bubbles:true}));};
+    const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,50));}throw Error(label+': '+status.textContent);};
+    set(${JSON.stringify(parser)});toggle.click();
+    if(panel.hidden||detail.textContent||!jump.disabled)throw Error('Stale diagnostics on open');
+    await wait(()=>status.className==='error'&&!jump.disabled,'Parser diagnostic');
+    if(detail.textContent!==${JSON.stringify(actualParser.message)}||!location.textContent.includes('Байт 40 · Строка 2, столбец 20'))throw Error('Actual parser diagnostic mismatch');
+    jump.click();if(editor.selectionStart!==32||editor.selectionEnd!==32)throw Error('Actual Unicode point mapping mismatch');
+    set(${JSON.stringify(semantic)});if(detail.textContent||!jump.disabled)throw Error('Old parser point retained');
+    await wait(()=>status.className==='error'&&detail.textContent===${JSON.stringify(actualSemantic.message)},'Semantic diagnostic');
+    if(!jump.disabled||!location.textContent.includes('не предоставил'))throw Error('Invented semantic position');
+    set(${JSON.stringify(parser)});set(${JSON.stringify(valid)});
+    await wait(()=>status.className==='ok'&&detail.textContent.includes('OK DURIR 8'),'Latest valid check');
+    if(!jump.disabled||!status.textContent.includes('код не запускался')||location.textContent)throw Error('Check executed or stale point exposed');
+    set(${JSON.stringify(semantic)});toggle.click();
+    await new Promise(r=>setTimeout(r,500));
+    if(!panel.hidden||detail.textContent||!jump.disabled)throw Error('Closed panel retained diagnostic');
+    set(${JSON.stringify(SAMPLE)});await window.studio.dirty(false);
+  })()`);
+}
 async function smokeTimeMachine(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
   const trap='int main(){return 1/0;}';
@@ -1243,9 +1290,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-time-machine' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-live-diagnostics' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

@@ -61,6 +61,7 @@ mod genesis_typed_record;
 mod genesis_typed_array;
 mod genesis_typed_mutation;
 mod genesis_typed_join;
+mod genesis_typed_loop;
 pub mod genesis_typed_llvm;
 
 use diagnostics::{Failure, Stage};

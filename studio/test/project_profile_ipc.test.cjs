@@ -38,7 +38,7 @@ async function harness(t){
   // Only test project metadata; the mocked core is not allowed to launch.
   await fs.writeFile(path.join(chosen,'main.dur'),'int main(){return 42;}');
   await fs.writeFile(path.join(second,'main.dur'),'int main(){return 0;}');
-  const handlers=new Map(),calls=[],inventoryCalls=[],previewCalls=[],lockCalls=[],verificationCalls=[],traceCalls=[],confirmations=[],dialogs=[],openQueue=[];
+  const handlers=new Map(),calls=[],inventoryCalls=[],previewCalls=[],lockCalls=[],verificationCalls=[],traceCalls=[],diagnosticCalls=[],confirmations=[],dialogs=[],openQueue=[];
   const ready=deferred(); let window;
   class FakeWindow {
     constructor(){
@@ -66,10 +66,11 @@ async function harness(t){
   let inventoryRunner=async()=>({ok:true,status:'locked',report:{profile:'genesis-typed-project-inventory-v1'},stderr:'',elapsed:0});
   let previewRunner=async()=>({ok:true,status:'previewed',file:'main.dur',sha256:'d'.repeat(64),text:'int main(){return 42;}',stderr:'',elapsed:0});
   let traceRunner=async()=>({ok:true,profile:"typed",report:{trace:[]},stderr:"",elapsed:1});
+  let diagnosticRunner=async()=>({profile:"typed",status:"valid",message:"OK",byte:null,functions:1,elapsed:1});
   const realCore=require(path.join(studio,'core.cjs'));
   const core={...realCore,runProjectTests:(binary,selected,...extra)=>{
     calls.push({binary,selected,extra}); return runner(binary,selected,...extra);
-  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);},previewProjectSource:(...args)=>{previewCalls.push(args);return previewRunner(...args);},createProjectLock:async(...args)=>{lockCalls.push(args);return {ok:true,status:"created",report:{lock_verified:true},stderr:"",elapsed:1};},verifyProjectPinned:async(...args)=>{verificationCalls.push(args);return {ok:true,status:"verified",report:{executed:false},stderr:"",elapsed:1};},recordTypedTimeline:async(...args)=>{traceCalls.push(args);return traceRunner(...args);}};
+  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);},previewProjectSource:(...args)=>{previewCalls.push(args);return previewRunner(...args);},createProjectLock:async(...args)=>{lockCalls.push(args);return {ok:true,status:"created",report:{lock_verified:true},stderr:"",elapsed:1};},verifyProjectPinned:async(...args)=>{verificationCalls.push(args);return {ok:true,status:"verified",report:{executed:false},stderr:"",elapsed:1};},recordTypedTimeline:async(...args)=>{traceCalls.push(args);return traceRunner(...args);},diagnoseTyped:async(...args)=>{diagnosticCalls.push(args);return diagnosticRunner(...args);}};
   // Actual packaged path; malicious development override must be ignored.
   const fakeProcess={argv:[],platform:process.platform,resourcesPath:path.join(root,'resources'),
     env:{DUR_GENESIS_PATH:path.join(root,'untrusted-compiler')},cwd:()=>root};
@@ -87,7 +88,7 @@ async function harness(t){
   const invoke=(name,...args)=>handlers.get('dur:'+name)(event,...args);
   const choose=(folder)=>openQueue.push({canceled:false,filePaths:[folder]});
   const cancel=()=>openQueue.push({canceled:true,filePaths:[]});
-  return {root,chosen,second,pinned,calls,inventoryCalls,previewCalls,lockCalls,verificationCalls,traceCalls,confirmations,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f,setPreviewRunner:f=>previewRunner=f,setTraceRunner:f=>traceRunner=f};
+  return {root,chosen,second,pinned,calls,inventoryCalls,previewCalls,lockCalls,verificationCalls,traceCalls,diagnosticCalls,confirmations,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f,setPreviewRunner:f=>previewRunner=f,setTraceRunner:f=>traceRunner=f,setDiagnosticRunner:f=>diagnosticRunner=f};
 }
 async function safeFailure(action){
   try{
@@ -163,6 +164,10 @@ test('actual preload allows only profile enum arguments, no path or extra argume
   await safeFailure(()=>publicApi.traceTyped("x","--trace"));await safeFailure(()=>publicApi.traceTyped());
   await publicApi.invalidateTrace();await safeFailure(()=>publicApi.invalidateTrace("path"));
   assert.deepEqual(calls.slice(-2),[["dur:traceTyped","int main(){return 42;}"],["dur:invalidateTrace"]]);assert.equal(calls.length,8);
+  await publicApi.diagnoseTyped("int main(){return 42;}");
+  await safeFailure(()=>publicApi.diagnoseTyped("x","--run"));await safeFailure(()=>publicApi.diagnoseTyped());
+  await publicApi.invalidateDiagnostics();await safeFailure(()=>publicApi.invalidateDiagnostics("path"));
+  assert.deepEqual(calls.slice(-2),[["dur:diagnoseTyped","int main(){return 42;}"],["dur:invalidateDiagnostics"]]);assert.equal(calls.length,10);
 });
 
 test('actual inventory IPC requires typed picker, selected canonical path, single flight and fresh disk snapshot',async t=>{
@@ -269,4 +274,15 @@ test('Time Machine IPC sets fixed compiler and source only; concurrent or stale 
   await h.invoke('invalidateTrace');gate.resolve({ok:true,profile:'typed',report:{trace:[]},stderr:'',elapsed:1});
   assert.equal((await pending).ok,false);
   assert.equal(h.traceCalls.length,2);
+});
+test('live diagnostics IPC fixed compiler and source only, stale or concurrent check refused',async t=>{
+  const h=await harness(t),src='int main(){return 42;}';
+  await assert.rejects(h.invoke('diagnoseTyped',src,'--run'));await assert.rejects(h.invoke('diagnoseTyped',null));
+  const result=await h.invoke('diagnoseTyped',src);assert.equal(result.status,'valid');assert.deepEqual(h.diagnosticCalls[0],[h.pinned,src]);
+  const gate=deferred();h.setDiagnosticRunner(()=>gate.promise);const pending=h.invoke('diagnoseTyped',src);
+  while(h.diagnosticCalls.length<2)await settle();
+  assert.equal((await h.invoke('diagnoseTyped',src)).status,'unavailable');
+  await h.invoke('invalidateDiagnostics');gate.resolve({profile:'typed',status:'valid',message:'OK',byte:null,functions:1,elapsed:1});
+  assert.equal((await pending).status,'unavailable');
+  assert.equal(h.diagnosticCalls.length,2);
 });

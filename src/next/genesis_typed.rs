@@ -628,6 +628,12 @@ fn terminal_span(stmt: &Stmt, depth: usize) -> Result<(u32, u32), String> {
 
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
+    if super::genesis_typed_loop::has_root(&ast) {
+        if !ast.structs.is_empty() || super::genesis_typed_tuple::has_explicit_root(&ast) || super::genesis_typed_array::has_explicit_root(&ast) || super::genesis_typed_join::has_join(&ast) {
+            return Err("IR8 literal range cannot combine with aggregate roots or nonterminal joins".into());
+        }
+        super::genesis_typed_loop::flatten(&mut ast)?;
+    }
     if super::genesis_typed_join::has_join(&ast) {
         if !ast.structs.is_empty() || super::genesis_typed_tuple::has_explicit_root(&ast) || super::genesis_typed_array::has_explicit_root(&ast) {
             return Err("IR8 scalar join cannot combine with aggregate roots".into());

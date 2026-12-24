@@ -1,0 +1,7 @@
+// Bounded scalar range (Genesis IR8): sum three doubled integers.
+int twice(int x) { return x * 2; }
+int main() {
+    mut int sum = 30;
+    for (int i in 1..4) { sum += twice(i); }
+    return sum;
+}

@@ -112,7 +112,7 @@ BAD_FULL=[
 ]
 def bound(n):
     val=','.join(f'{i}i64' for i in range(n));return f'fn main()->i64{{let a:[i64;{n}]=[{val}];a[{n-1}]}}'
-def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
+def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_arrays=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import trinity_ir8 as tr
     rows=cases();subset=representative(rows);counts=collections.Counter();observations={}
@@ -129,7 +129,14 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
     with tempfile.TemporaryDirectory(prefix='dur-ir8-rust-array-') as td:
         root=Path(td)
         def typed(*args,exe=binary,reject=False):return a.invoke([exe,'typed',*args],root,reject=reject)
-        p=root/'baseline.rs';p.write_text(SOURCE,encoding='ascii');typed('import-source',p,'--from','rust',exe=reference,reject=True);check(True,'baseline','prior Rust arrays refused')
+        p=root/'baseline.rs';p.write_text(SOURCE,encoding='ascii')
+        if reference_supports_arrays:
+            imported=typed('import-source',p,'--from','rust')
+            check(imported==typed('import-source',p,'--from','rust',exe=reference),'prior-array-source','exact previous source')
+            src=root/'prior-array.dur';src.write_bytes(imported)
+            for args in [('ir',src),('run',src),*[('convert',src,'--to',x) for x in ('c','rust','python','go')]]:
+                check(typed(*args)==typed(*args,exe=reference),'prior-array-artifact',args[0])
+        else:typed('import-source',p,'--from','rust',exe=reference,reject=True);check(True,'baseline','prior Rust arrays refused')
         import acceptance29_locals as prev
         p.write_text(prev.RUST_CHAIN,encoding='ascii')
         old=typed('import-source',p,'--from','rust',exe=reference)
@@ -166,8 +173,8 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
         text=bound(64);badfile.write_text(text);local=root/'bound64.dur';local.write_bytes(typed('import-source',badfile,'--from','rust'));check(native(root,text,[a.Case('main',(),63)],rustc)==[63] and a.value(a.vm(binary,local,a.Case('main',(),63)))==63,'bound','64 items')
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'reexport_vectors':len(subset),'observations':observations,'proof':False}
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-arrays',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_arrays);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

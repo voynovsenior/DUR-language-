@@ -1,6 +1,8 @@
 //! Strict source-only Rust Bool/i64 fragment. No execution of input.
 //! Explicit signed i64 bitwise and statically representable arithmetic only.
 //! Explicit immutable root fixed arrays and scalar literal-index projection.
+//! Explicit mutable root scalar declarations and linear root writes, with
+//! each known i64 witness updated or forgotten after assignment.
 //! The fragment entrypoint is not a Rust executable main signature.
 use super::genesis_typed;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,9 +51,29 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
                 at += 1;
             }
             continue;
+        } else if matches!(bytes.get(at..at + 3), Some(b"<<=" | b">>=")) {
+            at += 3;
         } else if matches!(
             bytes.get(at..at + 2),
-            Some(b"->" | b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=" | b"<<" | b">>")
+            Some(
+                b"->"
+                    | b"=="
+                    | b"!="
+                    | b"&&"
+                    | b"||"
+                    | b"<="
+                    | b">="
+                    | b"<<"
+                    | b">>"
+                    | b"+="
+                    | b"-="
+                    | b"*="
+                    | b"/="
+                    | b"%="
+                    | b"&="
+                    | b"|="
+                    | b"^="
+            )
         ) {
             at += 2;
         } else if b"(){}[]:,;=-!+*/%&|^<>".contains(&ch) {
@@ -124,6 +146,7 @@ struct Parser<'a> {
     scope_types: BTreeMap<&'a str, &'static str>,
     known_locals: BTreeMap<&'a str, i64>,
     arrays: BTreeMap<&'a str, ArrayBinding>,
+    mutable_locals: BTreeSet<&'a str>,
 }
 
 impl<'a> Parser<'a> {
@@ -554,6 +577,7 @@ impl<'a> Parser<'a> {
         self.scope_types.clear();
         self.known_locals.clear();
         self.arrays.clear();
+        self.mutable_locals.clear();
         if !self.eat(")") {
             loop {
                 let p = self.name()?;
@@ -578,7 +602,68 @@ impl<'a> Parser<'a> {
         let ret = self.ty()?;
         self.need("{")?;
         let mut out = format!("{ret} {n}({}) {{\n", decl.join(", "));
-        while self.eat("let") {
+        loop {
+            if !self.eat("let") {
+                if !rust_name(self.peek())
+                    || !self.tokens.get(self.at + 1).is_some_and(|t| {
+                        matches!(
+                            t.text,
+                            "=" | "+="
+                                | "-="
+                                | "*="
+                                | "/="
+                                | "%="
+                                | "&="
+                                | "|="
+                                | "^="
+                                | "<<="
+                                | ">>="
+                        )
+                    })
+                {
+                    break;
+                }
+                let local = self.name()?;
+                if !self.mutable_locals.contains(local) {
+                    return Err(self
+                        .error("assignment requires an initialized explicit mutable scalar root"));
+                }
+                let ty = *self
+                    .scope_types
+                    .get(local)
+                    .ok_or_else(|| self.error("unknown mutable binding"))?;
+                let op = self.peek();
+                self.at += 1;
+                let rhs = self.expression(0, false)?;
+                self.need(";")?;
+                self.require_type(&rhs, ty)?;
+                let rendered = rhs.text.clone();
+                let known = if op == "=" {
+                    rhs.known
+                } else {
+                    // Rust builtin integer compound operations read the old slot
+                    // and a pure RHS. This subset has no reference/effect that
+                    // could distinguish operand order. Preserve the operation in
+                    // DUR; only admit checked arithmetic with exact witnesses.
+                    let old = ValueExpr {
+                        text: local.to_owned(),
+                        ty,
+                        known: self.known_locals.get(local).copied(),
+                    };
+                    self.binary_int(old, &op[..op.len() - 1], rhs)?.known
+                };
+                if let Some(value) = known {
+                    self.known_locals.insert(local, value);
+                } else {
+                    self.known_locals.remove(local);
+                }
+                out.push_str(&format!("    {local} {op} {rendered};\n"));
+                if out.len() > MAX_SOURCE {
+                    return Err(self.error("translated function exceeds limit"));
+                }
+                continue;
+            }
+            let mutable = self.eat("mut");
             let local = self.name()?;
             if !scope.insert(local) {
                 return Err(self.error("shadowed or duplicate binding unsupported"));
@@ -586,6 +671,9 @@ impl<'a> Parser<'a> {
             self.bindings.insert(local);
             self.need(":")?;
             if self.eat("[") {
+                if mutable {
+                    return Err(self.error("mutable arrays are unsupported"));
+                }
                 let ty = self.ty()?;
                 self.need(";")?;
                 let count = self.array_index()?;
@@ -621,15 +709,19 @@ impl<'a> Parser<'a> {
                 self.need(";")?;
                 self.require_type(&e, ty)?;
                 self.scope_types.insert(local, ty);
-                // Every declaration is immutable and evaluated once in source
-                // order before the terminal tree. Propagate only known i64
+                if mutable {
+                    self.mutable_locals.insert(local);
+                }
+                // Every declaration is evaluated once in source order before
+                // the terminal tree. Propagate only known i64
                 // values, never arguments, function results or Bool coercions.
                 if ty == "int" {
                     if let Some(value) = e.known {
                         self.known_locals.insert(local, value);
                     }
                 }
-                out.push_str(&format!("    {ty} {local} = {};\n", e.text));
+                let prefix = if mutable { "mut " } else { "" };
+                out.push_str(&format!("    {prefix}{ty} {local} = {};\n", e.text));
             }
             if out.len() > MAX_SOURCE {
                 return Err(self.error("translated function exceeds limit"));
@@ -654,6 +746,7 @@ pub fn import_rust(source: &str) -> R<String> {
         scope_types: BTreeMap::new(),
         known_locals: BTreeMap::new(),
         arrays: BTreeMap::new(),
+        mutable_locals: BTreeSet::new(),
     };
     p.scan_signatures()?;
     let mut out = String::new();

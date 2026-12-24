@@ -372,7 +372,7 @@ def dpm_qualify(binary,reference,root,check,reference_supports_features=False):
         else:refuse(bound,'lock')
 
 
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,reference_supports_features=False,candidate_supports_static_rust=False,reference_supports_static_rust=False,candidate_supports_static_c=False,reference_supports_static_c=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,reference_supports_features=False,candidate_supports_static_rust=False,reference_supports_static_rust=False,candidate_supports_static_c=False,reference_supports_static_c=False,candidate_supports_mutable_rust=False,reference_supports_mutable_rust=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     if not go and not skip_reexports:raise ValueError('Go compiler required for native reexport')
     if reference_supports_static_rust and not candidate_supports_static_rust:raise ValueError('reference static Rust requires candidate static mode')
@@ -440,7 +440,17 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,
                 source='#include <stdint.h>\n#include <stdbool.h>\n'+body+'\nint64_t main(void){return INT64_C(0);}\n' if lang=='c' else body+'\nfn main()->i64{0i64}\n'
                 bad.write_text(source,encoding='ascii')
                 newly_admitted={'literal_div':2,'literal_shift':4}
-                if candidate_supports_static_c and lang=='c' and name in newly_admitted:
+                if candidate_supports_mutable_rust and lang=='rust' and name=='mutable':
+                    current=typed('import-source',bad,'--from','rust');wd=root/'new-mutable-rust';wd.mkdir();src=wd/'source.dur';src.write_bytes(current)
+                    if reference_supports_mutable_rust:
+                        check(current==typed('import-source',bad,'--from','rust',exe=reference) and typed('ir',src)==typed('ir',src,exe=reference),'mutable-baseline','exact previous source/IR')
+                    else:typed('import-source',bad,'--from','rust',exe=reference,reject=True);check(True,'mutable-baseline','prior refusal')
+                    ir=wd/'source.durir';ir.write_bytes(typed('ir',src));restored=wd/'restored.dur';typed('recover',ir,'--out',restored)
+                    row=Case('f',(7,),1);native_source=wd/'native.rs'
+                    native_source.write_text('#![allow(unused_assignments)]\n'+oldqa.native_source(source,'rust',[(row.name,row.args,row.result),('main',(),0)]),encoding='ascii')
+                    native_exe=wd/'native-run';invoke([rustc,'-C','overflow-checks=yes',native_source,'-o',native_exe],wd)
+                    check(invoke([native_exe],wd).decode('ascii').splitlines()==['1','0'] and all(same(vm(binary,p,row),1) for p in (src,ir,restored)),'mutable-admitted','Rust native and three VM routes')
+                elif candidate_supports_static_c and lang=='c' and name in newly_admitted:
                     current=typed('import-source',bad,'--from','c');wd=root/('new-static-c-'+name);wd.mkdir();src=wd/'source.dur';src.write_bytes(current)
                     if reference_supports_static_c:
                         check(current==typed('import-source',bad,'--from','c',exe=reference),'static-baseline','previous static C source exact '+name)
@@ -503,8 +513,8 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-signed-and-dpm3',action='store_true',help='reference admits signed C/Rust and DPM v3; compare exact bytes rather than refusal');p.add_argument('--candidate-supports-static-rust',action='store_true',help='positive-test newly admitted static Rust div/shift');p.add_argument('--reference-supports-static-rust',action='store_true',help='reference also admits static Rust; compare exact bytes instead of refusal');p.add_argument('--candidate-supports-static-c',action='store_true');p.add_argument('--reference-supports-static-c',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_signed_and_dpm3,args.candidate_supports_static_rust,args.reference_supports_static_rust,args.candidate_supports_static_c,args.reference_supports_static_c);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-signed-and-dpm3',action='store_true',help='reference admits signed C/Rust and DPM v3; compare exact bytes rather than refusal');p.add_argument('--candidate-supports-static-rust',action='store_true',help='positive-test newly admitted static Rust div/shift');p.add_argument('--reference-supports-static-rust',action='store_true',help='reference also admits static Rust; compare exact bytes instead of refusal');p.add_argument('--candidate-supports-static-c',action='store_true');p.add_argument('--reference-supports-static-c',action='store_true');p.add_argument('--candidate-supports-mutable-rust',action='store_true');p.add_argument('--reference-supports-mutable-rust',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_signed_and_dpm3,args.candidate_supports_static_rust,args.reference_supports_static_rust,args.candidate_supports_static_c,args.reference_supports_static_c,args.candidate_supports_mutable_rust,args.reference_supports_mutable_rust);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

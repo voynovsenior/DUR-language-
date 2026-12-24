@@ -65,4 +65,12 @@ api.invalidateTrace=(...args)=>{
   if(args.length)throw Error('Некорректный запрос Time Machine.');
   return ipcRenderer.invoke('dur:invalidateTrace');
 };
+api.diagnoseTyped=(...args)=>{
+  if(args.length!==1||typeof args[0]!=='string')throw Error('Некорректный запрос диагностики.');
+  return ipcRenderer.invoke('dur:diagnoseTyped',args[0]);
+};
+api.invalidateDiagnostics=(...args)=>{
+  if(args.length)throw Error('Некорректный запрос диагностики.');
+  return ipcRenderer.invoke('dur:invalidateDiagnostics');
+};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

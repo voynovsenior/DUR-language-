@@ -70,7 +70,7 @@ class WindowsPackageTests(unittest.TestCase):
         with zipfile.ZipFile(archive) as z:
             names = sorted((pack.MANIFEST_PATH,pack.BINARY_PATH,*pack.PAYLOAD))
             self.assertEqual(z.namelist(),names)
-            self.assertEqual(len(names),51)
+            self.assertEqual(len(names),53)
             self.assertFalse(any("/sentinel/" in x for x in names))
             self.assertIsNone(z.testzip())
             for info in z.infolist():

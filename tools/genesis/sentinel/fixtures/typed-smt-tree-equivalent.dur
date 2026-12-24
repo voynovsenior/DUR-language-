@@ -1,0 +1,2 @@
+bool f(int x, int y, bool enabled) { if (enabled) { return x / y > 0; } else { return false; } }
+int main() { return 0; }

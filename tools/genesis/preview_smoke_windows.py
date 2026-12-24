@@ -265,6 +265,22 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         tuple_import=wd/'typed-python-tuple.dur'
         dur('typed','import-source',examples/'import'/'typed_tuple_local.py','--from','python','--out',tuple_import)
         record('typed Python immutable tuple source',json.loads(dur('typed','run',tuple_import))['value']=={'int':'42'})
+        record('typed bounded conditional join',json.loads(dur('typed','run',examples/'typed_join_demo.dur'))['value']=={'int':'42'})
+        rust_array=wd/'typed-rust-array.dur'
+        dur('typed','import-source',examples/'import'/'typed_rust_array.rs','--from','rust','--out',rust_array)
+        record('typed Rust fixed array source',json.loads(dur('typed','run',rust_array))['value']=={'int':'42'})
+        contract=wd/'chain-contract.durir'
+        contract.write_bytes(dur('typed','ir',examples/'typed_chain_contract.dur'))
+        cp=hashlib.sha256(contract.read_bytes()).hexdigest()
+        initial=wd/'chain-initial';initial.mkdir();next_dir=wd/'chain-next';next_dir.mkdir()
+        dur('chain','init',contract,'--contract-sha256',cp,'--value','10','--into',initial)
+        old=initial/'state.dcs';sp=hashlib.sha256(old.read_bytes()).hexdigest()
+        dur('chain','batch',old,'--state-sha256',sp,'--gas','100','--input','2','--input','-5','--input','35','--into',initial)
+        batch=initial/'batch.dct';bp=hashlib.sha256(batch.read_bytes()).hexdigest()
+        dur('chain','replay',contract,old,batch,'--contract-sha256',cp,'--state-sha256',sp,'--batch-sha256',bp,'--into',next_dir)
+        state=next_dir/'state.dcs';verify=json.loads(dur('chain','verify',contract,old,batch,state,'--contract-sha256',cp,'--state-sha256',sp,'--batch-sha256',bp))
+        record('typed local chain replay',len(state.read_bytes())==84 and int.from_bytes(state.read_bytes()[44:52],'little',signed=True)==42 and int.from_bytes(state.read_bytes()[36:44],'little')==3 and hashlib.sha256(old.read_bytes()).hexdigest()==sp)
+
 
         for lang,suffix in [('go','go'),('rust','rs'),('c','c'),('python','py')]:
             local_witness=wd/('typed-local-'+lang+'.dur')

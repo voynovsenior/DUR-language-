@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase35 independently pinned verification preview
+name: DUR Studio Genesis phase36 genuine VM Time Machine preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase35]
+    branches: [dev/dur-3.0-genesis-phase36]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase35'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase36'
     strategy:
       fail-fast: false
       matrix:

@@ -22,7 +22,7 @@ def fields(raw):
         out.append(raw[i:i+n]);i+=n
     return out
 def frame(parts):return b'DURPKG 1\n'+b''.join(len(p).to_bytes(4,'big')+p for p in parts)
-def qualify(binary,reference):
+def qualify(binary,reference,reference_supports_package=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();details={}
     def check(ok,k,d):
@@ -62,7 +62,11 @@ def qualify(binary,reference):
             label='v3' if multi else 'v2';p=root/label;lock=fixture(p,multi)
             pack(p,lock,1,reject=True);check(not (p/'project.durpkg').exists(),'budget-publish-refusal',label)
             pack(p,'0'*64,reject=True);check(not (p/'project.durpkg').exists(),'authority-publish-refusal',label)
-            pack(p,lock,reject=True,exe=reference);check(not (p/'project.durpkg').exists(),'old-cli-refusal',label)
+            if reference_supports_package:
+                prior=root/(label+'-prior');priorlock=fixture(prior,multi)
+                check(priorlock==lock,'prior-lock-bytes',label)
+                pack(prior,priorlock,exe=reference)
+            else:pack(p,lock,reject=True,exe=reference);check(not (p/'project.durpkg').exists(),'old-cli-refusal',label)
             r=pack(p,lock);pkg=p/'project.durpkg';data=pkg.read_bytes();pin=sha(data);ir=(p/'project.durir').read_bytes();parts=fields(data)
             # Independent canonical layout: manifest, entry, sorted aux, lock, IR.
             expected=[(p/'dur.project').read_bytes(),(p/'main.dur').read_bytes()]+([(p/'helper.dur').read_bytes()] if multi else [])+[(p/'dur.lock').read_bytes(),ir]
@@ -71,7 +75,10 @@ def qualify(binary,reference):
             clone=root/(label+'-clone');other=fixture(clone,multi);check(other==lock,'lock-reproducible',label);pack(clone,other);check((clone/'project.durpkg').read_bytes()==data,'package-reproducible',label)
             pack(p,lock,reject=True)
             v=verify(pkg,pin);metadata(v,'verified',pin,lock,sha(ir),2 if multi else 1)
-            verify(pkg,pin,reject=True,exe=reference)
+            if reference_supports_package:
+                check((prior/'project.durpkg').read_bytes()==data,'prior-package-bytes',label)
+                check(verify(pkg,pin,exe=reference)==v,'prior-package-verify',label)
+            else:verify(pkg,pin,reject=True,exe=reference)
             dest=root/(label+'-import');dest.mkdir()
             imp=imported(pkg,pin,dest,budget=v['max_fuel']);metadata(imp,'imported-ir',pin,lock,sha(ir),2 if multi else 1)
             check(snapshot(dest)==(('project.durir',('file',ir)),),'only-ir-published',label)
@@ -115,8 +122,8 @@ def qualify(binary,reference):
         verify(pkg,pin,reject=True);imported(pkg,pin,dest,reject=True);pkg.unlink();real.rename(pkg);check(pkg.read_bytes()==data,'symlink-input-refusal','package')
     return {'binary_sha256':sha(binary.read_bytes()),'reference_sha256':sha(reference.read_bytes()),'counts':dict(counts),'fixtures':details,'proof':False}
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--reference-supports-package',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.reference_supports_package);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

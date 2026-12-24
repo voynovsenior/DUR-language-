@@ -354,3 +354,13 @@ compares all eagerly evaluated binding expressions in exact order plus
 terminal return with bounded total constant and neutral rewrites.
 No elimination of unused binding, substitution/inlining or reordering.
 [Proof scope](proof-l4-ir8-i64-linear-locals.md).
+
+## Phase36: independent bounded QF_BV solver profile
+
+verify_typed_i64_smt.py before.durir after.durir --function f --dur /trusted/compiler --z3-library /trusted/local/libz3.so.4
+independently validates a small pure typed i64 expression pair and builds
+checked value/trap bitvector constraints. Explicit installed pinned
+Linux x86-64 solver; solver-relative UNSAT, or concrete SAT counterexample
+only after independent evaluation and actual trusted VM confirmation.
+Missing solver/platform/incorrect pin and timeout are UNKNOWN.
+[Proof scope and solver trust assumptions](proof-l4-ir8-i64-qfbv-z3.md).

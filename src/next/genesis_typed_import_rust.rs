@@ -1,5 +1,6 @@
 //! Strict source-only Rust Bool/i64 fragment. No execution of input.
 //! Explicit signed i64 bitwise and statically representable arithmetic only.
+//! Explicit immutable root fixed arrays and scalar literal-index projection.
 //! The fragment entrypoint is not a Rust executable main signature.
 use super::genesis_typed;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,7 +54,7 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
             Some(b"->" | b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=" | b"<<" | b">>")
         ) {
             at += 2;
-        } else if b"(){}:,;=-!+*/%&|^<>".contains(&ch) {
+        } else if b"(){}[]:,;=-!+*/%&|^<>".contains(&ch) {
             at += 1;
         } else {
             return Err(format!(
@@ -109,6 +110,11 @@ impl ValueExpr {
     }
 }
 
+struct ArrayBinding {
+    ty: &'static str,
+    values: Vec<Option<i64>>,
+}
+
 struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     at: usize,
@@ -117,6 +123,7 @@ struct Parser<'a> {
     returns: BTreeMap<&'a str, &'static str>,
     scope_types: BTreeMap<&'a str, &'static str>,
     known_locals: BTreeMap<&'a str, i64>,
+    arrays: BTreeMap<&'a str, ArrayBinding>,
 }
 
 impl<'a> Parser<'a> {
@@ -182,6 +189,23 @@ impl<'a> Parser<'a> {
         } else {
             Err(self.error("expected explicit i64 or bool type"))
         }
+    }
+
+    fn array_index(&mut self) -> R<usize> {
+        let digits = self.peek();
+        if digits.is_empty()
+            || digits.len() > 2
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || (digits.len() > 1 && digits.starts_with('0'))
+        {
+            return Err(self
+                .error("array length/index must be canonical nonnegative decimal usize literal"));
+        }
+        let value = digits
+            .parse()
+            .map_err(|_| self.error("invalid array length/index"))?;
+        self.at += 1;
+        Ok(value)
     }
 
     // First pass only reads explicit function signatures and skips balanced
@@ -430,6 +454,22 @@ impl<'a> Parser<'a> {
             return self.literal(false);
         }
         let n = self.name()?;
+        if self.eat("[") {
+            let at = self.array_index()?;
+            self.need("]")?;
+            let binding = self.arrays.get(n).ok_or_else(|| {
+                self.error("array projection requires an initialized immutable root array")
+            })?;
+            let known = *binding
+                .values
+                .get(at)
+                .ok_or_else(|| self.error("array literal index out of bounds"))?;
+            return Ok(ValueExpr {
+                text: format!("{n}[{at}]"),
+                ty: binding.ty,
+                known,
+            });
+        }
         if !self.eat("(") {
             let ty = *self
                 .scope_types
@@ -513,6 +553,7 @@ impl<'a> Parser<'a> {
         let mut scope = BTreeSet::new();
         self.scope_types.clear();
         self.known_locals.clear();
+        self.arrays.clear();
         if !self.eat(")") {
             loop {
                 let p = self.name()?;
@@ -544,21 +585,52 @@ impl<'a> Parser<'a> {
             }
             self.bindings.insert(local);
             self.need(":")?;
-            let ty = self.ty()?;
-            self.need("=")?;
-            let e = self.expression(0, false)?;
-            self.need(";")?;
-            self.require_type(&e, ty)?;
-            self.scope_types.insert(local, ty);
-            // Every declaration is immutable and evaluated once in source
-            // order before the terminal tree. Propagate only known i64
-            // values, never arguments, function results or Bool coercions.
-            if ty == "int" {
-                if let Some(value) = e.known {
-                    self.known_locals.insert(local, value);
+            if self.eat("[") {
+                let ty = self.ty()?;
+                self.need(";")?;
+                let count = self.array_index()?;
+                if !(1..=64).contains(&count) {
+                    return Err(self.error("array length outside 1..64"));
                 }
+                self.need("]")?;
+                self.need("=")?;
+                self.need("[")?;
+                let mut values = Vec::with_capacity(count);
+                let mut rendered = Vec::with_capacity(count);
+                for i in 0..count {
+                    if i != 0 {
+                        self.need(",")?;
+                    }
+                    let e = self.expression(0, false)?;
+                    self.require_type(&e, ty)?;
+                    values.push(e.known);
+                    rendered.push(e.text);
+                }
+                self.eat(",");
+                self.need("]")?;
+                self.need(";")?;
+                self.arrays.insert(local, ArrayBinding { ty, values });
+                out.push_str(&format!(
+                    "    {ty}[{count}] {local} = [{}];\n",
+                    rendered.join(", ")
+                ));
+            } else {
+                let ty = self.ty()?;
+                self.need("=")?;
+                let e = self.expression(0, false)?;
+                self.need(";")?;
+                self.require_type(&e, ty)?;
+                self.scope_types.insert(local, ty);
+                // Every declaration is immutable and evaluated once in source
+                // order before the terminal tree. Propagate only known i64
+                // values, never arguments, function results or Bool coercions.
+                if ty == "int" {
+                    if let Some(value) = e.known {
+                        self.known_locals.insert(local, value);
+                    }
+                }
+                out.push_str(&format!("    {ty} {local} = {};\n", e.text));
             }
-            out.push_str(&format!("    {ty} {local} = {};\n", e.text));
             if out.len() > MAX_SOURCE {
                 return Err(self.error("translated function exceeds limit"));
             }
@@ -581,6 +653,7 @@ pub fn import_rust(source: &str) -> R<String> {
         returns: BTreeMap::new(),
         scope_types: BTreeMap::new(),
         known_locals: BTreeMap::new(),
+        arrays: BTreeMap::new(),
     };
     p.scan_signatures()?;
     let mut out = String::new();

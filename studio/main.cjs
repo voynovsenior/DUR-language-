@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, recordTypedTimeline } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -344,6 +344,23 @@ handle('previewInventorySource',async (...args)=>{
     return {...r,profile:'typed',receipt};
   }catch{if(inventorySnapshot===record)invalidateProjectInventory();return fail('Не удалось проверить исходник.');}
   finally{testBusy=false;}
+});
+// Explicit pure typed VM recording, not an arbitrary command. Reuse
+// compiler-inspection single-flight gate; stale reports never escape IPC.
+let traceEpoch=0;
+handle('invalidateTrace',(...args)=>{if(args.length)throw Error('Некорректный запрос Time Machine.');traceEpoch++;});
+handle('traceTyped',async (...args)=>{
+  if(args.length!==1||typeof args[0]!=='string')throw Error('Некорректный запрос Time Machine.');
+  validateText(args[0]);
+  const fail=stderr=>({ok:false,profile:'typed',report:null,stderr,elapsed:0});
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return fail('Компилятор уже работает.');
+  const epoch=++traceEpoch;inspectBusy=true;
+  try{
+    const r=await recordTypedTimeline(genesisBin,args[0]);
+    if(epoch!==traceEpoch)return fail('Снимок источника устарел.');
+    return r;
+  }catch{return fail('Не удалось записать VM.');}
+  finally{inspectBusy=false;}
 });
 handle('execute', async (...args) => {
   if (args.length!==2 && args.length!==3) throw Error('Недопустимые аргументы запуска.');
@@ -719,6 +736,49 @@ async function smokeInspectionSave(){
 }
 // Trusted smoke-only fixtures with pinned canonical IR. Inventory must
 // report exact lock/digests and ordered sources, without changing files.
+async function smokeTimeMachine(){
+  const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
+  const trap='int main(){return 1/0;}';
+  const long='int main(){mut int x=0;'+'x=x+1;'.repeat(180)+'return x;}';
+  // Independent expected records come from the actual pinned compiler,
+  // not from synthetic renderer state or an invented replay engine.
+  const expected=await recordTypedTimeline(genesisBin,program),trapped=await recordTypedTimeline(genesisBin,trap),truncated=await recordTypedTimeline(genesisBin,long);
+  if(!expected.ok||expected.report.value?.int!=='42'||!trapped.ok||trapped.report.trap?.kind!=='division_by_zero'||
+     !truncated.ok||truncated.report.trace.length!==512||truncated.report.trace_truncated!==true)throw Error('Actual trace fixtures unavailable');
+  await win.webContents.executeJavaScript(`(async()=>{
+    const editor=document.querySelector('#source'),toggle=document.querySelector('#timeToggle'),panel=document.querySelector('#timePanel');
+    const start=document.querySelector('#timeStart'),first=document.querySelector('#timeFirst'),back=document.querySelector('#timeBack');
+    const next=document.querySelector('#timeNext'),last=document.querySelector('#timeLast'),pos=document.querySelector('#timePosition');
+    const status=document.querySelector('#timeStatus'),summary=document.querySelector('#timeSummary');
+    const event=document.querySelector('#timeEvent'),stack=document.querySelector('#timeStack'),locals=document.querySelector('#timeLocals');
+    const set=text=>{editor.value=text;editor.dispatchEvent(new Event('input',{bubbles:true}));};
+    const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+    const report=${JSON.stringify(expected.report)},program=${JSON.stringify(program)};
+    set(program);toggle.click();if(panel.hidden||!next.disabled||event.textContent)throw Error('Time Machine ran on open');
+    start.click();await wait(()=>!start.disabled&&status.className==='ok','Trace recording');
+    const fmt=v=>Object.hasOwn(v,'int')?'i64: '+v.int:'bool: '+String(v.bool);
+    const vec=v=>v.length?v.map((x,i)=>i+': '+fmt(x)).join('\\n'):'[пусто]';
+    function assertSnapshot(index){
+      const e=report.trace[index];
+      if(pos.textContent!==(index+1)+' / '+report.trace.length||
+         !event.textContent.startsWith(e.function+' · pc '+e.pc+' · '+e.phase+' · '+e.op)||
+         stack.textContent!==vec(e.stack)||locals.textContent!==vec(e.locals)||editor.value!==program)
+         throw Error('Snapshot differs from real VM event '+index);
+    }
+    for(let i=0;i<report.trace.length;i++){assertSnapshot(i);if(i+1<report.trace.length)next.click();}
+    if(!next.disabled||!last.disabled)throw Error('Invented future snapshot');
+    for(let i=report.trace.length-2;i>=0;i--){back.click();assertSnapshot(i);}
+    if(!back.disabled||!first.disabled)throw Error('Invented earlier snapshot');
+    last.click();assertSnapshot(report.trace.length-1);first.click();assertSnapshot(0);
+    set(${JSON.stringify(trap)});if(event.textContent||!back.disabled||!next.disabled)throw Error('Stale trace retained after edit');
+    start.click();await wait(()=>!start.disabled&&status.className==='error'&&summary.textContent.includes('division_by_zero'),'Trap recording');
+    last.click();if(!event.textContent.includes('before · Div')||!next.disabled)throw Error('Trap snapshot missing');
+    set(${JSON.stringify(long)});start.click();await wait(()=>!start.disabled&&summary.textContent.includes('ОБРЕЗАНО'),'Truncated trace');
+    last.click();if(pos.textContent!=='512 / 512'||!next.disabled||!last.disabled)throw Error('Truncated boundary incorrect');
+    toggle.click();if(!panel.hidden||event.textContent||summary.textContent)throw Error('Closing retained trace');
+    set(${JSON.stringify(SAMPLE)});await window.studio.dirty(false);
+  })()`);
+}
 async function smokeVerifyPinnedProject(){
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-pin-smoke-'));
   const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
@@ -1183,9 +1243,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-pin' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-time-machine' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

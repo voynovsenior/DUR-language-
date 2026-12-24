@@ -57,4 +57,12 @@ api.previewInventorySource=(...args)=>{
      !Number.isSafeInteger(args[1])||args[1]<0||args[1]>7)throw Error('Недопустимый запрос просмотра исходника.');
   return ipcRenderer.invoke('dur:previewInventorySource',...args);
 };
+api.traceTyped=(...args)=>{
+  if(args.length!==1||typeof args[0]!=='string')throw Error('Некорректный запрос Time Machine.');
+  return ipcRenderer.invoke('dur:traceTyped',args[0]);
+};
+api.invalidateTrace=(...args)=>{
+  if(args.length)throw Error('Некорректный запрос Time Machine.');
+  return ipcRenderer.invoke('dur:invalidateTrace');
+};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

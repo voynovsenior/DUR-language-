@@ -1,0 +1,143 @@
+{
+  "compiler_sha256": "c018f65a206b3e88e906ed7c5441bd55049fa87f2b1b7ce549d2cf0dada2fa4f",
+  "expected": {
+    "checksum": 2269440522218458443,
+    "returned": 687062,
+    "trapped": 312938
+  },
+  "iterations": 1000000,
+  "platform": "Linux x86_64",
+  "repeats": 5,
+  "results": {
+    "C++ explicit checked arithmetic": {
+      "compile": {
+        "max_direct_child_rss_bytes": 15859712,
+        "median_wall_ms": 47.05,
+        "observed_wall_ms": [
+          55.289,
+          47.05,
+          38.407,
+          41.175,
+          56.311
+        ]
+      },
+      "executable_bytes": 16208,
+      "link": {
+        "max_direct_child_rss_bytes": 7344128,
+        "median_wall_ms": 30.47,
+        "observed_wall_ms": [
+          28.106,
+          43.67,
+          24.891,
+          37.783,
+          30.47
+        ]
+      },
+      "median_runtime_ns_per_call": 7.4,
+      "object_bytes": 1128,
+      "runtime_ns_per_call": [
+        7.133,
+        8.047,
+        6.482,
+        7.4,
+        9.279
+      ],
+      "runtime_rss_bytes": [
+        524288,
+        524288,
+        524288,
+        524288,
+        524288
+      ]
+    },
+    "DUR Genesis typed LLVM": {
+      "compile": {
+        "max_direct_child_rss_bytes": 36687872,
+        "median_wall_ms": 76.547,
+        "observed_wall_ms": [
+          76.547,
+          96.799,
+          71.501,
+          111.326,
+          71.581
+        ]
+      },
+      "executable_bytes": 16248,
+      "link": {
+        "max_direct_child_rss_bytes": 7335936,
+        "median_wall_ms": 29.883,
+        "observed_wall_ms": [
+          29.883,
+          28.795,
+          22.356,
+          48.642,
+          44.153
+        ]
+      },
+      "median_runtime_ns_per_call": 9.041,
+      "object_bytes": 1072,
+      "runtime_ns_per_call": [
+        7.498,
+        9.041,
+        8.654,
+        9.104,
+        11.307
+      ],
+      "runtime_rss_bytes": [
+        524288,
+        524288,
+        524288,
+        524288,
+        524288
+      ]
+    },
+    "Rust checked arithmetic": {
+      "compile": {
+        "max_direct_child_rss_bytes": 100061184,
+        "median_wall_ms": 98.894,
+        "observed_wall_ms": [
+          88.347,
+          86.023,
+          157.505,
+          141.711,
+          98.894
+        ]
+      },
+      "executable_bytes": 16280,
+      "link": {
+        "max_direct_child_rss_bytes": 7331840,
+        "median_wall_ms": 104.006,
+        "observed_wall_ms": [
+          201.326,
+          114.567,
+          104.006,
+          98.503,
+          41.587
+        ]
+      },
+      "median_runtime_ns_per_call": 16.075,
+      "object_bytes": 1016,
+      "runtime_ns_per_call": [
+        19.603,
+        16.075,
+        11.953,
+        6.719,
+        24.515
+      ],
+      "runtime_rss_bytes": [
+        524288,
+        524288,
+        524288,
+        524288,
+        524288
+      ]
+    }
+  },
+  "scope": "one checked signed i64 kernel, same native C caller, separate objects, O2, no LTO, includes caller/RNG/status/branch overhead; not general language rankings",
+  "tool_versions": {
+    "cc": "cc (Debian 14.2.0-19) 14.2.0",
+    "cpp": "c++ (Debian 14.2.0-19) 14.2.0",
+    "llvm": "Debian LLVM version 19.1.7",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  }
+}

@@ -199,7 +199,7 @@ NESTED_BAD=[
  'int main(){mut int x=1;y=42;return x;}',
  'int main(){mut int x=1;return x+true;}',
 ]
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,reference_supports_linear=False,candidate_supports_join=False,reference_supports_join=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,category,detail):
@@ -217,7 +217,11 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
             old.write_text(source,encoding='ascii')
             for args in [('ir',old),('run',old),*[('convert',old,'--to',x) for x in ('c','rust','python','go')]]:
                 check(typed(*args)==typed(*args,exe=reference),'old-profile-bytes',args[0])
-        old.write_text(NESTED,encoding='ascii');typed('ir',old,exe=reference,reject=True);check(True,'baseline','prior mutation refusal')
+        old.write_text(NESTED,encoding='ascii')
+        if reference_supports_linear:
+            for args in [('ir',old),('run',old),*[('convert',old,'--to',x) for x in ('c','rust','python','go')]]:
+                check(typed(*args)==typed(*args,exe=reference),'prior-linear-bytes',args[0])
+        else:typed('ir',old,exe=reference,reject=True);check(True,'baseline','prior mutation refusal')
         def compare(route,name,vals,selected,mutation,collapsed=False):
             def collapse(x):return 'arithmetic_trap' if collapsed and type(x) is str else x
             orig=[collapse(r.result) for r in selected];expect=[collapse(oracle(r.name,r.args,mutation)) for r in selected]
@@ -251,7 +255,15 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
             observations[wd.name]=route
         bad=root/'bad-source.dur';dest=root/'bad-output.durir'
         for source in NESTED_BAD:
-            bad.write_text(source,encoding='ascii');typed('ir',bad,'--out',dest,reject=True);check(not dest.exists() and bad.read_text()==source,'refusal',source)
+            bad.write_text(source,encoding='ascii')
+            if candidate_supports_join and source=='int main(){mut int x=1;if(true){x=2;}else{x=3;}return x;}':
+                wire=root/'known-join.durir';wire.write_bytes(typed('ir',bad));restored=root/'known-join-restored.dur';typed('recover',wire,'--out',restored)
+                if reference_supports_join:
+                    check(typed('ir',bad)==typed('ir',bad,exe=reference),'join-baseline','previous exact wire')
+                else:typed('ir',bad,exe=reference,reject=True);check(True,'join-baseline','prior refusal')
+                check(all(value(vm(binary,p,Case('main',(),2)))==2 for p in (bad,wire,restored)),'join-admitted','historical join fixture source/IR/recovered')
+            else:
+                typed('ir',bad,'--out',dest,reject=True);check(not dest.exists() and bad.read_text()==source,'refusal',source)
         for src,want in [
             ('int main(){mut int x=9223372036854775807;x+=1;x=42;return x;}','overflow'),
             ('int main(){mut int x=1;x=1/0;x=42;return x;}','division_by_zero'),
@@ -275,8 +287,8 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-linear',action='store_true');p.add_argument('--candidate-supports-join',action='store_true');p.add_argument('--reference-supports-join',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_linear,args.candidate_supports_join,args.reference_supports_join);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

@@ -44,6 +44,7 @@ pub mod genesis_import_c;
 pub mod genesis_import_python;
 pub mod genesis_import_rust;
 mod genesis_import_shift;
+pub mod genesis_chain;
 pub mod genesis_project;
 pub mod genesis_typed;
 pub mod genesis_typed_vm;
@@ -59,6 +60,7 @@ mod genesis_typed_tuple;
 mod genesis_typed_record;
 mod genesis_typed_array;
 mod genesis_typed_mutation;
+mod genesis_typed_join;
 pub mod genesis_typed_llvm;
 
 use diagnostics::{Failure, Stage};

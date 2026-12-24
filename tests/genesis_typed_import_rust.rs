@@ -601,3 +601,139 @@ fn immutable_local_proof_refuses_unknown_overflow_shadowing_and_mutation() {
         assert!(import_rust(s).is_err(), "accepted {s}");
     }
 }
+
+#[test]
+fn rust_fixed_arrays_native_debug_release_and_vm() {
+    use std::{fs, process::Command};
+    #[path = "support/temp_dir.rs"]
+    mod temp;
+    let vals = (0..64)
+        .map(|i| format!("{i}i64"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let source = format!(
+        r#"
+fn inv(x:bool)->bool{{!x}}
+fn signed(x:i64,b:bool)->i64 {{
+  let a:[i64;2]=[x,!x];
+  let flags:[bool;2]=[inv(b),b,];
+  let copy:[i64;2]=[a[0], a[1]];
+  if flags[0] && !flags[1] {{copy[0]}} else {{copy[1]}}
+}}
+fn proof()->i64 {{
+  let a:[i64;3]=[-6i64,2i64,42i64];
+  let b:[i64;2]=[a[0]/a[1],a[2]];
+  b[0]<<a[1]
+}}
+fn max()->i64{{let a:[i64;64]=[{vals}];a[63]}}
+fn main()->i64{{let a:[i64;1]=[42i64,];a[0]}}
+"#
+    );
+    let dur = import_rust(&source).unwrap();
+    assert!(dur.contains("int[64]"));
+    assert!(dur.contains("bool[2]"));
+    let m = ir::lower(&dur).unwrap();
+    assert_eq!(ir::decode(&m.encode()).unwrap(), m);
+    assert_eq!(m.encode(), ir::lower(&dur).unwrap().encode());
+    let mut native = source.replace("fn main()->i64", "fn dur_fragment_main()->i64");
+    native.push_str("\nfn main(){\n");
+    let mut expected = String::new();
+    for x in [i64::MIN, -42, -1, 0, 1, 42, i64::MAX] {
+        for b in [false, true] {
+            let value = if b { !x } else { x };
+            assert_eq!(
+                vm::execute(
+                    &m,
+                    "signed",
+                    &[vm::Value::Int(x), vm::Value::Bool(b)],
+                    65536,
+                    0
+                )
+                .unwrap()
+                .outcome,
+                vm::Outcome::Value(vm::Value::Int(value))
+            );
+            native.push_str(&format!("println!(\"{{}}\",signed({x}i64,{b}));\n"));
+            expected.push_str(&format!("{value}\n"));
+        }
+    }
+    for (name, call, value) in [
+        ("proof", "proof()", -12),
+        ("max", "max()", 63),
+        ("main", "dur_fragment_main()", 42),
+    ] {
+        assert_eq!(
+            vm::execute(&m, name, &[], 65536, 0).unwrap().outcome,
+            vm::Outcome::Value(vm::Value::Int(value))
+        );
+        native.push_str(&format!("println!(\"{{}}\",{call});\n"));
+        expected.push_str(&format!("{value}\n"));
+    }
+    native.push_str("}\n");
+    let path = temp::reserve("typed-rust-arrays");
+    let file = path.join("native.rs");
+    fs::write(&file, native).unwrap();
+    for overflow in ["yes", "no"] {
+        let exe = path.join(format!("native-{overflow}{}", std::env::consts::EXE_SUFFIX));
+        let built = Command::new("rustc")
+            .arg("--edition=2024")
+            .args(["-C", &format!("overflow-checks={overflow}")])
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let actual = Command::new(&exe).output().unwrap();
+        assert!(actual.status.success());
+        assert_eq!(String::from_utf8(actual.stdout).unwrap(), expected);
+    }
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn rust_fixed_arrays_refuse_escape_and_invalid_projections() {
+    for body in [
+        "let a:[i64;0]=[];0i64",
+        "let a:[i64;65]=[42i64];0i64",
+        "let a:[i64;01]=[42i64];0i64",
+        "let a:[i64;2]=[42i64];a[0]",
+        "let a:[i64;1]=[42i64,43i64];a[0]",
+        "let a:[i64;2]=[42i64;2];a[0]",
+        "let a:[i64;1]=[true];0i64",
+        "let a:[bool;1]=[42i64];0i64",
+        "let a:[i64;1]=[42i64];a[1]",
+        "let a:[i64;1]=[42i64];a[-1]",
+        "let a:[i64;1]=[42i64];a[true]",
+        "let a:[i64;1]=[42i64];a[0+0]",
+        "let a:[i64;1]=[42i64];a[0usize]",
+        "let a:[i64;1]=[42i64];a[0..1]",
+        "let a:[i64;1]=[42i64];a[0][0]",
+        "let a:[i64;1]=[42i64];a",
+        "let a:[i64;1]=[42i64];let b:[i64;1]=a;b[0]",
+        "let mut a:[i64;1]=[42i64];a[0]",
+        "let a:[i64;1]=[42i64];a[0]=0i64;a[0]",
+        "let a:[i64;1]=[42i64];let a:[i64;1]=[0i64];a[0]",
+        "let a:[i64;1]=[9223372036854775807i64+1i64];0i64",
+        "let a:[i64;1]=[1i64/0i64];0i64",
+        "let a:[i64;1]=[42i64];let i:i64=0i64;a[i]",
+        "let a:[[i64;1];1]=[[42i64]];a[0][0]",
+        "let a:[i64;1]=[a[0]];a[0]",
+        "let a:[i64;1]=[42i64];if true {a[0]} else {let b:[i64;1]=[0i64];b[0]}",
+    ] {
+        let s = format!("fn main()->i64{{{body}}}");
+        assert!(import_rust(&s).is_err(), "admitted unsupported array {s}");
+    }
+    for s in [
+        "fn f(x:[i64;1])->i64{x[0]} fn main()->i64{0i64}",
+        "fn f()->[i64;1]{[42i64]} fn main()->i64{0i64}",
+        "fn f(x:i64)->i64{let a:[i64;1]=[x];a[0]+1i64} fn main()->i64{f(0i64)}",
+        "fn f()->i64{42i64} fn main()->i64{let a:[i64;1]=[f()];a[0]+1i64}",
+    ] {
+        assert!(import_rust(s).is_err(), "admitted unsupported array {s}");
+    }
+}

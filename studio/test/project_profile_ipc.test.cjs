@@ -38,7 +38,7 @@ async function harness(t){
   // Only test project metadata; the mocked core is not allowed to launch.
   await fs.writeFile(path.join(chosen,'main.dur'),'int main(){return 42;}');
   await fs.writeFile(path.join(second,'main.dur'),'int main(){return 0;}');
-  const handlers=new Map(),calls=[],inventoryCalls=[],previewCalls=[],lockCalls=[],verificationCalls=[],confirmations=[],dialogs=[],openQueue=[];
+  const handlers=new Map(),calls=[],inventoryCalls=[],previewCalls=[],lockCalls=[],verificationCalls=[],traceCalls=[],confirmations=[],dialogs=[],openQueue=[];
   const ready=deferred(); let window;
   class FakeWindow {
     constructor(){
@@ -65,10 +65,11 @@ async function harness(t){
   let runner=async (binary,selected)=>({ok:true,status:'passed',report:{project:path.basename(selected)},stderr:'',elapsed:0});
   let inventoryRunner=async()=>({ok:true,status:'locked',report:{profile:'genesis-typed-project-inventory-v1'},stderr:'',elapsed:0});
   let previewRunner=async()=>({ok:true,status:'previewed',file:'main.dur',sha256:'d'.repeat(64),text:'int main(){return 42;}',stderr:'',elapsed:0});
+  let traceRunner=async()=>({ok:true,profile:"typed",report:{trace:[]},stderr:"",elapsed:1});
   const realCore=require(path.join(studio,'core.cjs'));
   const core={...realCore,runProjectTests:(binary,selected,...extra)=>{
     calls.push({binary,selected,extra}); return runner(binary,selected,...extra);
-  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);},previewProjectSource:(...args)=>{previewCalls.push(args);return previewRunner(...args);},createProjectLock:async(...args)=>{lockCalls.push(args);return {ok:true,status:"created",report:{lock_verified:true},stderr:"",elapsed:1};},verifyProjectPinned:async(...args)=>{verificationCalls.push(args);return {ok:true,status:"verified",report:{executed:false},stderr:"",elapsed:1};}};
+  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);},previewProjectSource:(...args)=>{previewCalls.push(args);return previewRunner(...args);},createProjectLock:async(...args)=>{lockCalls.push(args);return {ok:true,status:"created",report:{lock_verified:true},stderr:"",elapsed:1};},verifyProjectPinned:async(...args)=>{verificationCalls.push(args);return {ok:true,status:"verified",report:{executed:false},stderr:"",elapsed:1};},recordTypedTimeline:async(...args)=>{traceCalls.push(args);return traceRunner(...args);}};
   // Actual packaged path; malicious development override must be ignored.
   const fakeProcess={argv:[],platform:process.platform,resourcesPath:path.join(root,'resources'),
     env:{DUR_GENESIS_PATH:path.join(root,'untrusted-compiler')},cwd:()=>root};
@@ -86,7 +87,7 @@ async function harness(t){
   const invoke=(name,...args)=>handlers.get('dur:'+name)(event,...args);
   const choose=(folder)=>openQueue.push({canceled:false,filePaths:[folder]});
   const cancel=()=>openQueue.push({canceled:true,filePaths:[]});
-  return {root,chosen,second,pinned,calls,inventoryCalls,previewCalls,lockCalls,verificationCalls,confirmations,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f,setPreviewRunner:f=>previewRunner=f};
+  return {root,chosen,second,pinned,calls,inventoryCalls,previewCalls,lockCalls,verificationCalls,traceCalls,confirmations,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f,setPreviewRunner:f=>previewRunner=f,setTraceRunner:f=>traceRunner=f};
 }
 async function safeFailure(action){
   try{
@@ -158,6 +159,10 @@ test('actual preload allows only profile enum arguments, no path or extra argume
   await safeFailure(()=>publicApi.verifyProjectPinned("legacy","a".repeat(64),"2"));
   await safeFailure(()=>publicApi.verifyProjectPinned("typed","a".repeat(64),"65537"));
   assert.deepEqual(calls.at(-1),["dur:verifyProjectPinned","typed","a".repeat(64),"2"]);assert.equal(calls.length,6);
+  await publicApi.traceTyped("int main(){return 42;}");
+  await safeFailure(()=>publicApi.traceTyped("x","--trace"));await safeFailure(()=>publicApi.traceTyped());
+  await publicApi.invalidateTrace();await safeFailure(()=>publicApi.invalidateTrace("path"));
+  assert.deepEqual(calls.slice(-2),[["dur:traceTyped","int main(){return 42;}"],["dur:invalidateTrace"]]);assert.equal(calls.length,8);
 });
 
 test('actual inventory IPC requires typed picker, selected canonical path, single flight and fresh disk snapshot',async t=>{
@@ -253,4 +258,15 @@ test('pinned verify IPC accepts only explicit independent digest/budget and cano
   assert.deepEqual(h.verificationCalls[0].slice(0,4),[h.pinned,await fs.realpath(h.chosen),sha,'2']);
   assert.equal(typeof h.verificationCalls[0][4],'function');
   assert.equal(h.lockCalls.length,0);assert.equal(h.calls.length,0);
+});
+test('Time Machine IPC sets fixed compiler and source only; concurrent or stale record refused',async t=>{
+  const h=await harness(t),src='int main(){return 42;}';
+  await assert.rejects(h.invoke('traceTyped',src,'--trace','4096'));await assert.rejects(h.invoke('traceTyped',null));
+  const result=await h.invoke('traceTyped',src);assert.equal(result.ok,true);assert.deepEqual(h.traceCalls[0],[h.pinned,src]);
+  const gate=deferred();h.setTraceRunner(()=>gate.promise);const pending=h.invoke('traceTyped',src);
+  while(h.traceCalls.length<2)await settle();
+  assert.equal((await h.invoke('traceTyped',src)).ok,false);
+  await h.invoke('invalidateTrace');gate.resolve({ok:true,profile:'typed',report:{trace:[]},stderr:'',elapsed:1});
+  assert.equal((await pending).ok,false);
+  assert.equal(h.traceCalls.length,2);
 });

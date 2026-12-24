@@ -30,6 +30,10 @@ SENTINEL = "tools/genesis/sentinel/"
 SENTINEL_PAYLOAD = {
     SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"verify_ir_equivalence.py", SENTINEL+"proof-l4-neutral-identities.md", SENTINEL+"proof-l4-checked-constants.md", SENTINEL+"verify_typed_boolean_equivalence.py", SENTINEL+"proof-l4-ir8-bool.md", SENTINEL+"README.md",
     SENTINEL+"verify_typed_i64_locals.py", SENTINEL+"proof-l4-ir8-i64-linear-locals.md",
+    SENTINEL+"verify_typed_i64_smt.py", SENTINEL+"proof-l4-ir8-i64-qfbv-z3.md",
+    SENTINEL+"fixtures/typed-smt-before.dur", SENTINEL+"fixtures/typed-smt-before.durir",
+    SENTINEL+"fixtures/typed-smt-equivalent.dur", SENTINEL+"fixtures/typed-smt-equivalent.durir",
+    SENTINEL+"fixtures/typed-smt-mutant.dur", SENTINEL+"fixtures/typed-smt-mutant.durir",
     SENTINEL+"fixtures/typed-locals-before.dur", SENTINEL+"fixtures/typed-locals-before.durir",
     SENTINEL+"fixtures/typed-locals-after.dur", SENTINEL+"fixtures/typed-locals-after.durir",
     SENTINEL+"sentinel_typed_i64.py", SENTINEL+"proof-l5-ir8-typed-i64.md",
@@ -49,8 +53,8 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go", BASE+"import/typed_local_witness.c", BASE+"import/typed_local_witness.py", BASE+"import/typed_tuple_local.py",
-           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", BASE+"typed_record_demo.dur", BASE+"typed_array_demo.dur", BASE+"typed_mutation_demo.dur", *SENTINEL_PAYLOAD}
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go", BASE+"import/typed_local_witness.c", BASE+"import/typed_local_witness.py", BASE+"import/typed_tuple_local.py", BASE+"import/typed_rust_array.rs",
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", BASE+"typed_record_demo.dur", BASE+"typed_array_demo.dur", BASE+"typed_mutation_demo.dur", BASE+"typed_join_demo.dur", BASE+"typed_chain_contract.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -290,6 +294,24 @@ def smoke(data,target):
         tuple_import=root/"typed-python-tuple.dur"
         run("typed","import-source",root/BASE/"import"/"typed_tuple_local.py","--from","python","--out",tuple_import)
         check(json.loads(run("typed","run",tuple_import))["value"]=={"int":"42"},"typed Python immutable tuple source")
+        check(json.loads(run("typed","run",root/BASE/"typed_join_demo.dur"))["value"]=={"int":"42"},"typed bounded conditional join")
+        rust_array=root/"typed-rust-array.dur"
+        run("typed","import-source",root/BASE/"import"/"typed_rust_array.rs","--from","rust","--out",rust_array)
+        check(json.loads(run("typed","run",rust_array))["value"]=={"int":"42"},"typed Rust fixed array source")
+        contract=root/"chain-contract.durir"
+        contract.write_bytes(run("typed","ir",root/BASE/"typed_chain_contract.dur"))
+        cp=sha(contract.read_bytes())
+        initial=root/"chain-initial";initial.mkdir();next_dir=root/"chain-next";next_dir.mkdir()
+        run("chain","init",contract,"--contract-sha256",cp,"--value","10","--into",initial)
+        old=initial/"state.dcs";sp=sha(old.read_bytes())
+        run("chain","batch",old,"--state-sha256",sp,"--gas","100","--input","2","--input","-5","--input","35","--into",initial)
+        batch=initial/"batch.dct";bp=sha(batch.read_bytes())
+        run("chain","replay",contract,old,batch,"--contract-sha256",cp,"--state-sha256",sp,"--batch-sha256",bp,"--into",next_dir)
+        state=next_dir/"state.dcs";run("chain","verify",contract,old,batch,state,"--contract-sha256",cp,"--state-sha256",sp,"--batch-sha256",bp)
+        check(len(state.read_bytes())==84 and int.from_bytes(state.read_bytes()[44:52],"little",signed=True)==42 and int.from_bytes(state.read_bytes()[36:44],"little")==3,"typed local chain verified replay")
+        run("chain","replay",contract,old,batch,"--contract-sha256",cp,"--state-sha256",sp,"--batch-sha256",bp,"--into",next_dir,code=1)
+        check(sha(old.read_bytes())==sp and sha(batch.read_bytes())==bp,"typed chain no-clobber and input unchanged")
+
 
         for lang,suffix in [("go","go"),("rust","rs"),("c","c"),("python","py")]:
             local_witness=root/f"typed-local-{lang}.dur"
@@ -507,6 +529,18 @@ def smoke(data,target):
         locargs[-1]=fixture/"typed-locals-before.dur"
         refused=json.loads(run(*locargs,exe=sys.executable,code=2))
         check(refused["status"]=="UNKNOWN" and refused["source_replay_match"] is False,"typed L4 local mismatched source refusal")
+        smt_checker=root/SENTINEL/"verify_typed_i64_smt.py"
+        smt_before=fixture/"typed-smt-before.durir";smt_after=fixture/"typed-smt-equivalent.durir"
+        report=json.loads(run(smt_checker,smt_before,smt_after,"--function","f","--z3-library",root/"missing-z3.so","--dur",cli,exe=sys.executable,code=2))
+        check(report["status"]=="UNKNOWN" and "kind" not in report,"typed SMT missing solver fails closed")
+        z3=Path("/usr/lib/x86_64-linux-gnu/libz3.so.4")
+        # No solver shipped. Run actual solver only on the explicit documented
+        # Linux x64 pin; other hosts have only the failure boundary check.
+        if platform.system()=="Linux" and platform.machine()=="x86_64" and z3.is_file() and sha(z3.read_bytes())=="7accc397d4ac387468b09489bdaff9d82bfac4ca6a7e339b8fbb2167edf9c1c0":
+            report=json.loads(run(smt_checker,smt_before,smt_after,"--function","f","--z3-library",z3,"--dur",cli,"--timeout-ms","5000",exe=sys.executable))
+            check(report["status"]=="SOLVER_UNSAT_EQUIVALENT","typed SMT solver-relative UNSAT")
+            report=json.loads(run(smt_checker,smt_before,fixture/"typed-smt-mutant.durir","--function","f","--z3-library",z3,"--dur",cli,"--timeout-ms","5000",exe=sys.executable,code=3))
+            check(report["status"]=="CHECKED_COUNTEREXAMPLE" and report["before"]!=report["after"],"typed SMT VM-checked counterexample")
         bool_checker=root/SENTINEL/"verify_typed_boolean_equivalence.py"
         before.write_bytes(b"bool proof(bool a,bool b){return !(a==b);} int main(){return 0;}\n")
         after.write_bytes(b"bool proof(bool a,bool b){return a!=b;} int main(){return 0;}\n")

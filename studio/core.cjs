@@ -441,6 +441,89 @@ function classifyTypedResult(mode, exitCode, stdout, stderr, sourceBytes) {
   }
   return fail();
 }
+// A recorded VM timeline is not a native reverse debugger or an
+// instruction-level source map. Only actual compiler JSON is displayed.
+const TRACE_LIMIT=512, TRACE_BYTES=4*1024*1024, TRACE_FUEL=65536;
+function validateTypedTimeline(raw,sourceBytes){
+  const fail=()=>{throw Error('Некорректная запись Time Machine.');};
+  if(typeof raw!=='string'||Buffer.byteLength(raw,'utf8')>TRACE_BYTES||!inRange(sourceBytes,1,LIMIT))fail();
+  let r;try{r=JSON.parse(raw);}catch{fail();}
+  if(raw!==JSON.stringify(r)+'\n'||r?.profile!=='genesis-typed-vm-v1'||
+     !inRange(r.fuel_used,1,TRACE_FUEL)||typeof r.trace_truncated!=='boolean'||!Array.isArray(r.trace)||
+     !inRange(r.trace.length,1,TRACE_LIMIT))fail();
+  const cell=v=>(exactFields(v,['int'])&&signedI64(v.int))||(exactFields(v,['bool'])&&typeof v.bool==='boolean');
+  const pos=e=>identifier(e.function)&&inRange(e.pc,0,4095)&&Array.isArray(e.span)&&e.span.length===2&&
+    inRange(e.span[0],0,sourceBytes-1)&&inRange(e.span[1],1,sourceBytes)&&e.span[0]<e.span[1];
+  const op=v=>{
+    if(typeof v!=='string'||v.length>128)return false;
+    if(['Add','Sub','Mul','Div','Rem','Neg','BitAnd','BitOr','BitXor','BitNot','Shl','Shr','Eq','Ne','Lt','Le','Gt','Ge','Ret','Not','Bool(true)','Bool(false)'].includes(v))return true;
+    const m=/^(Const|Arg|Bind|Local|Call|BranchFalse)\(([^()]+)\)$/.exec(v);
+    if(!m)return false;
+    if(m[1]==='Const')return signedI64(m[2]);
+    return /^(?:0|[1-9][0-9]{0,3})$/.test(m[2])&&inRange(Number(m[2]),0,m[1]==='Arg'?15:m[1]==='Call'?127:4095);
+  };
+  const keys=['profile','outcome','fuel_used','trace_truncated','trace'];
+  if(r.outcome==='returned'){
+    if(!exactFields(r,[...keys,'value'])||!cell(r.value))fail();
+  }else if(r.outcome==='trapped'){
+    if(!exactFields(r,[...keys,'trap'])||!exactFields(r.trap,['kind','function','pc','span'])||!pos(r.trap)||
+       !['overflow','division_by_zero','invalid_shift','fuel_exhausted'].includes(r.trap.kind)||
+       (r.trap.kind==='fuel_exhausted'&&r.fuel_used!==TRACE_FUEL))fail();
+  }else fail();
+  let cells=0,previous=null;const pending=[];
+  for(const event of r.trace){
+    if(!exactFields(event,['function','pc','span','op','phase','depth','fuel_used','stack','locals'])||
+       !pos(event)||!op(event.op)||!['before','after'].includes(event.phase)||!inRange(event.depth,1,32)||
+       !inRange(event.fuel_used,0,r.fuel_used)||!Array.isArray(event.stack)||event.stack.length>4096||
+       !Array.isArray(event.locals)||event.locals.length>4096||!event.stack.every(cell)||!event.locals.every(cell))fail();
+    cells+=event.stack.length+event.locals.length;if(cells>65536)fail();
+    if(!previous){
+      if(event.function!=='main'||event.pc!==0||event.depth!==1||event.phase!=='before'||event.fuel_used!==0)fail();
+    }else if(event.fuel_used<previous.fuel_used)fail();
+    if(event.phase==='before'){
+      if(event.depth!==pending.length+1)fail();
+      if(previous){
+        if(previous.phase==='before'){
+          if(!previous.op.startsWith('Call(')||event.pc!==0||event.fuel_used!==previous.fuel_used+1)fail();
+        }else if(event.fuel_used!==previous.fuel_used)fail();
+      }
+      pending.push(event);
+    }else{
+      const before=pending.pop();
+      if(!before||before.depth!==event.depth||before.function!==event.function||before.pc!==event.pc||
+         before.op!==event.op||JSON.stringify(before.span)!==JSON.stringify(event.span)||
+         event.fuel_used!==previous.fuel_used+(previous.phase==='before'?1:0))fail();
+    }
+    previous=event;
+  }
+  if(!r.trace_truncated){
+    if(r.outcome==='returned'){
+      if(pending.length||previous.phase!=='after'||previous.op!=='Ret'||previous.depth!==1||
+         previous.function!=='main'||previous.fuel_used!==r.fuel_used)fail();
+    }else if(previous.phase!=='before'||previous.function!==r.trap.function||previous.pc!==r.trap.pc||
+       JSON.stringify(previous.span)!==JSON.stringify(r.trap.span)||
+       r.fuel_used!==previous.fuel_used+(r.trap.kind==='fuel_exhausted'?0:1))fail();
+  }
+  return r;
+}
+async function recordTypedTimeline(binary,text){
+  const started=Date.now();
+  const fail=stderr=>({ok:false,profile:'typed',report:null,stderr,elapsed:Date.now()-started});
+  try{validateText(text);if(!text||typeof binary!=='string'||!binary)return fail('Нет исходника или DUR Genesis.');}
+  catch{return fail('Исходник превышает 64 КиБ.');}
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-trace-'));
+  try{
+    const source=path.join(dir,'buffer.dur');await fs.writeFile(source,text,{flag:'wx',mode:0o600});
+    const result=await new Promise(resolve=>execFile(path.resolve(binary),['typed','run',source,'--fuel',String(TRACE_FUEL),'--trace',String(TRACE_LIMIT)],{
+      cwd:dir,timeout:10000,maxBuffer:TRACE_BYTES,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    if(result.error||result.stderr.length||result.stdout.length>TRACE_BYTES)return fail('Запись VM отклонена или прервана.');
+    const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(result.stdout);
+    return {ok:true,profile:'typed',report:validateTypedTimeline(raw,Buffer.byteLength(text,'utf8')),stderr:'',elapsed:Date.now()-started};
+  }catch{return fail('Запись VM недоступна или некорректна.');}
+  finally{await fs.rm(dir,{recursive:true,force:true});}
+}
+
 async function executeTyped(binary, mode, text) {
   validateText(text);
   if (!['check','run'].includes(mode)) throw Error('Неизвестная команда.');
@@ -744,4 +827,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validateTypedTimeline, recordTypedTimeline };

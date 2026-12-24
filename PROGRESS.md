@@ -447,3 +447,23 @@ actual GUI; Linux217, Windows host-harness248 on Linux, unit26, extracted
 synthetic93 members269 checks. All six Astra6.2 agents DUR, DUROS paused.
 [ADR](docs/adr/0261-genesis-linear-mutation-python-tuples-portable-packages.md)
 · [Evidence](docs/GENESIS-PHASE35-EVIDENCE.md).
+
+## Phase36 — conditional joins, Rust arrays, local DURchain, Time Machine, SMT
+
+Phase34 exact accepted812 frontend tests and both refs updated; Phase35
+full821 passed, dedicated pending, Windows Studio native preview passed.
+Cloud reset before publishing Phase36; exact parent/compiler restored and
+all final gates freshly rerun on recovered candidate Genesis
+c018f65a206b3e88e906ed7c5441bd55049fa87f2b1b7ce549d2cf0dada2fa4f.
+Bounded scalar conditional join, Rust literal fixed arrays, local typed
+data-state chain replay, recorded VM Time Machine, actual pinned Z3 pure
+i64 bitvector solver-relative equality/counterexamples. 244 focused+2
+lib+6 explicit external, strict Clippy; independent5,716 positive and1,225
+intended differences, no unexpected, chain114; prior6,304 positive/844
+expected and package189. Sentinel156 actual solver+native no skips,
+Studio115+5 genuine sandboxed GUI, Linux220, Windows dev251, unit26,
+extracted104 members276 checks. Real checked integer benchmark 1M calls×5,
+all correctness counts identical, shared Linux x64 no general ranking.
+All six agents Genesis, DUROS paused. New stage CI pending.
+[ADR](docs/adr/0262-genesis-bounded-joins-rust-arrays-local-chain-smt-time.md)
+· [Evidence](docs/GENESIS-PHASE36-EVIDENCE.md).

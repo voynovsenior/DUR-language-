@@ -32,3 +32,7 @@ Six Astra 6.2 agents were used in parallel for this checkpoint: (1) Core/Shield 
 2. Expand type/ownership/effect and structured control-flow coverage while retaining explicit bounded semantics and real tests.
 3. Extend Morph and independent proof templates, not full certification claims; advance Studio/DPM only with functioning integration, no placeholders.
 4. DUROS separate repo and emulator/AOSP bring-up, Eclipse UX testing, before hardware. Report every two hours if background automation can verify meaningful progress. Do not equate any test count with complete stable acceptance.
+
+## Windows preview work (13:35 MSK)
+
+Dedicated branch `dev/dur-3.0-genesis-windows-preview`, not the Mac preview branch. Pinned native Windows x64 CI with Rust MSVC, portable ZIP containing `bin/dur-genesis.exe`, SHA-256 and exact PE AMD64 validation, independent extraction/verifier and native C/Rust/Python smoke. No Windows installer claimed. Source replay/Sentinel POSIX tooling is deliberately excluded from this Windows portable package pending port and native proof. Local Linux harness explicitly dev-test 106/106 actual checks; 18/18 structural/gate/packaging test groups including synthetic PE never executed; Actionlint passes. Windows native run and actual archive are pending. [Windows quickstart](docs/GENESIS-WINDOWS-PREVIEW-RU.md), [primary-source Rattle comparison](docs/GENESIS-SENTINEL-RATTLE-RESEARCH.md).

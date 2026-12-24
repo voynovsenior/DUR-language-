@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Qualify the Windows AMD64 Genesis preview using real native executables.
+
+Requires Python 3, native clang and native Rust. Runs trusted package fixtures
+only. No network, LLVM CLI, Cargo checkout or shell. Linux can exercise the
+harness with --host-dev-test; that never constitutes Windows acceptance.
+"""
+import argparse
+import ctypes
+import hashlib
+import json
+from pathlib import Path
+import platform
+import struct
+import shutil
+import subprocess
+import sys
+import tempfile
+
+DEFAULT_EXAMPLES = Path(__file__).resolve().parents[2] / 'examples' / 'genesis'
+EXAMPLES = (
+    ('morph_demo.dur', 1, 42),
+    ('calls_demo.dur', 2, 49),
+    ('branch_demo.dur', 3, 42),
+    ('nested_demo.dur', 4, 4),
+    ('divrem_demo.dur', 5, -32),
+    ('bitwise_demo.dur', 6, 11),
+)
+MIN = -(1 << 63)
+MAX = (1 << 63) - 1
+
+
+def require(condition, label):
+    if not condition:
+        raise ValueError(label)
+
+
+def executable(name):
+    """Resolve a trusted compiler to an absolute executable; no command scripts."""
+    found=shutil.which(str(name))
+    require(found is not None, f'executable not found: {name}')
+    # Preserve rustup proxy basename (rustc.exe), even if it is a symlink.
+    path=Path(found).absolute()
+    require(path.is_file() and path.suffix.lower() not in ('.bat','.cmd','.ps1'),
+            'expected executable, not a command script')
+    return path
+
+
+def native_windows(system=None,machine=None,pointer_size=None):
+    system=platform.system() if system is None else system
+    machine=platform.machine() if machine is None else machine
+    pointer_size=struct.calcsize('P') if pointer_size is None else pointer_size
+    return system=='Windows' and machine.lower() in ('amd64','x86_64') and pointer_size==8
+
+
+def windows_native_api():
+    """Reject WOW/emulated processes even if platform.machine reports AMD64."""
+    try:
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        get_current=kernel.GetCurrentProcess
+        get_current.argtypes=[]
+        get_current.restype=ctypes.c_void_p
+        probe=kernel.IsWow64Process2
+        probe.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_ushort),
+                        ctypes.POINTER(ctypes.c_ushort)]
+        probe.restype=ctypes.c_int
+        process=ctypes.c_ushort()
+        native=ctypes.c_ushort()
+        return (bool(probe(get_current(),ctypes.byref(process),ctypes.byref(native)))
+                and process.value==0 and native.value==0x8664)
+    except (AttributeError,OSError):
+        return False
+
+
+def host_mode(dev):
+    if dev:
+        require(platform.system()=='Linux','--host-dev-test is Linux-only')
+        return False
+    require(native_windows() and windows_native_api(),
+            'Windows AMD64 native runner required (64-bit non-emulated Python)')
+    return True
+
+
+def pe_amd64(path):
+    """Check PE32+ AMD64 executable header, not a DLL or ARM/x86 image."""
+    raw=Path(path).read_bytes()
+    if len(raw)<64 or raw[:2]!=b'MZ':
+        return False
+    off=int.from_bytes(raw[60:64],'little')
+    if off<64 or off+26>len(raw) or raw[off:off+4]!=b'PE\0\0':
+        return False
+    machine=int.from_bytes(raw[off+4:off+6],'little')
+    opt_size=int.from_bytes(raw[off+20:off+22],'little')
+    chars=int.from_bytes(raw[off+22:off+24],'little')
+    magic=int.from_bytes(raw[off+24:off+26],'little')
+    return (machine==0x8664 and opt_size>=2 and off+24+opt_size<=len(raw)
+            and bool(chars & 0x0002) and not bool(chars & 0x2000) and magic==0x20b)
+
+
+def cmd(argv, cwd):
+    proc = subprocess.run([str(x) for x in argv], cwd=cwd,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=90, check=False, shell=False)
+    if proc.returncode:
+        raise ValueError(f'{Path(str(argv[0])).name} exited {proc.returncode}: '
+                         f'{proc.stderr.decode(errors="replace")[-1200:]}')
+    return proc.stdout
+
+
+def structural_ir(raw):
+    """Exclude function source spans only, retaining the header and operations."""
+    lines=[]
+    for line in raw.decode('ascii').splitlines():
+        if line.startswith('fn '):
+            words=line.split()
+            require(len(words)>=4 and all(s.isdigit() for s in words[2:4]),
+                    'invalid function spans')
+            line=' '.join(words[:2]+words[4:])
+        lines.append(line)
+    return lines
+
+
+def qualify(binary, examples, cc, rustc, host_dev_test=False):
+    windows=host_mode(host_dev_test)
+    cc=executable(cc); rustc=executable(rustc)
+    python=Path(sys.executable).resolve(strict=True)
+    checks=[]
+    binary_sha=hashlib.sha256(binary.read_bytes()).hexdigest()
+    def record(label, passed=True):
+        require(passed, label)
+        checks.append(label)
+
+    with tempfile.TemporaryDirectory(prefix='dur preview win ') as tmp:
+        wd=Path(tmp).resolve()
+        record('native_windows_runner' if windows else 'linux_dev_runner', windows or host_dev_test)
+        if windows:
+            record('compiler_pe_amd64',pe_amd64(binary))
+        def dur(*args):
+            return cmd([binary,*args],wd)
+        def vm(src, func='main', args=(), fuel=None, trace=None):
+            flags=['--function',func]
+            for a in args:
+                flags += ['--arg',str(a)]
+            if fuel is not None:
+                flags+=['--fuel',str(fuel)]
+            if trace is not None:
+                flags+=['--trace',str(trace)]
+            path=(wd/src).resolve() if not Path(src).is_absolute() else Path(src)
+            obs=json.loads(dur('run',path,*flags))
+            require(obs.get('profile')=='genesis-vm-v1','wrong VM profile')
+            return obs
+        def value(obs,want):
+            return obs.get('outcome')=='returned' and obs.get('value')==str(want)
+        def trapped(obs,kind):
+            return obs.get('outcome')=='trapped' and obs.get('trap',{}).get('kind')==kind
+
+        version=dur('--version').decode('ascii').strip()
+        record('version',version=='DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6 experimental)')
+        rust_version=cmd([rustc,'-vV'],wd).decode(errors='replace')
+        target=next((line[6:].strip() for line in rust_version.splitlines() if line.startswith('host: ')), '')
+        tools={'cc':cmd([cc,'--version'],wd).decode(errors='replace').splitlines()[0],
+               'cc_target':cmd([cc,'-dumpmachine'],wd).decode(errors='replace').strip(),
+               'rustc':rust_version.splitlines()[0],'rustc_host':target,
+               'python':sys.version.split()[0]}
+        require(target,'Rust host target not reported')
+        if windows:
+            record('rustc_windows_host',target in ('x86_64-pc-windows-msvc','x86_64-pc-windows-gnu','x86_64-pc-windows-gnullvm'))
+            record('clang_windows_target','x86_64' in tools['cc_target'].lower() and ('windows' in tools['cc_target'].lower() or 'mingw' in tools['cc_target'].lower()))
+        for fname,ir,want in EXAMPLES:
+            src=wd/fname
+            shutil.copyfile(examples/fname,src)
+            canonical=wd/(src.stem+'.durir')
+            raw=dur('ir',src)
+            expected_header=f'DURIR {ir} i64-checked'
+            record(f'IR{ir}:canonical_header',raw.splitlines()[0].decode('ascii')==expected_header)
+            canonical.write_bytes(raw)
+            for path,kind in [(src,'source'),(canonical,'wire')]:
+                record(f'IR{ir}:check_{kind}',dur('check',path).decode().startswith('OK '+expected_header+' '))
+                record(f'IR{ir}:vm_{kind}',value(vm(path),want))
+            recovered=wd/(src.stem+'-recovered.dur')
+            dur('recover',canonical,'--out',recovered)
+            record(f'IR{ir}:recovery_structure',structural_ir(dur('ir',recovered))==structural_ir(raw))
+            record(f'IR{ir}:recovered_value',value(vm(recovered),want))
+
+        nested='nested_demo.durir'
+        for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
+            record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))
+        divrem='divrem_demo.durir'
+        for x,y,q,r in [(-17,5,-3,-2),(17,-5,-3,2),(-17,-5,3,-2),(MIN,1,MIN,0)]:
+            record(f'quotient:{x}/{y}',value(vm(divrem,'quotient',(x,y)),q))
+            record(f'remainder:{x}%{y}',value(vm(divrem,'remainder',(x,y)),r))
+        for name in ['quotient','remainder']:
+            zero=vm(divrem,name,(1,0))
+            overflow=vm(divrem,name,(MIN,-1))
+            for obs,kind in [(zero,'division_by_zero'),(overflow,'overflow')]:
+                record(f'{name}:{kind}',trapped(obs,kind) and obs['trap']['function']==name)
+        full=vm(divrem,'quotient',(-17,5),fuel=3,trace=32)
+        record('fuel_and_trace',value(full,-3) and full['fuel_used']==3 and
+               [e['op'] for e in full['trace']]==['Arg(0)','Arg(0)','Arg(1)','Arg(1)','Div','Div'] and
+               full['trace_truncated'] is False)
+        record('deterministic_trace',full==vm(divrem,'quotient',(-17,5),fuel=3,trace=32))
+        short=vm(divrem,'quotient',(-17,5),fuel=2,trace=32)
+        record('fuel_exhausted',trapped(short,'fuel_exhausted') and short['fuel_used']==2)
+        capped=vm(divrem,'quotient',(-17,5),fuel=3,trace=2)
+        record('trace_prefix',value(capped,-3) and capped['trace_truncated'] is True and
+               capped['trace']==full['trace'][:2])
+
+        fixture=wd/'generated-lazy.dur'
+        fixture.write_bytes(b'int test(int x) { if (x != 0) { return 73; } else { return 1 / x; } }\n'
+                            b'int main() { return test(1); }\n')
+        record('generated_lazy',value(vm(fixture),73) and
+               trapped(vm(fixture,'test',(0,)),'division_by_zero'))
+        ordering=wd/'generated-order.dur'
+        ordering.write_bytes(b'int before(int x) { return (1 / 0) + (x + 1); }\n'
+                             b'int after(int x) { return (x + 1) + (1 / 0); }\n'
+                             b'int main() { return 0; }\n')
+        record('first_error_zero',trapped(vm(ordering,'before',(MAX,)),'division_by_zero'))
+        record('first_error_overflow',trapped(vm(ordering,'after',(MAX,)),'overflow'))
+
+        for lang,ext in [('c','c'),('rust','rs')]:
+            src=wd/('imported-input.'+ext)
+            shutil.copyfile(examples/'import'/('square.'+ext),src)
+            imported=wd/('imported-'+lang+'.dur')
+            dur('import-source',src,'--from',lang,'--out',imported)
+            record('source_import_'+lang,value(vm(imported),49) and value(vm(imported,'square',(-7,)),49))
+            canonical=wd/('imported-'+lang+'.durir')
+            canonical.write_bytes(dur('ir',imported))
+            restored=wd/('imported-'+lang+'-recovered.dur')
+            dur('recover',canonical,'--out',restored)
+            record('import_recovery_'+lang,structural_ir(dur('ir',restored))==
+                   structural_ir(canonical.read_bytes()) and value(vm(restored),49))
+
+        # Signed bitwise edges use fixed independent expected values.
+        for x,y,want in [(12,10,11),(-1,0,3),(MIN,-1,MIN+3),(0,0,3)]:
+            record(f'bitwise:{x},{y}',value(vm('bitwise_demo.durir','combine',(x,y)),want))
+
+        # Native executables are generated exclusively from shipped demo data
+        # and the release compiler. Each target must produce the exact decimal.
+        for fname,_,want in EXAMPLES:
+            src=wd/(Path(fname).stem+'.durir')
+            for lang,ext in [('c','c'),('rust','rs'),('python','py')]:
+                emitted=wd/(src.stem+'.'+ext)
+                dur('convert',src,'--to',lang,'--out',emitted)
+                if lang in ('c','rust'):
+                    imported=wd/(src.stem+'-canonical-'+lang+'.dur')
+                    dur('import',emitted,'--from',lang,'--ir',src,'--out',imported)
+                    record(f'canonical-import:{src.name}:{lang}',structural_ir(dur('ir',imported))==
+                           structural_ir(src.read_bytes()) and value(vm(imported),want))
+                if lang=='python':
+                    output=cmd([python,'-I','-B',emitted],wd)
+                else:
+                    # .exe is unnecessary on Unix and both paths use a native filename.
+                    exe=wd/(emitted.stem+'-'+lang+('.exe' if windows else ''))
+                    flags=['-std=c11','-O2'] if lang=='c' else ['--edition=2021','-O','--target',target,'--crate-name','genesis_smoke']
+                    cmd([cc if lang=='c' else rustc,*flags,emitted,'-o',exe],wd)
+                    if windows:
+                        record(f'pe-amd64:{src.name}:{lang}',pe_amd64(exe))
+                    output=cmd([exe],wd)
+                record(f'native:{src.name}:{lang}',output.decode('ascii').strip()==str(want))
+        record('binary_unchanged',hashlib.sha256(binary.read_bytes()).hexdigest()==binary_sha)
+        return {'passed':True,'native_windows':windows,'host_dev_test':host_dev_test,'checks':len(checks),'details':checks,'version':version,
+                'binary_sha256':binary_sha,
+                'host':platform.system()+' '+platform.machine(),'tools':tools}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dur',type=Path,required=True)
+    parser.add_argument('--examples',type=Path,default=DEFAULT_EXAMPLES)
+    parser.add_argument('--cc',default='clang')
+    parser.add_argument('--rustc',default='rustc')
+    parser.add_argument('--report',type=Path)
+    parser.add_argument('--host-dev-test',action='store_true',help='Linux harness self-test only; not Windows qualification')
+    args=parser.parse_args()
+    try:
+        result=qualify(args.dur.resolve(strict=True),args.examples.resolve(strict=True),args.cc,args.rustc,args.host_dev_test)
+    except (ValueError,OSError,subprocess.SubprocessError,KeyError) as exc:
+        result={'passed':False,'native_windows':False,'host_dev_test':args.host_dev_test,'error':str(exc)}
+    output=json.dumps(result,indent=2,sort_keys=True)+'\n'
+    if args.report:
+        args.report.write_text(output,encoding='utf-8')
+    print(output,end='')
+    return 0 if result['passed'] else 1
+
+
+if __name__=='__main__':
+    sys.exit(main())

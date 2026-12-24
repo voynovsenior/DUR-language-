@@ -63,6 +63,8 @@ The reference executor returns `49` and bounded snapshots; Time Machine browses 
 
 The branch-specific [Genesis native preview workflow](.github/workflows/genesis-preview.yml) builds and checks release-mode CLI ZIP artifacts on Apple Silicon and Linux x64; it does not publish releases or certify the machine code. See [Russian quickstart](docs/GENESIS-QUICKSTART-RU.md) and [preview CI contract](docs/GENESIS-PREVIEW-CI.md). An artifact is available only after the actual native job succeeds.
 
+The dedicated [Windows x64 development preview workflow](.github/workflows/genesis-windows-preview.yml) runs only on its separate staging branch and verifies the native portable CLI after extraction. [Windows quickstart](docs/GENESIS-WINDOWS-PREVIEW-RU.md). A Windows artifact is not a verified installer or a Sentinel machine-code proof; wait for its actual CI result. [Sentinel/Rattle research comparison](docs/GENESIS-SENTINEL-RATTLE-RESEARCH.md).
+
 ## Try the existing alpha
 ```sh
 cargo test

@@ -303,3 +303,7 @@ Fuel, trace, operation/source offsets and performance are explicitly
 excluded. This is a conservative equality check; disagreement of
 normal forms or unsupported input is UNKNOWN, not a proof of
 non-equivalence. Exit 0 only for VERIFIED_EQUIVALENT, otherwise 2.
+
+## Typed IR8 L4 Boolean leaf
+
+[Exact finite truth-table checker](proof-l4-ir8-bool.md) certifies only return equivalence for a bounded pure Bool leaf across every Boolean input (up to 256 tuples), not machine code.

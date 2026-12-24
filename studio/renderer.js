@@ -5,7 +5,7 @@
   const source=$('#source'), colour=$('#colour'), gutter=$('#gutter'), numbers=$('#numbers'), consoleBox=$('#console');
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
-  let active, project, counter=1, working=false, morphOpen=false, dpmOpen=false;
+  let active, project, counter=1, morphOpen=false, dpmOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
     pick:$('#dpmPick'),run:$('#dpmRun'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults')});
@@ -92,19 +92,9 @@
   }
   async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);}
   function add(){const d=draft('untitled-'+(counter++)+'.dur');docs.push(d);select(d);}
-  async function command(mode){
-    if(working||!active)return;working=true;const d=active, name=d.name;
-    $('#check').disabled=$('#run').disabled=true;$('#task').textContent=mode==='run'?'RUN':'CHECK';state('Компилятор работает…');
-    log('meta',(mode==='run'?'▶ Запуск · ':'✓ Проверка · ')+name+(dirty(d)?' (несохранённый буфер)':''));
-    try{
-      const result=await api.execute(mode,d.text);
-      if(result.stdout.trimEnd())log('out',result.stdout.trimEnd());
-      if(result.stderr.trimEnd())log('error',result.stderr.trimEnd());
-      const status=result.ok?'Успешно':'Ошибка';
-      log(result.ok?'ok':'error',status+' · '+result.elapsed+' мс');
-      $('#task').textContent=result.ok?'ГОТОВО':'ОШИБКА';state(status+': '+name);
-    }catch(e){report(e);$('#task').textContent='ОШИБКА';}finally{working=false;$('#check').disabled=$('#run').disabled=false;}
-  }
+  const execution=window.createExecutionPanel({api,profile:$('#executionProfile'),check:$('#check'),run:$('#run'),
+    task:$('#task'),state,log,report,getActive:()=>active});
+  const command=execution.command;
   $('#new').onclick=add;$('#open').onclick=guard(async()=>current(await api.openFile()));
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
@@ -120,5 +110,5 @@
     else if(k==='Enter'){e.preventDefault();await command('check');}
   }));
   const main=draft('main.dur',sample);docs.push(main);select(main);
-  log('meta','DUR Studio готова. Нажми F5, чтобы запустить main.dur.');
+  log('meta','DUR Studio готова. Выбери режим проверки и запуска. F5 запускает активный буфер.');
 })();

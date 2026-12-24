@@ -124,7 +124,7 @@ def docs(folder,win):
         "и экспериментальный dur-genesis (Live Morph).\n"
         "Откройте example/hello.dur и нажмите Run: 42.\n"
         "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust, Python 3 или Go. "
-        "Для example/typed.dur выберите профиль IR8 Bool в панели Live Morph и целевой язык. "
+        "Для example/typed.dur выберите Genesis IR8 Bool для запуска/проверки или профиль IR8 Bool в панели Live Morph и целевой язык. "
         "Правая панель только для чтения; не запускает сгенерированный код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
         "Для реального запуска DPM-тестов выберите папку example/studio-dpm-demo в панели тестов и нажмите запуск. "
@@ -234,7 +234,18 @@ def compiler_smoke(legacy,genesis,work):
     for language,needle in EXPECTED_TARGETS.items():
         out=run([genesis,"typed","convert",typed,"--to",language],capture_output=True).stdout
         require(b"flip" in out and needle.encode() in out,"typed conversion missing expected output")
-    print("Bundled typed IR8: VM42 and Bool true; C/Rust/Python/Go export",flush=True)
+    project=work/"typed-project"
+    run([genesis,"typed","new",project],capture_output=True)
+    source=project/"main.dur"
+    source.write_bytes(source.read_bytes()+b"\nint test_ready(){if(ready(true)){return 0;}else{return 1;}}\n")
+    run([genesis,"typed","project","lock",project],capture_output=True)
+    run([genesis,"typed","project","check",project],capture_output=True)
+    run([genesis,"typed","project","build",project],capture_output=True)
+    obs=json.loads(run([genesis,"typed","project","run",project],capture_output=True).stdout)
+    report=json.loads(run([genesis,"typed","project","test",project],capture_output=True).stdout)
+    require(obs.get("value")=={"int":"42"} and report.get("profile")=="genesis-typed-project-test-v1"
+            and report.get("passed")==1,"typed DPM package smoke failed")
+    print("Bundled typed IR8: VM42 and Bool true; C/Rust/Python/Go export; typed DPM run/test",flush=True)
 
 
 def ui_smoke(executable,folder,work):
@@ -253,10 +264,10 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-ir8":
+    if failure or observed!="ok:genesis-ir8-run":
         print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
-    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph, bad buffer rejected; real DPM project tests.",flush=True)
+    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real DPM project tests.",flush=True)
 
 
 def smoke_zip(artifact,variant,expected):
@@ -334,7 +345,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

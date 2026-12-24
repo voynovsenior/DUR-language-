@@ -53,6 +53,8 @@ PAYLOAD = (
     "tools/genesis/sentinel/verify_inventory.py",
     "tools/genesis/sentinel/verify_ir_equivalence.py",
     "tools/genesis/sentinel/proof-l4-neutral-identities.md",
+    "tools/genesis/sentinel/verify_typed_boolean_equivalence.py",
+    "tools/genesis/sentinel/proof-l4-ir8-bool.md",
     "tools/genesis/sentinel/README.md",
     "tools/genesis/sentinel/proof-divrem.md",
     "tools/genesis/sentinel/fixtures/divrem.dur",

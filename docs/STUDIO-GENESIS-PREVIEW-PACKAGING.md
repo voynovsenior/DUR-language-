@@ -126,3 +126,13 @@ establish this new panel's platform behavior.
 ### Explicit typed IR8 Live Morph
 
 The Live Morph profile selector routes C/Rust/Python/Go to an explicit typed CLI allowlist when selected. Legacy Run/DPM unchanged; no implicit fallback. Local real Electron Linux smoke `ok:genesis-ir8` passed. Native packaging must pass the same extracted-app smoke; no native stage23 result yet. [Evidence](GENESIS-PHASE23-EVIDENCE.md).
+
+### Typed execution in Phase24
+
+An explicit execution selector selects ordinary DUR or Genesis IR8 Bool
+for Check/Run, including shortcuts. Typed Run uses the fixed nullary i64
+main with bounded fuel and output, reports typed traps and never falls
+back to legacy. The selected profile is visible in the transcript. The
+older DPM UI still tests legacy projects; typed project commands are CLI
+only. Native packager requires the real extracted-app marker
+`ok:genesis-ir8-run`; Linux GUI testing is not macOS/Windows qualification.

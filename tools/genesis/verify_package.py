@@ -28,7 +28,7 @@ EXAMPLES = {
 BASE = "examples/genesis/"
 SENTINEL = "tools/genesis/sentinel/"
 SENTINEL_PAYLOAD = {
-    SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"verify_ir_equivalence.py", SENTINEL+"proof-l4-neutral-identities.md", SENTINEL+"README.md",
+    SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"verify_ir_equivalence.py", SENTINEL+"proof-l4-neutral-identities.md", SENTINEL+"verify_typed_boolean_equivalence.py", SENTINEL+"proof-l4-ir8-bool.md", SENTINEL+"README.md",
     SENTINEL+"proof-divrem.md", SENTINEL+"fixtures/divrem.dur",
     SENTINEL+"fixtures/divrem.durir", SENTINEL+"fixtures/divrem.macho.b64",
     SENTINEL+"proof-bitwise.md", SENTINEL+"fixtures/bitwise.dur",
@@ -229,6 +229,20 @@ def smoke(data,target):
             dest=root/f"literal-shift-{lang}.dur"
             run("import-source",root/BASE/"import"/f"literal_shift.{suffix}","--from",lang,"--out",dest)
             check(run("ir",dest).startswith(b"DURIR 7 i64-checked") and json.loads(run("run",dest))["value"]=="42",f"safe foreign literal shift {lang}")
+        typed_project=root/"typed-dpm-smoke"
+        run("typed","new",typed_project)
+        starter=typed_project/"main.dur"
+        starter.write_bytes(starter.read_bytes()+b"\nint test_ready(){if(ready(true)){return 0;}else{return 1;}}\n")
+        run("typed","project","lock",typed_project)
+        lock2=(typed_project/"dur.lock").read_bytes()
+        run("typed","project","check",typed_project)
+        run("typed","project","build",typed_project)
+        check(lock2.startswith(b"DURLOCK 2\nprofile typed\n") and json.loads(run("typed","project","run",typed_project))["value"]=={"int":"42"} and json.loads(run("typed","run",typed_project/"project.durir"))["value"]=={"int":"42"}, "typed DPM locked project")
+        suite2=json.loads(run("typed","project","test",typed_project))
+        check(suite2["profile"]=="genesis-typed-project-test-v1" and suite2["passed"]==1, "typed DPM suite")
+        run("project","check",typed_project,code=1)
+        run("typed","project","lock",typed_project,code=1)
+        check((typed_project/"dur.lock").read_bytes()==lock2,"typed DPM lock no-clobber and legacy refusal")
         project=root/"dpm-smoke"
         run("new",project);run("project","lock",project);run("project","check",project);run("project","build",project)
         lock=(project/"dur.lock").read_bytes()
@@ -341,6 +355,16 @@ def smoke(data,target):
         right.write_bytes(run("ir",after))
         report=json.loads(run(l4,left,right,"f","--dur",cli,"--before-source",before,"--after-source",after,exe=sys.executable,code=2))
         check(report["status"]=="UNKNOWN" and "proof_kind" not in report,"L4 refuses removed arithmetic trap")
+        bool_checker=root/SENTINEL/"verify_typed_boolean_equivalence.py"
+        before.write_bytes(b"bool proof(bool a,bool b){return !(a==b);} int main(){return 0;}\n")
+        after.write_bytes(b"bool proof(bool a,bool b){return a!=b;} int main(){return 0;}\n")
+        left.write_bytes(run("typed","ir",before));right.write_bytes(run("typed","ir",after))
+        r=json.loads(run(bool_checker,left,right,"proof",exe=sys.executable))
+        check(r["status"]=="VERIFIED" and r["checked_inputs"]==4,"typed L4 finite Bool proof")
+        after.write_bytes(b"bool proof(bool a,bool b){return a==b;} int main(){return 0;}\n")
+        right.write_bytes(run("typed","ir",after))
+        r=json.loads(run(bool_checker,left,right,"proof",exe=sys.executable,code=2))
+        check(r["status"]=="FAILED" and r["counterexample"]["before"]!=r["counterexample"]["after"],"typed L4 witnessed inequivalence")
         shield=json.loads(run("shield",source))
         check(shield["max_fuel"]>=json.loads(run("run",source))["fuel_used"],"Shield static bound")
     return n

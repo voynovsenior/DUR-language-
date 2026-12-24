@@ -5,7 +5,7 @@
 //! against an adversary concurrently changing the directory during operations.
 #![forbid(unsafe_code)]
 
-use super::{genesis, genesis_vm};
+use super::{genesis, genesis_typed, genesis_typed_vm, genesis_vm};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -400,6 +400,221 @@ pub fn command(args: &[&str]) -> R<String> {
     }
 }
 
+// Typed DPM is a separate, explicitly chosen envelope. The v1 manifest,
+// lock and untyped commands above stay byte-for-byte unchanged. Never
+// detect a profile from source or retry with the other compiler.
+const TYPED_STARTER:&[u8]=b"bool ready(bool value) { return value; }\nint main() { if (ready(true)) { return 42; } else { return 0; } }\n";
+
+fn typed_manifest_text(name: &str, version: &str, entry: &str) -> String {
+    format!("DURPROJECT 2\nname {name}\nversion {version}\nprofile typed\nentry {entry}\n")
+}
+
+fn parse_typed_manifest(bytes: &[u8]) -> R<Manifest<'_>> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "DPM typed: manifest must be UTF-8 ASCII")?;
+    let rows: Vec<_> = text.split_terminator('\n').collect();
+    let ["DURPROJECT 2", name, version, "profile typed", entry] = rows.as_slice() else {
+        return Err("DPM typed: expected version 2 typed project manifest".into());
+    };
+    let name = name
+        .strip_prefix("name ")
+        .ok_or("DPM typed: missing name")?;
+    let version = version
+        .strip_prefix("version ")
+        .ok_or("DPM typed: missing version")?;
+    let entry = entry
+        .strip_prefix("entry ")
+        .ok_or("DPM typed: missing entry")?;
+    if !portable_slug(name)
+        || !version_ok(version)
+        || !entry.strip_suffix(".dur").is_some_and(portable_slug)
+        || text != typed_manifest_text(name, version, entry)
+    {
+        return Err("DPM typed: noncanonical manifest or unsupported name/version/entry".into());
+    }
+    Ok(Manifest {
+        name,
+        version,
+        entry,
+    })
+}
+
+struct TypedSnapshot {
+    name: String,
+    version: String,
+    module: genesis_typed::Module,
+    ir: String,
+    lock: String,
+}
+fn typed_snapshot(root: &Path) -> R<TypedSnapshot> {
+    root_directory(root)?;
+    let raw_manifest = read_regular(&root.join(MANIFEST), MAX_MANIFEST)?;
+    let manifest = parse_typed_manifest(&raw_manifest)?;
+    let raw_source = read_regular(&root.join(manifest.entry), MAX_SOURCE)?;
+    let source = std::str::from_utf8(&raw_source).map_err(|_| "DPM typed: entry must be UTF-8")?;
+    let module =
+        genesis_typed::lower(source).map_err(|e| format!("DPM typed: admission failed: {e}"))?;
+    let ir = module.encode();
+    let lock = format!(
+        "DURLOCK 2\nprofile typed\nmanifest {}\nsource {}\nir {}\n",
+        digest(&raw_manifest),
+        digest(&raw_source),
+        digest(ir.as_bytes())
+    );
+    Ok(TypedSnapshot {
+        name: manifest.name.into(),
+        version: manifest.version.into(),
+        module,
+        ir,
+        lock,
+    })
+}
+fn typed_locked(root: &Path) -> R<TypedSnapshot> {
+    let state = typed_snapshot(root)?;
+    let actual = read_regular(&root.join(LOCK), MAX_LOCK)?;
+    if actual != state.lock.as_bytes() {
+        return Err("DPM typed: lock mismatch (profile, manifest, source or canonical IR); inspect changes and explicitly move old lock before relocking".into());
+    }
+    Ok(state)
+}
+fn typed_initialize(root: &Path) -> R<String> {
+    let name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| portable_slug(n))
+        .ok_or("DPM typed: new directory name must be a portable lowercase slug")?;
+    fs::create_dir(root).map_err(|e| fs_err("create new project directory", root, e))?;
+    write_new(
+        root,
+        MANIFEST,
+        typed_manifest_text(name, "0.1.0", "main.dur").as_bytes(),
+    )?;
+    write_new(root, "main.dur", TYPED_STARTER)?;
+    Ok(format!("Created typed project {name}\n"))
+}
+
+// Project entry and test signatures are explicitly nullary Int. A Bool
+// result would violate admission, so refuse instead of interpreting it as
+// an integer. The run report matches the typed VM JSON schema; the distinct
+// suite report keeps decimal strings for signed int test results.
+fn typed_outcome_json(outcome: &genesis_typed_vm::Outcome, typed_value: bool) -> R<String> {
+    use genesis_typed_vm::{Outcome, TrapKind, Value};
+    Ok(match outcome {
+        Outcome::Value(Value::Int(n)) if typed_value => {
+            format!(r#""outcome":"returned","value":{{"int":"{n}"}}"#)
+        }
+        Outcome::Value(Value::Int(n)) => format!(r#""outcome":"returned","value":"{n}""#),
+        Outcome::Value(Value::Bool(_)) => {
+            return Err("DPM typed: unexpected Bool result for Int entry".into())
+        }
+        Outcome::Trap(t) => {
+            let kind = match t.kind {
+                TrapKind::Overflow => "overflow",
+                TrapKind::DivisionByZero => "division_by_zero",
+                TrapKind::InvalidShift => "invalid_shift",
+                TrapKind::FuelExhausted => "fuel_exhausted",
+            };
+            format!(
+                r#""outcome":"trapped","trap":{{"kind":"{kind}","function":"{}","pc":{},"span":[{},{}]}}"#,
+                t.function, t.pc, t.span.0, t.span.1
+            )
+        }
+    })
+}
+fn typed_run_report(module: &genesis_typed::Module) -> R<String> {
+    let report = genesis_typed_vm::execute(module, "main", &[], FUEL, 0)?;
+    let outcome = typed_outcome_json(&report.outcome, true)?;
+    Ok(format!(
+        r#"{{"profile":"genesis-typed-vm-v1",{outcome},"fuel_used":{},"trace_truncated":{},"trace":[]}}"#,
+        report.fuel_used, report.trace_truncated
+    ) + "\n")
+}
+fn typed_suite_report(state: &TypedSnapshot, fuel: u64) -> R<TestSuiteReport> {
+    use genesis_typed::ScalarType;
+    use genesis_typed_vm::{Outcome, Value};
+    let tests: Vec<_> = state
+        .module
+        .functions
+        .iter()
+        .filter(|f| f.name.starts_with("test_"))
+        .collect();
+    if tests.is_empty() || tests.len() > MAX_TESTS {
+        return Err(format!(
+            "DPM typed: expected 1..={MAX_TESTS} test_ functions"
+        ));
+    }
+    if tests
+        .iter()
+        .any(|f| !f.params.is_empty() || f.ret != ScalarType::Int)
+    {
+        return Err("DPM typed: every test_ function must be nullary signed int (Bool is not a test result)".into());
+    }
+    let mut entries = Vec::with_capacity(tests.len());
+    let mut passed = 0usize;
+    let mut fuel_used = 0u64;
+    for f in &tests {
+        let r = genesis_typed_vm::execute(&state.module, &f.name, &[], fuel, 0)?;
+        let ok = matches!(r.outcome, Outcome::Value(Value::Int(0)));
+        passed += usize::from(ok);
+        fuel_used = fuel_used
+            .checked_add(r.fuel_used)
+            .ok_or("DPM typed: suite fuel accounting overflow")?;
+        entries.push(format!(
+            r#"{{"name":"{}","status":"{}",{},"fuel_used":{}}}"#,
+            f.name,
+            if ok { "passed" } else { "failed" },
+            typed_outcome_json(&r.outcome, false)?,
+            r.fuel_used
+        ));
+    }
+    let count = tests.len();
+    let failed = count - passed;
+    let all_passed = failed == 0;
+    let json = format!(
+        r#"{{"profile":"genesis-typed-project-test-v1","project":"{}","version":"{}","status":"{}","total":{count},"passed":{passed},"failed":{failed},"max_tests":{MAX_TESTS},"fuel_per_test":{fuel},"fuel_used":{fuel_used},"tests":[{}]}}"#,
+        state.name,
+        state.version,
+        if all_passed { "passed" } else { "failed" },
+        entries.join(",")
+    ) + "\n";
+    Ok(TestSuiteReport {
+        json,
+        passed: all_passed,
+    })
+}
+
+/// Run the bounded test suite of a locked typed project. Legacy v1 is never
+/// accepted here, even if its source would also be valid under IR8.
+pub fn typed_test_project(dir: &str) -> R<TestSuiteReport> {
+    typed_suite_report(&typed_locked(&normalized_root(dir)?)?, FUEL)
+}
+
+/// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
+/// the CLI can preserve a deterministic failure report and nonzero exit.
+pub fn typed_command(args: &[&str]) -> R<String> {
+    match args {
+        ["new",dir]=>typed_initialize(&normalized_root(dir)?),
+        ["project","lock",dir]=>{
+            let root=&normalized_root(dir)?;
+            let state=typed_snapshot(root)?;
+            write_new(root,LOCK,state.lock.as_bytes())?;
+            Ok(format!("Locked typed project {}\n",state.name))
+        }
+        ["project","check",dir]=>{
+            let state=typed_locked(&normalized_root(dir)?)?;
+            Ok(format!("OK typed project {} {} ({}; locked; no machine certification)\n",
+                state.name,state.version,state.ir.lines().next().ok_or("DPM typed: missing IR header")?))
+        }
+        ["project","build",dir]=>{
+            let root=&normalized_root(dir)?;
+            let state=typed_locked(root)?;
+            write_new(root,ARTIFACT,state.ir.as_bytes())?;
+            Ok(format!("Built {ARTIFACT}\n"))
+        }
+        ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/build/run/test DIR".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +632,27 @@ mod tests {
             lock: String::new(),
         };
         let r = suite_report(&state, 1).unwrap();
+        assert!(!r.passed);
+        assert!(r.json.contains(r#""kind":"fuel_exhausted""#));
+        assert!(r.json.contains(r#""name":"test_z","status":"passed""#));
+    }
+    #[test]
+    fn typed_suite_reports_fuel_exhaustion_and_continues() {
+        let module = genesis_typed::lower(
+            "int test_a(){return 1+2;} int test_z(){return 0;} int main(){return 0;}",
+        )
+        .unwrap();
+        let state = TypedSnapshot {
+            name: "suite".into(),
+            version: "0.1.0".into(),
+            ir: module.encode(),
+            module,
+            lock: String::new(),
+        };
+        // Public fuel is 65536; its static expanded-op bound usually makes
+        // exhaustion unreachable. This exercises the same reporter under
+        // a deliberately reduced internal budget (typed Ret costs one).
+        let r = typed_suite_report(&state, 2).unwrap();
         assert!(!r.passed);
         assert!(r.json.contains(r#""kind":"fuel_exhausted""#));
         assert!(r.json.contains(r#""name":"test_z","status":"passed""#));

@@ -1,8 +1,14 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 const api = {};
-for (const name of ['openFile','openFolder','openEntry','saveFile','execute','morphPreview','dirty','confirmDrop','forget','refreshProject'])
+for (const name of ['openFile','openFolder','openEntry','saveFile','morphPreview','dirty','confirmDrop','forget','refreshProject'])
   api[name] = (...args) => ipcRenderer.invoke('dur:' + name, ...args);
+api.execute = (...args) => {
+  if ((args.length!==2 && args.length!==3) || !['check','run'].includes(args[0]) ||
+      typeof args[1]!=='string' || (args.length===3 && !['legacy','typed'].includes(args[2])))
+    throw Error('Недопустимые аргументы запуска.');
+  return ipcRenderer.invoke('dur:execute',...args);
+};
 // DPM's project path and fixed command are main-process state only.
 for (const name of ['pickTestProject','testProject'])
   api[name] = (...args) => {

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -201,9 +201,23 @@ handle('testProject', async (...args) => {
   } catch { return testError('Не удалось выполнить тесты проекта.'); }
   finally { testBusy=false; }
 });
-handle('execute', async (mode, content) => {
+handle('execute', async (...args) => {
+  if (args.length!==2 && args.length!==3) throw Error('Недопустимые аргументы запуска.');
+  const [mode,content]=args;
+  const profile=args.length===2?'legacy':args[2];
+  if (!['check','run'].includes(mode)||!['legacy','typed'].includes(profile))
+    throw Error('Неизвестная команда или профиль.');
+  validateText(content);
   if(busy || testBusy)throw Error('Компилятор уже запущен.');
-  busy=true;try{return await execute(bin,mode,content);}finally{busy=false;}
+  busy=true;
+  try {
+    if(profile==='typed') {
+      if (!(await fs.stat(genesisBin).catch(()=>null))?.isFile())
+        return {ok:false,profile:'typed',outcome:'error',stdout:'',stderr:'DUR Genesis не установлен в этой сборке Studio.',elapsed:0};
+      return await executeTyped(genesisBin,mode,content);
+    }
+    return {...await execute(bin,mode,content),profile:'legacy'};
+  } finally {busy=false;}
 });
 handle('morphPreview', async (target, content) => {
   if (morphBusy || testBusy) throw Error('Компилятор уже работает.');
@@ -430,11 +444,48 @@ app.whenReady().then(async()=>{
         })()`);
       }
       if(hasGenesis) {
+        phase = 'exercise typed IR8 Run and Check through editor IPC';
+        await win.webContents.executeJavaScript(`(async()=>{
+          const editor=document.querySelector('#source'), profile=document.querySelector('#executionProfile');
+          const run=document.querySelector('#run'), check=document.querySelector('#check');
+          const task=document.querySelector('#task'), clear=document.querySelector('#clear');
+          const consoleBox=document.querySelector('#console');
+          if(!profile||profile.value!=='legacy'||!clear)throw Error('Missing explicit execution profile');
+          const source=text=>{editor.value=text;editor.dispatchEvent(new Event('input',{bubbles:true}));};
+          const choose=value=>{profile.value=value;profile.dispatchEvent(new Event('change',{bubbles:true}));};
+          const typed='bool typedgate(bool b){return !b;} int main(){if(typedgate(false)){return 42;}else{return 0;}}';
+          async function execute(button,ok,output,diagnostic){
+            clear.click();button.click();
+            for(let i=0;i<160&&button.disabled;i++)await new Promise(resolve=>setTimeout(resolve,100));
+            const stdout=[...consoleBox.querySelectorAll('.log-out')].map(e=>e.textContent.trim()).join(' ');
+            if(button.disabled||task.textContent!==(ok?'ГОТОВО':'ОШИБКА')||
+              (output===null?stdout!=='':!stdout.includes(output))||
+              (diagnostic&&!consoleBox.textContent.includes(diagnostic)))
+                throw Error('Execution profile smoke failed: '+consoleBox.textContent);
+          }
+          source(typed);choose('typed');
+          await execute(check,true,'OK DURIR 8 i64-bool-checked');
+          await execute(run,true,'42');
+          source('int main(){return 1/0;}');
+          await execute(run,false,null,'division_by_zero');
+          source('bool flag(int a){return a;} int main(){return 42;}');
+          await execute(check,false,null);
+          // Generics are admitted by the historical compiler but not by
+          // bounded IR8. A refusal must never automatically run legacy.
+          source('T id<T>(T a){return a;} int main(){return id(42);}');
+          await execute(run,false,null);
+          source(typed);await execute(run,true,'42');
+          choose('legacy');
+          source('int main(){return 42;}');await execute(check,true,'OK');
+          await execute(run,true,'42');
+        })()`);
+      }
+      if(hasGenesis) {
         phase = 'exercise DPM project picker + passing/failing test reports';
         await smokeDpm();
       }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-run' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

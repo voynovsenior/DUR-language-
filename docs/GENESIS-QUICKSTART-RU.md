@@ -356,3 +356,23 @@ go run generic.go
 ## Экспериментальный типизированный IR8
 
 `dur-genesis typed run examples/genesis/typed_demo.dur` даёт 42; `--function flip --arg false` возвращает типизированный Bool. `typed convert ... --to go` экспортирует ограниченный профиль. Явное включение; старые команды и IR1–7 не меняются. См. [ADR 0249](adr/0249-genesis-explicit-typed-scalar-profile.md) и [результаты](GENESIS-PHASE23-EVIDENCE.md). Циклы, общее владение, typed DPM и доказательство машинного кода IR8 пока не реализованы.
+
+### Типизированные локальные проекты (IR8)
+
+```sh
+dur-genesis typed new sample
+dur-genesis typed project lock sample
+dur-genesis typed project check sample
+dur-genesis typed project run sample
+dur-genesis typed project build sample
+```
+
+Команда run возвращает типизированный Int 42. Если нужны тесты, перед
+созданием lock добавь в main.dur функцию `int test_ready(){return 0;}`,
+затем `dur-genesis typed project test sample`. Все тесты — нуль аргументов,
+возвращают int; ноль означает успех. Старый профиль проекта v1 и новый
+v2 несовместимы намеренно. Lock фиксирует SHA-256 исходника, манифеста и
+IR; не подтверждает авторство. Отдельная настройка исполнения в Studio
+выбирает обычный DUR или Genesis IR8 Bool; ошибки не переключают профиль.
+Панель тестов проекта Studio пока использует legacy DPM; typed DPM через CLI.
+[Спецификация](adr/0250-genesis-typed-project-profile.md).

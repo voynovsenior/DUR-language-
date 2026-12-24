@@ -74,7 +74,7 @@ def qualify(binary,reference=None,cc="cc",rustc="rustc",go=None,llvm_bin=None,ba
         check(typed("check",ir).startswith(b"OK DURIR 8 i64-bool-checked"),"wire","typed check")
         caps=json.loads(typed("capabilities"))
         check(caps["format"]=="DURIR 8 i64-bool-checked" and caps["source_import"] is False and
-              caps["machine_certification"] is False and caps["project_manager"] is False,
+              caps["machine_certification"] is False and caps["project_manager"] is True,
               "boundary","explicit typed mode limits")
         # A legacy consumer must not silently reinterpret new type tags.
         run("ir",ir,deny=True);run("run",ir,deny=True)

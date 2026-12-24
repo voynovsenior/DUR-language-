@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>DUR Studio</title>
-<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="dpm_panel.js"></script><script defer src="renderer.js"></script></head>
+<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="dpm_panel.js"></script><script defer src="execution_panel.js"></script><script defer src="renderer.js"></script></head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="i-tree" viewBox="0 0 24 24"><path d="M4 5h6l2 3h8v11H4z"/></symbol>
@@ -19,7 +19,8 @@
 <span class="modeTag">WORKBENCH</span><div class="grow"></div>
 <button id="morphToggle" aria-expanded="false" aria-controls="morphPanel" title="Открыть Live Morph — ограниченный экспорт Genesis"><svg><use href="#i-code"/></svg>Live Morph</button>
 <button id="dpmToggle" aria-expanded="false" aria-controls="dpmPanel" title="Тесты локального проекта DPM"><svg><use href="#i-check"/></svg>DPM · тесты</button>
-<button id="check" title="Проверить синтаксис"><svg><use href="#i-check"/></svg>Проверить</button>
+<div class="execution-profile"><label for="executionProfile">Режим</label><select id="executionProfile" title="Выбор компилятора для проверки и запуска. Без автоматического переключения."><option value="legacy" selected>DUR · обычный</option><option value="typed">Genesis · IR8 Bool</option></select></div>
+<button id="check" title="Проверить в выбранном режиме"><svg><use href="#i-check"/></svg>Проверить</button>
 <button id="run" class="primary" title="Запустить активный файл (F5)"><svg><use href="#i-run"/></svg>Запустить <kbd>F5</kbd></button>
 </header>
 <div id="workspace">
@@ -28,7 +29,7 @@
 <div class="sideactions"><button id="new" title="Новый файл"><svg><use href="#i-plus"/></svg>Новый</button><button id="open" title="Открыть файл"><svg><use href="#i-file"/></svg>Открыть</button></div>
 <div class="rootname"><svg><use href="#i-tree"/></svg><strong id="projectName">Рабочая область</strong></div>
 <div id="tree"></div>
-<div class="sidefooter"><span class="mini-mark">D/</span><span>DUR toolchain<br><small>Байт-код · локальный запуск</small></span></div>
+<div class="sidefooter"><span class="mini-mark">D/</span><span>DUR toolchain<br><small>Локальный запуск</small></span></div>
 </aside>
 <main>
 <div id="tabs" aria-label="Открытые файлы"></div>

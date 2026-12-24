@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase23 typed IR8 native preview
+name: DUR Studio Genesis phase24 typed IR8 Run native preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase23]
+    branches: [dev/dur-3.0-genesis-phase24]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase23'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase24'
     strategy:
       fail-fast: false
       matrix:
@@ -63,12 +63,12 @@ jobs:
           cargo fetch --locked --target "$EXPECTED_RUST_HOST"
           if [ "$GENESIS_VARIANT" = Windows-x64 ]; then
             # Portable tests only; avoid Unix-only C/Python child invocations.
-            cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_ir --test genesis_ir4 --test genesis_ir5 --test genesis_ir6 --test genesis_ir7 --test genesis_typed --test genesis_typed_vm --test genesis_typed_aux --test genesis_typed_llvm --test genesis_logic --test genesis_bool_condition --test genesis_aux_ir7 --test genesis_import_c --test genesis_import_c_ir6 --test genesis_import_rust --test genesis_llvm --test genesis_llvm_ir4 --test genesis_llvm_ir5 --test genesis_llvm_ir6 --test genesis_llvm_ir7 --test genesis_morph_import --test genesis_recover --test genesis_recover_ir4 --test genesis_recover_ir5 --test genesis_shield --test genesis_vm --test genesis_vm_ir4
+            cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_ir --test genesis_ir4 --test genesis_ir5 --test genesis_ir6 --test genesis_ir7 --test genesis_typed --test genesis_typed_vm --test genesis_typed_aux --test genesis_typed_llvm --test genesis_typed_project --test genesis_logic --test genesis_bool_condition --test genesis_aux_ir7 --test genesis_import_c --test genesis_import_c_ir6 --test genesis_import_rust --test genesis_llvm --test genesis_llvm_ir4 --test genesis_llvm_ir5 --test genesis_llvm_ir6 --test genesis_llvm_ir7 --test genesis_morph_import --test genesis_recover --test genesis_recover_ir4 --test genesis_recover_ir5 --test genesis_shield --test genesis_vm --test genesis_vm_ir4
           else
             cargo test --locked --offline --test 'genesis_*' --target "$EXPECTED_RUST_HOST"
           fi
           cargo build --locked --offline --release --target "$EXPECTED_RUST_HOST" --bin dur --bin dur-genesis
-      - name: Run existing and real typed IR8 Live Morph and DPM Node tests
+      - name: Run existing, typed IR8 Run/Check, Live Morph and DPM Node tests
         run: |
           set -euo pipefail
           export DUR_COMPILER_PATH="$(python -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "target/$EXPECTED_RUST_HOST/release/dur$EXE_SUFFIX")"

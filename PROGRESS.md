@@ -145,3 +145,34 @@ Portable smoke171, extracted local ZIP141, Windows test harness202 on Linux,
 package26, Node37/37, actual sandboxed Electron45.8.2 Linux x64
 marker ok:genesis-ir8. No native Mac/Windows IR8 app or stable release yet.
 [Evidence](docs/GENESIS-PHASE23-EVIDENCE.md) · [ADR](docs/adr/0249-genesis-explicit-typed-scalar-profile.md).
+
+## Phase24 — typed DPM, typed Studio execution, independent IR8 verification
+
+Stage23 dedicated qualification [PASS](https://github.com/voynovsenior/DUR-language-/actions/runs/51590489624).
+Full frontend CI pending; no promotion until both pass. Stage22 main dev
+accepted and native Apple Silicon Studio [ZIP](https://github.com/voynovsenior/DUR-language-/actions/runs/51587252946/artifacts/17769531539)
+and native Windows passed actual extracted app. User received Mac link.
+
+Six Astra6.2 agents: typed DPM core, Studio execution core/main/preload,
+execution selector and renderer, independent DPM and L4 QA, Trinity IR8,
+and DUROS authorization. Root integrated CLI, added independent bounded
+Bool leaf proof, portable packaging and CI. Explicit versioned typed
+DPM v2 manifest/lock, exact typed SHA, safe no-clobber, independent test
+fuel, legacy v1 unchanged. Real typed Studio Check/Run/trap/failure and
+explicit profile switch, no fallback. Compiler exact local SHA
+2d2f0c67d99b99d5ff9b96286dcca736a59a5cc412678f8e73384d13fedcd6b6:
+151 focused passed + 3 separately executed SDK gates, 2 lib groups,
+strict Clippy; 411/411 independent, Sentinel 96/96 including actual
+restricted Bool truth-table L4 (not L5 machine proof), Trinity finite
+12672 positive observations across 8 actual routes, intentional mutant
+1960 expected differences, no unexpected. Portable176, extracted146,
+Windows harness207 on Linux, package26, Node50/50 native Linux Electron
+GUI marker ok:genesis-ir8-run, layout5. No Mac/Windows qualification
+of phase24, stable release, general typed DPM dependencies or L5 proof.
+[Evidence](docs/GENESIS-PHASE24-EVIDENCE.md).
+
+DUROS 0.1.10: separate source with signed authorization envelope for
+local IR8 runtime bridge, pinned caller-trusted compiler and IR digests,
+explicit nullary main/empty inputs, budget, issuer/audience/version/expiry,
+sequence floor; actual Ed25519 verification, 77/77 host test groups.
+No native OS isolation, one-time replay guarantee, device or APK changes.

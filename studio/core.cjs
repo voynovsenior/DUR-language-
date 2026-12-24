@@ -159,6 +159,83 @@ function validateProjectTestReport(raw) {
   return r;
 }
 
+// Explicit IR8 editor path: fixed nullary main entry, fixed fuel, no trace.
+// The admitted main returns int; Bool is usable inside typed functions but
+// cannot be returned by main. Do not treat a successful CLI process as a
+// successful VM return: a trapped result is also reported as JSON on exit 0.
+const TYPED_FUEL = 65536;
+const TYPED_RESULT_LIMIT = 16384;
+function typedError(message, started) {
+  return {ok:false,profile:'typed',outcome:'error',stdout:'',stderr:message,elapsed:Date.now()-started};
+}
+function classifyTypedResult(mode, exitCode, stdout, stderr, sourceBytes) {
+  const started=Date.now();
+  const fail=()=>typedError('DUR Genesis не вернул корректный результат IR8.',started);
+  if (!['check','run'].includes(mode) || !inRange(sourceBytes,1,LIMIT) ||
+      typeof stdout!=='string' || typeof stderr!=='string' ||
+      Buffer.byteLength(stdout,'utf8')>TYPED_RESULT_LIMIT ||
+      Buffer.byteLength(stderr,'utf8')>TYPED_RESULT_LIMIT)
+    return fail();
+  if (exitCode!==0) {
+    // Refusals can include local paths or arbitrary compiler diagnostic text.
+    // No raw child output reaches the renderer on invalid/stopped execution.
+    return typedError('Исходный код не прошёл IR8 или запуск недоступен.',started);
+  }
+  if (stderr!=='') return fail();
+  if (mode==='check') {
+    const m=/^OK DURIR 8 i64-bool-checked \(([1-9][0-9]{0,2}) functions; no machine certification\)\r?\n$/.exec(stdout);
+    if(!m || m[0]!==stdout || !inRange(Number(m[1]),1,128))return fail();
+    return {ok:true,profile:'typed',outcome:'checked',stdout:stdout.trimEnd(),stderr:'',elapsed:0};
+  }
+  let r;
+  try { r=JSON.parse(stdout); } catch { return fail(); }
+  if (stdout!==JSON.stringify(r)+'\n' && stdout!==JSON.stringify(r)+'\r\n')return fail();
+  if (!r || r.profile!=='genesis-typed-vm-v1' || !inRange(r.fuel_used,1,TYPED_FUEL) ||
+      r.trace_truncated!==false || !Array.isArray(r.trace) || r.trace.length!==0)return fail();
+  if (r.outcome==='returned') {
+    if (!exactFields(r,['profile','outcome','value','fuel_used','trace_truncated','trace']) ||
+        !exactFields(r.value,['int']) || !signedI64(r.value.int))return fail();
+    return {ok:true,profile:'typed',outcome:'returned',value:{int:r.value.int},stdout:r.value.int+'\n',stderr:'',elapsed:0};
+  }
+  if (r.outcome==='trapped') {
+    const t=r.trap;
+    if (!exactFields(r,['profile','outcome','trap','fuel_used','trace_truncated','trace']) ||
+        !exactFields(t,['kind','function','pc','span']) ||
+        !['overflow','division_by_zero','invalid_shift','fuel_exhausted'].includes(t.kind) ||
+        !identifier(t.function) || !inRange(t.pc,0,4095) ||
+        !Array.isArray(t.span) || t.span.length!==2 ||
+        !inRange(t.span[0],0,sourceBytes-1) || !inRange(t.span[1],1,sourceBytes) ||
+        t.span[0]>=t.span[1] ||
+        (t.kind==='fuel_exhausted' && r.fuel_used!==TYPED_FUEL))return fail();
+    return {ok:false,profile:'typed',outcome:'trapped',trap:t,stdout:'',stderr:'IR8 VM: '+t.kind+' · '+t.function+' (pc '+t.pc+')',elapsed:0};
+  }
+  return fail();
+}
+async function executeTyped(binary, mode, text) {
+  validateText(text);
+  if (!['check','run'].includes(mode)) throw Error('Неизвестная команда.');
+  const started=Date.now();
+  if (typeof binary!=='string'||!binary) return typedError('DUR Genesis недоступен.',started);
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dur-typed-'));
+  try {
+    const source=path.join(dir,'buffer.dur');
+    await fs.writeFile(source,text,{flag:'wx',mode:0o600});
+    const args=mode==='check'?['typed','check',source]:['typed','run',source,'--fuel','65536','--trace','0'];
+    return await new Promise(resolve=>execFile(path.resolve(binary),args,{
+      cwd:dir,timeout:10000,maxBuffer:TYPED_RESULT_LIMIT,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>{
+      if(error&&(error.code!==1||error.killed||error.signal))
+        return resolve(typedError('Запуск IR8 прерван или недоступен.',started));
+      let out,err;
+      try{
+        const decoder=new TextDecoder('utf-8',{fatal:true});
+        out=decoder.decode(stdout);err=decoder.decode(stderr);
+      }catch{ return resolve(typedError('Некорректная кодировка результата IR8.',started)); }
+      resolve({...classifyTypedResult(mode,error?1:0,out,err,Buffer.byteLength(text,'utf8')),elapsed:Date.now()-started});
+    }));
+  } finally {await fs.rm(dir,{recursive:true,force:true});}
+}
+
 function classifyProjectTestResult(exitCode, stdout, stderr) {
   const err = typeof stderr === 'string' ? stderr.slice(0,4096) : '';
   try {
@@ -244,4 +321,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult };

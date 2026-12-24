@@ -207,6 +207,18 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         record('typed Shield',json.loads(dur('typed','shield',typed_wire))['profile']=='genesis-typed-shield-v1')
         for lang,marker in [('c','int64_t'),('rust','fn '),('python','def '),('go','package main')]:
             record(f'typed export:{lang}',marker.encode() in dur('typed','convert',typed_wire,'--to',lang))
+        project=wd/'typed-smoke'
+        dur('typed','new',project)
+        starter=project/'main.dur'
+        starter.write_bytes(starter.read_bytes()+b'\nint test_ready(){if(ready(true)){return 0;}else{return 1;}}\n')
+        dur('typed','project','lock',project)
+        record('typed project lock', (project/'dur.lock').read_bytes().startswith(b'DURLOCK 2\nprofile typed\n'))
+        record('typed project check', b'DURIR 8 i64-bool-checked' in dur('typed','project','check',project))
+        record('typed project run',json.loads(dur('typed','project','run',project))['value']=={'int':'42'})
+        suite=json.loads(dur('typed','project','test',project))
+        record('typed project test',suite['profile']=='genesis-typed-project-test-v1' and suite['passed']==1)
+        dur('typed','project','build',project)
+        record('typed project artifact',json.loads(dur('typed','run',project/'project.durir'))['value']=={'int':'42'})
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))

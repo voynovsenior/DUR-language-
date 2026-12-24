@@ -10,7 +10,7 @@ use std::{
     io::{self, Read, Write},
 };
 
-const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
+const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] | typed new DIR | typed project lock|check|build|run|test DIR | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
 
 pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run|test DIR | dur-genesis test DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python|go [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version | dur-genesis typed --help";
 
@@ -286,7 +286,7 @@ fn typed_shield(input: &str, flags: &[&str]) -> Result<String,String> {
 fn typed_command(args:&[&str],out:Option<&str>)->Result<String,String>{
     match args {
         ["--help"|"-h"] if out.is_none()=>Ok(format!("{TYPED_USAGE}\n")),
-        ["capabilities"] if out.is_none()=>Ok(concat!(r#"{"stage":"experimental","format":"DURIR 8 i64-bool-checked","types":["i64","bool"],"source":"typed signatures, immutable root bindings, direct bounded calls and terminal branches; no implicit conversions; short-circuit conditions only","export":["c","rust","python","go"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"reference_executor":"genesis-typed-vm-v1","shield":"pure typed scalar envelope; not OS isolation","legacy_compatibility":"separate explicit command; IR1-7 bytes unchanged","source_import":false,"project_manager":false,"machine_certification":false}"#,"\n").into()),
+        ["capabilities"] if out.is_none()=>Ok(concat!(r#"{"stage":"experimental","format":"DURIR 8 i64-bool-checked","types":["i64","bool"],"source":"typed signatures, immutable root bindings, direct bounded calls and terminal branches; no implicit conversions; short-circuit conditions only","export":["c","rust","python","go"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"reference_executor":"genesis-typed-vm-v1","shield":"pure typed scalar envelope; not OS isolation","legacy_compatibility":"separate explicit command; IR1-7 bytes unchanged","source_import":false,"project_manager":true,"project_profile":"DURPROJECT 2; typed scalar; single-entry locked; no dependency execution","machine_certification":false}"#,"\n").into()),
         ["check",input] if out.is_none()=>{let m=load_typed(input)?;Ok(format!("OK DURIR 8 i64-bool-checked ({} functions; no machine certification)\n",m.functions.len()))},
         ["ir",input]=>Ok(load_typed(input)?.encode()),
         ["run",input,flags @ ..]=>typed_run(input,flags),
@@ -306,6 +306,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         x => (x, None),
     };
     let text = match argv {
+        ["typed","project","test",dir] if out.is_none() => {
+            let report=genesis_project::typed_test_project(dir)?;
+            output(&report.json,None)?;
+            return if report.passed { Ok(()) } else { Err("DPM: typed project tests failed".into()) };
+        }
+        ["typed", rest @ ..] if out.is_none() && matches!(rest, ["new", _] | ["project","lock"|"check"|"build"|"run",_]) => genesis_project::typed_command(rest)?,
         ["typed", rest @ ..] => typed_command(rest,out)?,
         ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6/IR7 experimental)\n".to_owned(),
         ["--help" | "-h"] if out.is_none() => format!("{USAGE}\n"),

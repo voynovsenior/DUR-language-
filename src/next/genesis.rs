@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 const HEADER: &str = "DURIR 1 i64-checked";
 const HEADER2: &str = "DURIR 2 i64-checked";
+const HEADER3: &str = "DURIR 3 i64-checked";
 const MAX_CALL_DEPTH: usize = 32;
 const MAX_EXPANDED_OPS: usize = 65536;
 const MAX_WIRE: usize = 262_144;
@@ -20,7 +21,8 @@ pub struct Module {
 pub struct Function {
     pub name: String,
     pub params: Vec<String>,
-    /// Half-open UTF-8 byte offsets of the single return expression.
+    /// Half-open UTF-8 byte offsets of the return expression, or for IR3
+    /// the condition start through the final else return expression.
     pub span: (u32, u32),
     pub ops: Vec<Op>,
 }
@@ -35,6 +37,26 @@ pub enum Op {
     Bind(usize),
     Local(usize),
     Call(usize),
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    BranchFalse(usize),
+    Ret,
+}
+
+impl Op {
+    fn comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
+        )
+    }
+    fn ir3(self) -> bool {
+        self.comparison() || matches!(self, Self::BranchFalse(_) | Self::Ret)
+    }
 }
 
 fn name_ok(s: &str, function: bool) -> bool {
@@ -75,15 +97,47 @@ impl Module {
             if f.ops.len() > MAX_OPS {
                 return Err("IR1 function instruction limit".into());
             }
+            let branches: Vec<_> = f
+                .ops
+                .iter()
+                .enumerate()
+                .filter_map(|(i, op)| {
+                    if let Op::BranchFalse(t) = op {
+                        Some((i, *t))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let branch = match branches.as_slice() {
+                [] if !f.ops.iter().any(|op| op.ir3()) => None,
+                [(i, t)]
+                    if *i > 0
+                        && *t > *i + 2
+                        && *t < f.ops.len() - 1
+                        && f.ops[*i - 1].comparison()
+                        && f.ops[*t - 1] == Op::Ret
+                        && f.ops.last() == Some(&Op::Ret) =>
+                {
+                    Some((*i, *t))
+                }
+                _ => return Err("IR3 invalid terminal branch shape".into()),
+            };
             let mut depth = 0usize;
             let mut locals = 0;
-            for op in &f.ops {
+            let mut boolean = false;
+            for (pc, op) in f.ops.iter().enumerate() {
+                if boolean && !matches!(op, Op::BranchFalse(_)) {
+                    return Err("IR3 expected Boolean branch consumer".into());
+                }
                 match op {
                     Op::Arg(i) if *i >= f.params.len() => {
                         return Err("IR1 bad argument index".into())
                     }
                     Op::Const(_) | Op::Arg(_) => depth += 1,
-                    Op::Bind(i) if *i == locals && depth == 1 => {
+                    Op::Bind(i)
+                        if *i == locals && depth == 1 && branch.is_none_or(|(b, _)| pc < b - 1) =>
+                    {
                         locals += 1;
                         depth = 0;
                     }
@@ -99,12 +153,30 @@ impl Module {
                         }
                         depth = depth - n + 1;
                     }
+                    cmp if cmp.comparison()
+                        && depth == 2
+                        && branch.is_some_and(|(b, _)| pc + 1 == b) =>
+                    {
+                        depth = 0;
+                        boolean = true;
+                    }
+                    Op::BranchFalse(_) if boolean && depth == 0 => {
+                        boolean = false;
+                    }
+                    Op::Ret
+                        if depth == 1
+                            && branch.is_some_and(|(_, target)| {
+                                pc + 1 == target || pc + 1 == f.ops.len()
+                            }) =>
+                    {
+                        depth = 0;
+                    }
                     Op::Neg if depth >= 1 => (),
                     Op::Add | Op::Sub | Op::Mul if depth >= 2 => depth -= 1,
                     _ => return Err("IR1 operand stack underflow".into()),
                 }
             }
-            if depth != 1 {
+            if depth != usize::from(branch.is_none()) || boolean {
                 return Err("IR1 expected one result".into());
             }
         }
@@ -161,7 +233,18 @@ impl Module {
             .iter()
             .flat_map(|f| &f.ops)
             .any(|op| matches!(op, Op::Bind(_) | Op::Local(_) | Op::Call(_)));
-        let mut out = String::from(if extended { HEADER2 } else { HEADER });
+        let ir3 = self
+            .functions
+            .iter()
+            .flat_map(|f| &f.ops)
+            .any(|op| op.ir3());
+        let mut out = String::from(if ir3 {
+            HEADER3
+        } else if extended {
+            HEADER2
+        } else {
+            HEADER
+        });
         out.push('\n');
         for f in &self.functions {
             write!(out, "fn {} {} {}", f.name, f.span.0, f.span.1).unwrap();
@@ -181,6 +264,14 @@ impl Module {
                     Op::Bind(i) => writeln!(out, "bind {i}").unwrap(),
                     Op::Local(i) => writeln!(out, "local {i}").unwrap(),
                     Op::Call(i) => writeln!(out, "call {i}").unwrap(),
+                    Op::Eq => out.push_str("eq\n"),
+                    Op::Ne => out.push_str("ne\n"),
+                    Op::Lt => out.push_str("lt\n"),
+                    Op::Le => out.push_str("le\n"),
+                    Op::Gt => out.push_str("gt\n"),
+                    Op::Ge => out.push_str("ge\n"),
+                    Op::BranchFalse(i) => writeln!(out, "brfalse {i}").unwrap(),
+                    Op::Ret => out.push_str("ret\n"),
                 }
             }
             out.push_str("end\n");
@@ -273,7 +364,7 @@ pub fn lower(source: &str) -> Result<Module, String> {
                 f.name
             ));
         }
-        let Some((Stmt::Return(expr, range), prefix)) = f.body.split_last() else {
+        let Some((terminal, prefix)) = f.body.split_last() else {
             return Err(format!("IR1 {}: expected final return statement", f.name));
         };
         let params: Vec<_> = f.params.iter().map(|(_, n)| n.clone()).collect();
@@ -303,12 +394,55 @@ pub fn lower(source: &str) -> Result<Module, String> {
                 }
             }
         }
-        lower_expr(expr, &params, &locals, &functions, &mut ops)
-            .map_err(|why| format!("{} at bytes {}..{}: {why}", f.name, range.start, range.end))?;
+        let span = match terminal {
+            Stmt::Return(expr, range) => {
+                lower_expr(expr, &params, &locals, &functions, &mut ops).map_err(|why| {
+                    format!("{} at bytes {}..{}: {why}", f.name, range.start, range.end)
+                })?;
+                (range.start, range.end)
+            }
+            Stmt::If {
+                cond,
+                cond_range,
+                yes,
+                no,
+            } => {
+                let Expr::Binary(bin, left, right) = cond else {
+                    return Err("IR3 expected signed comparison".into());
+                };
+                let cmp = match bin {
+                    Binary::Eq => Op::Eq,
+                    Binary::Ne => Op::Ne,
+                    Binary::Lt => Op::Lt,
+                    Binary::Le => Op::Le,
+                    Binary::Gt => Op::Gt,
+                    Binary::Ge => Op::Ge,
+                    _ => return Err("IR3 expected signed comparison".into()),
+                };
+                let ([Stmt::Return(a, _)], [Stmt::Return(b, range)]) =
+                    (yes.as_slice(), no.as_slice())
+                else {
+                    return Err("IR3 expected one return in each arm".into());
+                };
+                lower_expr(left, &params, &locals, &functions, &mut ops)?;
+                lower_expr(right, &params, &locals, &functions, &mut ops)?;
+                ops.push(cmp);
+                let branch_pc = ops.len();
+                ops.push(Op::BranchFalse(0));
+                lower_expr(a, &params, &locals, &functions, &mut ops)?;
+                ops.push(Op::Ret);
+                let else_pc = ops.len();
+                ops[branch_pc] = Op::BranchFalse(else_pc);
+                lower_expr(b, &params, &locals, &functions, &mut ops)?;
+                ops.push(Op::Ret);
+                (cond_range.start, range.end)
+            }
+            _ => return Err("IR3 expected terminal return or if/else".into()),
+        };
         fs.push(Function {
             name: f.name.clone(),
             params,
-            span: (range.start, range.end),
+            span,
             ops,
         });
     }
@@ -326,7 +460,7 @@ pub fn decode(text: &str) -> Result<Module, String> {
         .strip_suffix('\n')
         .ok_or("IR1 missing final LF")?
         .split('\n');
-    if !matches!(rows.next(), Some(HEADER | HEADER2)) {
+    if !matches!(rows.next(), Some(HEADER | HEADER2 | HEADER3)) {
         return Err("IR1 unknown header/version".into());
     }
     let mut fs = Vec::new();
@@ -365,6 +499,16 @@ pub fn decode(text: &str) -> Result<Module, String> {
                 "sub" => Op::Sub,
                 "mul" => Op::Mul,
                 "neg" => Op::Neg,
+                "eq" => Op::Eq,
+                "ne" => Op::Ne,
+                "lt" => Op::Lt,
+                "le" => Op::Le,
+                "gt" => Op::Gt,
+                "ge" => Op::Ge,
+                "ret" => Op::Ret,
+                _ if row.starts_with("brfalse ") => {
+                    Op::BranchFalse(row[8..].parse().map_err(|_| "IR3 bad branch target")?)
+                }
                 _ if row.starts_with("arg ") => {
                     Op::Arg(row[4..].parse().map_err(|_| "IR1 bad arg")?)
                 }

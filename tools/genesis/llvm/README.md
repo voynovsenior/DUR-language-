@@ -49,3 +49,18 @@ The same ARM64 Linux freestanding process described above can use
 square(7) -> 49 via the main binding, nested call overflow, argument order,
 and overflow in an unused initializer. Neither LLVM module verification nor
 QEMU execution constitutes formal proof of this entire call graph.
+
+## IR3: signed comparisons and lazy conditional returns
+
+Signed equality/ordering comparisons compile to LLVM `icmp`. The branch
+consumes the comparison and emits separate true/false control-flow blocks;
+the unselected return arm does not execute. Common immutable bindings
+remain SSA values dominating both arms. Errors during condition computation
+or the chosen arm return 1, with no store to the caller's result.
+
+Run `python3 tools/genesis/llvm/smoke_ir3.py --dur target/debug/dur-genesis`
+for boundary-vector checks of all six comparison operators, condition
+overflow, and lazy branch selection. Use the same freestanding procedure
+with `fixture-ir3.dur` and `arm64_linux_probe_ir3.s` to check five cases
+under Linux ARM64 emulation, including overflow in an unselected arm,
+condition overflow, and signed negative ordering.

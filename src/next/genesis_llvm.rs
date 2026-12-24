@@ -52,7 +52,13 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         let mut stack = Vec::<String>::new();
         let mut locals = Vec::<String>::new();
         let mut checked = false;
+        let mut comparison = None;
+        let mut else_at = None;
+        let mut explicit_ret = false;
         for (i, op) in f.ops.iter().enumerate() {
+            if else_at == Some(i) {
+                writeln!(s, "else{i}:").unwrap();
+            }
             match op {
                 Op::Const(v) => stack.push(v.to_string()),
                 Op::Arg(j) if *j < f.params.len() => stack.push(format!("%a{j}")),
@@ -86,6 +92,35 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     stack.push(format!("%v{i}"));
                     checked = true;
                 }
+                Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let right = stack.pop().ok_or("Turbo: missing comparison rhs")?;
+                    let left = stack.pop().ok_or("Turbo: missing comparison lhs")?;
+                    let pred = match op {
+                        Op::Eq => "eq",
+                        Op::Ne => "ne",
+                        Op::Lt => "slt",
+                        Op::Le => "sle",
+                        Op::Gt => "sgt",
+                        Op::Ge => "sge",
+                        _ => unreachable!(),
+                    };
+                    writeln!(s, "  %cmp{i} = icmp {pred} i64 {left}, {right}").unwrap();
+                    comparison = Some(format!("%cmp{i}"));
+                }
+                Op::BranchFalse(j) => {
+                    let cond = comparison.take().ok_or("Turbo: missing branch condition")?;
+                    else_at = Some(*j);
+                    writeln!(
+                        s,
+                        "  br i1 {cond}, label %then{i}, label %else{j}\nthen{i}:"
+                    )
+                    .unwrap();
+                }
+                Op::Ret => {
+                    let value = stack.pop().ok_or("Turbo: missing explicit return value")?;
+                    writeln!(s, "  store i64 {value}, ptr %out, align 8\n  ret i32 0").unwrap();
+                    explicit_ret = true;
+                }
                 Op::Add | Op::Sub | Op::Mul | Op::Neg => {
                     let right = stack.pop().ok_or("Turbo: missing operand")?;
                     let (intr, left) = match op {
@@ -101,15 +136,17 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 }
             }
         }
-        if stack.len() != 1 {
-            return Err("Turbo: expression must produce exactly one value".into());
+        if !explicit_ret {
+            if stack.len() != 1 {
+                return Err("Turbo: expression must produce exactly one value".into());
+            }
+            writeln!(
+                s,
+                "  store i64 {}, ptr %out, align 8\n  ret i32 0",
+                stack[0]
+            )
+            .unwrap();
         }
-        writeln!(
-            s,
-            "  store i64 {}, ptr %out, align 8\n  ret i32 0",
-            stack[0]
-        )
-        .unwrap();
         if checked {
             s.push_str("overflow:\n  ret i32 1\n");
         }

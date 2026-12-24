@@ -192,3 +192,67 @@ fn phase2_call_budget_and_depth_reject_explosion() {
         assert!(decode(&wire).is_err());
     }
 }
+
+#[test]
+fn phase3_terminal_if_real_frontend_and_lazy_arms() {
+    let source = "int main(){int a=1; if(a<0){return 9223372036854775807+1;}else{return a;}}";
+    let m = lower(source).unwrap();
+    assert!(m.encode().starts_with("DURIR 3 i64-checked\n"));
+    assert_eq!(
+        m.functions[0].ops,
+        [
+            Op::Const(1),
+            Op::Bind(0),
+            Op::Local(0),
+            Op::Const(0),
+            Op::Lt,
+            Op::BranchFalse(10),
+            Op::Const(i64::MAX),
+            Op::Const(1),
+            Op::Add,
+            Op::Ret,
+            Op::Local(0),
+            Op::Ret,
+        ]
+    );
+    assert_eq!(decode(&m.encode()).unwrap(), m);
+    assert!(decode(&m.encode().replace("DURIR 3", "DURIR 2")).is_err());
+    for pred in ["==", "!=", "<", "<=", ">", ">="] {
+        assert!(lower(&format!(
+            "int main(){{if(1{pred}2){{return 4;}}else{{return 5;}}}}"
+        ))
+        .is_ok());
+    }
+}
+
+#[test]
+fn phase3_rejects_bad_sources_and_terminal_shape() {
+    for s in [
+        "int main(){if(true){return 1;}else{return 2;}}",
+        "int main(){if(1<2){return 1;}return 2;}",
+        "int main(){if(1<2){int a=1;return a;}else{return 2;}}",
+        "int main(){if(1<2){if(2<3){return 1;}else{return 2;}}else{return 3;}}",
+        "int main(){if(1<2&&3<4){return 1;}else{return 2;}}",
+    ] {
+        assert!(lower(s).is_err(), "{s}");
+    }
+    let h = "DURIR 3 i64-checked\nfn main 0 1\n";
+    for body in [
+        "const 1\nconst 2\nlt\nbrfalse 0\nconst 1\nret\nconst 2\nret\n",
+        "const 1\nconst 2\nlt\nbrfalse 999\nconst 1\nret\nconst 2\nret\n",
+        "const 1\nconst 2\nlt\nbrfalse 7\nconst 1\nret\nconst 2\nret\n",
+        "const 1\nconst 2\nlt\nbrfalse 5\nret\nconst 2\nret\n",
+        "const 1\nconst 2\nbrfalse 5\nconst 1\nret\nconst 2\nret\n",
+        "const 1\nconst 2\nlt\nconst 1\nret\n",
+        "const 1\nconst 2\nlt\nbrfalse 8\nconst 1\nbind 0\nlocal 0\nret\nconst 2\nret\n",
+        "const 1\nconst 1\nconst 2\nlt\nbrfalse 7\nconst 1\nret\nconst 2\nret\n",
+        "const 1\nconst 2\nlt\nbrfalse 6\nconst 1\nret\nconst 2\nret\nconst 4\n",
+    ] {
+        assert!(decode(&format!("{h}{body}end\n")).is_err(), "{body}");
+    }
+    assert!(decode(&format!(
+        "{h}const 1\nconst 2\nlt\nbrfalse 6\nconst 1\nret\nconst 2\nret\nend\n"
+    ))
+    .is_ok());
+    assert!(decode(&format!("{h}const 1\nend\n")).is_err());
+}

@@ -117,9 +117,62 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             writeln!(out, "pub fn {symbol}({params_decl}) -> Option<i64> {{").unwrap();
         }
         let mut stack: Vec<String> = Vec::new();
+        // Validation guarantees one branch, two return terminators, and balanced
+        // arms. Remember source boundaries only to indent the actual lazy blocks.
+        let mut branch: Option<(usize, usize)> = None; // else IR index, output offset
+        let mut completed_branch = false;
         for (i, op) in f.ops.iter().enumerate() {
             let bad = || format!("Morph: {} op {i}: invalid operand stack", f.name);
             let name = match op {
+                Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let lhs = stack.pop().ok_or_else(bad)?;
+                    let operator = match op {
+                        Op::Eq => "==",
+                        Op::Ne => "!=",
+                        Op::Lt => "<",
+                        Op::Le => "<=",
+                        Op::Gt => ">",
+                        _ => ">=",
+                    };
+                    if c {
+                        writeln!(out, "    const bool t{i} = {lhs} {operator} {rhs};").unwrap();
+                    } else {
+                        writeln!(out, "    let t{i} = {lhs} {operator} {rhs};").unwrap();
+                    }
+                    format!("t{i}")
+                }
+                Op::BranchFalse(target) => {
+                    let condition = stack.pop().ok_or_else(bad)?;
+                    if c {
+                        writeln!(out, "    if ({condition}) {{").unwrap();
+                    } else {
+                        writeln!(out, "    if {condition} {{").unwrap();
+                    }
+                    branch = Some((*target, out.len()));
+                    continue;
+                }
+                Op::Ret => {
+                    let value = stack.pop().ok_or_else(bad)?;
+                    if c {
+                        writeln!(out, "    return dur_ok({value});").unwrap();
+                    } else {
+                        writeln!(out, "    Some({value})").unwrap();
+                    }
+                    let (target, start) = branch.ok_or_else(bad)?;
+                    let arm = out.split_off(start);
+                    for line in arm.lines() {
+                        writeln!(out, "    {line}").unwrap();
+                    }
+                    if i + 1 == target {
+                        out.push_str("    } else {\n");
+                        branch = Some((target, out.len()));
+                    } else {
+                        out.push_str("    }\n}\n");
+                        completed_branch = true;
+                    }
+                    continue;
+                }
                 Op::Bind(idx) => {
                     let value = stack.pop().ok_or_else(bad)?;
                     if c {
@@ -190,6 +243,9 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 }
             };
             stack.push(name);
+        }
+        if completed_branch {
+            continue;
         }
         if stack.len() != 1 {
             return Err(format!("Morph: {} must return exactly one integer", f.name));

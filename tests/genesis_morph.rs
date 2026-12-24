@@ -39,7 +39,7 @@ fn compile_and_execute_both_editable_exports() {
     let regular =
         lower("int square(int x) { return x * x; } int main() { return -((3 - 10) * 6); }")
             .unwrap();
-    let cases = [
+    let mut cases = vec![
         (regular, Some(42)),
         (lower("int square(int x) { return x * x; } int main() { return square(7); }").unwrap(), Some(49)),
         (lower("int delta(int a, int b) { return a - b; } int main() { int left = square(7); int right = delta(10, 3); return delta(left, right); } int square(int x) { return x * x; }").unwrap(), Some(42)),
@@ -66,6 +66,43 @@ fn compile_and_execute_both_editable_exports() {
             Some(i64::MIN),
         ),
     ];
+    // Both positive/negative outcomes for every signed comparison.
+    for (rel, expected) in [
+        ("==", false),
+        ("!=", true),
+        ("<", true),
+        ("<=", true),
+        (">", false),
+        (">=", false),
+    ] {
+        for (lhs, rhs, chosen) in [
+            (-7, 3, expected),
+            (-7, -7, matches!(rel, "==" | "<=" | ">=")),
+            (
+                3,
+                -7,
+                match rel {
+                    "==" => false,
+                    "!=" => true,
+                    "<" | "<=" => false,
+                    _ => true,
+                },
+            ),
+        ] {
+            let code = format!(
+                "int main() {{ if ({lhs} {rel} {rhs}) {{ return 11; }} else {{ return 22; }} }}"
+            );
+            cases.push((lower(&code).unwrap(), Some(if chosen { 11 } else { 22 })));
+        }
+    }
+    for (src, expected) in [
+        ("int main() { if (1 == 1) { return 49; } else { return 9223372036854775807 + 1; } }", Some(49)),
+        ("int main() { if (0 != 0) { return 9223372036854775807 + 1; } else { return 42; } }", Some(42)),
+        ("int main() { if (9223372036854775807 + 1 < 0) { return 1; } else { return 0; } }", None),
+        ("int main() { int shared = -7; if (shared < 0) { return square(shared); } else { return 0; } } int square(int x) { return x * x; }", Some(49)),
+        ("int main() { if (1 <= 1) { return explode(9223372036854775807); } else { return 0; } } int explode(int x) { return x + 1; }", None),
+        ("int main() { if (1 < 1) { return explode(9223372036854775807); } else { return 77; } } int explode(int x) { return x + 1; }", Some(77)),
+    ] { cases.push((lower(src).unwrap(), expected)); }
     for (module, expected) in cases {
         for (target, ext, compiler, flags) in [
             (

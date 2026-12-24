@@ -10,7 +10,7 @@ import struct
 import sys
 from pathlib import Path
 
-PROFILE = "dur3-leaf-checked-macho-arm64-v2"
+PROFILE = "dur3-leaf-checked-macho-arm64-v3"
 MASK = 2**64 - 1
 MAX_OBJECT = 16 * 1024 * 1024
 MAX_IR = 262144
@@ -136,10 +136,11 @@ def target(ir, name):
         require(depth==1 and i<len(lines), "invalid or unterminated IR function")
         i+=1
         if h[1]==name:
-            arithmetic = len(params)==2 and body in (["arg 0","arg 1","add"],["arg 0","arg 1","sub"])
-            require((len(params)<=7 and num==1) or arithmetic,
-                    "only single-op leaves or two-argument checked add/sub supported")
-            found=len(params),(body[2],0,1) if arithmetic else expr,span
+            arithmetic = len(params)==2 and body in (["arg 0","arg 1","add"],["arg 0","arg 1","sub"],["arg 0","arg 1","mul"])
+            negate = len(params)==1 and body==["arg 0","neg"]
+            require((len(params)<=7 and num==1) or arithmetic or negate,
+                    "only single-op leaves or direct checked add/sub/mul/neg supported")
+            found=len(params),(body[2],0,1) if arithmetic else ("neg",0) if negate else expr,span
     require(has_main and found, "missing main or requested function")
     return found
 
@@ -147,17 +148,32 @@ def target(ir, name):
 def verify_checked_binary(code, count, expected):
     # This is intentionally a complete, exact control-flow template, not
     # a search for selected instruction bytes in a potentially unsafe body.
-    require(count==2 and expected in (("add",0,1),("sub",0,1)),
-            "unsupported checked expression")
+    require((count==2 and expected in (("add",0,1),("sub",0,1),("mul",0,1)))
+            or (count==1 and expected==("neg",0)), "unsupported checked expression")
     # ADDS/SUBS X8,X0,X1 (64-bit): low 64 bits result, V set iff signed
     # mathematical result out of [-2**63, 2**63-1]. B.VC branches exactly
     # to offset 16 when V==0. V==1 path writes only W0=1 then returns.
     # V==0 path sets W0=0, stores X8 at unmodified X2, returns.
     # No other registers or memory touched apart from volatile flags/X8/X0.
     # AAPCS64 does not preserve NZCV across ordinary function boundaries.
-    arithmetic=0xab010008 if expected[0]=="add" else 0xeb010008
-    pattern=(arithmetic,0x54000067,0x52800020,0xd65f03c0,
-             0x2a1f03e0,0xf9000048,0xd65f03c0)
+    if expected[0]=="neg":
+        # NEGS X8,X0 = SUBS X8,XZR,X0. V=1 iff x0==INT64_MIN.
+        # Same two paths as SUB, but the output address is X1.
+        pattern=(0xeb0003e8,0x54000067,0x52800020,0xd65f03c0,
+                 0x2a1f03e0,0xf9000028,0xd65f03c0)
+    elif expected[0]=="mul":
+        # MUL X8,X0,X1 and SMULH X9,X0,X1 are the low and high
+        # halves of the exact signed 128-bit product respectively.
+        # CMP X9,X8,ASR #63: Z iff high half equals sign-extension
+        # of low half, precisely the signed 64-bit representability test.
+        # B.EQ from byte 12 to byte 24; otherwise no-store status 1.
+        # Only X0/X8/X9, NZCV and success output may change.
+        pattern=(0x9b017c08,0x9b417c09,0xeb88fd3f,0x54000060,
+                 0x52800020,0xd65f03c0,0x2a1f03e0,0xf9000048,0xd65f03c0)
+    else:
+        arithmetic=0xab010008 if expected[0]=="add" else 0xeb010008
+        pattern=(arithmetic,0x54000067,0x52800020,0xd65f03c0,
+                 0x2a1f03e0,0xf9000048,0xd65f03c0)
     for i,word in enumerate(pattern):
         offset=4*i
         require(offset+4<=len(code), "checked arithmetic path truncated",offset)
@@ -168,7 +184,7 @@ def verify_checked_binary(code, count, expected):
 
 
 def verify(code, count, expected):
-    if expected[0] in ("add","sub"):
+    if expected[0] in ("add","sub","neg","mul"):
         return verify_checked_binary(code,count,expected)
     regs = {i:("arg",i) for i in range(count)}
     regs[count] = ("out",)
@@ -242,7 +258,7 @@ def check(ir, obj, name, source=None):
         code,base=function_bytes(obj,name)
         size=verify(code,count,expected)
         r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size,
-                 proof_kind="checked-"+expected[0] if expected[0] in ("add","sub") else "copy-or-constant")
+                 proof_kind="checked-"+expected[0] if expected[0] in ("add","sub","neg","mul") else "copy-or-constant")
     except (Unknown,UnicodeError) as e:
         r["reason"]=str(e)
         if getattr(e,'offset',None) is not None:

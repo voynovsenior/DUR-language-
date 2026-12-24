@@ -24,9 +24,9 @@ int main() {
 - [Codex instructions](AGENTS.md)
 - [License](LICENSE)
 
-## DUR 3.0 Genesis — experimental IR1 / IR2
+## DUR 3.0 Genesis — experimental IR1 / IR2 / IR3
 
-This development branch starts from DUR 2.1.5-dev without replacing its VM, compiler or release labels. [Genesis roadmap and limits (Russian)](docs/DUR-3.0-GENESIS-RU.md) · [First checkpoint evidence](docs/GENESIS-FIRST-SLICE-EVIDENCE.md). IR1 admits checked signed `int64`, parameters/constants and `+`, `-`, `*`, unary `-` in one return expression per function. IR2 adds immutable signed-integer locals and bounded acyclic direct calls. Both reject unsupported constructs. [IR2 evidence](docs/GENESIS-IR2-EVIDENCE.md).
+This development branch starts from DUR 2.1.5-dev without replacing its VM, compiler or release labels. [Genesis roadmap and limits (Russian)](docs/DUR-3.0-GENESIS-RU.md) · [First checkpoint evidence](docs/GENESIS-FIRST-SLICE-EVIDENCE.md). IR1 admits checked signed `int64`, parameters/constants and `+`, `-`, `*`, unary `-` in one return expression per function. IR2 adds immutable signed-integer locals and bounded acyclic direct calls. IR3 adds one terminal lazy conditional and six signed comparisons. All profiles reject unsupported constructs. [IR2 evidence](docs/GENESIS-IR2-EVIDENCE.md) · [IR3 evidence](docs/GENESIS-IR3-EVIDENCE.md).
 
 ```sh
 cargo build --locked --bin dur-genesis --bin dur
@@ -39,7 +39,7 @@ rustc --edition 2021 demo.rs -o demo-rs && ./demo-rs
 ./target/debug/dur-genesis llvm examples/genesis/morph_demo.dur --target arm64-macos --out demo.ll
 ```
 
-Both IR1 example exports print `42`. The [IR2 calls example](examples/genesis/calls_demo.dur) prints `49`; use `dur-genesis check` and `capabilities` to inspect admission and implemented scope. [Trinity differential checks](tools/genesis/TRINITY.md) compare tested inputs and reject demonstrated mismatches; [Sentinel](tools/genesis/sentinel/README.md) independently verifies only an intentionally narrow ARM64 leaf-instruction subset (copy/constant and direct checked ADD/SUB patterns). Anything outside the model is **unverified**, not certified. Apple Silicon object generation on Linux is not a native M5 run. General import, Live Morph, full Sentinel, Shield, AI, Studio 3.0 and complete DURchain remain roadmap goals.
+Both IR1 example exports print `42`. The [IR2 calls example](examples/genesis/calls_demo.dur) prints `49` and [IR3 branch example](examples/genesis/branch_demo.dur) prints `42`; conditionally untaken operations are not executed. Use `dur-genesis check` and `capabilities` to inspect admission and implemented scope. [Trinity differential checks](tools/genesis/TRINITY.md) compare tested inputs and reject demonstrated mismatches; [Sentinel](tools/genesis/sentinel/README.md) independently verifies only an intentionally narrow ARM64 leaf-instruction subset (copy/constant and direct checked ADD/SUB/NEG/MUL patterns). Anything outside the model is **unverified**, not certified. Apple Silicon object generation on Linux is not a native M5 run. General import, Live Morph, full Sentinel, Shield, AI, Studio 3.0 and complete DURchain remain roadmap goals.
 
 ## Try the existing alpha
 ```sh

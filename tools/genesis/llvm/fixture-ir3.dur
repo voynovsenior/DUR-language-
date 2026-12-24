@@ -1,0 +1,11 @@
+int square(int a) { return a * a; }
+int equal(int a, int b) { if (a == b) { return 11; } else { return 12; } }
+int unequal(int a, int b) { if (a != b) { return 11; } else { return 12; } }
+int less(int a, int b) { if (a < b) { return 11; } else { return 12; } }
+int less_equal(int a, int b) { if (a <= b) { return 11; } else { return 12; } }
+int greater(int a, int b) { if (a > b) { return 11; } else { return 12; } }
+int greater_equal(int a, int b) { if (a >= b) { return 11; } else { return 12; } }
+int lazy(int a, int b) { if (a < b) { return square(a); } else { return square(b); } }
+int condtrap(int a, int b) { if (square(a) > b) { return 42; } else { return 0; } }
+int bindbranch(int a, int b) { int x = a+b; if (x != 0) { return x; } else { return b; } }
+int main() { if (7 > 6) { return square(7); } else { return square(3037000500); } }

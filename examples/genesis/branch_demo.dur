@@ -1,0 +1,9 @@
+// DUR Genesis IR3: the untaken branch must not execute.
+int guarded(int x) {
+    if (x == 0) {
+        return 42;
+    } else {
+        return x * 9223372036854775807;
+    }
+}
+int main() { return guarded(0); }

@@ -145,3 +145,41 @@ class Sentinel(unittest.TestCase):
         for size in range(len(code)):
             with self.assertRaises(s.Unknown):
                 s.verify(code[:size],2,('add',0,1))
+    def test_neg_mul_checked_arithmetic_real_llvm(self):
+        d=Path(__file__).parent/'fixtures'
+        ir=(d/'checked-neg-mul.durir').read_bytes()
+        src=(d/'checked-neg-mul.dur').read_bytes()
+        obj=base64.b64decode((d/'checked-neg-mul.macho.b64').read_bytes())
+        for name,size,kind in (('negate',28,'neg'),('product',36,'mul')):
+            r=s.check(ir,obj,name,src)
+            self.assertEqual((r['status'],r.get('checked_bytes'),r.get('proof_kind')),
+                             ('VERIFIED_LEAF',size,'checked-'+kind))
+            self.assertEqual(r['object_sha256'],'2384d6040d11d405d8f5d6cf4c328bc96e4ac6ffcc4a323cc3b2219097706000')
+    def test_neg_mul_every_instruction_bit(self):
+        d=Path(__file__).parent/'fixtures'
+        ir=(d/'checked-neg-mul.durir').read_bytes()
+        obj=base64.b64decode((d/'checked-neg-mul.macho.b64').read_bytes())
+        for name,size in (('negate',28),('product',36)):
+            _,base=s.function_bytes(obj,name)
+            for bit in range(size*8):
+                bad=bytearray(obj)
+                bad[base+bit//8]^=1<<(bit%8)
+                r=s.check(ir,bad,name)
+                self.assertEqual((r['status'],r.get('instruction_offset')),
+                                 ('UNVERIFIED',bit//32*4))
+    def test_neg_mul_changed_ir_and_ir3(self):
+        d=Path(__file__).parent/'fixtures'
+        ir=(d/'checked-neg-mul.durir').read_bytes()
+        obj=base64.b64decode((d/'checked-neg-mul.macho.b64').read_bytes())
+        for bad,name in ((ir.replace(b'\nneg\n',b'\nneg\nneg\n'),'negate'),
+                         (ir.replace(b'\nmul\n',b'\nsub\n'),'product'),
+                         (ir.replace(b'DURIR 1',b'DURIR 3'),'negate')):
+            self.assertEqual(s.check(bad,obj,name)['status'],'UNVERIFIED')
+    def test_neg_mul_truncated_paths(self):
+        d=Path(__file__).parent/'fixtures'
+        obj=base64.b64decode((d/'checked-neg-mul.macho.b64').read_bytes())
+        for name,count,expr,size in (('negate',1,('neg',0),28),('product',2,('mul',0,1),36)):
+            code,_=s.function_bytes(obj,name)
+            for n in range(size):
+                with self.assertRaises(s.Unknown):
+                    s.verify(code[:n],count,expr)

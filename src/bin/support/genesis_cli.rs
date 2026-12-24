@@ -62,14 +62,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         x => (x, None),
     };
     let text = match argv {
-        ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1/IR2 experimental)\n".to_owned(),
+        ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1/IR2/IR3 experimental)\n".to_owned(),
         ["--help" | "-h"] if out.is_none() => format!("{USAGE}\n"),
         ["check", input] if out.is_none() => {
             let module = load(input)?;
             let encoded = module.encode();
             format!("OK {} ({} functions; no machine certification)\n", encoded.lines().next().ok_or("missing IR profile")?, module.functions.len())
         }
-        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg","export":["c","rust"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
+        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg; signed comparison and one terminal lazy conditional","export":["c","rust"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
         ["ir", input] => load(input)?.encode(),
         ["convert", input, "--to", target @ ("c" | "rust")] => {
             genesis_morph::emit(&load(input)?, target)?

@@ -184,8 +184,14 @@ def dvm_observe(dvm, wd, rows, info):
     info['status'] = 'mismatch' if info['mismatched'] else 'passed'
 
 
-def run_checks(binary, cc, rustc, mutate=False, dvm=None, *, phase2=False):
-    if phase2:
+def run_checks(binary, cc, rustc, mutate=False, dvm=None, *, phase2=False, phase3=False):
+    if phase3:
+        if dvm:
+            raise ValueError("IR3 fixture DVM execution not supported; run IR1 separately")
+        import trinity_ir3 as ir3
+        cases = ir3.fixtures()
+        dur_source = ir3.source(mutate)
+    elif phase2:
         if dvm:
             raise ValueError("IR2 fixture DVM execution not supported; run IR1 separately")
         import trinity_ir2 as ir2
@@ -206,7 +212,12 @@ def run_checks(binary, cc, rustc, mutate=False, dvm=None, *, phase2=False):
                              'negative_control': 'reverse operands of difference only' if mutate else None},
               'machine': {'system': platform.system(), 'arch': platform.machine()},
               'targets': {}, 'rows': results, 'errors': {}, 'counts': {}}
-    if phase2:
+    if phase3:
+        result['schema'] = 'dur.trinity.scalar.v3'
+        result['profile'] += ', immutable locals, acyclic user calls, single signed compare and lazy branch'
+        result['provenance']['negative_control'] = 'reverse signed comparison operands and swap branch arms' if mutate else None
+        result['dvm_exclusion'] = 'IR3 branch profile not executed on DVM; use IR1 report independently'
+    elif phase2:
         result['schema'] = 'dur.trinity.scalar.v2'
         result['profile'] += ', immutable locals, acyclic user calls'
         result['provenance']['strategy'] += '; explicit square(7) probe'
@@ -240,9 +251,9 @@ def run_checks(binary, cc, rustc, mutate=False, dvm=None, *, phase2=False):
                 info['status'] = 'mismatch' if info['mismatched'] else 'passed'
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 result['errors'][target] = str(exc)
-        if phase2:
+        if phase2 or phase3:
             try:
-                result['negative_fixtures'] = ir2.check_rejections(binary, wd)
+                result['negative_fixtures'] = (ir3 if phase3 else ir2).check_rejections(binary, wd)
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 result['errors']['malformed'] = str(exc)
         if dvm:
@@ -254,7 +265,7 @@ def run_checks(binary, cc, rustc, mutate=False, dvm=None, *, phase2=False):
     result['counts'] = {'fixtures': len(results), 'observations': sum(t['tested'] for t in result['targets'].values()),
                         'mismatches': sum(t['mismatched'] for t in result['targets'].values())}
     rejected = result.get('negative_fixtures', [])
-    if phase2:
+    if phase2 or phase3:
         result['counts']['rejection_checks'] = len(rejected)
         result['counts']['unexpected_accepts'] = sum(not r['rejected'] for r in rejected)
     if result['counts']['mismatches'] or any(not r['rejected'] for r in rejected):
@@ -272,10 +283,15 @@ def main():
     p.add_argument('--dvm', type=Path, help='also cross-check each vector on the original DUR2 VM (dur CLI)')
     p.add_argument('--negative-control', action='store_true', help='mutate sub operands, expect mismatch/exit 1')
     p.add_argument('--ir2', action='store_true', help='test immutable locals and calls (without DUR2 VM)')
+    p.add_argument('--ir3', action='store_true', help='test signed comparisons and lazy branch (without DUR2 VM)')
     a = p.parse_args()
+    if a.ir2 and a.ir3:
+        p.error('--ir2 and --ir3 are mutually exclusive')
+    if a.ir3 and a.dvm:
+        p.error('--ir3 cannot be used with --dvm')
     if a.ir2 and a.dvm:
         p.error('--ir2 cannot be used with --dvm')
-    report = run_checks(str(a.dur.resolve()), a.cc, a.rustc, a.negative_control, str(a.dvm.resolve()) if a.dvm else None, phase2=a.ir2)
+    report = run_checks(str(a.dur.resolve()), a.cc, a.rustc, a.negative_control, str(a.dvm.resolve()) if a.dvm else None, phase2=a.ir2, phase3=a.ir3)
     a.report.write_text(json.dumps(report, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
     print(report['status'], report['counts'], '->', a.report)
     for key, message in report['errors'].items():

@@ -43,3 +43,15 @@ fn initialized_locals_and_checked_calls() {
     assert!(ir.contains("load i64, ptr %callout"));
     assert!(ir.contains("overflow:\n  ret i32 1"));
 }
+
+#[test]
+fn signed_lazy_conditional_returns() {
+    let source = include_str!("../tools/genesis/llvm/fixture-ir3.dur");
+    let module = genesis::lower(source).unwrap();
+    let ir = genesis_llvm::emit(&module, "arm64-macos").unwrap();
+    for pred in ["eq", "ne", "slt", "sle", "sgt", "sge"] {
+        assert!(ir.contains(&format!("icmp {pred} i64")));
+    }
+    assert!(ir.contains("label %then"));
+    assert!(ir.contains("label %else"));
+}

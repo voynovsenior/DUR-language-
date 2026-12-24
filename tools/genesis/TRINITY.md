@@ -41,3 +41,20 @@ separate function. Seven malformed programs and four canonical-wire mutations ar
 with no output file. IR2 results compare actual compiled C and Rust only; no
 IR2 DVM support is asserted. Because Morph exposes only the resulting i64 or
 overflow tag, this harness does not compare the first trap's machine location.
+
+## IR3: signed comparisons and lazy terminal branches
+
+```sh
+python3 tools/genesis/test_trinity_ir3.py
+python3 tools/genesis/trinity.py --dur target/debug/dur-genesis --ir3 --report trinity-ir3.json
+python3 tools/genesis/trinity.py --dur target/debug/dur-genesis --ir3 --negative-control --report trinity-ir3-mutant.json
+```
+
+All six signed comparisons are exercised over identical Cartesian boundary
+inputs, including equality, opposite signs and the two i64 extremes. The
+source-level oracle evaluates both operands, then only the selected branch.
+Cases exercise selected/unselected overflowing calls, comparison operand
+overflow, common bindings, and calls to branching functions. Mutants reverse
+the signed less-than comparison and swap the return arms of an independent
+function. Eleven malformed source/wire cases are checked. DVM is excluded
+from this profile; no path completeness or formal proof is claimed.

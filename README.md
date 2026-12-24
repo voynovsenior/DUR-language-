@@ -59,6 +59,10 @@ python3 tools/genesis/time_machine.py show trace.json --at 0
 
 The reference executor returns `49` and bounded snapshots; Time Machine browses recorded snapshots, not the live native process. The Shield plan bounds pure-scalar resources and is not an OS sandbox. [Reference executor contract](docs/adr/0236-genesis-reference-executor.md).
 
+### Native development preview
+
+The branch-specific [Genesis native preview workflow](.github/workflows/genesis-preview.yml) builds and checks release-mode CLI ZIP artifacts on Apple Silicon and Linux x64; it does not publish releases or certify the machine code. See [Russian quickstart](docs/GENESIS-QUICKSTART-RU.md) and [preview CI contract](docs/GENESIS-PREVIEW-CI.md). An artifact is available only after the actual native job succeeds.
+
 ## Try the existing alpha
 ```sh
 cargo test

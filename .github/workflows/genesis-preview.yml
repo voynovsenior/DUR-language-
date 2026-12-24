@@ -1,0 +1,109 @@
+name: DUR 3.0 Genesis native development preview
+on:
+  push:
+    branches: [dev/dur-3.0-genesis]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: genesis-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Verify native preview (${{ matrix.platform }})
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macOS-arm64
+            host: aarch64-apple-darwin
+            machine: arm64
+          - os: ubuntu-latest
+            platform: Linux-x64
+            host: x86_64-unknown-linux-gnu
+            machine: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      GENESIS_PLATFORM: ${{ matrix.platform }}
+      EXPECTED_RUST_HOST: ${{ matrix.host }}
+      EXPECTED_MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain and check native architecture
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$EXPECTED_RUST_HOST"
+          test "$(rustc -vV | sed -n 's/^release: //p')" = "$RUSTUP_TOOLCHAIN"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc -vV
+          cargo --version
+      - name: Fetch locked compiler dependencies
+        run: cargo fetch --locked --target "$EXPECTED_RUST_HOST"
+      - name: Focused native Genesis tests
+        run: cargo test --locked --offline --test 'genesis_*'
+      - name: Strict Genesis lint
+        run: cargo clippy --locked --offline --bin dur-genesis --test 'genesis_*' -- -D warnings
+      - name: Build native development CLI
+        run: cargo build --locked --offline --release --bin dur-genesis
+      - name: Package unit tests and release CLI examples
+        run: |
+          python3 -m unittest discover -s tools/genesis -p 'test_*package.py'
+          python3 tools/genesis/preview_smoke.py --dur "$PWD/target/release/dur-genesis" --examples "$PWD/examples/genesis"
+      - name: Install LLVM 19 on native macOS
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          if ! brew list --versions llvm@19 >/dev/null 2>&1; then
+            brew install llvm@19
+          fi
+          echo "LLVM_BIN=$(brew --prefix llvm@19)/bin" >> "$GITHUB_ENV"
+      - name: Install LLVM 19 on native Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          if [ ! -x /usr/lib/llvm-19/bin/llc ] || [ ! -x /usr/lib/llvm-19/bin/opt ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends llvm-19
+          fi
+          echo "LLVM_BIN=/usr/lib/llvm-19/bin" >> "$GITHUB_ENV"
+      - name: Verify LLVM cross objects and run native checked-arithmetic probes
+        run: |
+          set -euo pipefail
+          "$LLVM_BIN/llc" --version
+          "$LLVM_BIN/llc" --version | grep -Eq 'LLVM version 19\.'
+          "$LLVM_BIN/opt" --version | grep -Eq 'LLVM version 19\.'
+          for smoke in smoke_ir4.py smoke_ir5.py; do
+            python3 "tools/genesis/llvm/$smoke" --dur "$PWD/target/release/dur-genesis" --llvm-bin "$LLVM_BIN"
+          done
+      - name: Build native ZIP
+        run: |
+          set -euo pipefail
+          python3 tools/genesis/package.py --binary target/release/dur-genesis \
+            --platform "$GENESIS_PLATFORM" --commit "$GITHUB_SHA" --out-dir dist
+      - name: Independently verify the exact distributable
+        run: |
+          set -euo pipefail
+          archive="DUR-Genesis-3.0.0-dev-${GENESIS_PLATFORM}.zip"
+          python3 tools/genesis/verify_package.py --archive "dist/$archive" \
+            --platform "$GENESIS_PLATFORM" --commit "$GITHUB_SHA" --checksum "dist/$archive.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: genesis-preview-${{ matrix.platform }}
+          path: |
+            dist/DUR-Genesis-3.0.0-dev-${{ matrix.platform }}.zip
+            dist/DUR-Genesis-3.0.0-dev-${{ matrix.platform }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

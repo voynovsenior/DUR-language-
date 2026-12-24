@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Qualify a trusted extracted Genesis preview CLI on a native runner.
+
+Requires Python 3, system C compiler and rustc. No LLVM installation, network,
+Cargo checkout, third-party packages, shell commands or external input code.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+DEFAULT_EXAMPLES = Path(__file__).resolve().parents[2] / 'examples' / 'genesis'
+EXAMPLES = (
+    ('morph_demo.dur', 1, 42),
+    ('calls_demo.dur', 2, 49),
+    ('branch_demo.dur', 3, 42),
+    ('nested_demo.dur', 4, 4),
+    ('divrem_demo.dur', 5, -32),
+)
+MIN = -(1 << 63)
+MAX = (1 << 63) - 1
+
+
+def require(condition, label):
+    if not condition:
+        raise ValueError(label)
+
+
+def cmd(argv, cwd):
+    proc = subprocess.run([str(x) for x in argv], cwd=cwd,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=90, check=False)
+    if proc.returncode:
+        raise ValueError(f'{Path(str(argv[0])).name} exited {proc.returncode}: '
+                         f'{proc.stderr.decode(errors="replace")[-1200:]}')
+    return proc.stdout
+
+
+def structural_ir(raw):
+    """Exclude function source spans only, retaining the header and operations."""
+    lines=[]
+    for line in raw.decode('ascii').splitlines():
+        if line.startswith('fn '):
+            words=line.split()
+            require(len(words)>=4 and all(s.isdigit() for s in words[2:4]),
+                    'invalid function spans')
+            line=' '.join(words[:2]+words[4:])
+        lines.append(line)
+    return lines
+
+
+def qualify(binary, examples, cc, rustc):
+    checks=[]
+    binary_sha=hashlib.sha256(binary.read_bytes()).hexdigest()
+    def record(label, passed=True):
+        require(passed, label)
+        checks.append(label)
+
+    with tempfile.TemporaryDirectory(prefix='dur-preview-smoke-') as tmp:
+        wd=Path(tmp)
+        def dur(*args):
+            return cmd([binary,*args],wd)
+        def vm(src, func='main', args=(), fuel=None, trace=None):
+            flags=['--function',func]
+            for a in args:
+                flags += ['--arg',str(a)]
+            if fuel is not None:
+                flags+=['--fuel',str(fuel)]
+            if trace is not None:
+                flags+=['--trace',str(trace)]
+            obs=json.loads(dur('run',src,*flags))
+            require(obs.get('profile')=='genesis-vm-v1','wrong VM profile')
+            return obs
+        def value(obs,want):
+            return obs.get('outcome')=='returned' and obs.get('value')==str(want)
+        def trapped(obs,kind):
+            return obs.get('outcome')=='trapped' and obs.get('trap',{}).get('kind')==kind
+
+        version=dur('--version').decode('ascii').strip()
+        record('version',version=='DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5 experimental)')
+        tools={'cc':cmd([cc,'--version'],wd).decode(errors='replace').splitlines()[0],
+               'rustc':cmd([rustc,'--version'],wd).decode(errors='replace').splitlines()[0],
+               'python':sys.version.split()[0]}
+        for fname,ir,want in EXAMPLES:
+            src=wd/fname
+            shutil.copyfile(examples/fname,src)
+            canonical=wd/(src.stem+'.durir')
+            raw=dur('ir',src)
+            expected_header=f'DURIR {ir} i64-checked'
+            record(f'IR{ir}:canonical_header',raw.splitlines()[0].decode('ascii')==expected_header)
+            canonical.write_bytes(raw)
+            for path,kind in [(src,'source'),(canonical,'wire')]:
+                record(f'IR{ir}:check_{kind}',dur('check',path).decode().startswith('OK '+expected_header+' '))
+                record(f'IR{ir}:vm_{kind}',value(vm(path),want))
+            recovered=wd/(src.stem+'-recovered.dur')
+            dur('recover',canonical,'--out',recovered)
+            record(f'IR{ir}:recovery_structure',structural_ir(dur('ir',recovered))==structural_ir(raw))
+            record(f'IR{ir}:recovered_value',value(vm(recovered),want))
+
+        nested='nested_demo.durir'
+        for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
+            record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))
+        divrem='divrem_demo.durir'
+        for x,y,q,r in [(-17,5,-3,-2),(17,-5,-3,2),(-17,-5,3,-2),(MIN,1,MIN,0)]:
+            record(f'quotient:{x}/{y}',value(vm(divrem,'quotient',(x,y)),q))
+            record(f'remainder:{x}%{y}',value(vm(divrem,'remainder',(x,y)),r))
+        for name in ['quotient','remainder']:
+            zero=vm(divrem,name,(1,0))
+            overflow=vm(divrem,name,(MIN,-1))
+            for obs,kind in [(zero,'division_by_zero'),(overflow,'overflow')]:
+                record(f'{name}:{kind}',trapped(obs,kind) and obs['trap']['function']==name)
+        full=vm(divrem,'quotient',(-17,5),fuel=3,trace=32)
+        record('fuel_and_trace',value(full,-3) and full['fuel_used']==3 and
+               [e['op'] for e in full['trace']]==['Arg(0)','Arg(0)','Arg(1)','Arg(1)','Div','Div'] and
+               full['trace_truncated'] is False)
+        record('deterministic_trace',full==vm(divrem,'quotient',(-17,5),fuel=3,trace=32))
+        short=vm(divrem,'quotient',(-17,5),fuel=2,trace=32)
+        record('fuel_exhausted',trapped(short,'fuel_exhausted') and short['fuel_used']==2)
+        capped=vm(divrem,'quotient',(-17,5),fuel=3,trace=2)
+        record('trace_prefix',value(capped,-3) and capped['trace_truncated'] is True and
+               capped['trace']==full['trace'][:2])
+
+        fixture=wd/'generated-lazy.dur'
+        fixture.write_text('int test(int x) { if (x != 0) { return 73; } else { return 1 / x; } }\n'
+                           'int main() { return test(1); }\n',encoding='ascii')
+        record('generated_lazy',value(vm(fixture),73) and
+               trapped(vm(fixture,'test',(0,)),'division_by_zero'))
+        ordering=wd/'generated-order.dur'
+        ordering.write_text('int before(int x) { return (1 / 0) + (x + 1); }\n'
+                            'int after(int x) { return (x + 1) + (1 / 0); }\n'
+                            'int main() { return 0; }\n',encoding='ascii')
+        record('first_error_zero',trapped(vm(ordering,'before',(MAX,)),'division_by_zero'))
+        record('first_error_overflow',trapped(vm(ordering,'after',(MAX,)),'overflow'))
+
+        for lang,ext in [('c','c'),('rust','rs')]:
+            src=wd/('imported-input.'+ext)
+            shutil.copyfile(examples/'import'/('square.'+ext),src)
+            imported=wd/('imported-'+lang+'.dur')
+            dur('import-source',src,'--from',lang,'--out',imported)
+            record('source_import_'+lang,value(vm(imported),49) and value(vm(imported,'square',(-7,)),49))
+            canonical=wd/('imported-'+lang+'.durir')
+            canonical.write_bytes(dur('ir',imported))
+            restored=wd/('imported-'+lang+'-recovered.dur')
+            dur('recover',canonical,'--out',restored)
+            record('import_recovery_'+lang,structural_ir(dur('ir',restored))==
+                   structural_ir(canonical.read_bytes()) and value(vm(restored),49))
+
+        # Native executables are generated exclusively from shipped demo data
+        # and the release compiler. Each target must produce the exact decimal.
+        for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32)]:
+            for lang,ext in [('c','c'),('rust','rs'),('python','py')]:
+                emitted=wd/(Path(src).stem+'.'+ext)
+                dur('convert',src,'--to',lang,'--out',emitted)
+                if lang=='python':
+                    output=cmd([sys.executable,'-I','-B',emitted],wd)
+                else:
+                    # .exe is unnecessary on Unix and both paths use a native filename.
+                    exe=wd/(emitted.stem+'-'+lang+('.exe' if sys.platform=='win32' else ''))
+                    flags=['-std=c11','-O2'] if lang=='c' else ['--edition=2021','-O']
+                    cmd([cc if lang=='c' else rustc,*flags,emitted,'-o',exe],wd)
+                    output=cmd([exe],wd)
+                record(f'native:{src}:{lang}',output.decode('ascii').strip()==str(want))
+        record('binary_unchanged',hashlib.sha256(binary.read_bytes()).hexdigest()==binary_sha)
+        return {'passed':True,'checks':len(checks),'details':checks,'version':version,
+                'binary_sha256':binary_sha,
+                'host':platform.system()+' '+platform.machine(),'tools':tools}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dur',type=Path,required=True)
+    parser.add_argument('--examples',type=Path,default=DEFAULT_EXAMPLES)
+    parser.add_argument('--cc',default='cc')
+    parser.add_argument('--rustc',default='rustc')
+    parser.add_argument('--report',type=Path)
+    args=parser.parse_args()
+    try:
+        result=qualify(args.dur.resolve(strict=True),args.examples.resolve(strict=True),args.cc,args.rustc)
+    except (ValueError,OSError,subprocess.SubprocessError,KeyError) as exc:
+        result={'passed':False,'error':str(exc)}
+    output=json.dumps(result,indent=2,sort_keys=True)+'\n'
+    if args.report:
+        args.report.write_text(output,encoding='utf-8')
+    print(output,end='')
+    return 0 if result['passed'] else 1
+
+
+if __name__=='__main__':
+    sys.exit(main())

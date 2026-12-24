@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Verify then execute a trusted local Genesis release package on its native host.
+
+The manifest is an integrity inventory, NOT a signature or source provenance.
+Use only an authorized build or a checksum obtained through a trusted channel.
+"""
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path
+import platform
+import re
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parents[2]
+BIN = "bin/dur-genesis"
+EXAMPLES = {
+    "morph_demo": (1,42), "calls_demo": (2,49), "branch_demo": (3,42),
+    "nested_demo": (4,4), "divrem_demo": (5,-32),
+}
+BASE = "examples/genesis/"
+PAYLOAD = {BIN,"LICENSE","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs",
+           *(BASE+n+".dur" for n in EXAMPLES)}
+LIMIT = 128*1024*1024
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def require(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def unique_object(items):
+    result = {}
+    for key,value in items:
+        require(key not in result, f"duplicate JSON key {key}")
+        result[key]=value
+    return result
+
+
+def binary_platform(data, target):
+    if target=="Linux-x64":
+        require(len(data)>=64 and data[:7]==b"\x7fELF\x02\x01\x01","not a 64-bit little-endian ELF")
+        kind, arch, version = struct.unpack_from("<HHI",data,16)
+        phoff=struct.unpack_from("<Q",data,32)[0]
+        ehsize, phsize, phnum=struct.unpack_from("<HHH",data,52)
+        require(kind in (2,3) and arch==62 and version==1 and ehsize==64 and phsize==56 and
+                phnum>0 and phoff>=64 and phoff+phsize*phnum<=len(data),"not a Linux x86-64 ELF executable")
+    elif target=="macOS-arm64":
+        require(len(data)>=32 and data[:4]==b"\xcf\xfa\xed\xfe","not a thin little-endian Mach-O")
+        arch,_,kind,ncmds,cmdsize=struct.unpack_from("<IIIII",data,4)
+        require(arch==0x100000c and kind==2 and ncmds>0 and
+                cmdsize>=8*ncmds and 32+cmdsize<=len(data),"not an ARM64 Mach-O executable")
+    else:
+        raise ValueError("unsupported platform")
+
+def inspect(archive,target,commit,expected_checksum=None):
+    require(SHA.fullmatch(commit),"expected commit is not a full lowercase SHA")
+    st=archive.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_size<=LIMIT,"archive is not a bounded regular file")
+    with archive.open("rb") as f:
+        snapshot=f.read(LIMIT+1)
+    require(len(snapshot)==st.st_size,"archive changed while reading")
+    if expected_checksum:
+        with expected_checksum.open("rb") as f:
+            wanted=f.read(4096)
+        require(wanted==f"{sha(snapshot)}  {archive.name}\n".encode("ascii"),"archive checksum mismatch")
+    with zipfile.ZipFile(io.BytesIO(snapshot)) as z:
+        records=z.infolist()
+        require(len(records)==len(PAYLOAD)+1,"wrong member count")
+        names=set()
+        payload={}
+        for rec in records:
+            name=rec.filename
+            require(rec.orig_filename==name and name in PAYLOAD|{"MANIFEST.json"} and name not in names,
+                    f"unexpected, noncanonical or duplicate path: {name!r}")
+            names.add(name)
+            mode=(0o755 if name==BIN else 0o644)|stat.S_IFREG
+            require(rec.create_system==3 and rec.external_attr>>16==mode and not rec.is_dir(),
+                    f"wrong type or permissions: {name}")
+            require(rec.date_time==(1980,1,1,0,0,0),"unexpected ZIP timestamp")
+            require(not (rec.flag_bits&1) and rec.compress_type==zipfile.ZIP_STORED,
+                    f"unsupported ZIP member: {name}")
+            require(0<rec.file_size<=(LIMIT if name==BIN else 2*1024*1024),f"invalid member size: {name}")
+            with z.open(rec) as f:
+                data=f.read(rec.file_size+1)
+            require(len(data)==rec.file_size,"ZIP size mismatch")
+            payload[name]=data
+        require(names==PAYLOAD|{"MANIFEST.json"},"incomplete package")
+    manifest=json.loads(payload.pop("MANIFEST.json"),object_pairs_hook=unique_object)
+    require(isinstance(manifest,dict) and set(manifest)=={"schema","version","platform","commit","files"},"unexpected manifest fields")
+    require(manifest["schema"]=="dur-genesis-package-v1" and manifest["version"]=="3.0.0-dev",
+            "wrong package schema or version")
+    require(manifest["platform"]==target and manifest["commit"]==commit,"wrong platform or commit")
+    require(isinstance(manifest["files"],dict) and set(manifest["files"])==PAYLOAD,"manifest inventory mismatch")
+    for name,value in payload.items():
+        rec=manifest["files"][name]
+        require(isinstance(rec,dict) and set(rec)=={"size","sha256"} and type(rec["size"]) is int and
+                rec["size"]==len(value) and rec["sha256"]==sha(value),f"manifest hash/size mismatch: {name}")
+    binary_platform(payload[BIN],target)
+    # Only checked-in examples and timeline script are used as execution inputs.
+    for name,data in payload.items():
+        if name.startswith(BASE) or name=="tools/genesis/time_machine.py":
+            require((HERE/name).read_bytes()==data,f"trusted fixture differs from checkout: {name}")
+    return payload
+
+
+def host_matches(target):
+    host=(platform.system(),platform.machine().lower())
+    return ((target=="Linux-x64" and host in (("Linux","x86_64"),("Linux","amd64"))) or
+            (target=="macOS-arm64" and host==("Darwin","arm64")))
+
+
+def smoke(data,target):
+    require(host_matches(target),f"native host does not match {target}")
+    n=0
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        for name,value in data.items():
+            dest=root/name
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            dest.write_bytes(value)
+            dest.chmod(0o755 if name==BIN else 0o644)
+        cli=root/BIN
+        def run(*args,exe=cli,code=0):
+            p=subprocess.run([exe,*args],cwd=root,capture_output=True,timeout=60)
+            require(p.returncode==code,f"failed {args}: {p.returncode} {p.stderr[:500]!r}")
+            return p.stdout
+        def check(ok,msg):
+            nonlocal n
+            require(ok,msg)
+            n+=1
+        check(b"3.0.0-dev" in run("--version"),"compiler version")
+        caps=json.loads(run("capabilities"))
+        check("DURIR 5 i64-checked" in caps["formats"],"IR5 capability")
+        for stage,(version,result) in EXAMPLES.items():
+            source=root/BASE/(stage+".dur")
+            wire=run("ir",source)
+            check(wire.startswith(f"DURIR {version} ".encode()),"canonical profile")
+            check(json.loads(run("run",source))["value"]==str(result),"VM value")
+            for lang,suffix,compiler in [("c","c","cc"),("rust","rs","rustc"),("python","py",None)]:
+                dest=root/f"{stage}-{lang}.{suffix}"
+                run("convert",source,"--to",lang,"--out",dest)
+                native=root/f"{stage}-{lang}"
+                if compiler:
+                    extra = ["--crate-name","genesis_smoke"] if lang=="rust" else ["-std=c11"]
+                    run(dest,*extra,"-o",native,exe=compiler)
+                    result_text=run(exe=native)
+                else:
+                    result_text=run(dest,exe=sys.executable)
+                check(result_text==f"{result}\n".encode(),f"native {lang} {stage}")
+        for lang,suffix in [("c","c"),("rust","rs")]:
+            dest=root/f"recovered-{lang}.dur"
+            run("import-source",root/BASE/"import"/f"square.{suffix}","--from",lang,"--out",dest)
+            check(json.loads(run("run",dest))["value"]=="49",f"{lang} import")
+        source=root/BASE/"divrem_demo.dur"
+        for fn in ("quotient","remainder"):
+            for a,b,kind in [("7","0","division_by_zero"),("-9223372036854775808","-1","overflow")]:
+                trace=run("run",source,"--function",fn,"--arg",a,"--arg",b,"--trace","16")
+                report=json.loads(trace)
+                check(report["outcome"]=="trapped" and report["trap"]["kind"]==kind,f"{fn}: {kind}")
+                path=root/"trace.json"; path.write_bytes(trace)
+                check(b"event 4 |" in run(root/"tools/genesis/time_machine.py","show",path,"--at","4",exe=sys.executable),"timeline trap")
+        shield=json.loads(run("shield",source))
+        check(shield["max_fuel"]>=json.loads(run("run",source))["fuel_used"],"Shield static bound")
+    return n
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--archive",required=True,type=Path)
+    p.add_argument("--platform",required=True,choices=["macOS-arm64","Linux-x64"])
+    p.add_argument("--commit",required=True)
+    p.add_argument("--checksum",type=Path)
+    opt=p.parse_args()
+    try:
+        data=inspect(opt.archive,opt.platform,opt.commit,opt.checksum)
+        checks=smoke(data,opt.platform)
+    except (ValueError,OSError,zipfile.BadZipFile,subprocess.SubprocessError,KeyError,TypeError) as e:
+        print(f"package verification failed: {e}",file=sys.stderr)
+        return 1
+    print(json.dumps({"result":"passed","platform":opt.platform,"commit":opt.commit,
+                      "members":len(data)+1,"smoke_checks":checks,"native_host":True,
+                      "scope":"package integrity and shipped profile smoke; no machine certification"},sort_keys=True))
+    return 0
+
+if __name__=="__main__":
+    sys.exit(main())

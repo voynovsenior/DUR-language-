@@ -1,0 +1,211 @@
+# DUR 3.0 Genesis — быстрый старт
+
+**Предварительная экспериментальная CLI-сборка 3.0.0-dev, IR1–IR5.**
+Это новое ограниченное ядро Genesis, а не стабильный релиз DUR 3.0. Оно не
+устанавливает DUR Studio, не заменяет установленные DUR 2.x и не подтверждает
+совместимость со всеми прежними программами.
+
+## 1. Запуск на MacBook M5
+
+Архив для Apple Silicon (M1–M5):
+`DUR-Genesis-3.0.0-dev-macOS-arm64.zip`.
+Для Linux на x86-64: `DUR-Genesis-3.0.0-dev-Linux-x64.zip`.
+Скачайте архив для своей архитектуры и соответствующий файл `.zip.sha256`
+из одного релиза. В Терминале перейдите в папку загрузок:
+
+```sh
+cd ~/Downloads
+shasum -a 256 -c DUR-Genesis-3.0.0-dev-macOS-arm64.zip.sha256
+```
+
+В Linux вместо этого можно выполнить:
+
+```sh
+sha256sum -c DUR-Genesis-3.0.0-dev-Linux-x64.zip.sha256
+```
+
+Результат должен содержать `OK`. При несовпадении не запускайте файл.
+SHA-256 проверяет соответствие опубликованной контрольной сумме, но не
+заменяет доверенную подпись разработчика.
+
+Распакуйте архив в **новую пустую папку**, не поверх установленного проекта.
+Например, для macOS:
+
+```sh
+mkdir ~/Downloads/dur-genesis-preview && \
+  unzip -n DUR-Genesis-3.0.0-dev-macOS-arm64.zip -d ~/Downloads/dur-genesis-preview && \
+  cd ~/Downloads/dur-genesis-preview
+file bin/dur-genesis
+./bin/dur-genesis --version
+./bin/dur-genesis capabilities
+```
+
+Если папка уже существует, выберите новое имя и не продолжайте поверх
+старого содержимого. Для Linux используйте имя своего архива. Команда
+`file` должна показать Mach-O arm64 на Mac, ELF x86-64 на Linux.
+В `MANIFEST.json` указан состав
+конкретной сборки. Инструмент не требует установки в системные каталоги,
+доступа администратора, ключа API или подключения к сети.
+Версия должна сообщить `3.0.0-dev`, а capabilities — экспериментальный
+профиль. Нативная проверка непосредственно на MacBook M5 остаётся
+отдельным этапом. Если Mac заблокирует запуск, изучите предупреждение и сведения
+о происхождении файла. Сборка не обещает нотариальную проверку Apple;
+не отключайте Gatekeeper и не снимайте защитные атрибуты. При отсутствии
+достаточных оснований доверять файлу оставьте его закрытым. Самостоятельная
+сборка из проверенного исходного кода остаётся альтернативой.
+
+## 2. Первая программа: целочисленная арифметика
+
+В архиве есть `examples/genesis/divrem_demo.dur`:
+
+```c
+int quotient(int a, int b) { return a / b; }
+int remainder(int a, int b) { return a % b; }
+int main() { return quotient(-17, 5) * 10 + remainder(-17, 5); }
+```
+
+Здесь `-17 / 5 = -3` (округление к нулю), `-17 % 5 = -2`
+(знак остатка совпадает со знаком делимого), поэтому ответ равен **-32**.
+
+```sh
+./bin/dur-genesis check examples/genesis/divrem_demo.dur
+./bin/dur-genesis run examples/genesis/divrem_demo.dur
+./bin/dur-genesis run examples/genesis/divrem_demo.dur --function quotient --arg -17 --arg 5
+./bin/dur-genesis run examples/genesis/nested_demo.dur
+```
+
+`check` сообщает `OK DURIR 5 i64-checked (3 functions; no machine certification)`.
+В отчётах `run` в JSON поле `outcome` должно быть `returned`, а поле
+`value` последовательно `"-32"`, `"-3"`, `"4"`. Эти значения представлены
+десятичными строками, чтобы не потерять точность 64-битных чисел.
+
+Второй пример проверяет вложенные условные конструкции:
+
+```sh
+./bin/dur-genesis run examples/genesis/nested_demo.dur --function classify --arg -20
+```
+
+Ответ `"1"`: вычисляется только выбранная ветвь. Попробуйте также
+аргументы `-5`, `20`, `7`: ожидаются `2`, `3`, `4`.
+
+## 3. DUR Morph: перенос и восстановление
+
+Создайте отдельную пустую папку для результата. Команды `--out`
+создают только новые файлы; если имя занято, операция завершится ошибкой,
+не перезаписывая существующее содержимое.
+
+```sh
+mkdir morph-output
+./bin/dur-genesis ir examples/genesis/divrem_demo.dur --out morph-output/demo.durir
+./bin/dur-genesis convert morph-output/demo.durir --to c --out morph-output/demo.c
+./bin/dur-genesis convert morph-output/demo.durir --to rust --out morph-output/demo.rs
+./bin/dur-genesis convert morph-output/demo.durir --to python --out morph-output/demo.py
+```
+
+Это полноценные **редактируемые исходники** поддерживаемого фрагмента,
+а не только текстовые представления машинных инструкций.
+Для запуска экспорта нужны отдельно установленные инструменты: C11-компилятор
+(на Mac — Apple Clang из Xcode Command Line Tools), Rust и/или Python 3.
+Установка этих инструментов не требуется для самого Genesis CLI.
+
+```sh
+cc -std=c11 -O2 morph-output/demo.c -o morph-output/demo-c
+./morph-output/demo-c
+rustc --edition 2021 morph-output/demo.rs -o morph-output/demo-rust
+./morph-output/demo-rust
+python3 morph-output/demo.py
+```
+
+У всех трёх программ ожидается `-32`. Команды компиляции и запуск
+внешних файлов предназначены только для собственных проверенных примеров.
+
+Сохранённый `.durir` — каноническое представление. Из него можно
+восстановить DUR и отдельно сверить неизменённый C/Rust-экспорт:
+
+```sh
+./bin/dur-genesis recover morph-output/demo.durir --out morph-output/recovered.dur
+./bin/dur-genesis import morph-output/demo.c --from c --ir morph-output/demo.durir --out morph-output/recovered-c.dur
+./bin/dur-genesis import morph-output/demo.rs --from rust --ir morph-output/demo.durir --out morph-output/recovered-rust.dur
+./bin/dur-genesis run morph-output/recovered.dur
+```
+
+Реконструкция сохраняет поддерживаемые операции, но не обязана возвращать
+первоначальные комментарии, имена локальных переменных или оформление.
+Режим `import` требует точного побайтового совпадения с экспортом; даже
+изменение пробелов или комментариев вызовет отказ. Это не криптографическое
+доказательство авторства.
+
+Отдельный режим **импорта исходника** не требует метаданных:
+
+```sh
+./bin/dur-genesis import-source examples/genesis/import/square.c --from c --out morph-output/from-c.dur
+./bin/dur-genesis import-source examples/genesis/import/square.rs --from rust --out morph-output/from-rust.dur
+./bin/dur-genesis run morph-output/from-c.dur
+./bin/dur-genesis run morph-output/from-rust.dur
+```
+
+Ответ в обоих случаях `"49"`. Импорт работает только с ограниченными
+подмножествами C и Rust, не запускает входной код; Rust требует явных
+проверяемых операций, C рассматривается в определённой стандартом области
+выполнения. Импорт Python, произвольных проектов и декомпиляция чужого
+машинного кода пока не реализованы.
+
+## 4. Shield и Time Machine
+
+```sh
+./bin/dur-genesis shield examples/genesis/divrem_demo.dur --budget 100
+./bin/dur-genesis run examples/genesis/divrem_demo.dur --fuel 100 --trace 4096 --out morph-output/trace.json
+python3 tools/genesis/time_machine.py show morph-output/trace.json --at 0
+python3 tools/genesis/time_machine.py step morph-output/trace.json --at 0
+python3 tools/genesis/time_machine.py back morph-output/trace.json --at 1
+python3 tools/genesis/time_machine.py find morph-output/trace.json --function main --pc 0 --phase before
+```
+
+Shield даёт консервативную оценку числа операций, глубины вызовов,
+пиковых размеров стека и локальных слотов. Пустые эффекты и разрешения
+относятся к ограниченному IR, а не к изоляции процесса на уровне macOS.
+Time Machine показывает записанные снимки стека и локальных переменных
+до/после инструкции. `step` и `back` перемещаются по готовому файлу,
+не перематывают нативный процесс и не восстанавливают пропущенные снимки.
+
+Проверка ловушки на делении на ноль:
+
+```sh
+./bin/dur-genesis run examples/genesis/divrem_demo.dur --function quotient --arg 7 --arg 0 --trace 30 --out morph-output/trap.json
+python3 tools/genesis/time_machine.py find morph-output/trap.json --function quotient --pc 2 --phase before
+```
+
+В отчёте будет `outcome: trapped`, причина `division_by_zero`.
+Для `i64::MIN / -1` и `i64::MIN % -1` причина — `overflow`.
+Отчёт о ловушке является нормальным JSON-результатом VM, поэтому
+автоматизация должна проверять `outcome`, а не только код выхода CLI.
+
+## 5. Генерация LLVM IR (необязательно)
+
+```sh
+./bin/dur-genesis llvm morph-output/demo.durir --target arm64-macos --out morph-output/demo.ll
+```
+
+Доступны также `arm64-linux` и `x86_64-linux`. Файл LLVM IR можно
+передать внешнему инструментарию LLVM. Одна лишь выдача этого файла
+не доказывает корректность нативного машинного кода.
+Sentinel пока отдельный ограниченный проверяющий инструмент, а не
+сертификация IR5 в данном CLI.
+
+## Что поддерживает этот preview
+
+- Знаковый 64-битный `int`; проверяемые `+`, `-`, `*`, унарный минус,
+  `/`, `%`; неизменяемые локальные переменные и нерекурсивные вызовы.
+- Сравнения в терминальных `if/else` с ветвями, завершающимися возвратом
+  либо следующим таким условием. До 16 уровней вложенности.
+- Максимум 128 функций, 16 параметров функции, 4096 операций на функцию,
+  глубина вызовов до 32. Входной DUR до 64 КиБ, DURIR до 256 КиБ;
+  VM принимает ограничение fuel не более миллиона операций, трассу до
+  4096 снимков с дополнительным общим лимитом данных.
+- Пока нет общего управления памятью, циклов, изменения переменных,
+  многопоточности, универсальных типов, системного ввода-вывода,
+  полноценного DURchain SDK, GUI Studio и сертификации нативного кода.
+
+Полный список команд: `./bin/dur-genesis --help`.
+Архитектурная цель и границы текущего этапа:
+[DUR 3.0 Genesis](DUR-3.0-GENESIS-RU.md).

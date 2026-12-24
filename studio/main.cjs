@@ -4,8 +4,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
-const { randomUUID } = require('node:crypto');
-const { validateText, execute, morphPreview, indexProject, load } = require('./core.cjs');
+const { randomUUID, createHash } = require('node:crypto');
+const { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -18,6 +18,10 @@ const genesisBin = (!distributed && process.env.DUR_GENESIS_PATH) ||
   path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur-genesis.exe' : 'dur-genesis');
 const docs = new Map(), projectFiles = new Map();
 let win, root = null, busy = false, morphBusy = false, dirty = false;
+let dirtyVersion = 0, testSelection = null, testPicking = false, testBusy = false;
+// Never populated in normal operation; smoke creates only its own pinned
+// temporary fixtures internally. No environment or renderer path override.
+let smokeSelections = null;
 function remember(file, content) {
   for (const [id, value] of docs) if (value.file === file) { return {id,name:path.basename(file),content}; }
   const id = randomUUID();
@@ -49,7 +53,11 @@ function handle(name, handler) {
     return handler(...args);
   });
 }
-handle('dirty', value => { dirty = value === true; });
+handle('dirty', value => {
+  const next = value === true;
+  if (next !== dirty) dirtyVersion++;
+  dirty = next;
+});
 handle('confirmDrop', discarded);
 handle('forget', id => { if(typeof id==='string') docs.delete(id); });
 handle('openFile', async () => {
@@ -106,12 +114,99 @@ handle('saveFile', async (id,name,content) => {
   finally { await fs.rm(part,{force:true}).catch(()=>{}); }
   const doc=remember(file, content);docs.get(doc.id).original=content;return doc;
 });
+// A distinct read-only DPM directory selection, not the editor tree root.
+// Retain the canonical path and directory identity exclusively in main.
+async function directoryIdentity(folder) {
+  const canonical = await fs.realpath(folder);
+  const stat = await fs.lstat(canonical, {bigint:true});
+  if (!stat.isDirectory() || stat.isSymbolicLink())
+    throw Error('Нужна обычная папка проекта.');
+  return {root:canonical, dev:stat.dev, ino:stat.ino};
+}
+async function selectionStillCurrent(selected) {
+  try {
+    const current = await directoryIdentity(selected.root);
+    return selected === testSelection && current.root === selected.root &&
+      current.dev === selected.dev && current.ino === selected.ino;
+  } catch { return false; }
+}
+function testError(message) {
+  return {ok:false,status:'error',report:null,stderr:message,elapsed:0};
+}
+function projectDiagnostic(stderr) {
+  // Compiler diagnostics can contain absolute file paths. Do not send raw
+  // stderr (including paths) to the renderer. Report only known categories.
+  const text = typeof stderr === 'string' ? stderr : '';
+  if (text.includes('lock mismatch')) return 'Данные проекта не совпадают с dur.lock. Проверь файлы и обнови lock отдельно.';
+  if (text.includes('test_ function') || text.includes('test_ functions')) return 'Проверь функции test_ в проекте.';
+  if (text.includes('admission failed')) return 'Исходный код проекта не прошёл проверку Genesis.';
+  return 'Не удалось протестировать проект. Проверь dur.project, dur.lock и исходный файл.';
+}
+handle('pickTestProject', async (...args) => {
+  if (args.length !== 0) throw Error('Выбор проекта не принимает аргументы.');
+  if (testBusy || testPicking) throw Error('Дождись завершения текущего действия.');
+  testPicking = true;
+  testSelection = null; // cancellation, error and prior selection cannot leak stale state
+  try {
+    const picked = smokeSelections !== null
+      ? (smokeSelections.shift() || {canceled:true,filePaths:[]})
+      : await dialog.showOpenDialog(win,{properties:['openDirectory']});
+    if (picked.canceled) return {selected:false};
+    if (!Array.isArray(picked.filePaths) || picked.filePaths.length!==1 ||
+        typeof picked.filePaths[0]!=='string' || !path.isAbsolute(picked.filePaths[0]))
+      throw Error('Некорректный выбор папки.');
+    const selected = await directoryIdentity(picked.filePaths[0]);
+    testSelection = selected;
+    return {selected:true,name:(path.basename(selected.root)||'Проект').slice(0,128)};
+  } catch {
+    testSelection=null;
+    throw Error('Не удалось выбрать папку проекта.');
+  } finally { testPicking=false; }
+});
+handle('testProject', async (...args) => {
+  if (args.length !== 0) throw Error('Тест проекта не принимает аргументы.');
+  if (testPicking || testBusy || busy || morphBusy)
+    return testError('Компилятор или выбор папки уже работает.');
+  if (dirty) return testError('Сначала сохрани или закрой изменённый буфер; тесты читают файлы с диска.');
+  const selected = testSelection;
+  if (!selected) return testError('Сначала выбери папку проекта.');
+  const version = dirtyVersion;
+  testBusy = true;
+  try {
+    if (!await selectionStillCurrent(selected)) {
+      if (testSelection===selected) testSelection=null;
+      return testError('Выбранная папка изменилась. Выбери проект заново.');
+    }
+    if (dirty || dirtyVersion!==version)
+      return testError('Буфер изменился. Сохрани изменения и запусти тесты снова.');
+    if (!(await fs.stat(genesisBin).catch(() => null))?.isFile())
+      return testError('DUR Genesis не установлен в этой сборке Studio.');
+    if (!await selectionStillCurrent(selected)) {
+      if (testSelection===selected) testSelection=null;
+      return testError('Выбранная папка изменилась. Выбери проект заново.');
+    }
+    if (dirty || dirtyVersion!==version)
+      return testError('Буфер изменился. Сохрани изменения и запусти тесты снова.');
+    const r = await runProjectTests(genesisBin, selected.root);
+    if (!await selectionStillCurrent(selected)) {
+      if (testSelection===selected) testSelection=null;
+      return testError('Выбранная папка изменилась. Выбери проект заново.');
+    }
+    if (dirty || dirtyVersion!==version)
+      return testError('Буфер изменился во время теста. Запусти тесты для сохранённых файлов снова.');
+    if (r.status==='error') return {...testError(projectDiagnostic(r.stderr)),elapsed:r.elapsed};
+    // Core verifies the full bounded report schema. Successful or failing
+    // test reports contain only data, not paths; raw child stderr never leaves main.
+    return {ok:r.ok,status:r.status,report:r.report,stderr:'',elapsed:r.elapsed};
+  } catch { return testError('Не удалось выполнить тесты проекта.'); }
+  finally { testBusy=false; }
+});
 handle('execute', async (mode, content) => {
-  if(busy)throw Error('Компилятор уже запущен.');
+  if(busy || testBusy)throw Error('Компилятор уже запущен.');
   busy=true;try{return await execute(bin,mode,content);}finally{busy=false;}
 });
 handle('morphPreview', async (target, content) => {
-  if (morphBusy) throw Error('Morph уже работает.');
+  if (morphBusy || testBusy) throw Error('Компилятор уже работает.');
   morphBusy = true;
   try {
     // Older Studio packages contain only the historical bytecode CLI.
@@ -129,6 +224,90 @@ async function writeSmokeResult(value) {
       path.isAbsolute(rel) || !/^[a-zA-Z0-9._-]+$/.test(filename) || filename === '.' || filename === '..')
     throw Error('Smoke result must be inside system temp.');
   await fs.writeFile(path.join(parent, filename), value, { flag: 'wx' });
+}
+// Smoke only: construct known locked fixtures inside a new system temp
+// directory. No renderer-supplied path, on-disk fixture override, or user
+// project writes. These exact canonical IR bytes are deliberately pinned.
+async function smokeDpm() {
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-dpm-smoke-'));
+  const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
+  const passSource='int main() { return 42; }\nint test_alpha() { return 0; }\nint test_beta() { return 0; }\n';
+  const passIr='DURIR 1 i64-checked\nfn main 20 22\nconst 42\nend\nfn test_alpha 52 53\nconst 0\nend\nfn test_beta 82 83\nconst 0\nend\n';
+  const failSource='int main() { return 42; }\nint test_alpha() { return 0; }\nint test_failure() { return 7; }\nint test_trap() { return 1/0; }\n';
+  const failIr='DURIR 5 i64-checked\nfn main 20 22\nconst 42\nend\nfn test_alpha 52 53\nconst 0\nend\nfn test_failure 85 86\nconst 7\nend\nfn test_trap 115 118\nconst 1\nconst 0\ndiv\nend\n';
+  const original=[];
+  async function makeFixture(name,source,ir) {
+    const folder=path.join(temp,name);
+    await fs.mkdir(folder,{mode:0o700});
+    const manifest='DURPROJECT 1\nname '+name+'\nversion 0.1.0\nentry main.dur\n';
+    const lock='DURLOCK 1\nmanifest '+sha(manifest)+'\nsource '+sha(source)+'\nir '+sha(ir)+'\n';
+    for (const [file,text] of [['dur.project',manifest],['main.dur',source],['dur.lock',lock]]) {
+      const target=path.join(folder,file);
+      await fs.writeFile(target,text,{flag:'wx',mode:0o600});
+      original.push([target,text]);
+    }
+    return folder;
+  }
+  try {
+    const pass=await makeFixture('smoke-pass',passSource,passIr);
+    const fail=await makeFixture('smoke-fail',failSource,failIr);
+    smokeSelections=[
+      {canceled:false,filePaths:[pass]},
+      {canceled:false,filePaths:[fail]},
+      {canceled:true,filePaths:[]}
+    ];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const editor=document.querySelector('#source');
+      editor.value=${JSON.stringify(SAMPLE)};
+      editor.dispatchEvent(new Event('input',{bubbles:true}));
+      await window.studio.dirty(false);
+      const toggle=document.querySelector('#dpmToggle'), panel=document.querySelector('#dpmPanel');
+      const pick=document.querySelector('#dpmPick'), run=document.querySelector('#dpmRun');
+      const selected=document.querySelector('#dpmSelected'), status=document.querySelector('#dpmStatus');
+      const results=document.querySelector('#dpmResults');
+      if(!toggle||!panel||!pick||!run||!selected||!status||!results)throw Error('DPM panel unavailable');
+      const wait=async(test,label)=>{
+        for(let i=0;i<200;i++){
+          if(test())return;
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+        throw Error(label+': '+status.textContent+' '+results.textContent);
+      };
+      const rows=()=>Array.from(results.querySelectorAll('.dpm-test'));
+      toggle.click();
+      if(panel.hidden||!run.disabled)throw Error('DPM panel did not begin with no selection');
+      pick.click();
+      await wait(()=>!pick.disabled&&!run.disabled&&selected.textContent==='smoke-pass','DPM picker pass');
+      if(rows().length!==0)throw Error('DPM picker ran tests unintentionally');
+      run.click();
+      await wait(()=>!run.disabled&&rows().length===2&&status.className==='ok','DPM passing test suite');
+      if(!status.textContent.includes('2/2')||!rows().every(row=>row.querySelector('.dpm-test-status').className.includes('ok')))
+        throw Error('DPM passing result mismatch');
+      pick.click();
+      await wait(()=>!pick.disabled&&!run.disabled&&selected.textContent==='smoke-fail','DPM picker fail');
+      if(rows().length!==0)throw Error('DPM new selection retained prior results');
+      run.click();
+      await wait(()=>!run.disabled&&rows().length===3&&status.className==='error','DPM failing test suite');
+      if(!status.textContent.includes('1/3')||!results.textContent.includes('test_failure')||
+         !results.textContent.includes('test_trap')||!results.textContent.includes('division_by_zero'))
+        throw Error('DPM failing result mismatch');
+      pick.click();
+      await wait(()=>!pick.disabled&&run.disabled&&selected.textContent==='Проект не выбран','DPM cancel selection');
+      if(rows().length!==0)throw Error('DPM cancelled selection retained results');
+      toggle.click();
+      if(!panel.hidden)throw Error('DPM panel did not close');
+    })()`);
+    if (smokeSelections.length!==0) throw Error('DPM smoke picker sequence incomplete');
+    for(const [file,text] of original)
+      if(await fs.readFile(file,'utf8')!==text)throw Error('DPM smoke modified a project input');
+    for(const folder of [pass,fail])
+      if((await fs.readdir(folder)).sort().join(',')!=='dur.lock,dur.project,main.dur')
+        throw Error('DPM smoke unexpectedly created project files');
+  } finally {
+    smokeSelections=null;
+    testSelection=null;
+    await fs.rm(temp,{recursive:true,force:true});
+  }
 }
 let phase = 'ready';
 const notes = [];
@@ -234,8 +413,12 @@ app.whenReady().then(async()=>{
           if(!document.querySelector('#morphPanel').hidden)throw Error('Morph panel did not close');
         })()`);
       }
+      if(hasGenesis) {
+        phase = 'exercise DPM project picker + passing/failing test reports';
+        await smokeDpm();
+      }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-bool' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

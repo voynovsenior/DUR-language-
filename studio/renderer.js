@@ -5,7 +5,10 @@
   const source=$('#source'), colour=$('#colour'), gutter=$('#gutter'), numbers=$('#numbers'), consoleBox=$('#console');
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
-  let active, project, counter=1, working=false, morphOpen=false;
+  let active, project, counter=1, working=false, morphOpen=false, dpmOpen=false;
+  const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
+    pick:$('#dpmPick'),run:$('#dpmRun'),selectedLabel:$('#dpmSelected'),
+    status:$('#dpmStatus'),results:$('#dpmResults')});
   const morphPanel=$('#morphPanel'), morphTarget=$('#morphTarget'), morphStatus=$('#morphStatus'),
     morphCode=$('#morphCode');
   const morphScheduler=window.createMorphScheduler({
@@ -19,10 +22,19 @@
     }
   });
   function refreshMorph(){if(morphOpen&&active)morphScheduler.refresh(morphTarget.value,active.text);}
+  function setMorph(open){
+    morphOpen=open;morphPanel.hidden=!open;
+    $('#morphToggle').setAttribute('aria-expanded',String(open));
+    if(open)refreshMorph();else morphScheduler.stop();
+  }
   $('#morphToggle').onclick=()=>{
-    morphOpen=!morphOpen;morphPanel.hidden=!morphOpen;
-    $('#morphToggle').setAttribute('aria-expanded',String(morphOpen));
-    if(morphOpen)refreshMorph();else morphScheduler.stop();
+    if(!morphOpen&&dpmOpen){dpmOpen=false;dpm.close();}
+    setMorph(!morphOpen);
+  };
+  $('#dpmToggle').onclick=()=>{
+    dpmOpen=!dpmOpen;
+    if(dpmOpen){if(morphOpen)setMorph(false);dpm.open();}
+    else dpm.close();
   };
   morphTarget.onchange=refreshMorph;
   function log(cls,txt){while(consoleBox.childElementCount>=250)consoleBox.firstElementChild.remove();consoleBox.append(el('div', 'log-'+cls,txt));consoleBox.scrollTop=consoleBox.scrollHeight;}
@@ -31,7 +43,7 @@
   function guard(fun){return async(...args)=>{try{return await fun(...args);}catch(e){report(e);}};}
   function dirty(d){return d.text!==d.saved;}
   let lastDirty;
-  function syncDirty(){const d=docs.some(dirty);if(lastDirty!==d){lastDirty=d;api.dirty(d).catch(report);}}
+  function syncDirty(){const d=docs.some(dirty);dpm.setDirty(d);if(lastDirty!==d){lastDirty=d;api.dirty(d).catch(report);}}
   function position(){const before=source.value.slice(0,source.selectionStart).split('\n');$('#position').textContent='Стр '+before.length+' : '+(before.at(-1).length+1);}
   function syncScroll(){colour.scrollTop=source.scrollTop;colour.scrollLeft=source.scrollLeft;gutter.scrollTop=source.scrollTop;}
   function paint(){

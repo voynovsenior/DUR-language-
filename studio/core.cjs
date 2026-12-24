@@ -62,6 +62,158 @@ async function morphPreview(binary, target, text) {
       stderr: result.stderr.slice(0, 4096), elapsed: Date.now() - started };
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
+const TEST_REPORT_LIMIT = 128 * 1024;
+const TEST_COUNT_LIMIT = 32;
+const TEST_FUEL = 65536;
+const I64_MIN = -(2n ** 63n), I64_MAX = 2n ** 63n - 1n;
+
+function exactFields(value, fields) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every(key => Object.hasOwn(value, key));
+}
+function inRange(n, lo, hi) {
+  return Number.isSafeInteger(n) && n >= lo && n <= hi;
+}
+function identifier(s) {
+  return typeof s === 'string' && s.trim() === s && /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(s);
+}
+function signedI64(s) {
+  return typeof s === 'string' && s.trim() === s && s.length <= 20 && /^(?:0|-?[1-9][0-9]*)$/.test(s) &&
+    BigInt(s) >= I64_MIN && BigInt(s) <= I64_MAX;
+}
+function projectName(s) {
+  return typeof s === 'string' && s.trim() === s && /^[a-z][a-z0-9_-]{0,63}$/.test(s) &&
+    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(s);
+}
+function versionName(s) {
+  return typeof s === 'string' && s.trim() === s && s.length <= 32 &&
+    /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(s) &&
+    s.split('.').every(part => inRange(Number(part), 0, 0xffffffff));
+}
+function malformed() {
+  throw Error('Некорректный отчёт тестов DUR Genesis.');
+}
+
+// CLI emits a compact canonical JSON object followed by LF. Requiring a
+// round trip rejects duplicate members, trailing values, and noncanonical
+// encodings; CRLF at the final line is tolerated on Windows.
+function validateProjectTestReport(raw) {
+  if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') > TEST_REPORT_LIMIT)
+    malformed();
+  let r;
+  try { r = JSON.parse(raw); } catch { malformed(); }
+  if (raw !== JSON.stringify(r) + '\n' && raw !== JSON.stringify(r) + '\r\n') malformed();
+  if (!exactFields(r, ['profile','project','version','status','total','passed','failed','max_tests',
+    'fuel_per_test','fuel_used','tests']) ||
+    r.profile !== 'genesis-project-test-v1' || !projectName(r.project) || !versionName(r.version) ||
+    !['passed','failed'].includes(r.status) || r.max_tests !== TEST_COUNT_LIMIT ||
+    r.fuel_per_test !== TEST_FUEL || !inRange(r.total,1,TEST_COUNT_LIMIT) ||
+    !inRange(r.passed,0,r.total) || !inRange(r.failed,0,r.total) ||
+    !inRange(r.fuel_used,1,r.total * TEST_FUEL) || !Array.isArray(r.tests) ||
+    r.tests.length !== r.total || r.passed+r.failed !== r.total)
+    malformed();
+
+  let previous = '', passed = 0, fuel = 0;
+  for (const t of r.tests) {
+    if (t === null || typeof t !== 'object' || !identifier(t.name) || !t.name.startsWith('test_') ||
+      t.name <= previous || !inRange(t.fuel_used,1,TEST_FUEL) || !['passed','failed'].includes(t.status))
+      malformed();
+    previous = t.name;
+    let ok;
+    if (t.outcome === 'returned') {
+      if (!exactFields(t,['name','status','outcome','value','fuel_used']) || !signedI64(t.value))
+        malformed();
+      ok = t.value === '0';
+    } else if (t.outcome === 'trapped') {
+      const trap = t.trap;
+      if (!exactFields(t,['name','status','outcome','trap','fuel_used']) ||
+        !exactFields(trap,['kind','function','pc','span']) ||
+        !['overflow','division_by_zero','invalid_shift','fuel_exhausted'].includes(trap.kind) ||
+        !identifier(trap.function) || !inRange(trap.pc,0,4095) ||
+        !Array.isArray(trap.span) || trap.span.length !== 2 ||
+        !inRange(trap.span[0],0,65535) || !inRange(trap.span[1],1,65536) ||
+        trap.span[0] >= trap.span[1] ||
+        (trap.kind === 'fuel_exhausted' && t.fuel_used !== TEST_FUEL))
+        malformed();
+      ok = false;
+    } else malformed();
+    if (t.status !== (ok ? 'passed':'failed')) malformed();
+    if (ok) passed++;
+    fuel += t.fuel_used;
+  }
+  if (passed !== r.passed || fuel !== r.fuel_used ||
+    r.status !== (r.failed === 0 ? 'passed':'failed')) malformed();
+  return r;
+}
+
+function classifyProjectTestResult(exitCode, stdout, stderr) {
+  const err = typeof stderr === 'string' ? stderr.slice(0,4096) : '';
+  try {
+    const report = validateProjectTestReport(stdout);
+    if (report.status === 'passed' && exitCode === 0 && stderr === '')
+      return { ok:true, status:'passed', report, stderr:'' };
+    if (report.status === 'failed' && exitCode === 1 &&
+      ['DUR Genesis: DPM: project tests failed\n','DUR Genesis: DPM: project tests failed\r\n'].includes(stderr))
+      return { ok:false, status:'failed', report, stderr:err };
+  } catch { /* Do not expose malformed or partial child output. */ }
+  return { ok:false, status:'error', report:null, stderr:err || 'DUR Genesis не вернул корректный отчёт тестов.' };
+}
+
+function testError(message, started) {
+  return { ok:false, status:'error', report:null, stderr:message, elapsed:Date.now()-started };
+}
+
+// Called only by trusted main with its bundled compiler (or existing
+// development-only override) and the user's explicitly selected root.
+// Renderer never supplies executable, args, or filesystem path. Use the
+// trusted compiler directory as cwd, not the possibly untrusted project.
+// This is a fixed bounded read-only DPM command, not shell/native execution.
+async function runProjectTests(binary, selectedRoot) {
+  const started = Date.now();
+  if (typeof binary !== 'string' || !binary || typeof selectedRoot !== 'string' ||
+      !path.isAbsolute(selectedRoot))
+    return testError('Сначала выбери папку проекта и установи DUR Genesis.',started);
+  let executable, root;
+  try {
+    const file = path.resolve(binary), folder = path.resolve(selectedRoot);
+    const fileBefore = await fs.lstat(file,{bigint:true}), rootBefore = await fs.lstat(folder,{bigint:true});
+    if (!fileBefore.isFile() || !rootBefore.isDirectory())
+      return testError('Нужны обычный компилятор и папка проекта без ссылки.',started);
+    executable = await fs.realpath(file);
+    root = await fs.realpath(folder);
+    // Main already acquired a canonical selected folder. Never follow a
+    // newly introduced alias of that path. Identity is compared again near
+    // launch; this is not a general concurrent-filesystem sandbox.
+    if (root !== folder) return testError('Путь проекта изменился.',started);
+    const fileAfter = await fs.lstat(executable,{bigint:true}), rootAfter = await fs.lstat(root,{bigint:true});
+    if (!fileAfter.isFile() || !rootAfter.isDirectory() ||
+      fileAfter.dev !== fileBefore.dev || fileAfter.ino !== fileBefore.ino ||
+      rootAfter.dev !== rootBefore.dev || rootAfter.ino !== rootBefore.ino)
+      return testError('Путь компилятора или проекта изменился.',started);
+  } catch {
+    return testError('DUR Genesis или выбранная папка недоступны.',started);
+  }
+  return new Promise(resolve => execFile(executable,['project','test',root], {
+    cwd:path.dirname(executable),timeout:10000,maxBuffer:TEST_REPORT_LIMIT,
+    windowsHide:true,encoding:'buffer',shell:false
+  },(error,stdout,stderr)=>{
+    // Timeout, signal, spawn, or maxBuffer failure is not an ordinary
+    // test failure; discard all child output even if it happens to parse.
+    if (error && (error.code !== 1 || error.killed || error.signal))
+      return resolve(testError('Запуск тестов DUR Genesis прерван или недоступен.',started));
+    let out, err;
+    try {
+      if (stdout.length > TEST_REPORT_LIMIT || stderr.length > TEST_REPORT_LIMIT)
+        return resolve(testError('Отчёт тестов превышает допустимый размер.',started));
+      const decode = new TextDecoder('utf-8',{fatal:true});
+      out = decode.decode(stdout);
+      err = decode.decode(stderr);
+    } catch { return resolve(testError('Некорректная кодировка отчёта тестов.',started)); }
+    resolve({...classifyProjectTestResult(error ? 1 : 0,out,err),elapsed:Date.now()-started});
+  }));
+}
+
 async function indexProject(root) {
   const entries = [], skip = new Set(['node_modules','target','vendor','dist','build']);
   let truncated = false, visited = 0;
@@ -80,4 +232,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult };

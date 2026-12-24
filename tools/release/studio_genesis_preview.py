@@ -30,6 +30,8 @@ IR6 = "int combine(int a,int b){return (a & b) | (a ^ b);} int main(){return com
 IR7 = "int shiftleft(int a,int b){return a << b;} int shiftright(int a,int b){return a >> b;} int main(){return shiftleft(3,3)+shiftright(-16,3);}\n"
 LOGICAL = (ROOT/"examples/genesis/logical_demo.dur").read_text(encoding="utf-8")
 BOOL = (ROOT/"examples/genesis/bool_demo.dur").read_text(encoding="utf-8")
+DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
+DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
 EXPECTED_TARGETS = {"c":"int64_t", "rust":"fn ", "python":"def "}
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -107,6 +109,10 @@ def docs(folder,win):
     (folder/"example/ir7.dur").write_text(IR7,encoding="utf-8")
     (folder/"example/logical.dur").write_text(LOGICAL,encoding="utf-8")
     (folder/"example/bool.dur").write_text(BOOL,encoding="utf-8")
+    project=folder/"example/studio-dpm-demo"
+    project.mkdir()
+    (project/"dur.project").write_bytes(DPM_MANIFEST)
+    (project/"main.dur").write_bytes(DPM_EXAMPLE)
     app=DISPLAY+(".exe" if win else ".app")
     (folder/"START-HERE.txt").write_text(
         f"{DISPLAY} {VERSION}\n\n"
@@ -118,6 +124,8 @@ def docs(folder,win):
         "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust или Python 3. "
         "Правая панель только для чтения; не запускает сгенерированный код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
+        "Для реального запуска DPM-тестов выберите папку example/studio-dpm-demo в панели тестов и нажмите запуск. "
+        "Проект уже имеет действующий dur.lock; тесты читают сохранённый код, не изменяя его. Ожидается 2/2.\n"
         "Это экспериментальный preview, не стабильный Genesis/DUROS. "
         "Нет Developer ID/нотаризации Apple или собственной подписи издателя Windows. "
         "Не отключайте защитные механизмы ОС.\n",
@@ -147,6 +155,18 @@ def mac_sign(bundle,embedded):
     # Seal both independent native compilers before frameworks and outer app.
     run(["codesign","--force","--sign","-",second])
     LEGACY.mac_sign(bundle,first)
+
+
+def verify_project_example(genesis,folder):
+    project=folder/"example/studio-dpm-demo"
+    require(project.is_dir() and sorted(p.name for p in project.iterdir())==["dur.lock","dur.project","main.dur"],"missing or extra DPM demo files")
+    require((project/"dur.project").read_bytes()==DPM_MANIFEST and (project/"main.dur").read_bytes()==DPM_EXAMPLE,"DPM demo source changed")
+    prior={p.name:p.read_bytes() for p in project.iterdir()}
+    require(prior["dur.lock"].startswith(b"DURLOCK 1\n"),"DPM demo lock missing")
+    result=json.loads(run([genesis,"project","test",project],capture_output=True).stdout)
+    require(result.get("profile")=="genesis-project-test-v1" and result.get("status")=="passed" and result.get("passed")==2 and result.get("failed")==0 and [r["name"] for r in result["tests"]]==["test_arithmetic","test_lazy"],"DPM demo actual test mismatch")
+    require(prior=={p.name:p.read_bytes() for p in project.iterdir()},"DPM demo changed during test")
+    print("Bundled DPM project: 2/2 actual tests passed, no file mutation.",flush=True)
 
 
 def compiler_smoke(legacy,genesis,work):
@@ -216,10 +236,10 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-bool":
+    if failure or observed!="ok:genesis-dpm":
         print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
-    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python; bad buffer rejected.",flush=True)
+    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python; bad buffer rejected; real DPM project tests.",flush=True)
 
 
 def smoke_zip(artifact,variant,expected):
@@ -244,6 +264,7 @@ def smoke_zip(artifact,variant,expected):
         if not win:
             run(["codesign","--verify","--deep","--strict",folder/(DISPLAY+".app")])
         compiler_smoke(*compilers,temp)
+        verify_project_example(compilers[1],folder)
         ui_smoke(exe,folder,temp)
 
 
@@ -281,6 +302,8 @@ def build(variant,legacy,genesis,commit,out):
         embedded=inject(resources,legacy,genesis,win)
         if not win:
             mac_sign(bundle,embedded)
+        run([embedded[1],"project","lock",stage/"example/studio-dpm-demo"],capture_output=True)
+        verify_project_example(embedded[1],stage)
         # Compare actual post-signing staged bytes (ad-hoc signing can change
         # Mach-O binaries) to those extracted from the ZIP.
         hashes=[sha(p) for p in embedded]
@@ -294,7 +317,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

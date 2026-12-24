@@ -56,6 +56,8 @@ class PreviewPackaging(unittest.TestCase):
                 self.assertEqual((folder/"example/ir7.dur").read_text(encoding="utf-8"),p.IR7)
                 self.assertEqual((folder/"example/logical.dur").read_text(encoding="utf-8"),p.LOGICAL)
                 self.assertEqual((folder/"example/bool.dur").read_text(encoding="utf-8"),p.BOOL)
+                self.assertEqual((folder/"example/studio-dpm-demo/main.dur").read_bytes(),p.DPM_EXAMPLE)
+                self.assertEqual((folder/"example/studio-dpm-demo/dur.project").read_bytes(),p.DPM_MANIFEST)
         self.assertNotIn("Alpha",p.name_for("macOS-arm64"))
 
     def test_header_refuses_wrong_arch_dll_invalid_offset(self):
@@ -80,8 +82,8 @@ class PreviewPackaging(unittest.TestCase):
             with self.assertRaises(ValueError): p.header(native,"macOS-arm64")
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
-        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",1,False),
-                                 ("ok:genesis-bool",0,True)):
+        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",1,False),
+                                 ("ok:genesis-dpm",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):
@@ -106,14 +108,16 @@ class PreviewPackaging(unittest.TestCase):
         p.docs(stage,True)
         archive=self.root/p.name_for("Windows-x64")
         p.LEGACY.zip_windows(stage,archive)
-        with mock.patch.object(p,"compiler_smoke") as compiler,mock.patch.object(p,"ui_smoke") as gui:
+        with mock.patch.object(p,"compiler_smoke") as compiler,mock.patch.object(p,"ui_smoke") as gui, mock.patch.object(p,"verify_project_example") as dpm:
             with self.assertRaisesRegex(ValueError,"differs"):
                 p.smoke_zip(archive,"Windows-x64",[p.sha(first),"0"*64])
             compiler.assert_not_called()
             gui.assert_not_called()
+            dpm.assert_not_called()
             p.smoke_zip(archive,"Windows-x64",[p.sha(first),p.sha(second)])
             compiler.assert_called_once()
             gui.assert_called_once()
+            dpm.assert_called_once()
             self.assertNotEqual(compiler.call_args.args[0],first)
             self.assertNotEqual(compiler.call_args.args[1],second)
 

@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase20 native preview
+name: DUR Studio Genesis phase21 native preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase20]
+    branches: [dev/dur-3.0-genesis-phase21]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase20'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase21'
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +68,7 @@ jobs:
             cargo test --locked --offline --test 'genesis_*' --target "$EXPECTED_RUST_HOST"
           fi
           cargo build --locked --offline --release --target "$EXPECTED_RUST_HOST" --bin dur --bin dur-genesis
-      - name: Run existing and real Boolean Live Morph Node tests
+      - name: Run existing and real Boolean Live Morph and DPM Node tests
         run: |
           set -euo pipefail
           export DUR_COMPILER_PATH="$(python -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "target/$EXPECTED_RUST_HOST/release/dur$EXE_SUFFIX")"

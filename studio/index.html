@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>DUR Studio</title>
-<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="renderer.js"></script></head>
+<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="dpm_panel.js"></script><script defer src="renderer.js"></script></head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="i-tree" viewBox="0 0 24 24"><path d="M4 5h6l2 3h8v11H4z"/></symbol>
@@ -18,6 +18,7 @@
 <div class="brand"><span class="mark">D<span>/</span></span><b>DUR <em>Studio</em></b></div>
 <span class="modeTag">WORKBENCH</span><div class="grow"></div>
 <button id="morphToggle" aria-expanded="false" aria-controls="morphPanel" title="Открыть Live Morph — ограниченный экспорт Genesis"><svg><use href="#i-code"/></svg>Live Morph</button>
+<button id="dpmToggle" aria-expanded="false" aria-controls="dpmPanel" title="Тесты локального проекта DPM"><svg><use href="#i-check"/></svg>DPM · тесты</button>
 <button id="check" title="Проверить синтаксис"><svg><use href="#i-check"/></svg>Проверить</button>
 <button id="run" class="primary" title="Запустить активный файл (F5)"><svg><use href="#i-run"/></svg>Запустить <kbd>F5</kbd></button>
 </header>
@@ -39,6 +40,16 @@
 <select id="morphTarget"><option value="c">C11</option><option value="rust">Rust</option><option value="python">Python 3</option></select></div>
 <div id="morphStatus" role="status">Экспериментальный экспорт Genesis IR1–6</div>
 <pre id="morphCode" aria-label="Результат преобразования" tabindex="0"></pre>
+</section>
+<section id="dpmPanel" hidden aria-label="Тесты проекта DPM" aria-busy="false">
+<div class="dpm-head"><strong>DPM · ТЕСТЫ</strong><span>Локально</span></div>
+<div class="dpm-controls">
+<button id="dpmPick" title="Выбрать папку локального проекта DPM"><svg><use href="#i-tree"/></svg>Выбрать проект</button>
+<span id="dpmSelected">Проект не выбран</span>
+<button id="dpmRun" class="primary" disabled title="Запустить тесты выбранного проекта"><svg><use href="#i-run"/></svg>Запустить тесты</button>
+</div>
+<div id="dpmStatus" role="status" aria-live="polite">Выбери папку проекта DPM с готовым lock-файлом.</div>
+<div id="dpmResults" role="list" aria-label="Результаты тестов"></div>
 </section></div>
 <section class="output"><div class="outhead"><div class="outlabel"><svg><use href="#i-console"/></svg>Консоль</div><span id="task">ОЖИДАНИЕ</span><div class="grow"></div><button id="clear" class="quiet" title="Очистить консоль">Очистить</button></div>
 <div class="outbody" id="console" role="log" aria-live="polite"></div></section>

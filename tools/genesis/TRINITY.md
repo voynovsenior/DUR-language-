@@ -328,3 +328,41 @@ Pass `--without-llvm` only for an explicitly limited run on a host without
 LLVM tools. No source-only foreign Bool API is claimed by this witness
 corpus. The results are finite differential tests on controlled fixtures,
 not a formal proof or machine certification.
+
+## Metadata-free Rust/Python signed literal shift witnesses
+
+    python3 tools/genesis/test_trinity_foreign_literal_shift.py
+    python3 tools/genesis/trinity_foreign_literal_shift.py --dur target/debug/dur-genesis --report literal-shifts.json
+    python3 tools/genesis/trinity_foreign_literal_shift.py --dur target/debug/dur-genesis --negative-control --report literal-shifts-mutant.json
+
+The independent mathematical oracle determines each left-shift representability
+boundary as `MIN / 2**count` and `floor(MAX / 2**count)`; right shift is floor
+division by the positive power of two. It generates 1,144 distinct safe
+literal witnesses (440 left, 704 right), covering every valid count 0–63:
+representable left extrema and inner neighbors, and eleven right operands
+including signed extrema and complementary bit patterns. Twelve batches
+contain at most 96 fixture functions plus the entry stub. Every imported
+function must retain an actual shift operation and canonical IR7.
+
+For each foreign language (Rust, Python), six routes run: actual original
+foreign code, imported VM, real C/Rust/Python exports, recovered VM. The Rust
+harness renames only the unused source entry stub (its i64 result is not a
+hosted Rust main signature) and appends a printing driver; all tested
+function definitions are exactly the importer inputs. Python directly runs
+the fixed trusted source under isolated CPython with a printing driver.
+All admitted inputs are signed-representable, never unsafe dynamic or
+overflowing shift expressions. Both source routes must recover structurally
+equal IR (spans excluded), and each batch's Rust and Python imported
+structures must match. With `--llvm-bin /path/to/llvm/bin`, two additional
+actual host LLVM execution routes are required.
+
+The negative-control variant changes two literal shifts while preserving
+admission: `-1 << 63` to `-1 << 62`, and `-7 >> 1` to `-7 >> 2`. Every
+route must detect those two exact differences and match the independent
+altered value. The separate rejection battery never executes native input:
+147 Rust and 147 Python fragments (one value immediately outside each
+nonzero-count signed-left boundary in each direction; invalid counts;
+dynamic or computed operands; and incompatible integer/Boolean operands)
+must fail without publishing output. Two ordinary C shifts must remain
+outside the source-only C import subset. These are bounded witnesses, not a
+machine-code proof or a guarantee about arbitrary source programs.

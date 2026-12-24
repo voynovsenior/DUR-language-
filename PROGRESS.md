@@ -510,3 +510,21 @@ Linux preview224, Windows host-harness255 (Linux), package26. Stage38
 CI pending; not Stable. DUROS paused; subsequent candidates separate.
 [ADR](docs/adr/0264-genesis-sequential-joins-go-mutation-cpu-tensor-find.md)
 · [Evidence](docs/GENESIS-PHASE38-EVIDENCE.md).
+
+## Phase39 — local fieldless enum/match, Rust conditional Morph, DPM doc, parser
+
+Phase38 exact parent `fad64e1d`: native Studio Mac and Windows verified;
+local Linux preview ZIP 108 members/280 extracted checks, byte-identical
+two builds. Phase37 local full837 passed, 0 failures, six external lanes;
+remote corrected37/38 qualification still required before promotion.
+Phase39 exact Genesis `f4f48d66743cca733b3a51c9b2ae579ac69d10da812603d2f2b4dc00f3a8163f`.
+Local fieldless nominal enum/match, restricted Rust conditional scalar writes,
+verified typed DPM function docs, DUR-written bounded return parser, branchless
+solver-relative total locals and actual Studio doc panel. 261 focused Rust
++2 lib+7 external, strict Clippy; new/prior exact QA 6,186 positive and 2,417
+intended mutants, no unexpected, plus independent Rust additional oracle and
+3,474 historical positives. Separate doc 44/44 CLI, lexer/parser 1,832 checks;
+Sentinel173 actual no skips, 6 UNSAT/4 SAT actual replay and100 VM pairs.
+Studio123 Node+5 package actual bundled GUI. Linux preview226, Windows
+host-harness257 on Linux, unit26. New CI pending, no Stable claim. DUROS
+paused. [Evidence](docs/GENESIS-PHASE39-EVIDENCE.md).

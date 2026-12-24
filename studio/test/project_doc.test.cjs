@@ -1,0 +1,20 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const core=require('../core.cjs');
+test('real DPM doc matches CLI exactly with locked source, rejects stale, never executes or writes',{skip:!process.env.DUR_GENESIS_PATH},async t=>{
+ const temp=await fs.mkdtemp(path.join(os.tmpdir(),'studio-doc-test-'));t.after(()=>fs.rm(temp,{recursive:true,force:true}));
+ const root=path.join(await fs.realpath(temp),'doc-demo'),bin=path.resolve(process.env.DUR_GENESIS_PATH);
+ execFileSync(bin,['typed','new',root]);
+ await fs.writeFile(path.join(root,'main.dur'),'int main(){return 1/0;}\n');
+ await fs.unlink(path.join(root,'dur.lock')).catch(()=>{});
+ execFileSync(bin,['typed','project','lock',root]);
+ const snapshot=async()=>Object.fromEntries(await Promise.all((await fs.readdir(root)).sort().map(async name=>[name,await fs.readFile(path.join(root,name),'utf8')])));
+ const before=await snapshot(),doc=execFileSync(bin,['typed','project','doc',root],{encoding:'utf8'}),r=await core.runProjectDoc(bin,root);
+ assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.report,doc);assert.match(doc,/main\(\) -> i64/);
+ assert.deepEqual(await snapshot(),before);
+ const report=(await core.runProjectInventory(bin,root)).report;
+ for(const malformed of [doc+'<script>\n',doc.replace('main.dur','../bad.dur'),doc.replace(report.lock_sha256,'f'.repeat(64)),doc.replace('main()','main(<script>)')])assert.throws(()=>core.validateProjectDoc(malformed,report));
+ await fs.writeFile(path.join(root,'main.dur'),'int main(){return 2;}\n');
+ const stale=await core.runProjectDoc(bin,root);assert.equal(stale.ok,false);assert.equal(stale.report,null);assert.ok(!stale.stderr.includes(root));
+});

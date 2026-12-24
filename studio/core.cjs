@@ -731,6 +731,61 @@ async function runProjectInventory(binary,selectedRoot) {
   }));
 }
 
+const DOC_LIMIT=65536;
+function validateProjectDoc(raw,inventory){
+  const prefix=`# ${inventory.project} ${inventory.version}\n\nTyped DPM function reference (DURPROJECT ${inventory.manifest_format}).\n\nLock SHA-256: \`${inventory.lock_sha256}\`\n\n## Sources\n\n${inventory.sources.map(x=>'- \`'+x.file+'\`\n').join('')}\n## Lowered functions\n\nConcrete IR signatures, including generated helpers when present.\n\n`;
+  if(typeof raw!=='string'||Buffer.byteLength(raw,'utf8')>DOC_LIMIT||!raw.startsWith(prefix)||!raw.endsWith('\n'))throw Error('Invalid document');
+  const lines=raw.slice(prefix.length,-1).split('\n'), ident='[A-Za-z_][A-Za-z0-9_]{0,127}', type='(?:i64|bool)';
+  const param=ident+': '+type, pattern=new RegExp('^- \`'+ident+'\\((?:'+param+'(?:, '+param+')*)?\\) -> '+type+'\`$');
+  if(lines.length<1||lines.length>128||lines.some(x=>!pattern.test(x)))throw Error('Invalid signatures');
+  return raw;
+}
+async function runProjectDocCommand(binary,selectedRoot,inventory) {
+  const started=Date.now();
+  const failure=stderr=>({ok:false,status:'error',report:null,stderr,elapsed:Date.now()-started});
+  if(typeof binary!=='string'||!binary||typeof selectedRoot!=='string'||!path.isAbsolute(selectedRoot))
+    return failure('Сначала выбери проект и установи DUR Genesis.');
+  let executable,root;
+  try{
+    const file=path.resolve(binary),folder=path.resolve(selectedRoot);
+    const fileBefore=await fs.lstat(file,{bigint:true}),rootBefore=await fs.lstat(folder,{bigint:true});
+    if(!fileBefore.isFile()||!rootBefore.isDirectory())return failure('Нужны обычный компилятор и папка проекта.');
+    executable=await fs.realpath(file);root=await fs.realpath(folder);
+    if(root!==folder)return failure('Путь выбранного проекта изменился.');
+    const fileAfter=await fs.lstat(executable,{bigint:true}),rootAfter=await fs.lstat(root,{bigint:true});
+    if(!fileAfter.isFile()||!rootAfter.isDirectory()||fileAfter.dev!==fileBefore.dev||fileAfter.ino!==fileBefore.ino||
+       rootAfter.dev!==rootBefore.dev||rootAfter.ino!==rootBefore.ino)return failure('Путь компилятора или проекта изменился.');
+  }catch{return failure('DUR Genesis или выбранная папка недоступны.');}
+  return new Promise(resolve=>execFile(executable,['typed','project','doc',root],{
+    cwd:path.dirname(executable),timeout:10000,maxBuffer:DOC_LIMIT,windowsHide:true,encoding:'buffer',shell:false
+  },(error,stdout,stderr)=>{
+    if(error&&(error.code!==1||error.killed||error.signal))return resolve(failure('Проверка состава прервана или недоступна.'));
+    try{
+      if(stdout.length>DOC_LIMIT||stderr.length>DOC_LIMIT)return resolve(failure('Отчёт состава слишком большой.'));
+      const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+      const out=decoder.decode(stdout),err=decoder.decode(stderr);
+      // CLI may report a filesystem error or private absolute path. Never
+      // return raw stderr or a partial report to renderer.
+      if(error)return resolve(failure(err.includes('lock mismatch')?'Данные проекта не совпадают с dur.lock.':
+        'Не удалось подтвердить dur.lock и состав Typed DPM.'));
+      if(err!=='')return resolve(failure('Некорректный результат состава.'));
+      const report=validateProjectDoc(out,inventory);
+      return resolve({ok:true,status:'locked',report,stderr:'',elapsed:Date.now()-started});
+    }catch{return resolve(failure('Некорректный отчёт состава DPM.'));}
+  }));
+}
+
+async function runProjectDoc(binary,root){
+  const started=Date.now(),failed=()=>({ok:false,status:'error',report:null,stderr:'Не удалось получить подтверждённую документацию Typed DPM.',elapsed:Date.now()-started});
+  const before=await runProjectInventory(binary,root);
+  if(!before.ok)return failed();
+  const result=await runProjectDocCommand(binary,root,before.report);
+  if(!result.ok)return failed();
+  const after=await runProjectInventory(binary,root);
+  if(!after.ok||JSON.stringify(after.report)!==JSON.stringify(before.report))return failed();
+  return {...result,elapsed:Date.now()-started};
+}
+
 // Read-only independent pin verification. The supplied expected digest is
 // never inferred from the current lock/inventory and the project is not run.
 function validProjectPin(sha,budget){
@@ -877,4 +932,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, validateProjectDoc, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };

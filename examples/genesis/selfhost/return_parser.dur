@@ -1,0 +1,89 @@
+// Independent, bounded DUR Next return-expression parser. No fixture execution.
+pure bool ws(int c) { return c == 32 || (c >= 9 && c <= 13); }
+pure bool digit(int c) { return c >= 48 && c <= 57; }
+pure string fail(int pos) { return text_concat("ERR ", int_to_decimal_text(pos)); }
+pure string emit_op(string output, int op) {
+    if (op == 2) { return text_concat(output, " +"); }
+    if (op == 3) { return text_concat(output, " -"); }
+    return text_concat(output, " *");
+}
+pure string parse_return(Bytes data) {
+    int n = bytes_len(data);
+    if (n > 512) { return "ERR limit"; }
+    mut int i = 0;
+    while (i < n && ws(bytes_get(data,i))) { i += 1; }
+    if (i + 6 > n) { return fail(i); }
+    Bytes word = bytes_from_utf8("return");
+    for (int j in 0..6) {
+        if (bytes_get(data,i+j) != bytes_get(word,j)) { return fail(i+j); }
+    }
+    i += 6;
+    if (i < n && digit(bytes_get(data,i))) { return fail(i); }
+    mut string out = "POSTFIX";
+    mut bool operand = true;
+    // Base-5 stack digits: 1='(', 2='+', 3='-', 4='*'.
+    mut int stack = 0;
+    mut int depth = 0;
+    mut int tokens = 0;
+    while (i < n) {
+        int c = bytes_get(data,i);
+        if (ws(c)) { i += 1; continue; }
+        if (c == 59) {
+            if (operand) { return fail(i); }
+            while (depth > 0) {
+                int top = stack % 5;
+                if (top == 1) { return fail(i); }
+                out = emit_op(out,top); stack = stack / 5; depth -= 1;
+            }
+            i += 1;
+            while (i < n && ws(bytes_get(data,i))) { i += 1; }
+            if (i != n) { return fail(i); }
+            return out;
+        }
+        tokens += 1;
+        if (tokens > 64) { return "ERR token_limit"; }
+        if (operand && digit(c)) {
+            int start = i;
+            mut int num = 0;
+            while (i < n && digit(bytes_get(data,i))) {
+                if (i - start >= 9) { return fail(i); }
+                num = num * 10 + (bytes_get(data,i) - 48); i += 1;
+            }
+            out = text_concat(text_concat(out," "),int_to_decimal_text(num));
+            operand = false; continue;
+        }
+        if (operand && c == 40) {
+            if (depth == 12) { return "ERR stack_limit"; }
+            stack = stack*5 + 1; depth += 1; i += 1; continue;
+        }
+        if (!operand && c == 41) {
+            while (depth > 0 && stack % 5 != 1) {
+                out = emit_op(out,stack%5); stack = stack/5; depth -= 1;
+            }
+            if (depth == 0) { return fail(i); }
+            stack = stack/5; depth -= 1; i += 1; continue;
+        }
+        if (!operand && (c == 43 || c == 45 || c == 42)) {
+            mut int op = 2;
+            if (c == 45) { op = 3; }
+            if (c == 42) { op = 4; }
+            while (depth > 0 && stack % 5 != 1 && (op != 4 || stack % 5 == 4)) {
+                out = emit_op(out,stack%5); stack = stack/5; depth -= 1;
+            }
+            if (depth == 12) { return "ERR stack_limit"; }
+            stack = stack*5+op; depth += 1; operand = true; i += 1; continue;
+        }
+        return fail(i);
+    }
+    return fail(n);
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded = storage_read_with(cap, "source.dur");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            return print_text(parse_return(bytes_result_or(loaded,bytes_from_utf8(""))));
+        }
+    }
+}

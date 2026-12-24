@@ -25,7 +25,7 @@
     }
     return {equal:locked===editor,removed,added,rows};
   }
-  function createDpmPanel({api, panel, toggle, pick, run, inventory, createLock, verifyControls,pinInput,budgetInput,verify, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, createLock, verifyControls,pinInput,budgetInput,verify, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
     let receipt=null,previewButtons=[],previewBox=null,diffBox=null,verifyResult=false;
     const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
@@ -36,7 +36,7 @@
       status.textContent=message;
     };
     const clear=()=>{
-      const revoke=receipt!==null||busy==='inventory'||busy==='preview'||busy==='lock'||busy==='verify';
+      const revoke=receipt!==null||busy==='inventory'||busy==='preview'||busy==='lock'||busy==='verify'||busy==='doc';
       receipt=null;previewButtons=[];previewBox=null;diffBox=null;verifyResult=false;results.replaceChildren();
       if(revoke)Promise.resolve(api.invalidateInventory?.()).catch(()=>{});
     };
@@ -64,6 +64,7 @@
       if(budgetInput)budgetInput.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       if(verify)verify.disabled=!!busy||!visible||!selected||dirty||profile!=='typed'||!validPin();
       if(createLock)createLock.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
+      if(documentation)documentation.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       if(inventory)inventory.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       for(const button of previewButtons)button.disabled=!!busy||!visible||dirty||profile!=='typed'||receipt===null;
       panel.setAttribute('aria-busy',String(!!busy));
@@ -315,7 +316,21 @@
         sync();
       }
     }
-    pick.onclick=choose;run.onclick=execute;if(createLock)createLock.onclick=lockProject;if(verify)verify.onclick=verifyPinned;if(pinInput)pinInput.oninput=pinChanged;if(budgetInput)budgetInput.oninput=pinChanged;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
+    async function showDocumentation(){
+      if(!visible||busy||dirty||!selected||profile!=='typed')return;
+      clear();busy='doc';const request=++revision;setStatus('Компилятор проверяет lock и формирует справочник…');sync();
+      try{
+        const result=await api.docProject('typed');
+        if(!visible||request!==revision||dirty)return;
+        if(!result?.ok||result.profile!=='typed'||result.status!=='locked'||typeof result.report!=='string'||new TextEncoder().encode(result.report).length>65536){
+          setStatus('Документация недоступна. Проверь dur.lock.','error');return;
+        }
+        results.append(make('pre','dpm-documentation',result.report));
+        setStatus('Справочник проверенного снимка · Только чтение · Код не запускался','ok');
+      }catch{if(visible&&request===revision)setStatus('Документация недоступна.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
+    if(documentation)documentation.onclick=showDocumentation;pick.onclick=choose;run.onclick=execute;if(createLock)createLock.onclick=lockProject;if(verify)verify.onclick=verifyPinned;if(pinInput)pinInput.oninput=pinChanged;if(budgetInput)budgetInput.oninput=pinChanged;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
     return Object.freeze({open,close,setDirty,invalidateComparison});
   }
   if(typeof module==='object'&&module.exports)module.exports={createDpmPanel,sourceDiff};

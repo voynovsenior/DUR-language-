@@ -49,6 +49,7 @@ PAYLOAD = (
     "examples/genesis/typed_join_demo.dur",
     "examples/genesis/typed_range_demo.dur",
     "examples/genesis/typed_sequential_join_demo.dur",
+    "examples/genesis/typed_enum_demo.dur",
     "examples/genesis/typed_chain_contract.dur",
     "examples/genesis/branch_demo.dur",
     "examples/genesis/calls_demo.dur",
@@ -78,6 +79,7 @@ PAYLOAD = (
     "examples/genesis/import/typed_rust_array.rs",
     "examples/genesis/import/typed_rust_mutation.rs",
     "examples/genesis/import/typed_go_mutation.go",
+    "examples/genesis/import/typed_rust_joins.rs",
     "tools/genesis/time_machine.py",
 )
 MAX_BINARY = 128 * 1024 * 1024

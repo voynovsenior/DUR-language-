@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, recordTypedTimeline, diagnoseTyped } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, recordTypedTimeline, diagnoseTyped } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -250,6 +250,33 @@ handle('inventoryProject',async (...args)=>{
       inventorySnapshot={receipt,selected,version,report:r.report};
       return {ok:true,status:'locked',report:r.report,stderr:'',elapsed:r.elapsed,profile:'typed',receipt};
     }
+    return {ok:r.ok,status:r.status,report:r.report,stderr:r.stderr,elapsed:r.elapsed,profile:'typed'};
+  }catch{return failed('Не удалось проверить состав проекта.');}
+  finally{testBusy=false;}
+});
+handle('docProject',async (...args)=>{
+  if(args.length!==1||args[0]!=='typed')throw Error('Состав доступен только для выбранного Typed DPM.');
+  const failed=msg=>({...testError(msg),profile:'typed'});
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)
+    return failed('Компилятор или выбор папки уже работает.');
+  if(dirty)return failed('Сначала сохрани или закрой изменённый буфер; состав читается с диска.');
+  const selected=testSelection;
+  if(!selected)return failed('Сначала выбери папку проекта.');
+  if(selected.profile!=='typed'){testSelection=null;return failed('Выбери папку в профиле Typed DPM заново.');}
+  const version=dirtyVersion;
+  invalidateProjectInventory();const epoch=inventoryEpoch;
+  testBusy=true;
+  const stillCurrent=async()=>{
+    if(dirty||version!==dirtyVersion||epoch!==inventoryEpoch)return false;
+    const same=await selectionStillCurrent(selected);
+    return same&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  };
+  try{
+    if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
+    if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())return failed('DUR Genesis не установлен в этой сборке Studio.');
+    if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
+    const r=await runProjectDoc(genesisBin,selected.root);
+    if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
     return {ok:r.ok,status:r.status,report:r.report,stderr:r.stderr,elapsed:r.elapsed,profile:'typed'};
   }catch{return failed('Не удалось проверить состав проекта.');}
   finally{testBusy=false;}
@@ -1040,7 +1067,15 @@ async function smokeProjectInventory(){
 
         }
       }
+      const doc=document.querySelector('#dpmDocumentation');
+      doc.click();await wait(()=>!doc.disabled&&status.className==='ok','Verified project documentation');
+      const reference=results.querySelector('.dpm-documentation');
+      if(!reference||!reference.textContent.includes('# inventory-v2 0.1.0')||
+         !reference.textContent.includes(expected[1].digests[2])||!reference.textContent.includes('main() -> i64')||
+         reference.children.length||!status.textContent.includes('Код не запускался'))throw Error('Document snapshot mismatch');
       pick.click();await wait(()=>!inventory.disabled&&selected.textContent==='inventory-stale','Stale chooser');
+      doc.click();await wait(()=>!doc.disabled&&status.className==='error','Stale documentation refusal');
+      if(results.textContent)throw Error('Stale lock exposed documentation');
       inventory.click();await wait(()=>!inventory.disabled&&status.className==='error','Stale lock refusal');
       if(rows().length||results.textContent)throw Error('Stale lock exposed inventory');
       choose('legacy');if(!inventory.disabled||results.textContent)throw Error('Profile switch retained inventory');
@@ -1318,7 +1353,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-find' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-project-doc' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

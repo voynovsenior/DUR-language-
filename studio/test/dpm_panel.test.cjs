@@ -14,15 +14,16 @@ class Element {
 }
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 function fixture(){
-  const nodes=Object.fromEntries(['panel','toggle','pick','run','profileSelect','selectedLabel','status','results'].map(key=>[key,new Element()]));
+  const nodes=Object.fromEntries(['panel','toggle','pick','run','documentation','profileSelect','selectedLabel','status','results'].map(key=>[key,new Element()]));
   nodes.panel.hidden=true;
-  const calls=[],picker=[],runs=[];
+  const calls=[],picker=[],runs=[],docs=[];
   const api={
     pickTestProject(...args){calls.push(['pick',args]);const d=deferred();picker.push(d);return d.promise;},
+    docProject(...args){calls.push(['doc',args]);const d=deferred();docs.push(d);return d.promise;},
     testProject(...args){calls.push(['test',args]);const d=deferred();runs.push(d);return d.promise;}
   };
   const controller=createDpmPanel({api,...nodes,document:{createElement:tag=>new Element(tag)}});
-  return {controller,...nodes,calls,picker,runs};
+  return {controller,...nodes,calls,picker,runs,docs};
 }
 const report=(failed=false,profile='legacy')=>({profile,ok:!failed,status:failed?'failed':'passed',stderr:'',elapsed:2,report:{
   profile:profile==='typed'?'genesis-typed-project-test-v1':'genesis-project-test-v1',project:'<project>',version:'0.1.0',
@@ -192,4 +193,19 @@ test('real locked typed and legacy projects render actual Core/CLI reports witho
   assert.equal(actualLegacy.status,'passed',actualLegacy.stderr);assert.ok(actualLegacy.report,actualLegacy.stderr);
   assert.equal(actualLegacy.profile,'legacy');assert.equal(actualLegacy.report.profile,'genesis-project-test-v1');
   await run(f,actualLegacy);assert.equal(f.status.className,'ok');assert.match(text(f.results),/Legacy · IR1–7.*test_ok/);
+});
+
+test('documentation only explicitly requested on typed selection, plain text, dirty and closed responses suppressed',async()=>{
+ const f=fixture(),doc={ok:true,status:'locked',profile:'typed',report:'<literal>'};
+ f.controller.open();assert.ok(f.documentation.disabled);
+ await choose(f);assert.ok(f.documentation.disabled);
+ f.profileSelect.value='typed';f.profileSelect.onchange();
+ await choose(f);assert.equal(f.documentation.disabled,false);
+ let op=f.documentation.onclick();assert.deepEqual(f.calls.at(-1),['doc',['typed']]);assert.ok(f.documentation.disabled);
+ f.docs.at(-1).resolve(doc);await op;
+ assert.equal(f.results.children[0].tag,'pre');assert.equal(f.results.children[0].textContent,'<literal>');
+ op=f.documentation.onclick();f.controller.setDirty(true);f.docs.at(-1).resolve(doc);await op;
+ assert.equal(f.results.children.length,0);assert.ok(f.documentation.disabled);
+ f.controller.setDirty(false);op=f.documentation.onclick();f.controller.close();
+ f.docs.at(-1).resolve(doc);await op;assert.equal(f.results.children.length,0);
 });

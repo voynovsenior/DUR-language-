@@ -8,7 +8,7 @@
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
   let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false,timeOpen=false,diagnosticOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
-    pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),createLock:$('#dpmCreateLock'),verifyControls:$('#dpmVerifyControls'),pinInput:$('#dpmPin'),budgetInput:$('#dpmBudget'),verify:$('#dpmVerify'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
+    pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),documentation:$('#dpmDocumentation'),createLock:$('#dpmCreateLock'),verifyControls:$('#dpmVerifyControls'),pinInput:$('#dpmPin'),budgetInput:$('#dpmBudget'),verify:$('#dpmVerify'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults'),getEditorSnapshot:()=>active?{name:active.name,text:source.value}:null});
   const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
     mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),

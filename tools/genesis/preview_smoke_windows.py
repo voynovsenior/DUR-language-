@@ -274,6 +274,10 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         go_mutation=wd/'typed-go-mutation.dur'
         dur('typed','import-source',examples/'import'/'typed_go_mutation.go','--from','go','--out',go_mutation)
         record('typed Go linear mutation source',json.loads(dur('typed','run',go_mutation))['value']=={'int':'42'})
+        record('typed local fieldless enum',json.loads(dur('typed','run',examples/'typed_enum_demo.dur'))['value']=={'int':'42'})
+        rust_joins=wd/'typed-rust-joins.dur'
+        dur('typed','import-source',examples/'import'/'typed_rust_joins.rs','--from','rust','--out',rust_joins)
+        record('typed Rust conditional writes',json.loads(dur('typed','run',rust_joins))['value']=={'int':'84'})
         rust_array=wd/'typed-rust-array.dur'
         dur('typed','import-source',examples/'import'/'typed_rust_array.rs','--from','rust','--out',rust_array)
         record('typed Rust fixed array source',json.loads(dur('typed','run',rust_array))['value']=={'int':'42'})

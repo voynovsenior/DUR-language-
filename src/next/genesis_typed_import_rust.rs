@@ -3,6 +3,8 @@
 //! Explicit immutable root fixed arrays and scalar literal-index projection.
 //! Explicit mutable root scalar declarations and linear root writes, with
 //! each known i64 witness updated or forgotten after assignment.
+//! Bounded nonterminal root if/else writes: analyze both arms independently,
+//! retain only identical exact i64 witnesses in the continuation.
 //! The fragment entrypoint is not a Rust executable main signature.
 use super::genesis_typed;
 use std::collections::{BTreeMap, BTreeSet};
@@ -565,6 +567,110 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn is_assignment(&self) -> bool {
+        rust_name(self.peek())
+            && self.tokens.get(self.at + 1).is_some_and(|t| {
+                matches!(
+                    t.text,
+                    "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+                )
+            })
+    }
+
+    fn assignment(&mut self, out: &mut String, indent: &str) -> R<()> {
+        let local = self.name()?;
+        if !self.mutable_locals.contains(local) {
+            return Err(
+                self.error("assignment requires an initialized explicit mutable scalar root")
+            );
+        }
+        let ty = *self
+            .scope_types
+            .get(local)
+            .ok_or_else(|| self.error("unknown mutable binding"))?;
+        let op = self.peek();
+        self.at += 1;
+        let rhs = self.expression(0, false)?;
+        self.need(";")?;
+        self.require_type(&rhs, ty)?;
+        let rendered = rhs.text.clone();
+        let known = if op == "=" {
+            rhs.known
+        } else {
+            // Rust builtin integer compound operations read the old slot
+            // and a pure RHS. This subset has no reference/effect that
+            // could distinguish operand order. Preserve the operation in
+            // DUR; only admit checked arithmetic with exact witnesses.
+            let old = ValueExpr {
+                text: local.to_owned(),
+                ty,
+                known: self.known_locals.get(local).copied(),
+            };
+            self.binary_int(old, &op[..op.len() - 1], rhs)?.known
+        };
+        if let Some(value) = known {
+            self.known_locals.insert(local, value);
+        } else {
+            self.known_locals.remove(local);
+        }
+        out.push_str(&format!("{indent}{local} {op} {rendered};\n"));
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated function exceeds limit"));
+        }
+        Ok(())
+    }
+
+    // Distinguish an assignment-only if statement from the existing terminal
+    // if expression without altering the latter's rendering or wire format.
+    // Expressions only read the current environment; speculative parsing does
+    // not modify witnesses or bindings.
+    fn root_join(&mut self, out: &mut String) -> R<bool> {
+        let start = self.at;
+        if !self.eat("if") {
+            return Ok(false);
+        }
+        let condition = self.expression(0, true)?;
+        self.require_type(&condition, "bool")?;
+        self.need("{")?;
+        if !self.is_assignment() {
+            self.at = start;
+            return Ok(false);
+        }
+        let incoming = self.known_locals.clone();
+        out.push_str(&format!("    if ({}) {{\n", condition.text));
+        self.join_arm(out)?;
+        let then_known = std::mem::replace(&mut self.known_locals, incoming);
+        self.need("else")?;
+        self.need("{")?;
+        out.push_str("    } else {\n");
+        self.join_arm(out)?;
+        // Both arms are analyzed even if the condition appears constant.
+        // Never leak one branch's witness into the other or the continuation.
+        self.known_locals
+            .retain(|name, value| then_known.get(name) == Some(value));
+        self.eat(";");
+        out.push_str("    }\n");
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated function exceeds limit"));
+        }
+        Ok(true)
+    }
+
+    fn join_arm(&mut self, out: &mut String) -> R<()> {
+        let mut statements = 0;
+        while self.is_assignment() {
+            statements += 1;
+            if statements > 32 {
+                return Err(self.error("conditional assignment arm exceeds 32 statements"));
+            }
+            self.assignment(out, "        ")?;
+        }
+        if statements == 0 {
+            return Err(self.error("conditional arm must contain root assignments"));
+        }
+        self.need("}")
+    }
+
     fn function(&mut self) -> R<String> {
         self.need("fn")?;
         let n = self.name()?;
@@ -604,63 +710,13 @@ impl<'a> Parser<'a> {
         let mut out = format!("{ret} {n}({}) {{\n", decl.join(", "));
         loop {
             if !self.eat("let") {
-                if !rust_name(self.peek())
-                    || !self.tokens.get(self.at + 1).is_some_and(|t| {
-                        matches!(
-                            t.text,
-                            "=" | "+="
-                                | "-="
-                                | "*="
-                                | "/="
-                                | "%="
-                                | "&="
-                                | "|="
-                                | "^="
-                                | "<<="
-                                | ">>="
-                        )
-                    })
-                {
+                if self.root_join(&mut out)? {
+                    continue;
+                }
+                if !self.is_assignment() {
                     break;
                 }
-                let local = self.name()?;
-                if !self.mutable_locals.contains(local) {
-                    return Err(self
-                        .error("assignment requires an initialized explicit mutable scalar root"));
-                }
-                let ty = *self
-                    .scope_types
-                    .get(local)
-                    .ok_or_else(|| self.error("unknown mutable binding"))?;
-                let op = self.peek();
-                self.at += 1;
-                let rhs = self.expression(0, false)?;
-                self.need(";")?;
-                self.require_type(&rhs, ty)?;
-                let rendered = rhs.text.clone();
-                let known = if op == "=" {
-                    rhs.known
-                } else {
-                    // Rust builtin integer compound operations read the old slot
-                    // and a pure RHS. This subset has no reference/effect that
-                    // could distinguish operand order. Preserve the operation in
-                    // DUR; only admit checked arithmetic with exact witnesses.
-                    let old = ValueExpr {
-                        text: local.to_owned(),
-                        ty,
-                        known: self.known_locals.get(local).copied(),
-                    };
-                    self.binary_int(old, &op[..op.len() - 1], rhs)?.known
-                };
-                if let Some(value) = known {
-                    self.known_locals.insert(local, value);
-                } else {
-                    self.known_locals.remove(local);
-                }
-                out.push_str(&format!("    {local} {op} {rendered};\n"));
-                if out.len() > MAX_SOURCE {
-                    return Err(self.error("translated function exceeds limit"));
-                }
+                self.assignment(&mut out, "    ")?;
                 continue;
             }
             let mutable = self.eat("mut");

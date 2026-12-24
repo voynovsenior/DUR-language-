@@ -644,6 +644,24 @@ fn typed_inventory(state: &TypedSnapshot) -> R<String> {
         state.name,state.version,state.manifest_format,state.manifest_sha256,digest(state.ir.as_bytes()),digest(state.lock.as_bytes()),rows.join(","))+"\n")
 }
 
+/// Generate reproducible documentation from the same local snapshot that passed lock checking.
+fn typed_doc(state: &TypedSnapshot) -> String {
+    let mut doc = format!(
+        "# {} {}\n\nTyped DPM function reference (DURPROJECT {}).\n\nLock SHA-256: `{}`\n\n## Sources\n\n",
+        state.name, state.version, state.manifest_format, digest(state.lock.as_bytes())
+    );
+    for (name, _) in &state.sources {
+        doc.push_str(&format!("- `{name}`\n"));
+    }
+    doc.push_str("\n## Lowered functions\n\nConcrete IR signatures, including generated helpers when present.\n\n");
+    for func in &state.module.functions {
+        let params = func.params.iter().map(|(name, ty)| format!("{name}: {}", ty.tag()))
+            .collect::<Vec<_>>().join(", ");
+        doc.push_str(&format!("- `{}({params}) -> {}`\n", func.name, func.ret.tag()));
+    }
+    doc
+}
+
 /// Verify a built project against a lock digest obtained through a separate
 /// trusted channel. Local self-consistency alone cannot authenticate a lock.
 /// The artifact is compared byte-for-byte, never executed or treated as a
@@ -922,6 +940,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["project","pack",dir,"--lock-sha256",sha,"--budget",budget]=>package_export(&normalized_root(dir)?,sha,budget),
         ["package","verify",file,"--sha256",sha,"--budget",budget]=>package_verify(&normalized_root(file)?,sha,budget,None),
         ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?)),
+        ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
             let root=&normalized_root(dir)?;
@@ -930,7 +949,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR".into()),
     }
 }
 

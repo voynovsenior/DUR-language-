@@ -31,7 +31,7 @@ def go_calc(op,x,y):
 def go_source(rows,mut=False):
     symbols={**a.OPS,'andnot':'&^'}
     return 'package main\n'+''.join(f'func {v.name}() int64 {{var x int64={v.x};var y int64={v.y};x {symbols[v.mutant_op if mut else v.op]}=y;return x}}\n' for v in rows)+'func main() int64{return 0}\n'
-def qualify(binary,reference,rustc,go,cc):
+def qualify(binary,reference,rustc,go,cc,reference_supports_phase38=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     stats={}
     def compare(key,values,original,expected):
@@ -46,7 +46,8 @@ def qualify(binary,reference,rustc,go,cc):
         subset=[x for x in rows if x.args==() or x.args[0] in (a.MIN,0,10,a.MAX)]
         for mut in (False,True):
             s=wd/'joins.dur';s.write_text(program(mut));ir=wd/'joins.durir';ir.write_bytes(typed('ir',s));assert typed('ir',ir)==ir.read_bytes()
-            typed('ir',s,exe=reference,reject=True)
+            if reference_supports_phase38:assert typed('ir',s,exe=reference)==ir.read_bytes()
+            else:typed('ir',s,exe=reference,reject=True)
             out=wd/'join-recovered.dur';typed('recover',ir,'--out',out);assert a.structural(typed('ir',out))==a.structural(ir.read_bytes())
             expected=[oracle(x.name,x.args,mut) for x in rows]; original=[x.result for x in rows]
             reference_traces=None
@@ -69,7 +70,9 @@ def qualify(binary,reference,rustc,go,cc):
             finally:tr.BOOL_FNS=old
             out.unlink()
         s=wd/'two.dur';s.write_text(program(two=True));ir=wd/'two.durir';ir.write_bytes(typed('ir',s));out=wd/'two-recovered.dur';typed('recover',ir,'--out',out)
-        assert a.structural(typed('ir',out))==a.structural(ir.read_bytes());typed('ir',s,exe=reference,reject=True)
+        assert a.structural(typed('ir',out))==a.structural(ir.read_bytes())
+        if reference_supports_phase38:assert typed('ir',s,exe=reference)==ir.read_bytes()
+        else:typed('ir',s,exe=reference,reject=True)
         two_rows=[CASE('two',(v,b,c),oracle('two',(v,b,c))) for v,b,c in itertools.product(a.EDGES,(False,True),(False,True))]
         for label,p in [('source',s),('wire',ir),('recovered',out)]:
             compare('two-False-'+label,[a.value(a.vm(binary,p,row)) for row in two_rows],[r.result for r in two_rows],[r.result for r in two_rows])
@@ -83,8 +86,9 @@ def qualify(binary,reference,rustc,go,cc):
             for i,batch in enumerate(batches):
                 host=wd/f'go{mut}-{i}';host.mkdir()
                 p=host/'original.go';txt=go_source(batch,mut);p.write_text(txt)
-                typed('import-source',p,'--from','go',exe=reference,reject=True)
+                if not reference_supports_phase38:typed('import-source',p,'--from','go',exe=reference,reject=True)
                 src=host/'source.dur';src.write_bytes(typed('import-source',p,'--from','go'));ir=host/'wire.durir';ir.write_bytes(typed('ir',src));assert typed('ir',ir)==ir.read_bytes()
+                if reference_supports_phase38:assert typed('import-source',p,'--from','go',exe=reference)==src.read_bytes() and typed('ir',src,exe=reference)==ir.read_bytes()
                 out=host/'restored.dur';typed('recover',ir,'--out',out);assert a.structural(typed('ir',out))==a.structural(ir.read_bytes())
                 original=[x.result for x in batch];expected=[x.mutant_result if mut else x.result for x in batch]
                 native_rows=[(x.name,(),v) for x,v in zip(batch,expected)]+[('main',(),0)]
@@ -125,5 +129,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-phase38',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_phase38);x.report.write_text(json.dumps(res,indent=2)+'\n')

@@ -1,0 +1,11 @@
+enum State { Idle, Ready, Fail }
+int choose(bool ready, int value) {
+    mut State current = State::Idle;
+    if (ready) { current = State::Ready; } else { current = State::Fail; }
+    match (current) {
+        State::Fail => { return 1 / 0; },
+        State::Ready => { return value + 1; },
+        _ => { return 77; }
+    }
+}
+int main() { return choose(true, 41); }

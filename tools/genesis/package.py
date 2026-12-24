@@ -46,6 +46,10 @@ PAYLOAD = (
     "tools/genesis/sentinel/fixtures/divrem.dur",
     "tools/genesis/sentinel/fixtures/divrem.durir",
     "tools/genesis/sentinel/fixtures/divrem.macho.b64",
+    "tools/genesis/sentinel/proof-bitwise.md",
+    "tools/genesis/sentinel/fixtures/bitwise.dur",
+    "tools/genesis/sentinel/fixtures/bitwise.durir",
+    "tools/genesis/sentinel/fixtures/bitwise.macho.b64",
 )
 MAX_BINARY = 128 * 1024 * 1024
 MAX_TEXT = 2 * 1024 * 1024

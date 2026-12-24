@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 PROFILE = "dur3-leaf-checked-macho-arm64-v5"
+PROFILE_IR6 = "dur3-leaf-checked-macho-arm64-v6"
 MASK = 2**64 - 1
 MAX_OBJECT = 16 * 1024 * 1024
 MAX_IR = 262144
@@ -101,6 +102,8 @@ def target(ir, name):
     lines = ir[:-1].decode("ascii").split("\n")
     if lines[0]=="DURIR 3 i64-checked":
         return target_ir3(lines,name)
+    if lines[0]=="DURIR 6 i64-checked":
+        return target_ir6(lines,name)
     if lines[0]=="DURIR 5 i64-checked":
         return target_ir5(lines,name)
     require(lines[0] == "DURIR 1 i64-checked", "unknown IR profile")
@@ -278,6 +281,72 @@ def target_ir5(lines,name):
     return result
 
 
+def target_ir6(lines,name):
+    """Admit only direct bitwise and plain leaves; certify a selected bitwise leaf."""
+    i, prev, count, result, has_main, has_bitwise=1,"",0,None,False,False
+    while i<len(lines):
+        h=lines[i].split(" "); i+=1
+        require(4<=len(h)<=20 and h[0]=="fn","invalid IR6 function header")
+        params=h[4:]
+        count+=1
+        require(count<=128 and h[1]>prev and len(params)==len(set(params))
+                and ir5_name_ok(h[1],True) and all(ir5_name_ok(x,False) for x in params),
+                "invalid IR6 function or parameter names")
+        prev=h[1]
+        if h[1]=="main":
+            has_main=True
+            require(not params,"main has parameters")
+        require(all(re.fullmatch(r"0|[1-9][0-9]{0,4}",n) for n in h[2:4]),"invalid IR6 source span")
+        span=list(map(int,h[2:4]))
+        require(span[0]<span[1]<=MAX_SOURCE,"invalid IR6 source span")
+        body=[]
+        while i<len(lines) and lines[i]!="end":
+            body.append(lines[i]); i+=1
+            require(len(body)<=3,"IR profile: IR6 body outside direct bitwise leaf subset")
+        require(i<len(lines),"unterminated IR6 function")
+        i+=1
+        expr=None
+        if len(params)==2 and len(body)==3 and body[:2]==["arg 0","arg 1"]:
+            if body[2] in ("bitand","bitor","bitxor"):
+                expr=(body[2],0,1)
+        elif len(params)==1 and body==["arg 0","bitnot"]:
+            expr=("bitnot",0)
+        if expr is not None:
+            has_bitwise=True
+        else:
+            m=re.fullmatch(r"(arg|const) (0|-?[1-9][0-9]{0,18})",body[0]) if len(body)==1 else None
+            require(m and len(params)<=7,"IR profile: IR6 body outside direct bitwise leaf subset")
+            n=int(m[2])
+            require(0<=n<len(params) if m[1]=="arg" else -(1<<63)<=n<(1<<63),"invalid IR6 plain leaf operand")
+        if h[1]==name:
+            require(expr is not None,"IR profile: selected IR6 function is not direct bitwise")
+            result=len(params),expr,span
+    require(has_main and has_bitwise and result,"missing main or selected direct IR6 bitwise function")
+    return result
+
+
+def verify_bitwise(code,count,expected):
+    # Every instruction is matched, including the complete store and RET.
+    # Bitwise ops are total on every i64 bit pattern; no checked arithmetic,
+    # flags, conditional branch, or implicit memory access occurs.
+    patterns={
+        ("bitand",0,1):(2,0x8a010008,0xf9000048),  # AND X8,X0,X1
+        ("bitor",0,1):(2,0xaa010008,0xf9000048),   # ORR X8,X0,X1
+        ("bitxor",0,1):(2,0xca010008,0xf9000048),  # EOR X8,X0,X1
+        ("bitnot",0):(1,0xaa2003e8,0xf9000028),   # ORN X8,XZR,X0 (MVN)
+    }
+    spec=patterns.get(expected)
+    require(spec is not None and count==spec[0],"unsupported IR6 bitwise expression")
+    pattern=(spec[1],0x2a1f03e0,spec[2],0xd65f03c0)  # MOV W0,WZR; STR; RET X30
+    require(len(code)==4*len(pattern),"IR6 symbol size differs from complete template")
+    for i,word in enumerate(pattern):
+        offset=4*i
+        actual,=unpack("I",code,offset)
+        require(actual==word,
+                "IR6 template mismatch: expected 0x%08x, got 0x%08x"%(word,actual),offset)
+    return 4*len(pattern)
+
+
 def verify_divrem(code,count,expected):
     require(count==2 and expected in (("div",0,1),("rem",0,1)),
             "unsupported IR5 checked expression")
@@ -377,6 +446,8 @@ def verify_checked_binary(code, count, expected):
 
 
 def verify(code, count, expected):
+    if expected[0] in ("bitand","bitor","bitxor","bitnot"):
+        return verify_bitwise(code,count,expected)
     if expected[0] in ("div","rem"):
         return verify_divrem(code,count,expected)
     if expected[0] in ("select-args","select-bool"):
@@ -448,6 +519,8 @@ def check(ir, obj, name, source=None):
         r.update(ir_sha256=digest(ir),object_sha256=digest(obj))
         if source is not None:
             r["source_sha256"]=digest(source)
+        if ir.startswith(b"DURIR 6 i64-checked\n"):
+            r["profile"]=PROFILE_IR6
         count, expected, span = target(ir,name)
         r["source_span"]=span
         if source is not None:
@@ -457,6 +530,7 @@ def check(ir, obj, name, source=None):
         r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size,
                  proof_kind=("-".join(expected) if expected[0] in ("select-args","select-bool")
                              else "checked-"+expected[0] if expected[0] in ("add","sub","neg","mul","div","rem")
+                             else "total-"+expected[0] if expected[0] in ("bitand","bitor","bitxor","bitnot")
                              else "copy-or-constant"))
     except (Unknown,UnicodeError) as e:
         r["reason"]=str(e)

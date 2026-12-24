@@ -1,0 +1,23 @@
+DURIR 6 i64-checked
+fn and_bits 36 41 a b
+arg 0
+arg 1
+bitand
+end
+fn main 189 190
+const 0
+end
+fn not_bits 163 165 a
+arg 0
+bitnot
+end
+fn or_bits 80 85 a b
+arg 0
+arg 1
+bitor
+end
+fn xor_bits 125 130 a b
+arg 0
+arg 1
+bitxor
+end

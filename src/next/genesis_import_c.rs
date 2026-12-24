@@ -7,6 +7,10 @@
 //! or divide by zero. Division/remainder use signed truncation toward zero;
 //! checked i64 semantics apply where the C expression has signed 64-bit type,
 //! including traps for the zero divisor and MIN / -1 or MIN % -1.
+//! Bitwise operations use the full two's-complement pattern and preserve C
+//! precedence. Signed int32 literal-only expressions are sign-extended into
+//! DUR i64; sign extension commutes with &, |, ^ and ~, and intermediate
+//! i32 arithmetic remains checked before any usual arithmetic conversion.
 //! A headerless fragment assumes int64_t is already defined. Its logical
 //! int64_t main is DUR's entry function, not an ISO C hosted main signature.
 use super::genesis::lower;
@@ -83,7 +87,8 @@ fn lex(mut source: &str) -> R<Vec<Token<'_>>> {
         } else {
             let tail = &source[i..];
             if [
-                "++", "--", "->", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=",
+                "++", "--", "->", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=",
+                "^=",
             ]
             .iter()
             .any(|op| tail.starts_with(op))
@@ -97,7 +102,7 @@ fn lex(mut source: &str) -> R<Vec<Token<'_>>> {
                 .any(|op| tail.starts_with(op))
             {
                 i += 2;
-            } else if b"(){};,+-*/%<>=".contains(&c) {
+            } else if b"(){};,+-*/%<>=&|^~".contains(&c) {
                 i += 1;
             } else {
                 return Err(format!("unsupported C character at byte {start}"));
@@ -301,6 +306,13 @@ impl<'a> Parser<'a> {
                     Ok(Expr::leaf(s.into()))
                 }
             }
+            Token::Sym("~") => {
+                let inner = self.primary(nesting + 1)?.integer()?;
+                let mut result =
+                    Expr::bounded(format!("(~({}))", inner.text), false, inner.depth + 1)?;
+                result.small = inner.small.map(|v| !v);
+                Ok(result)
+            }
             Token::Sym("-") => {
                 let inner = self.primary(nesting + 1)?.integer()?;
                 let mut result =
@@ -329,9 +341,13 @@ impl<'a> Parser<'a> {
         let mut left = self.primary(nesting)?;
         while let Token::Sym(op) = self.peek() {
             let prec = match op {
-                "==" | "!=" | "<" | "<=" | ">" | ">=" => 1,
-                "+" | "-" => 2,
-                "*" | "/" | "%" => 3,
+                "|" => 1,
+                "^" => 2,
+                "&" => 3,
+                "==" | "!=" => 4,
+                "<" | "<=" | ">" | ">=" => 5,
+                "+" | "-" => 6,
+                "*" | "/" | "%" => 7,
                 _ => break,
             };
             if prec < min_prec {
@@ -362,11 +378,14 @@ impl<'a> Parser<'a> {
                     a.checked_rem(b)
                         .ok_or("C int32 literal remainder overflow or zero divisor")?,
                 ),
+                (Some(a), Some(b), "&") => Some(a & b),
+                (Some(a), Some(b), "|") => Some(a | b),
+                (Some(a), Some(b), "^") => Some(a ^ b),
                 _ => None,
             };
             left = Expr::bounded(
                 format!("({} {op} {})", left.text, right.text),
-                prec == 1,
+                matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">="),
                 depth,
             )?;
             left.small = small;

@@ -151,6 +151,18 @@ def qualify(binary, examples, cc, rustc):
             record('import_recovery_'+lang,structural_ir(dur('ir',restored))==
                    structural_ir(canonical.read_bytes()) and value(vm(restored),49))
 
+        # Exercise the metadata-free IR6 route on the packaged compiler.
+        for lang, suffix, snippet in [
+            ('c', 'c', 'int64_t main(void) { return ~0 & 7 ^ 1; }'),
+            ('rust', 'rs', 'fn main() -> i64 { !0i64 & 7i64 ^ 1i64 }'),
+        ]:
+            foreign=wd/f'bitwise-input.{suffix}'
+            foreign.write_bytes(snippet.encode('ascii'))
+            restored=wd/f'bitwise-source-{lang}.dur'
+            dur('import-source',foreign,'--from',lang,'--out',restored)
+            wire=dur('ir',restored)
+            record('source_import_ir6_'+lang,wire.startswith(b'DURIR 6 i64-checked') and value(vm(restored),6))
+
         # Native executables are generated exclusively from shipped demo data
         # and the release compiler. Each target must produce the exact decimal.
         for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32),('bitwise_demo.durir',11)]:

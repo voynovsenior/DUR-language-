@@ -5,15 +5,19 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID } = require('node:crypto');
-const { validateText, execute, indexProject, load } = require('./core.cjs');
+const { validateText, execute, morphPreview, indexProject, load } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
 const distributed = app.isPackaged || path.resolve(__dirname) === path.resolve(process.resourcesPath,'app');
 const bin = (!distributed && process.env.DUR_COMPILER_PATH) ||
   path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur.exe' : 'dur');
+// Never accept a compiler path from the renderer. Development override is
+// ignored by packaged builds, just like DUR_COMPILER_PATH above.
+const genesisBin = (!distributed && process.env.DUR_GENESIS_PATH) ||
+  path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur-genesis.exe' : 'dur-genesis');
 const docs = new Map(), projectFiles = new Map();
-let win, root = null, busy = false, dirty = false;
+let win, root = null, busy = false, morphBusy = false, dirty = false;
 function remember(file, content) {
   for (const [id, value] of docs) if (value.file === file) { return {id,name:path.basename(file),content}; }
   const id = randomUUID();
@@ -106,6 +110,16 @@ handle('execute', async (mode, content) => {
   if(busy)throw Error('Компилятор уже запущен.');
   busy=true;try{return await execute(bin,mode,content);}finally{busy=false;}
 });
+handle('morphPreview', async (target, content) => {
+  if (morphBusy) throw Error('Morph уже работает.');
+  morphBusy = true;
+  try {
+    // Older Studio packages contain only the historical bytecode CLI.
+    if (!(await fs.stat(genesisBin).catch(() => null))?.isFile())
+      return {ok:false, stdout:'', stderr:'DUR Genesis не установлен в этой сборке Studio.', elapsed:0};
+    return await morphPreview(genesisBin,target,content);
+  } finally { morphBusy=false; }
+});
 async function writeSmokeResult(value) {
   const marker = process.env.DUR_STUDIO_SMOKE_RESULT;
   if (!marker) return;
@@ -165,6 +179,37 @@ app.whenReady().then(async()=>{
         if(run.disabled||output!=='42'||document.querySelector('#task').textContent!=='ГОТОВО')
           throw Error('Run test failed: '+document.querySelector('#console').textContent);
         return output;})()`);
+      // Extended preview smoke is opt-in via the presence of the trusted
+      // second compiler. Historical Studio builds retain their Run-only gate.
+      if ((await fs.stat(genesisBin).catch(() => null))?.isFile()) {
+        phase = 'exercise IR6 Live Morph preview';
+        await win.webContents.executeJavaScript(`(async()=>{
+          const editor=document.querySelector('#source'), toggle=document.querySelector('#morphToggle');
+          const target=document.querySelector('#morphTarget'), code=document.querySelector('#morphCode');
+          const status=document.querySelector('#morphStatus');
+          editor.value='int combine(int a,int b){return (a & b) | (a ^ b);} int main(){return combine(5,3);}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));toggle.click();
+          async function expect(fragment){
+            for(let i=0;i<160;i++){
+              if(status.className==='ok'&&code.textContent.includes(fragment))return;
+              if(status.className==='error')throw Error(status.textContent);
+              await new Promise(resolve=>setTimeout(resolve,100));
+            }
+            throw Error('Morph test timed out: '+status.textContent);
+          }
+          await expect('int64_t');
+          target.value='rust';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('fn ');
+          target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('def ');
+          editor.value='int main(){return unknown;}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));
+          for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
+          if(status.className!=='error'||code.textContent)throw Error('Morph invalid source did not clear output');
+          toggle.click();
+          if(!document.querySelector('#morphPanel').hidden)throw Error('Morph panel did not close');
+        })()`);
+      }
       phase = 'write success marker';
       await writeSmokeResult('ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);

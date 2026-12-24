@@ -5,7 +5,26 @@
   const source=$('#source'), colour=$('#colour'), gutter=$('#gutter'), numbers=$('#numbers'), consoleBox=$('#console');
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
-  let active, project, counter=1, working=false;
+  let active, project, counter=1, working=false, morphOpen=false;
+  const morphPanel=$('#morphPanel'), morphTarget=$('#morphTarget'), morphStatus=$('#morphStatus'),
+    morphCode=$('#morphCode');
+  const morphScheduler=window.createMorphScheduler({
+    request:(target,text)=>api.morphPreview(target,text),
+    pending:()=>{morphCode.textContent='';morphStatus.className='';morphStatus.textContent='Преобразование Genesis…';},
+    result:value=>{
+      morphCode.textContent=value.ok?value.stdout:'';
+      morphStatus.className=value.ok?'ok':'error';
+      morphStatus.textContent=value.ok?'Экспорт готов · '+value.elapsed+' мс · только чтение':
+        'Экспорт недоступен: '+String(value.stderr||'ошибка преобразования').slice(0,4096);
+    }
+  });
+  function refreshMorph(){if(morphOpen&&active)morphScheduler.refresh(morphTarget.value,active.text);}
+  $('#morphToggle').onclick=()=>{
+    morphOpen=!morphOpen;morphPanel.hidden=!morphOpen;
+    $('#morphToggle').setAttribute('aria-expanded',String(morphOpen));
+    if(morphOpen)refreshMorph();else morphScheduler.stop();
+  };
+  morphTarget.onchange=refreshMorph;
   function log(cls,txt){while(consoleBox.childElementCount>=250)consoleBox.firstElementChild.remove();consoleBox.append(el('div', 'log-'+cls,txt));consoleBox.scrollTop=consoleBox.scrollHeight;}
   function state(txt){$('#state').textContent=txt;}
   function report(e){const msg=String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,'');log('error',msg);state('Ошибка');}
@@ -41,7 +60,7 @@
   function select(d){
     if(active){active.cursor=source.selectionStart;active.top=source.scrollTop;active.left=source.scrollLeft;}
     active=d;source.value=d.text;source.setSelectionRange(d.cursor,d.cursor);paint();
-    source.scrollTop=d.top;source.scrollLeft=d.left;syncScroll();tabs();tree();syncDirty();source.focus();
+    source.scrollTop=d.top;source.scrollLeft=d.left;syncScroll();tabs();tree();syncDirty();source.focus();refreshMorph();
   }
   function current(doc){if(!doc)return;let d=docs.find(x=>x.id===doc.id);if(!d){d=draft(doc.name,doc.content,doc.content,doc.id);docs.push(d);} select(d);}
   function fileButton(parent,label,open,isActive){
@@ -77,7 +96,7 @@
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
   $('#clear').onclick=()=>consoleBox.replaceChildren();
-  source.addEventListener('input',()=>{active.text=source.value;paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');});
+  source.addEventListener('input',()=>{active.text=source.value;paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();});
   source.addEventListener('scroll',syncScroll);document.addEventListener('selectionchange',position);
   source.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();document.execCommand('insertText',false,'    ');}});
   document.addEventListener('keydown',guard(async e=>{

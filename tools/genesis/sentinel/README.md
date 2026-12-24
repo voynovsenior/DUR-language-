@@ -19,7 +19,7 @@ This prototype does not disassemble arbitrary executables, execute the object, o
 
 **MUL:** an exact two-argument `arg 0; arg 1; mul` leaf must encode MUL X8,X0,X1; SMULH X9,X0,X1; CMP X9,X8,ASR #63; B.EQ to byte 24; MOV W0,#1; RET X30; MOV W0,WZR; STR X8,[X2]; RET X30. For any two signed i64 inputs, their exact product fits in signed 128 bits. MUL/SMULH yield respectively the low modulo-2^64 half and signed high half of that product. CMP sets Z if and only if the high half equals the sign extension of the low half (either all zero or all one), which is equivalent to representability as signed i64. Thus B.EQ reaches success exactly for representable products, storing the low half through unchanged X2; overflow returns 1 without a store. These exhaust all inputs, with only caller-clobbered X0/X8/X9/NZCV and the output modified, SP and LR unchanged. This check is exact, not a proof of arbitrary machine-code multiplication strategies.
 
-**Limits:** supports DURIR 1: one `arg` or `const` leaf or a direct checked ADD/SUB/NEG/MUL in exactly the accepted template with the prescribed operands. Only the additional IR3 and IR5 leaves documented below are supported. All other arithmetic, branches, calls, loads, unfamiliar instructions, and DURIR 2/4 or other IR3/5 expressions are `UNVERIFIED`, not “compiler error” or “unsafe”. The only return allowed is RET X30; at most 32 instructions are interpreted. No M5 execution is implied. Other architectures/object formats fail closed. No `--certified` flag.
+**Limits:** supports DURIR 1: one `arg` or `const` leaf or a direct checked ADD/SUB/NEG/MUL in exactly the accepted template with the prescribed operands. Only the additional IR3, IR5 and IR6 leaves documented below are supported. All other arithmetic, branches, calls, loads, unfamiliar instructions, and DURIR 2/4 or other IR3/5/6 expressions are `UNVERIFIED`, not “compiler error” or “unsafe”. The only return allowed is RET X30; at most 32 instructions are interpreted. No M5 execution is implied. Other architectures/object formats fail closed. No `--certified` flag.
 
 JSON includes the full object and IR SHA-256, function, profile, byte range (or offending instruction offset when known), and the IR-supplied source span. Optional source SHA-256 identifies the supplied bytes, **not** a proof of source-to-IR correspondence; use the compiler's canonical lowering for that pair. The diagnostic of a mismatching stored value points at the store, not necessarily its producing instruction. Script status is 0 for the bounded success, 2 for an unsupported or unproven pair.
 
@@ -158,3 +158,23 @@ Object SHA-256:
 Proof kinds are `checked-div` (48 bytes) and `checked-rem` (52 bytes).
 Cross-generation on Linux is not native execution on M5, a general IR5
 machine proof or certification of linked programs.
+
+## IR6 direct bitwise leaves (independent bounded profile)
+
+Leaf report profile `dur3-leaf-checked-macho-arm64-v6` applies only when the
+canonical header is `DURIR 6 i64-checked`. IR1–5 report profile and proof
+admission remain unchanged. The IR6 parser admits a sorted module with a
+zero-argument main and only direct bitwise or plain arg/const leaves (plain
+leaves are structural admission, not additional certified IR6 functions).
+The selected body must have exactly two i64 arguments and one of
+`arg 0; arg 1; bitand/bitor/bitxor`, or exactly one argument and
+`arg 0; bitnot`. Other IR6 constructs, including nested expressions, mixed
+checked arithmetic, calls, alternative input order and module-level proof,
+are refused. This preserves the all-module verifier's IR1-only boundary.
+
+The verifier checks the entire 16-byte symbol interval, with no trailing
+instructions admitted. Its finite-path argument is detailed in
+[proof-bitwise.md](proof-bitwise.md). No runtime trap is possible for these
+four total operators on a valid ABI invocation; the status is always 0 and
+the exactly one output store is through the original last argument. No
+compiler optimization correctness or general IR6 proof is inferred.

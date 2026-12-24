@@ -1,6 +1,7 @@
 //! Strict metadata-free import of a source-only Rust i64 subset.
 //! Only explicitly checked arithmetic is admitted; ordinary Rust signed
 //! arithmetic has build-profile-dependent behavior and is not translated.
+//! Ordinary i64 bitwise operations are total and admitted in Rust precedence.
 use super::genesis;
 use std::collections::BTreeSet;
 
@@ -53,7 +54,7 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
             Some(b"->" | b"==" | b"!=" | b"<=" | b">=")
         ) {
             at += 2;
-        } else if b"(){}:,.;=<>-".contains(&ch) {
+        } else if b"(){}:,.;=<>-&|^!".contains(&ch) {
             at += 1;
         } else {
             return Err(format!("Rust import at byte {start}: unsupported token"));
@@ -148,8 +149,51 @@ impl<'a> Parser<'a> {
         Ok(value.to_string())
     }
     fn expression(&mut self, depth: usize) -> R<String> {
+        self.bitwise(depth, 1)
+    }
+
+    /// Rust binding power (highest to lowest): postfix, unary, &, ^, |,
+    /// comparison. Comparisons are separately admitted only as if conditions.
+    /// This accepts only total bitwise i64 operations, not logical ops, refs,
+    /// shifts, ordinary arithmetic or compound assignments.
+    fn bitwise(&mut self, depth: usize, minimum: u8) -> R<String> {
         if depth >= MAX_NESTING {
             return Err(self.error("expression nesting limit exceeded"));
+        }
+        let mut lhs = self.prefix(depth)?;
+        loop {
+            let op = self.peek();
+            let priority = match op {
+                "|" => 1,
+                "^" => 2,
+                "&" => 3,
+                _ => break,
+            };
+            if priority < minimum {
+                break;
+            }
+            self.at += 1;
+            // Each operator is left associative. RHS recursion is bounded by
+            // this precedence ladder; parentheses separately consume depth.
+            let rhs = self.bitwise(depth + 1, priority + 1)?;
+            if lhs.len() + rhs.len() + 5 > MAX_SOURCE {
+                return Err(self.error("translated expression exceeds limit"));
+            }
+            lhs = format!("({lhs} {op} {rhs})");
+        }
+        Ok(lhs)
+    }
+
+    fn prefix(&mut self, depth: usize) -> R<String> {
+        if depth >= MAX_NESTING {
+            return Err(self.error("expression nesting limit exceeded"));
+        }
+        if self.eat("!") {
+            let child = self.prefix(depth + 1)?;
+            if child.len() + 3 > MAX_SOURCE {
+                return Err(self.error("translated expression exceeds limit"));
+            }
+            return Ok(format!("(~{child})"));
         }
         let negative = self.eat("-");
         let mut expr = if negative {

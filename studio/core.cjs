@@ -44,6 +44,24 @@ async function execute(binary, mode, text) {
     return { ...r, elapsed: Date.now() - started };
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
+// A separate bounded Genesis conversion path; target and source are the only
+// renderer inputs. Never execute generated output or renderer-chosen files.
+async function morphPreview(binary, target, text) {
+  validateText(text);
+  if (!['c', 'rust', 'python'].includes(target)) throw Error('Неизвестный язык Morph.');
+  if (typeof binary !== 'string' || !binary) throw Error('DUR Genesis недоступен.');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dur-morph-'));
+  const started = Date.now();
+  try {
+    const source = path.join(dir, 'buffer.dur');
+    await fs.writeFile(source, text, { flag: 'wx', mode: 0o600 });
+    const result = await call(path.resolve(binary), ['convert', source, '--to', target], dir);
+    // Do not display a partial conversion if a child exceeded the timeout or
+    // output limit. Fail closed and allow the next preview to try again.
+    return { ok: result.ok, stdout: result.ok ? result.stdout : '',
+      stderr: result.stderr.slice(0, 4096), elapsed: Date.now() - started };
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
 async function indexProject(root) {
   const entries = [], skip = new Set(['node_modules','target','vendor','dist','build']);
   let truncated = false, visited = 0;
@@ -62,4 +80,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, indexProject, load };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load };

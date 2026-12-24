@@ -132,11 +132,32 @@ fn unary_underflow_and_out_of_profile_imports_are_refused() {
     assert!(genesis_morph::emit(&invalid, "rust").is_err());
     assert!(genesis_python::emit(&invalid).is_err());
     assert!(durc::next::genesis_recover::recover(&invalid).is_err());
-    assert!(durc::next::genesis_import_c::import_c(
-        "#include <stdint.h>\nint64_t main(void) { return 3 & 7; }"
-    )
-    .is_err());
+    for (lang, source) in [
+        (
+            "c",
+            durc::next::genesis_import_c::import_c(
+                "#include <stdint.h>\nint64_t main(void) { return 3 & 7; }",
+            )
+            .unwrap(),
+        ),
+        (
+            "rust",
+            durc::next::genesis_import_rust::import_rust("fn main() -> i64 { 3i64 & 7i64 }")
+                .unwrap(),
+        ),
+    ] {
+        let imported = lower(&source).unwrap();
+        assert!(imported.encode().starts_with("DURIR 6 "), "{lang}");
+        assert_eq!(
+            durc::next::genesis_vm::execute(&imported, "main", &[], 100, 0)
+                .unwrap()
+                .outcome,
+            durc::next::genesis_vm::Outcome::Value(3),
+            "{lang}"
+        );
+    }
+    assert!(durc::next::genesis_import_c::import_c("int64_t main(){return 3<<7;}").is_err());
     assert!(
-        durc::next::genesis_import_rust::import_rust("fn main() -> i64 { 3i64 & 7i64 }").is_err()
+        durc::next::genesis_import_rust::import_rust("fn main() -> i64 { 3i64 << 7i64 }").is_err()
     );
 }

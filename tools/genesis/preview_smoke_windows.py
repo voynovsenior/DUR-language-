@@ -234,6 +234,18 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         for x,y,want in [(12,10,11),(-1,0,3),(MIN,-1,MIN+3),(0,0,3)]:
             record(f'bitwise:{x},{y}',value(vm('bitwise_demo.durir','combine',(x,y)),want))
 
+        # Exercise the metadata-free IR6 route on the packaged compiler.
+        for lang, suffix, snippet in [
+            ('c', 'c', 'int64_t main(void) { return ~0 & 7 ^ 1; }'),
+            ('rust', 'rs', 'fn main() -> i64 { !0i64 & 7i64 ^ 1i64 }'),
+        ]:
+            foreign=wd/f'bitwise-input.{suffix}'
+            foreign.write_bytes(snippet.encode('ascii'))
+            restored=wd/f'bitwise-source-{lang}.dur'
+            dur('import-source',foreign,'--from',lang,'--out',restored)
+            wire=dur('ir',restored)
+            record('source_import_ir6_'+lang,wire.startswith(b'DURIR 6 i64-checked') and value(vm(restored),6))
+
         # Native executables are generated exclusively from shipped demo data
         # and the release compiler. Each target must produce the exact decimal.
         for fname,_,want in EXAMPLES:

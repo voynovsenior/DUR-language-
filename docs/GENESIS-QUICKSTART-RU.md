@@ -260,4 +260,4 @@ SOURCE_IR_MISMATCH. Это не обязательно ошибка компил
 
 ### IR6: побитовые операции
 
-`./bin/dur-genesis run examples/genesis/bitwise_demo.dur` возвращает `11` в сборке IR6. Профили IR1–5 сохранены. Sentinel не сертифицирует IR6.
+`./bin/dur-genesis run examples/genesis/bitwise_demo.dur` возвращает `11` в сборке IR6. Профили IR1–5 сохранены. Новые ограниченные исходники C/Rust с побитовыми операциями можно импортировать через `import-source`; полный импорт проектов не поддерживается. Sentinel проверяет четыре точных 16-байтовых ARM64 Mach-O шаблона прямых побитовых функций; это не сертификация программы. [Аргумент проверки](../tools/genesis/sentinel/proof-bitwise.md).

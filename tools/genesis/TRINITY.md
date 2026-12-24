@@ -166,3 +166,33 @@ It must disagree exactly on nonintegral opposite-sign quotients, including
 the dependent calling function. Original C expressions are not executed
 on undefined signed division/remainder inputs. This suite is finite testing,
 not a formal equivalence proof; LLVM execution is for the host only.
+
+## IR6: signed 64-bit bitwise differential corpus
+
+    python3 tools/genesis/test_trinity_ir6.py
+    python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --report ir6.json
+    python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --negative-control --report ir6-mutant.json
+
+The oracle calculates all 64 binary digits by integer division/remainder and
+truth-table arithmetic, interpreting the unsigned reconstruction as signed;
+it does not use native bitwise operators or parse emitted code/IR. Ten
+functions cover eleven signed edge inputs (1,100 distinct function/input
+vectors), including complementary bit patterns, nested composition, calls,
+locals, signed comparisons, lazy branches, eager checked arithmetic traps,
+and first-error ordering. The eight default paths are the DUR reference VM,
+compiled C/Rust exports, executed Python exports, linked LLVM host object,
+and VM execution after direct recovery and canonical C/Rust imports.
+The three recovery/import paths also compare structurally re-lowered IR,
+ignoring source spans only. LLVM requires status 1 and unchanged output on
+any arithmetic failure. Like earlier phases, C/Rust/Python/LLVM arithmetic
+failure is collapsed to one status while Genesis VM distinguishes trap kinds.
+The negative control replaces only one xor function with or (propagating to
+its caller), and all observations must match the independent altered oracle
+exactly as well as differing from the original on the expected vectors.
+
+Use `--source-only` when the candidate supports metadata-free bitwise C and
+Rust imports; this requires two additional independent import/VM routes.
+Those fixed foreign-language fragments are never run directly on undefined
+signed division/overflow inputs. The default does not claim source-only
+bitwise import. All results are finite differential observations, not a
+formal proof or machine certification. LLVM execution covers the current host.

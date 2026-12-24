@@ -1,0 +1,5 @@
+int and_bits(int a, int b) { return a & b; }
+int or_bits(int a, int b) { return a | b; }
+int xor_bits(int a, int b) { return a ^ b; }
+int not_bits(int a) { return ~a; }
+int main() { return 0; }

@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>DUR Studio</title>
-<link rel="stylesheet" href="theme.css"><script defer src="renderer.js"></script></head>
+<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="renderer.js"></script></head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="i-tree" viewBox="0 0 24 24"><path d="M4 5h6l2 3h8v11H4z"/></symbol>
@@ -17,6 +17,7 @@
 <header>
 <div class="brand"><span class="mark">D<span>/</span></span><b>DUR <em>Studio</em></b></div>
 <span class="modeTag">WORKBENCH</span><div class="grow"></div>
+<button id="morphToggle" aria-expanded="false" aria-controls="morphPanel" title="Открыть Live Morph — ограниченный экспорт Genesis"><svg><use href="#i-code"/></svg>Live Morph</button>
 <button id="check" title="Проверить синтаксис"><svg><use href="#i-check"/></svg>Проверить</button>
 <button id="run" class="primary" title="Запустить активный файл (F5)"><svg><use href="#i-run"/></svg>Запустить <kbd>F5</kbd></button>
 </header>
@@ -31,7 +32,14 @@
 <main>
 <div id="tabs" aria-label="Открытые файлы"></div>
 <div class="breadcrumbs"><svg><use href="#i-code"/></svg><span id="crumb">main.dur</span><div class="grow"></div><button id="save" class="icon" aria-label="Сохранить файл" title="Сохранить (Ctrl / ⌘ + S)"><svg><use href="#i-save"/></svg></button></div>
-<div id="editArea"><div id="gutter" aria-hidden="true"><pre id="numbers"></pre></div><div class="codebox"><pre id="colour" aria-hidden="true"></pre><textarea id="source" maxlength="65536" wrap="off" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Исходный код DUR"></textarea></div></div>
+<div id="editArea"><div id="editorPane"><div id="gutter" aria-hidden="true"><pre id="numbers"></pre></div><div class="codebox"><pre id="colour" aria-hidden="true"></pre><textarea id="source" maxlength="65536" wrap="off" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Исходный код DUR"></textarea></div></div>
+<section id="morphPanel" hidden aria-label="Live Morph">
+<div class="morphHead"><strong>LIVE MORPH</strong><span>Только чтение</span><div class="grow"></div>
+<label for="morphTarget" class="sr-only">Целевой язык</label>
+<select id="morphTarget"><option value="c">C11</option><option value="rust">Rust</option><option value="python">Python 3</option></select></div>
+<div id="morphStatus" role="status">Экспериментальный экспорт Genesis IR1–6</div>
+<pre id="morphCode" aria-label="Результат преобразования" tabindex="0"></pre>
+</section></div>
 <section class="output"><div class="outhead"><div class="outlabel"><svg><use href="#i-console"/></svg>Консоль</div><span id="task">ОЖИДАНИЕ</span><div class="grow"></div><button id="clear" class="quiet" title="Очистить консоль">Очистить</button></div>
 <div class="outbody" id="console" role="log" aria-live="polite"></div></section>
 </main></div>

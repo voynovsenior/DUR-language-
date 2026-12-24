@@ -207,10 +207,15 @@ function report(status='passed'){
     tests:[{name:'test_a',status,outcome:'returned',value:failed?'1':'0',fuel_used:1}]};
 }
 test('core fixed execFile argv, strict validation and failure-vs-refusal',async t=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-core-audit-'));
-  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  // Main passes the picker-selected canonical directory identity. On Windows
+  // the temporary directory can use a short DOS alias; mirror main rather
+  // than passing an alias that the production runner intentionally rejects.
+  const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'studio-core-audit-'));
+  t.after(()=>fs.rm(temporary,{recursive:true,force:true}));
+  const root=await fs.realpath(temporary);
   const binary=path.join(root,'trusted-compiler');await fs.writeFile(binary,'fixture');
-  const selected=path.join(root,'project');await fs.mkdir(selected);
+  const candidate=path.join(root,'project');await fs.mkdir(candidate);
+  const selected=await fs.realpath(candidate);
   const encode=r=>Buffer.from(JSON.stringify(r)+'\n');
   const failureText=Buffer.from('DUR Genesis: DPM: project tests failed\n');
   let result={error:null,stdout:encode(report()),stderr:Buffer.alloc(0)};const observed=[];
@@ -218,12 +223,20 @@ test('core fixed execFile argv, strict validation and failure-vs-refusal',async 
     observed.push({exe,args:[...args],opts});done(result.error,result.stdout,result.stderr);
   }}});
   let response=await core.runProjectTests(binary,selected);
-  assert.equal(response.status,'passed');assert.equal(response.report.tests[0].value,'0');
-  assert.equal(observed[0].exe,binary);
+  assert.equal(response.status,'passed',response.stderr);assert.equal(response.report.tests[0].value,'0');
+  assert.equal(observed[0].exe,await fs.realpath(binary));
   assert.deepEqual(observed[0].args,['project','test',await fs.realpath(selected)]);
   assert.equal(observed[0].opts.shell,false);assert.equal(observed[0].opts.timeout,10000);
   assert.equal(observed[0].opts.maxBuffer,128*1024);
-  assert.equal(observed[0].opts.cwd,path.dirname(binary));
+  assert.equal(observed[0].opts.cwd,path.dirname(await fs.realpath(binary)));
+  if(process.platform!=='win32'){
+    const alias=path.join(root,'selected-alias');
+    await fs.symlink(selected,alias,'dir');
+    const before=observed.length;
+    const rejected=await core.runProjectTests(binary,alias);
+    assert.equal(rejected.status,'error');assert.equal(rejected.report,null);
+    assert.equal(observed.length,before,'noncanonical path cannot launch runner');
+  }
   result={error:{code:1,message:'nonzero'},stdout:encode(report('failed')),stderr:failureText};
   response=await core.runProjectTests(binary,selected);
   assert.equal(response.status,'failed');assert.equal(response.report.tests[0].value,'1');
@@ -256,16 +269,18 @@ test('core fixed execFile argv, strict validation and failure-vs-refusal',async 
   }
 });
 test('actual Genesis locked project reports failed test, no implicit main and stale lock without writes',{skip:!genesis},async t=>{
-  const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-real-dpm-audit-'));
-  t.after(()=>fs.rm(root,{recursive:true,force:true}));
-  const project=path.join(root,'sample');execFileSync(genesis,['new',project]);
+  const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'studio-real-dpm-audit-'));
+  t.after(()=>fs.rm(temporary,{recursive:true,force:true}));
+  const root=await fs.realpath(temporary);
+  const candidate=path.join(root,'sample');execFileSync(genesis,['new',candidate]);
+  const project=await fs.realpath(candidate);
   const source=path.join(project,'main.dur');
   await fs.writeFile(source,'int test_z(){return 0;} int test_a(){return 1/0;} int main(){return 1/0;}');
   execFileSync(genesis,['project','lock',project]);
   const before=Object.fromEntries(await Promise.all((await fs.readdir(project)).map(async n=>[n,await fs.readFile(path.join(project,n),'utf8')])));
   const core=require(path.join(studio,'core.cjs'));
   const response=await core.runProjectTests(genesis,project);
-  assert.equal(response.status,'failed');
+  assert.equal(response.status,'failed',response.stderr);
   assert.deepEqual(response.report.tests.map(x=>[x.name,x.status]),[['test_a','failed'],['test_z','passed']]);
   assert.equal(response.report.tests[0].trap.kind,'division_by_zero');
   assert.deepEqual(Object.fromEntries(await Promise.all((await fs.readdir(project)).map(async n=>[n,await fs.readFile(path.join(project,n),'utf8')]))),before);

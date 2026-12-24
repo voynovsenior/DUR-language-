@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
 };
 
-pub const USAGE: &str = "usage: dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust [--out NEW_FILE] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
+pub const USAGE: &str = "usage: dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust [--out NEW_FILE] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
 
 fn load(input: &str) -> Result<genesis::Module, String> {
     let path = std::path::Path::new(input);
@@ -18,6 +18,9 @@ fn load(input: &str) -> Result<genesis::Module, String> {
         "durir" => 262_144,
         _ => return Err("expected .dur or .durir file".into()),
     };
+    if !fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
+        return Err("Genesis requires a regular input file".into());
+    }
     let mut bytes = Vec::new();
     fs::File::open(path)
         .map_err(|e| e.to_string())?
@@ -59,8 +62,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         x => (x, None),
     };
     let text = match argv {
-        ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1 experimental)\n".to_owned(),
+        ["--version"] if out.is_none() => "DUR Genesis 3.0.0-dev (IR1/IR2 experimental)\n".to_owned(),
         ["--help" | "-h"] if out.is_none() => format!("{USAGE}\n"),
+        ["check", input] if out.is_none() => {
+            let module = load(input)?;
+            let encoded = module.encode();
+            format!("OK {} ({} functions; no machine certification)\n", encoded.lines().next().ok_or("missing IR profile")?, module.functions.len())
+        }
+        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg","export":["c","rust"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
         ["ir", input] => load(input)?.encode(),
         ["convert", input, "--to", target @ ("c" | "rust")] => {
             genesis_morph::emit(&load(input)?, target)?

@@ -41,6 +41,13 @@ fn compile_and_execute_both_editable_exports() {
             .unwrap();
     let cases = [
         (regular, Some(42)),
+        (lower("int square(int x) { return x * x; } int main() { return square(7); }").unwrap(), Some(49)),
+        (lower("int delta(int a, int b) { return a - b; } int main() { int left = square(7); int right = delta(10, 3); return delta(left, right); } int square(int x) { return x * x; }").unwrap(), Some(42)),
+        (lower("int main() { int unused = explode(9223372036854775807); return 42; } int explode(int x) { return x + 1; }").unwrap(), None),
+        (lower("int main() { int unused = 9223372036854775807 + 1; return 42; }").unwrap(), None),
+        (lower("int main() { return earlier(20, later(3)); } int earlier(int x, int y) { return x - y; } int later(int x) { return x * x; }").unwrap(), Some(11)),
+        (lower("int main() { return pick(1, explode(9223372036854775807)); } int pick(int a, int b) { return a; } int explode(int x) { return x + 1; }").unwrap(), None),
+        (lower("int main() { int x = one(); return twice(x); } int one() { return 7; } int twice(int x) { return x + x; }").unwrap(), Some(14)),
         (
             program(vec![Op::Const(i64::MAX), Op::Const(1), Op::Add]),
             None,

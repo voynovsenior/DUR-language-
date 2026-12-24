@@ -10,7 +10,7 @@ import struct
 import sys
 from pathlib import Path
 
-PROFILE = "dur3-leaf-copy-macho-arm64-v1"
+PROFILE = "dur3-leaf-checked-macho-arm64-v2"
 MASK = 2**64 - 1
 MAX_OBJECT = 16 * 1024 * 1024
 MAX_IR = 262144
@@ -90,8 +90,7 @@ def function_bytes(b, name):
     section = part(b, off, length)
     start = value-addr
     require(0 <= start < length and start%4==0, "invalid symbol start")
-    # No branches are accepted. Stop exactly at the first return, never scan
-    # into the next symbol to find a missing terminator.
+    # Fence every inspected path against the next symbol boundary.
     following = [v-addr for _,t,k,d,v in symbols if t & 0xe == 0xe and k == sec and v>value]
     end = min([length, *following])
     return section[start:end], off+start
@@ -118,9 +117,9 @@ def target(ir, name):
         require(all(re.fullmatch(r"0|[1-9][0-9]{0,4}", n) for n in h[2:4]), "invalid source span")
         span = list(map(int,h[2:4]))
         require(span[0] < span[1] <= 65536, "invalid source span")
-        depth, num, expr = 0, 0, None
+        depth, num, expr, body = 0, 0, None, []
         while i<len(lines) and lines[i]!="end":
-            row=lines[i]; i+=1; num+=1
+            row=lines[i]; i+=1; num+=1; body.append(row)
             require(num<=4096, "IR function too long")
             if row in ("add","sub","mul","neg"):
                 needed=1 if row=="neg" else 2
@@ -137,13 +136,40 @@ def target(ir, name):
         require(depth==1 and i<len(lines), "invalid or unterminated IR function")
         i+=1
         if h[1]==name:
-            require(len(params)<=7 and num==1, "only single-op leaves with <=7 args supported")
-            found=len(params),expr,span
+            arithmetic = len(params)==2 and body in (["arg 0","arg 1","add"],["arg 0","arg 1","sub"])
+            require((len(params)<=7 and num==1) or arithmetic,
+                    "only single-op leaves or two-argument checked add/sub supported")
+            found=len(params),(body[2],0,1) if arithmetic else expr,span
     require(has_main and found, "missing main or requested function")
     return found
 
 
+def verify_checked_binary(code, count, expected):
+    # This is intentionally a complete, exact control-flow template, not
+    # a search for selected instruction bytes in a potentially unsafe body.
+    require(count==2 and expected in (("add",0,1),("sub",0,1)),
+            "unsupported checked expression")
+    # ADDS/SUBS X8,X0,X1 (64-bit): low 64 bits result, V set iff signed
+    # mathematical result out of [-2**63, 2**63-1]. B.VC branches exactly
+    # to offset 16 when V==0. V==1 path writes only W0=1 then returns.
+    # V==0 path sets W0=0, stores X8 at unmodified X2, returns.
+    # No other registers or memory touched apart from volatile flags/X8/X0.
+    # AAPCS64 does not preserve NZCV across ordinary function boundaries.
+    arithmetic=0xab010008 if expected[0]=="add" else 0xeb010008
+    pattern=(arithmetic,0x54000067,0x52800020,0xd65f03c0,
+             0x2a1f03e0,0xf9000048,0xd65f03c0)
+    for i,word in enumerate(pattern):
+        offset=4*i
+        require(offset+4<=len(code), "checked arithmetic path truncated",offset)
+        actual,=unpack("I",code,offset)
+        require(actual==word,
+                "checked arithmetic path mismatch: expected 0x%08x, got 0x%08x"%(word,actual),offset)
+    return 4*len(pattern)
+
+
 def verify(code, count, expected):
+    if expected[0] in ("add","sub"):
+        return verify_checked_binary(code,count,expected)
     regs = {i:("arg",i) for i in range(count)}
     regs[count] = ("out",)
     store = None
@@ -215,7 +241,8 @@ def check(ir, obj, name, source=None):
             require(span[1] <= len(source), "source span exceeds supplied source")
         code,base=function_bytes(obj,name)
         size=verify(code,count,expected)
-        r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size)
+        r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size,
+                 proof_kind="checked-"+expected[0] if expected[0] in ("add","sub") else "copy-or-constant")
     except (Unknown,UnicodeError) as e:
         r["reason"]=str(e)
         if getattr(e,'offset',None) is not None:

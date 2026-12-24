@@ -21,3 +21,23 @@ python3 tools/genesis/trinity.py --dur target/debug/dur-genesis \
 ```
 
 Expect exit **1**, `status: mismatch`, concrete diverging cases for both Morph targets and no DVM differences. Normal success is exit **0**. A missing compiler, invalid output, nonzero child process or incomplete execution does not pass (exit **2** if there is no witnessed mismatch). Native Linux results do not imply native Apple Silicon results. For an M5 host, rerun the same commands with the native toolchains installed. LLVM instruction assurance and code location correspondence are separate Sentinel checks, not properties of this report.
+
+## IR2: immutable locals and acyclic calls
+
+Run separately from the original DUR2 VM comparison:
+
+```sh
+python3 tools/genesis/test_trinity_ir2.py
+python3 tools/genesis/trinity.py --dur target/debug/dur-genesis --ir2 --report trinity-ir2.json
+python3 tools/genesis/trinity.py --dur target/debug/dur-genesis --ir2 --negative-control --report trinity-ir2-mutant.json
+```
+
+The independent source-tree evaluator executes each binding once, in source order,
+and evaluates every argument before the callee, even unused arguments. The IR2
+suite tests direct and nested calls, forward/backward declaration order,
+repeated locals, unused locals/arguments with overflow, and `square(7) == 49`.
+The mutant reverses a call's arguments and reverses the subtraction of a
+separate function. Seven malformed programs and four canonical-wire mutations are checked for a normal rejection
+with no output file. IR2 results compare actual compiled C and Rust only; no
+IR2 DVM support is asserted. Because Morph exposes only the resulting i64 or
+overflow tag, this harness does not compare the first trap's machine location.

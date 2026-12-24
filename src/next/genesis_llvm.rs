@@ -50,12 +50,42 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         )
         .unwrap();
         let mut stack = Vec::<String>::new();
+        let mut locals = Vec::<String>::new();
         let mut checked = false;
         for (i, op) in f.ops.iter().enumerate() {
             match op {
                 Op::Const(v) => stack.push(v.to_string()),
                 Op::Arg(j) if *j < f.params.len() => stack.push(format!("%a{j}")),
                 Op::Arg(_) => return Err("Turbo: argument index out of bounds".into()),
+                Op::Bind(j) => {
+                    if *j != locals.len() {
+                        return Err("Turbo: nonsequential local binding".into());
+                    }
+                    locals.push(stack.pop().ok_or("Turbo: missing local initializer")?);
+                }
+                Op::Local(j) => {
+                    stack.push(locals.get(*j).ok_or("Turbo: uninitialized local")?.clone())
+                }
+                Op::Call(j) => {
+                    let callee = module
+                        .functions
+                        .get(*j)
+                        .ok_or("Turbo: call target out of bounds")?;
+                    let argc = callee.params.len();
+                    let start = stack
+                        .len()
+                        .checked_sub(argc)
+                        .ok_or("Turbo: missing call arguments")?;
+                    let mut args = stack
+                        .split_off(start)
+                        .into_iter()
+                        .map(|value| format!("i64 {value}"))
+                        .collect::<Vec<_>>();
+                    args.push(format!("ptr %callout{i}"));
+                    writeln!(s, "  %callout{i} = alloca i64, align 8\n  %status{i} = call i32 @dur3_{}({})\n  %failed{i} = icmp ne i32 %status{i}, 0\n  br i1 %failed{i}, label %overflow, label %ok{i}\nok{i}:\n  %v{i} = load i64, ptr %callout{i}, align 8", callee.name, args.join(", ")).unwrap();
+                    stack.push(format!("%v{i}"));
+                    checked = true;
+                }
                 Op::Add | Op::Sub | Op::Mul | Op::Neg => {
                     let right = stack.pop().ok_or("Turbo: missing operand")?;
                     let (intr, left) = match op {

@@ -1,0 +1,14 @@
+DURIR 1 i64-checked
+fn add 28 31 a b
+arg 0
+arg 1
+add
+end
+fn main 86 88
+const 42
+end
+fn sub 62 65 a b
+arg 0
+arg 1
+sub
+end

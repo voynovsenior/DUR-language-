@@ -32,10 +32,10 @@ fn native_syntax_and_profile_fail_closed_for_whole_file() {
         "int main() { return true; }",
         "int main() { return absent; }",
         "int main() { return 12 / 3; }",
-        "int main() { int val = 0; return val; }",
+        "int main() { mut int val = 0; return val; }",
         "int main() { return 0; } int spill(int p) { return p % 2; }",
         "bool helper(bool b) { return b; } int main() { return 0; }",
-        "int echo(int x) { return x; } int main() { return echo(2); }",
+        "int echo(int x) { return echo(x); } int main() { return 0; }",
         "struct S { int field; } int main() { return 0; }",
         "int not_main() { return 0; }",
     ] {
@@ -123,4 +123,72 @@ fn single_byte_wire_mutations_are_rejected_or_canonically_valid() {
         candidate[i] = wire[i];
     }
     assert!(rejected > 500 && admitted > 0);
+}
+
+#[test]
+fn phase2_real_frontend_call_and_immutable_bindings() {
+    let source = "int square(int x){return x*x;} int main(){int a=7;return square(a);}";
+    let module = lower(source).unwrap();
+    assert_eq!(
+        module.functions[0].ops,
+        [Op::Const(7), Op::Bind(0), Op::Local(0), Op::Call(1)]
+    );
+    assert!(module.encode().starts_with("DURIR 2 i64-checked\n"));
+    assert_eq!(decode(&module.encode()).unwrap(), module);
+    assert!(lower("int main(){return 0;}")
+        .unwrap()
+        .encode()
+        .starts_with("DURIR 1 i64-checked\n"));
+    let m = lower("int main(){int a=8;int b=a+1;return b;}").unwrap();
+    assert_eq!(
+        m.functions[0].ops,
+        [
+            Op::Const(8),
+            Op::Bind(0),
+            Op::Local(0),
+            Op::Const(1),
+            Op::Add,
+            Op::Bind(1),
+            Op::Local(1)
+        ]
+    );
+}
+
+#[test]
+fn phase2_wire_admission_rejects_bad_stack_calls_and_bindings() {
+    let header = "DURIR 2 i64-checked\n";
+    for body in [
+        "fn main 0 1\nlocal 0\nend\n",
+        "fn main 0 1\nconst 0\nbind 1\nlocal 1\nend\n",
+        "fn main 0 1\nconst 0\nbind 0\nconst 1\nbind 0\nlocal 0\nend\n",
+        "fn main 0 1\nconst 0\nconst 1\nbind 0\nend\n",
+        "fn main 0 1\ncall 99\nend\n",
+        "fn main 0 1\ncall 0\nend\n",
+        "fn helper 0 1 x\narg 0\nend\nfn main 0 1\ncall 0\nend\n",
+        "fn helper 0 1\ncall 0\nend\nfn main 0 1\nconst 0\nend\n",
+        "fn a 0 1\ncall 1\nend\nfn b 0 1\ncall 0\nend\nfn main 0 1\nconst 0\nend\n",
+    ] {
+        assert!(decode(&format!("{header}{body}")).is_err(), "{body}");
+    }
+    let wire = format!("{header}fn main 0 1\nconst 7\nbind 0\nlocal 0\nend\n");
+    assert!(decode(&wire).is_ok());
+    assert!(decode(&wire.replace("DURIR 2", "DURIR 1")).is_err());
+    assert!(decode(&wire.replace("bind 0", "bind 00")).is_err());
+}
+
+#[test]
+fn phase2_call_budget_and_depth_reject_explosion() {
+    for repeat in [1, 2] {
+        let n = if repeat == 1 { 33 } else { 17 };
+        let mut wire = String::from("DURIR 2 i64-checked\nfn a00 0 1\nconst 1\nend\n");
+        for i in 1..n {
+            wire.push_str(&format!("fn a{i:02} 0 1\ncall {}\n", i - 1));
+            if repeat == 2 {
+                wire.push_str(&format!("call {}\nadd\n", i - 1));
+            }
+            wire.push_str("end\n");
+        }
+        wire.push_str("fn main 0 1\nconst 0\nend\n");
+        assert!(decode(&wire).is_err());
+    }
 }

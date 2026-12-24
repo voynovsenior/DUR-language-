@@ -4,6 +4,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 const HEADER: &str = "DURIR 1 i64-checked";
+const HEADER2: &str = "DURIR 2 i64-checked";
+const MAX_CALL_DEPTH: usize = 32;
+const MAX_EXPANDED_OPS: usize = 65536;
 const MAX_WIRE: usize = 262_144;
 const MAX_FUNCS: usize = 128;
 const MAX_OPS: usize = 4096;
@@ -29,6 +32,9 @@ pub enum Op {
     Sub,
     Mul,
     Neg,
+    Bind(usize),
+    Local(usize),
+    Call(usize),
 }
 
 fn name_ok(s: &str, function: bool) -> bool {
@@ -70,12 +76,29 @@ impl Module {
                 return Err("IR1 function instruction limit".into());
             }
             let mut depth = 0usize;
+            let mut locals = 0;
             for op in &f.ops {
                 match op {
                     Op::Arg(i) if *i >= f.params.len() => {
                         return Err("IR1 bad argument index".into())
                     }
                     Op::Const(_) | Op::Arg(_) => depth += 1,
+                    Op::Bind(i) if *i == locals && depth == 1 => {
+                        locals += 1;
+                        depth = 0;
+                    }
+                    Op::Local(i) if *i < locals => depth += 1,
+                    Op::Call(i) => {
+                        let callee = self.functions.get(*i).ok_or("IR2 unknown callee")?;
+                        if callee.name == "main" {
+                            return Err("IR2 cannot call main".into());
+                        }
+                        let n = callee.params.len();
+                        if depth < n {
+                            return Err("IR2 missing call operands".into());
+                        }
+                        depth = depth - n + 1;
+                    }
                     Op::Neg if depth >= 1 => (),
                     Op::Add | Op::Sub | Op::Mul if depth >= 2 => depth -= 1,
                     _ => return Err("IR1 operand stack underflow".into()),
@@ -88,15 +111,57 @@ impl Module {
         if !main {
             return Err("IR1 missing main".into());
         }
+        let mut state = vec![None; self.functions.len()];
+        let mut active = vec![false; self.functions.len()];
+        for i in 0..self.functions.len() {
+            self.call_cost(i, &mut state, &mut active)?;
+        }
         if self.encode().len() > MAX_WIRE {
             return Err("IR1 size limit".into());
         }
         Ok(())
     }
 
+    fn call_cost(
+        &self,
+        i: usize,
+        memo: &mut [Option<(usize, usize)>],
+        active: &mut [bool],
+    ) -> Result<(usize, usize), String> {
+        if let Some(value) = memo[i] {
+            return Ok(value);
+        }
+        if active[i] {
+            return Err("IR2 recursive call graph".into());
+        }
+        active[i] = true;
+        let mut cost = self.functions[i].ops.len();
+        let mut depth = 1;
+        for op in &self.functions[i].ops {
+            if let Op::Call(callee) = *op {
+                let (subcost, subdepth) = self.call_cost(callee, memo, active)?;
+                cost = cost
+                    .checked_add(subcost)
+                    .ok_or("IR2 expanded cost overflow")?;
+                depth = depth.max(subdepth + 1);
+                if cost > MAX_EXPANDED_OPS || depth > MAX_CALL_DEPTH {
+                    return Err("IR2 expanded call budget exceeded".into());
+                }
+            }
+        }
+        active[i] = false;
+        memo[i] = Some((cost, depth));
+        Ok((cost, depth))
+    }
+
     /// Canonical serialization for an admitted module (lower/decode).
     pub fn encode(&self) -> String {
-        let mut out = String::from(HEADER);
+        let extended = self
+            .functions
+            .iter()
+            .flat_map(|f| &f.ops)
+            .any(|op| matches!(op, Op::Bind(_) | Op::Local(_) | Op::Call(_)));
+        let mut out = String::from(if extended { HEADER2 } else { HEADER });
         out.push('\n');
         for f in &self.functions {
             write!(out, "fn {} {} {}", f.name, f.span.0, f.span.1).unwrap();
@@ -113,6 +178,9 @@ impl Module {
                     Op::Sub => out.push_str("sub\n"),
                     Op::Mul => out.push_str("mul\n"),
                     Op::Neg => out.push_str("neg\n"),
+                    Op::Bind(i) => writeln!(out, "bind {i}").unwrap(),
+                    Op::Local(i) => writeln!(out, "local {i}").unwrap(),
+                    Op::Call(i) => writeln!(out, "call {i}").unwrap(),
                 }
             }
             out.push_str("end\n");
@@ -121,17 +189,38 @@ impl Module {
     }
 }
 
-fn lower_expr(expr: &Expr, params: &[String], ops: &mut Vec<Op>) -> Result<(), String> {
+fn lower_expr(
+    expr: &Expr,
+    params: &[String],
+    locals: &[String],
+    functions: &[&str],
+    ops: &mut Vec<Op>,
+) -> Result<(), String> {
     let op = match expr {
         Expr::Int(i) => Op::Const(*i),
-        Expr::Name(name, _) => Op::Arg(
-            params
-                .iter()
-                .position(|p| p == name)
-                .ok_or("IR1 unknown parameter")?,
-        ),
+        Expr::Name(name, _) => {
+            if let Some(slot) = locals.iter().rposition(|p| p == name) {
+                Op::Local(slot)
+            } else {
+                Op::Arg(
+                    params
+                        .iter()
+                        .position(|p| p == name)
+                        .ok_or("IR2 unknown binding")?,
+                )
+            }
+        }
+        Expr::Call(name, args, _) => {
+            let callee = functions
+                .binary_search(&name.as_str())
+                .map_err(|_| "IR2 call is not a local function")?;
+            for arg in args {
+                lower_expr(arg, params, locals, functions, ops)?;
+            }
+            Op::Call(callee)
+        }
         Expr::Unary(Unary::Neg, inner) => {
-            lower_expr(inner, params, ops)?;
+            lower_expr(inner, params, locals, functions, ops)?;
             Op::Neg
         }
         Expr::Binary(bin, left, right) => {
@@ -141,8 +230,8 @@ fn lower_expr(expr: &Expr, params: &[String], ops: &mut Vec<Op>) -> Result<(), S
                 Binary::Mul => Op::Mul,
                 _ => return Err("IR1 unsupported binary operation".into()),
             };
-            lower_expr(left, params, ops)?;
-            lower_expr(right, params, ops)?;
+            lower_expr(left, params, locals, functions, ops)?;
+            lower_expr(right, params, locals, functions, ops)?;
             op
         }
         _ => return Err("IR1 unsupported return expression".into()),
@@ -170,6 +259,8 @@ pub fn lower(source: &str) -> Result<Module, String> {
         return Err("IR1 does not represent non-function declarations".into());
     }
     let mut fs = Vec::new();
+    let mut functions: Vec<_> = ast.functions.iter().map(|f| f.name.as_str()).collect();
+    functions.sort_unstable();
     for f in &ast.functions {
         if f.ret != Type::Int
             || !f.type_params.is_empty()
@@ -182,15 +273,37 @@ pub fn lower(source: &str) -> Result<Module, String> {
                 f.name
             ));
         }
-        let [Stmt::Return(expr, range)] = f.body.as_slice() else {
-            return Err(format!(
-                "IR1 {}: expected exactly one return statement",
-                f.name
-            ));
+        let Some((Stmt::Return(expr, range), prefix)) = f.body.split_last() else {
+            return Err(format!("IR1 {}: expected final return statement", f.name));
         };
         let params: Vec<_> = f.params.iter().map(|(_, n)| n.clone()).collect();
         let mut ops = Vec::new();
-        lower_expr(expr, &params, &mut ops)
+        let mut locals = Vec::new();
+        for stmt in prefix {
+            match stmt {
+                Stmt::Let {
+                    mutable: false,
+                    ty: Type::Int,
+                    name,
+                    value,
+                    ..
+                } => {
+                    lower_expr(value, &params, &locals, &functions, &mut ops)?;
+                    if ops.len() >= MAX_OPS {
+                        return Err("IR2 function instruction limit".into());
+                    }
+                    ops.push(Op::Bind(locals.len()));
+                    locals.push(name.clone());
+                }
+                _ => {
+                    return Err(format!(
+                        "IR2 {}: only immutable int bindings before return",
+                        f.name
+                    ))
+                }
+            }
+        }
+        lower_expr(expr, &params, &locals, &functions, &mut ops)
             .map_err(|why| format!("{} at bytes {}..{}: {why}", f.name, range.start, range.end))?;
         fs.push(Function {
             name: f.name.clone(),
@@ -213,7 +326,7 @@ pub fn decode(text: &str) -> Result<Module, String> {
         .strip_suffix('\n')
         .ok_or("IR1 missing final LF")?
         .split('\n');
-    if rows.next() != Some(HEADER) {
+    if !matches!(rows.next(), Some(HEADER | HEADER2)) {
         return Err("IR1 unknown header/version".into());
     }
     let mut fs = Vec::new();
@@ -257,6 +370,15 @@ pub fn decode(text: &str) -> Result<Module, String> {
                 }
                 _ if row.starts_with("const ") => {
                     Op::Const(row[6..].parse().map_err(|_| "IR1 bad constant")?)
+                }
+                _ if row.starts_with("bind ") => {
+                    Op::Bind(row[5..].parse().map_err(|_| "IR2 bad bind")?)
+                }
+                _ if row.starts_with("local ") => {
+                    Op::Local(row[6..].parse().map_err(|_| "IR2 bad local")?)
+                }
+                _ if row.starts_with("call ") => {
+                    Op::Call(row[5..].parse().map_err(|_| "IR2 bad call")?)
                 }
                 _ => return Err("IR1 unknown instruction".into()),
             };

@@ -1,0 +1,7 @@
+// DUR Genesis IR2: checked arithmetic, immutable local and acyclic direct call.
+int square(int x) { return x * x; }
+int main() {
+    int a = 7;
+    int answer = square(a);
+    return answer;
+}

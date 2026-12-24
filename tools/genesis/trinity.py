@@ -184,9 +184,16 @@ def dvm_observe(dvm, wd, rows, info):
     info['status'] = 'mismatch' if info['mismatched'] else 'passed'
 
 
-def run_checks(binary, cc, rustc, mutate=False, dvm=None):
-    cases = fixtures()
-    dur_source = source(mutate)
+def run_checks(binary, cc, rustc, mutate=False, dvm=None, *, phase2=False):
+    if phase2:
+        if dvm:
+            raise ValueError("IR2 fixture DVM execution not supported; run IR1 separately")
+        import trinity_ir2 as ir2
+        cases = ir2.fixtures()
+        dur_source = ir2.source(mutate)
+    else:
+        cases = fixtures()
+        dur_source = source(mutate)
     results = [{'function': f, 'args': list(map(str, args)), 'expected': exp,
                 'actual': {}} for f, args, exp in cases]
     result = {'schema': 'dur.trinity.scalar.v1', 'status': 'incomplete',
@@ -199,6 +206,12 @@ def run_checks(binary, cc, rustc, mutate=False, dvm=None):
                              'negative_control': 'reverse operands of difference only' if mutate else None},
               'machine': {'system': platform.system(), 'arch': platform.machine()},
               'targets': {}, 'rows': results, 'errors': {}, 'counts': {}}
+    if phase2:
+        result['schema'] = 'dur.trinity.scalar.v2'
+        result['profile'] += ', immutable locals, acyclic user calls'
+        result['provenance']['strategy'] += '; explicit square(7) probe'
+        result['provenance']['negative_control'] = 'swap ordered call arguments; swap subtraction operands' if mutate else None
+        result['dvm_exclusion'] = 'IR2 local/call fixture not executed on DVM; use IR1 report independently'
     with tempfile.TemporaryDirectory(prefix='dur-trinity-') as tmp:
         wd = Path(tmp)
         (wd / 'fixture.dur').write_text(dur_source, encoding='utf-8')
@@ -227,6 +240,11 @@ def run_checks(binary, cc, rustc, mutate=False, dvm=None):
                 info['status'] = 'mismatch' if info['mismatched'] else 'passed'
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 result['errors'][target] = str(exc)
+        if phase2:
+            try:
+                result['negative_fixtures'] = ir2.check_rejections(binary, wd)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                result['errors']['malformed'] = str(exc)
         if dvm:
             info = result['targets']['dvm'] = {'status': 'incomplete', 'tested': 0, 'mismatched': 0}
             try:
@@ -235,7 +253,11 @@ def run_checks(binary, cc, rustc, mutate=False, dvm=None):
                 result['errors']['dvm'] = str(exc)
     result['counts'] = {'fixtures': len(results), 'observations': sum(t['tested'] for t in result['targets'].values()),
                         'mismatches': sum(t['mismatched'] for t in result['targets'].values())}
-    if result['counts']['mismatches']:
+    rejected = result.get('negative_fixtures', [])
+    if phase2:
+        result['counts']['rejection_checks'] = len(rejected)
+        result['counts']['unexpected_accepts'] = sum(not r['rejected'] for r in rejected)
+    if result['counts']['mismatches'] or any(not r['rejected'] for r in rejected):
         result['status'] = 'mismatch'
     elif not result['errors']:
         result['status'] = 'passed'
@@ -249,8 +271,11 @@ def main():
     p.add_argument('--report', type=Path, required=True)
     p.add_argument('--dvm', type=Path, help='also cross-check each vector on the original DUR2 VM (dur CLI)')
     p.add_argument('--negative-control', action='store_true', help='mutate sub operands, expect mismatch/exit 1')
+    p.add_argument('--ir2', action='store_true', help='test immutable locals and calls (without DUR2 VM)')
     a = p.parse_args()
-    report = run_checks(str(a.dur.resolve()), a.cc, a.rustc, a.negative_control, str(a.dvm.resolve()) if a.dvm else None)
+    if a.ir2 and a.dvm:
+        p.error('--ir2 cannot be used with --dvm')
+    report = run_checks(str(a.dur.resolve()), a.cc, a.rustc, a.negative_control, str(a.dvm.resolve()) if a.dvm else None, phase2=a.ir2)
     a.report.write_text(json.dumps(report, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
     print(report['status'], report['counts'], '->', a.report)
     for key, message in report['errors'].items():

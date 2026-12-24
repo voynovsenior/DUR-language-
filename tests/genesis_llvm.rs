@@ -31,3 +31,15 @@ fn rejects_malformed_even_from_programmatic_ir() {
     bad.functions[0].name.push('\n');
     assert!(genesis_llvm::emit(&bad, "arm64-macos").is_err());
 }
+
+#[test]
+fn initialized_locals_and_checked_calls() {
+    let source = include_str!("../tools/genesis/llvm/fixture-ir2.dur");
+    let module = genesis::lower(source).unwrap();
+    let ir = genesis_llvm::emit(&module, "arm64-macos").unwrap();
+    assert!(ir.contains("call i32 @dur3_square("));
+    assert!(ir.contains("alloca i64, align 8"));
+    assert!(ir.contains("icmp ne i32"));
+    assert!(ir.contains("load i64, ptr %callout"));
+    assert!(ir.contains("overflow:\n  ret i32 1"));
+}

@@ -48,6 +48,27 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     } else {
         "// DUR Genesis Morph: editable Rust, checked signed 64-bit arithmetic.\n#![allow(non_snake_case, unused_variables)]\n".into()
     };
+    // IR2 calls may target functions defined after the caller. Emit prototypes
+    // only when needed so legacy call-free IR1 text is unchanged.
+    if c && module
+        .functions
+        .iter()
+        .any(|f| f.ops.iter().any(|op| matches!(op, Op::Call(_))))
+    {
+        out.push_str("\n// Forward declarations for the validated acyclic call graph.\n");
+        for f in &module.functions {
+            let args = if f.params.is_empty() {
+                "void".into()
+            } else {
+                f.params
+                    .iter()
+                    .map(|p| format!("int64_t {}", ident("dur_arg_", p)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            writeln!(out, "dur_result {}({args});", ident("dur_fn_", &f.name)).unwrap();
+        }
+    }
     let mut names = BTreeSet::new();
     let mut has_main = false;
     for f in &module.functions {
@@ -99,6 +120,37 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         for (i, op) in f.ops.iter().enumerate() {
             let bad = || format!("Morph: {} op {i}: invalid operand stack", f.name);
             let name = match op {
+                Op::Bind(idx) => {
+                    let value = stack.pop().ok_or_else(bad)?;
+                    if c {
+                        writeln!(out, "    const int64_t dur_local_{idx} = {value};\n    (void)dur_local_{idx};").unwrap();
+                    } else {
+                        writeln!(out, "    let dur_local_{idx}: i64 = {value};").unwrap();
+                    }
+                    continue;
+                }
+                Op::Local(idx) => format!("dur_local_{idx}"),
+                Op::Call(idx) => {
+                    let callee = module
+                        .functions
+                        .get(*idx)
+                        .ok_or_else(|| format!("Morph: {} op {i}: invalid call target", f.name))?;
+                    let symbol = ident("dur_fn_", &callee.name);
+                    let base = stack
+                        .len()
+                        .checked_sub(callee.params.len())
+                        .ok_or_else(bad)?;
+                    // Each checked computation has already been materialized;
+                    // arguments are pure reads, so C's evaluation order is irrelevant.
+                    let args = stack.split_off(base).join(", ");
+                    if c {
+                        writeln!(out, "    const dur_result t{i} = {symbol}({args});\n    if (!t{i}.ok) return t{i};").unwrap();
+                        format!("t{i}.value")
+                    } else {
+                        writeln!(out, "    let t{i} = {symbol}({args})?;").unwrap();
+                        format!("t{i}")
+                    }
+                }
                 Op::Arg(idx) => params
                     .get(*idx)
                     .ok_or_else(|| format!("Morph: {} op {i}: missing argument {idx}", f.name))?

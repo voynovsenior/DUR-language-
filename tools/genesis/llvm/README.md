@@ -27,3 +27,25 @@ qemu-aarch64 ./probe-arm64-linux
 ```
 
 Exit 0 means four direct call-and-check cases passed: multiply, minimum negation overflow, an overflowing intermediate which would otherwise cancel, and a nested expression. A nonzero exit identifies the first failing case (1–4). This is Linux userspace emulation, not macOS or physical M5 execution.
+
+## IR2: immutable local bindings and acyclic direct calls
+
+IR2 local bindings preserve checked evaluation even if a binding is never
+referenced. Locals are SSA values. Each call consumes its arguments in source
+order, passes a private aligned stack slot for the result, tests the return
+status and reads that slot only after success. An error in a callee returns
+status 1 without initializing the caller's result pointer. The core validates
+the graph and resource bounds before LLVM emission; the output is linked with
+the matching generated definitions, not externally substituted symbols.
+
+Run the additional acceptance profile:
+
+```sh
+python3 tools/genesis/llvm/smoke_ir2.py --dur target/debug/dur-genesis
+```
+
+The same ARM64 Linux freestanding process described above can use
+`fixture-ir2.dur` and `arm64_linux_probe_ir2.s`, with four direct checks:
+square(7) -> 49 via the main binding, nested call overflow, argument order,
+and overflow in an unused initializer. Neither LLVM module verification nor
+QEMU execution constitutes formal proof of this entire call graph.

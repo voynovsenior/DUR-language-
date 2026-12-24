@@ -30,6 +30,49 @@ fn c_int(n: i64) -> String {
     }
 }
 
+/// Layout of validated terminal if/else trees. A true arm stops at the false
+/// target; a false arm stops at the enclosing arm boundary. No join is needed.
+#[derive(Default)]
+pub(super) struct BranchLayout {
+    // (else entry, end of enclosing region, currently in false arm)
+    frames: Vec<(usize, usize, bool)>,
+}
+
+impl BranchLayout {
+    pub(super) fn depth(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub(super) fn enter(&mut self, target: usize, function_end: usize) {
+        let end = self.frames.last().map_or(
+            function_end,
+            |&(split, end, in_else)| {
+                if in_else {
+                    end
+                } else {
+                    split
+                }
+            },
+        );
+        self.frames.push((target, end, false));
+    }
+
+    /// Close inner regions before opening an outer else at the same offset.
+    pub(super) fn advance(&mut self, i: usize, mut boundary: impl FnMut(usize, bool)) {
+        while self.frames.last().is_some_and(|&(_, end, _)| end == i) {
+            self.frames.pop();
+            boundary(self.depth(), false);
+        }
+        let depth = self.depth();
+        if let Some((split, _, in_else)) = self.frames.last_mut() {
+            if *split == i {
+                *in_else = true;
+                boundary(depth - 1, true);
+            }
+        }
+    }
+}
+
 /// Emit one editable translation unit. Strictly rejects malformed IR; never emits
 /// an approximate translation. `dur_fn_name` is also callable with explicit args.
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
@@ -117,11 +160,16 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             writeln!(out, "pub fn {symbol}({params_decl}) -> Option<i64> {{").unwrap();
         }
         let mut stack: Vec<String> = Vec::new();
-        // Validation guarantees one branch, two return terminators, and balanced
-        // arms. Remember source boundaries only to indent the actual lazy blocks.
-        let mut branch: Option<(usize, usize)> = None; // else IR index, output offset
-        let mut completed_branch = false;
+        let mut layout = BranchLayout::default();
+        let mut returned = false;
+        let boundary = |out: &mut String, depth, is_else| {
+            let indent = "    ".repeat(1 + depth);
+            out.push_str(&indent);
+            out.push_str(if is_else { "} else {\n" } else { "}\n" });
+        };
         for (i, op) in f.ops.iter().enumerate() {
+            layout.advance(i, |depth, is_else| boundary(&mut out, depth, is_else));
+            let indent = "    ".repeat(1 + layout.depth());
             let bad = || format!("Morph: {} op {i}: invalid operand stack", f.name);
             let name = match op {
                 Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
@@ -136,49 +184,38 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         _ => ">=",
                     };
                     if c {
-                        writeln!(out, "    const bool t{i} = {lhs} {operator} {rhs};").unwrap();
+                        writeln!(out, "{indent}const bool t{i} = {lhs} {operator} {rhs};").unwrap();
                     } else {
-                        writeln!(out, "    let t{i} = {lhs} {operator} {rhs};").unwrap();
+                        writeln!(out, "{indent}let t{i} = {lhs} {operator} {rhs};").unwrap();
                     }
                     format!("t{i}")
                 }
                 Op::BranchFalse(target) => {
                     let condition = stack.pop().ok_or_else(bad)?;
                     if c {
-                        writeln!(out, "    if ({condition}) {{").unwrap();
+                        writeln!(out, "{indent}if ({condition}) {{").unwrap();
                     } else {
-                        writeln!(out, "    if {condition} {{").unwrap();
+                        writeln!(out, "{indent}if {condition} {{").unwrap();
                     }
-                    branch = Some((*target, out.len()));
+                    layout.enter(*target, f.ops.len());
                     continue;
                 }
                 Op::Ret => {
                     let value = stack.pop().ok_or_else(bad)?;
                     if c {
-                        writeln!(out, "    return dur_ok({value});").unwrap();
+                        writeln!(out, "{indent}return dur_ok({value});").unwrap();
                     } else {
-                        writeln!(out, "    Some({value})").unwrap();
+                        writeln!(out, "{indent}Some({value})").unwrap();
                     }
-                    let (target, start) = branch.ok_or_else(bad)?;
-                    let arm = out.split_off(start);
-                    for line in arm.lines() {
-                        writeln!(out, "    {line}").unwrap();
-                    }
-                    if i + 1 == target {
-                        out.push_str("    } else {\n");
-                        branch = Some((target, out.len()));
-                    } else {
-                        out.push_str("    }\n}\n");
-                        completed_branch = true;
-                    }
+                    returned = true;
                     continue;
                 }
                 Op::Bind(idx) => {
                     let value = stack.pop().ok_or_else(bad)?;
                     if c {
-                        writeln!(out, "    const int64_t dur_local_{idx} = {value};\n    (void)dur_local_{idx};").unwrap();
+                        writeln!(out, "{indent}const int64_t dur_local_{idx} = {value};\n{indent}(void)dur_local_{idx};").unwrap();
                     } else {
-                        writeln!(out, "    let dur_local_{idx}: i64 = {value};").unwrap();
+                        writeln!(out, "{indent}let dur_local_{idx}: i64 = {value};").unwrap();
                     }
                     continue;
                 }
@@ -197,10 +234,10 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     // arguments are pure reads, so C's evaluation order is irrelevant.
                     let args = stack.split_off(base).join(", ");
                     if c {
-                        writeln!(out, "    const dur_result t{i} = {symbol}({args});\n    if (!t{i}.ok) return t{i};").unwrap();
+                        writeln!(out, "{indent}const dur_result t{i} = {symbol}({args});\n{indent}if (!t{i}.ok) return t{i};").unwrap();
                         format!("t{i}.value")
                     } else {
-                        writeln!(out, "    let t{i} = {symbol}({args})?;").unwrap();
+                        writeln!(out, "{indent}let t{i} = {symbol}({args})?;").unwrap();
                         format!("t{i}")
                     }
                 }
@@ -211,7 +248,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 Op::Const(n) if c => c_int(*n),
                 Op::Const(n) if *n == i64::MIN => "i64::MIN".into(),
                 Op::Const(n) => {
-                    writeln!(out, "    let t{i}: i64 = {n};").unwrap();
+                    writeln!(out, "{indent}let t{i}: i64 = {n};").unwrap();
                     format!("t{i}")
                 }
                 Op::Add | Op::Sub | Op::Mul | Op::Neg => {
@@ -229,12 +266,12 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     };
                     if c {
                         let suffix = rhs.map_or_else(String::new, |r| format!(", {r}"));
-                        writeln!(out, "    const dur_result t{i} = dur_{operator}({lhs}{suffix});\n    if (!t{i}.ok) return t{i};").unwrap();
+                        writeln!(out, "{indent}const dur_result t{i} = dur_{operator}({lhs}{suffix});\n{indent}if (!t{i}.ok) return t{i};").unwrap();
                         format!("t{i}.value")
                     } else {
                         writeln!(
                             out,
-                            "    let t{i} = {lhs}.checked_{operator}({})?;",
+                            "{indent}let t{i} = {lhs}.checked_{operator}({})?;",
                             rhs.unwrap_or_default()
                         )
                         .unwrap();
@@ -244,7 +281,11 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             };
             stack.push(name);
         }
-        if completed_branch {
+        if returned {
+            layout.advance(f.ops.len(), |depth, is_else| {
+                boundary(&mut out, depth, is_else)
+            });
+            out.push_str("}\n");
             continue;
         }
         if stack.len() != 1 {

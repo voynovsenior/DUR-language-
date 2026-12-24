@@ -1,6 +1,7 @@
 //! LLVM-text backend for the bounded Genesis scalar profile.
 //! Source types and operation ordering come from Genesis IR, not host C arithmetic.
 use super::genesis::{Module, Op};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 /// Fixed object families; no arbitrary target triple, raw LLVM, or compiler flags.
@@ -53,10 +54,19 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         let mut locals = Vec::<String>::new();
         let mut checked = false;
         let mut comparison = None;
-        let mut else_at = None;
+        // A nested true subtree can begin before its enclosing false subtree.
+        // Collect targets per function so inner branches never discard outer labels.
+        let else_targets: BTreeSet<usize> = f
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::BranchFalse(j) => Some(*j),
+                _ => None,
+            })
+            .collect();
         let mut explicit_ret = false;
         for (i, op) in f.ops.iter().enumerate() {
-            if else_at == Some(i) {
+            if else_targets.contains(&i) {
                 writeln!(s, "else{i}:").unwrap();
             }
             match op {
@@ -109,7 +119,6 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 }
                 Op::BranchFalse(j) => {
                     let cond = comparison.take().ok_or("Turbo: missing branch condition")?;
-                    else_at = Some(*j);
                     writeln!(
                         s,
                         "  br i1 {cond}, label %then{i}, label %else{j}\nthen{i}:"

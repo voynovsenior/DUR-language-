@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 const HEADER: &str = "DURIR 1 i64-checked";
 const HEADER2: &str = "DURIR 2 i64-checked";
 const HEADER3: &str = "DURIR 3 i64-checked";
+const HEADER4: &str = "DURIR 4 i64-checked";
+const MAX_BRANCH_DEPTH: usize = 16;
 const MAX_CALL_DEPTH: usize = 32;
 const MAX_EXPANDED_OPS: usize = 65536;
 const MAX_WIRE: usize = 262_144;
@@ -21,7 +23,7 @@ pub struct Module {
 pub struct Function {
     pub name: String,
     pub params: Vec<String>,
-    /// Half-open UTF-8 byte offsets of the return expression, or for IR3
+    /// Half-open UTF-8 byte offsets of the return expression, or for IR3/IR4
     /// the condition start through the final else return expression.
     pub span: (u32, u32),
     pub ops: Vec<Op>,
@@ -65,6 +67,30 @@ fn name_ok(s: &str, function: bool) -> bool {
         && (!function || super::builtins::resolve(s).is_none())
 }
 
+/// Every interval is exactly one terminal subtree: no joins, fallthrough or
+/// abandoned instructions. Each scan stops at its terminal, so the two
+/// recursive calls visit disjoint, strictly smaller intervals.
+fn terminal_shape(ops: &[Op], start: usize, end: usize, depth: usize) -> Result<(), String> {
+    for pc in start..end {
+        match ops[pc] {
+            Op::Ret if pc > start && pc + 1 == end => return Ok(()),
+            Op::BranchFalse(target)
+                if depth < MAX_BRANCH_DEPTH
+                    && pc > start
+                    && ops[pc - 1].comparison()
+                    && pc + 1 < target
+                    && target < end =>
+            {
+                terminal_shape(ops, pc + 1, target, depth + 1)?;
+                return terminal_shape(ops, target, end, depth + 1);
+            }
+            Op::Ret | Op::BranchFalse(_) => break,
+            _ => {}
+        }
+    }
+    Err("IR4 malformed terminal tree or branch-depth limit exceeded".into())
+}
+
 impl Module {
     pub fn validate(&self) -> Result<(), String> {
         if self.functions.is_empty() || self.functions.len() > MAX_FUNCS {
@@ -97,32 +123,12 @@ impl Module {
             if f.ops.len() > MAX_OPS {
                 return Err("IR1 function instruction limit".into());
             }
-            let branches: Vec<_> = f
-                .ops
-                .iter()
-                .enumerate()
-                .filter_map(|(i, op)| {
-                    if let Op::BranchFalse(t) = op {
-                        Some((i, *t))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            let branch = match branches.as_slice() {
-                [] if !f.ops.iter().any(|op| op.ir3()) => None,
-                [(i, t)]
-                    if *i > 0
-                        && *t > *i + 2
-                        && *t < f.ops.len() - 1
-                        && f.ops[*i - 1].comparison()
-                        && f.ops[*t - 1] == Op::Ret
-                        && f.ops.last() == Some(&Op::Ret) =>
-                {
-                    Some((*i, *t))
-                }
-                _ => return Err("IR3 invalid terminal branch shape".into()),
-            };
+            let branch = f.ops.iter().position(|op| matches!(op, Op::BranchFalse(_)));
+            if branch.is_some() {
+                terminal_shape(&f.ops, 0, f.ops.len(), 0)?;
+            } else if f.ops.iter().any(|op| op.ir3()) {
+                return Err("IR3 unexpected comparison or return without branch".into());
+            }
             let mut depth = 0usize;
             let mut locals = 0;
             let mut boolean = false;
@@ -136,7 +142,7 @@ impl Module {
                     }
                     Op::Const(_) | Op::Arg(_) => depth += 1,
                     Op::Bind(i)
-                        if *i == locals && depth == 1 && branch.is_none_or(|(b, _)| pc < b - 1) =>
+                        if *i == locals && depth == 1 && branch.is_none_or(|b| pc + 1 < b) =>
                     {
                         locals += 1;
                         depth = 0;
@@ -155,7 +161,7 @@ impl Module {
                     }
                     cmp if cmp.comparison()
                         && depth == 2
-                        && branch.is_some_and(|(b, _)| pc + 1 == b) =>
+                        && matches!(f.ops.get(pc + 1), Some(Op::BranchFalse(_))) =>
                     {
                         depth = 0;
                         boolean = true;
@@ -163,12 +169,7 @@ impl Module {
                     Op::BranchFalse(_) if boolean && depth == 0 => {
                         boolean = false;
                     }
-                    Op::Ret
-                        if depth == 1
-                            && branch.is_some_and(|(_, target)| {
-                                pc + 1 == target || pc + 1 == f.ops.len()
-                            }) =>
-                    {
+                    Op::Ret if depth == 1 && branch.is_some() => {
                         depth = 0;
                     }
                     Op::Neg if depth >= 1 => (),
@@ -238,7 +239,16 @@ impl Module {
             .iter()
             .flat_map(|f| &f.ops)
             .any(|op| op.ir3());
-        let mut out = String::from(if ir3 {
+        let ir4 = self.functions.iter().any(|f| {
+            f.ops
+                .iter()
+                .filter(|op| matches!(op, Op::BranchFalse(_)))
+                .nth(1)
+                .is_some()
+        });
+        let mut out = String::from(if ir4 {
+            HEADER4
+        } else if ir3 {
             HEADER3
         } else if extended {
             HEADER2
@@ -334,6 +344,63 @@ fn lower_expr(
     Ok(())
 }
 
+fn lower_terminal(
+    terminal: &Stmt,
+    name: &str,
+    params: &[String],
+    locals: &[String],
+    functions: &[&str],
+    ops: &mut Vec<Op>,
+    depth: usize,
+) -> Result<(u32, u32), String> {
+    Ok(match terminal {
+        Stmt::Return(expr, range) => {
+            lower_expr(expr, params, locals, functions, ops)
+                .map_err(|why| format!("{name} at bytes {}..{}: {why}", range.start, range.end))?;
+            if depth > 0 {
+                ops.push(Op::Ret);
+            }
+            (range.start, range.end)
+        }
+        Stmt::If {
+            cond,
+            cond_range,
+            yes,
+            no,
+        } => {
+            if depth >= MAX_BRANCH_DEPTH {
+                return Err("IR4 branch-depth limit exceeded".into());
+            }
+            let Expr::Binary(bin, left, right) = cond else {
+                return Err("IR3 expected signed comparison".into());
+            };
+            let cmp = match bin {
+                Binary::Eq => Op::Eq,
+                Binary::Ne => Op::Ne,
+                Binary::Lt => Op::Lt,
+                Binary::Le => Op::Le,
+                Binary::Gt => Op::Gt,
+                Binary::Ge => Op::Ge,
+                _ => return Err("IR3 expected signed comparison".into()),
+            };
+            let ([a], [b]) = (yes.as_slice(), no.as_slice()) else {
+                return Err("IR3 expected one terminal in each arm".into());
+            };
+            lower_expr(left, params, locals, functions, ops)?;
+            lower_expr(right, params, locals, functions, ops)?;
+            ops.push(cmp);
+            let branch_pc = ops.len();
+            ops.push(Op::BranchFalse(0));
+            lower_terminal(a, name, params, locals, functions, ops, depth + 1)?;
+            let else_pc = ops.len();
+            ops[branch_pc] = Op::BranchFalse(else_pc);
+            let (_, end) = lower_terminal(b, name, params, locals, functions, ops, depth + 1)?;
+            (cond_range.start, end)
+        }
+        _ => return Err("IR3 expected terminal return or if/else".into()),
+    })
+}
+
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
     super::check_deterministic_program(&mut ast)?;
@@ -394,51 +461,7 @@ pub fn lower(source: &str) -> Result<Module, String> {
                 }
             }
         }
-        let span = match terminal {
-            Stmt::Return(expr, range) => {
-                lower_expr(expr, &params, &locals, &functions, &mut ops).map_err(|why| {
-                    format!("{} at bytes {}..{}: {why}", f.name, range.start, range.end)
-                })?;
-                (range.start, range.end)
-            }
-            Stmt::If {
-                cond,
-                cond_range,
-                yes,
-                no,
-            } => {
-                let Expr::Binary(bin, left, right) = cond else {
-                    return Err("IR3 expected signed comparison".into());
-                };
-                let cmp = match bin {
-                    Binary::Eq => Op::Eq,
-                    Binary::Ne => Op::Ne,
-                    Binary::Lt => Op::Lt,
-                    Binary::Le => Op::Le,
-                    Binary::Gt => Op::Gt,
-                    Binary::Ge => Op::Ge,
-                    _ => return Err("IR3 expected signed comparison".into()),
-                };
-                let ([Stmt::Return(a, _)], [Stmt::Return(b, range)]) =
-                    (yes.as_slice(), no.as_slice())
-                else {
-                    return Err("IR3 expected one return in each arm".into());
-                };
-                lower_expr(left, &params, &locals, &functions, &mut ops)?;
-                lower_expr(right, &params, &locals, &functions, &mut ops)?;
-                ops.push(cmp);
-                let branch_pc = ops.len();
-                ops.push(Op::BranchFalse(0));
-                lower_expr(a, &params, &locals, &functions, &mut ops)?;
-                ops.push(Op::Ret);
-                let else_pc = ops.len();
-                ops[branch_pc] = Op::BranchFalse(else_pc);
-                lower_expr(b, &params, &locals, &functions, &mut ops)?;
-                ops.push(Op::Ret);
-                (cond_range.start, range.end)
-            }
-            _ => return Err("IR3 expected terminal return or if/else".into()),
-        };
+        let span = lower_terminal(terminal, &f.name, &params, &locals, &functions, &mut ops, 0)?;
         fs.push(Function {
             name: f.name.clone(),
             params,
@@ -460,7 +483,7 @@ pub fn decode(text: &str) -> Result<Module, String> {
         .strip_suffix('\n')
         .ok_or("IR1 missing final LF")?
         .split('\n');
-    if !matches!(rows.next(), Some(HEADER | HEADER2 | HEADER3)) {
+    if !matches!(rows.next(), Some(HEADER | HEADER2 | HEADER3 | HEADER4)) {
         return Err("IR1 unknown header/version".into());
     }
     let mut fs = Vec::new();

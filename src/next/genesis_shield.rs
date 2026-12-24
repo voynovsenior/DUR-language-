@@ -1,9 +1,9 @@
-//! Static resource envelope for the admitted pure Genesis IR1–3 scalar profile.
+//! Static resource envelope for the admitted pure Genesis IR1–4 scalar profile.
 //! No OS isolation, external-program restrictions, or native memory safety claim.
 use super::genesis::{Module, Op};
 
 /// Each op costs one unit, including a Call or explicit Ret. Callee execution is
-/// charged additionally; implicit return is free. Both branch arms contribute
+/// charged additionally; implicit return is free. All branches contribute
 /// to the conservative upper bound even though only one can execute.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Plan {

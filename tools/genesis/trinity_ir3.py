@@ -94,7 +94,7 @@ def fixtures():
 BAD = {
     'no_else':'int main(){if(1<2){return 1;} return 2;}',
     'arm_binding':'int main(){if(1<2){int x=1;return x;}else{return 2;}}',
-    'nested_branch':'int main(){if(1<2){if(2<3){return 1;}else{return 0;}}else{return 2;}}',
+    'nested_missing_else':'int main(){if(1<2){if(2<3){return 1;}else{return 0;}}}',
     'non_compare':'int main(){if(true){return 1;}else{return 0;}}',
     'and_compare':'int main(){if(1<2 && 2<3){return 1;}else{return 0;}}',
     'after_branch':'int main(){if(1<2){return 1;}else{return 0;} return 3;}',

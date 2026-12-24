@@ -237,6 +237,39 @@ impl<'a> Parser<'a> {
         Ok(value)
     }
 
+    fn terminal(&mut self, out: &mut String, depth: usize) -> R<()> {
+        let indent = "    ".repeat(depth + 1);
+        if self.eat("if") {
+            if depth >= 16 {
+                return Err(self.error("branch depth exceeds 16"));
+            }
+            let left = self.expression(0)?;
+            let cmp = self.peek();
+            if !matches!(cmp, "==" | "!=" | "<" | "<=" | ">" | ">=") {
+                return Err(self.error("if condition must be an i64 comparison"));
+            }
+            self.at += 1;
+            let right = self.expression(0)?;
+            self.need("{")?;
+            out.push_str(&format!("{indent}if ({left} {cmp} {right}) {{\n"));
+            self.terminal(out, depth + 1)?;
+            self.need("}")?;
+            self.need("else")?;
+            self.need("{")?;
+            out.push_str(&format!("{indent}}} else {{\n"));
+            self.terminal(out, depth + 1)?;
+            self.need("}")?;
+            out.push_str(&format!("{indent}}}\n"));
+        } else {
+            let e = self.result_expr()?;
+            out.push_str(&format!("{indent}return {e};\n"));
+        }
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated function exceeds limit"));
+        }
+        Ok(())
+    }
+
     fn function(&mut self) -> R<String> {
         self.eat("pub");
         self.need("fn")?;
@@ -287,26 +320,7 @@ impl<'a> Parser<'a> {
                 return Err(self.error("translated function exceeds limit"));
             }
         }
-        if self.eat("if") {
-            let left = self.expression(0)?;
-            let cmp = self.peek();
-            if !matches!(cmp, "==" | "!=" | "<" | "<=" | ">" | ">=") {
-                return Err(self.error("if condition must be an i64 comparison"));
-            }
-            self.at += 1;
-            let right = self.expression(0)?;
-            self.need("{")?;
-            let yes = self.result_expr()?;
-            self.need("}")?;
-            self.need("else")?;
-            self.need("{")?;
-            let no = self.result_expr()?;
-            self.need("}")?;
-            out.push_str(&format!("    if ({left} {cmp} {right}) {{\n        return {yes};\n    }} else {{\n        return {no};\n    }}\n"));
-        } else {
-            let e = self.result_expr()?;
-            out.push_str(&format!("    return {e};\n"));
-        }
+        self.terminal(&mut out, 0)?;
         self.need("}")?;
         out.push_str("}\n");
         Ok(out)

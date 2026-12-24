@@ -64,3 +64,18 @@ overflow, and lazy branch selection. Use the same freestanding procedure
 with `fixture-ir3.dur` and `arm64_linux_probe_ir3.s` to check five cases
 under Linux ARM64 emulation, including overflow in an unselected arm,
 condition overflow, and signed negative ordering.
+
+### Nested terminal branches (IR4)
+`python3 tools/genesis/llvm/smoke_ir4.py --dur /path/to/dur-genesis --llvm-bin /path/to/llvm/bin`
+verifies LLVM text, emits x86-64 ELF, AArch64 ELF and arm64 Mach-O objects, checks
+their target headers, and links/runs the host object against an independent
+checked-integer oracle. The fixture distinguishes nested true/false arms and
+overflow in a selected leaf, in a nested condition, and in an unselected
+subtree. On failure it checks the status and the unchanged output sentinel.
+Cross-emission alone does not demonstrate execution on the target machine.
+
+For a separate AArch64 Linux execution check, repeat the static `llvm-mc`,
+`ld.lld`, and `qemu-aarch64` example above with the object built from
+`fixture-ir4.dur` and the probe source `arm64_linux_probe_ir4.s`. Eight cases
+cover all four decision-tree leaves, overflow output preservation, skipped
+and evaluated nested conditions, and signed negation. Exit 0 means success.

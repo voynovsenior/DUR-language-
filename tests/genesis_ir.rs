@@ -231,7 +231,6 @@ fn phase3_rejects_bad_sources_and_terminal_shape() {
         "int main(){if(true){return 1;}else{return 2;}}",
         "int main(){if(1<2){return 1;}return 2;}",
         "int main(){if(1<2){int a=1;return a;}else{return 2;}}",
-        "int main(){if(1<2){if(2<3){return 1;}else{return 2;}}else{return 3;}}",
         "int main(){if(1<2&&3<4){return 1;}else{return 2;}}",
     ] {
         assert!(lower(s).is_err(), "{s}");

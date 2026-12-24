@@ -1,0 +1,18 @@
+int square(int a) { return a * a; }
+
+int tree(int a, int b) {
+    int pivot = 1;
+    if (a < pivot) {
+        if (b < 0) { return a * b; } else { return a - b; }
+    } else {
+        if (b == 0) { return 42; } else { return a + b; }
+    }
+}
+
+int guard(int a, int b) {
+    if (a == 0) { return 9; } else {
+        if (square(b) > a) { return square(a); } else { return -b; }
+    }
+}
+
+int main() { return guard(0, 3037000500); }

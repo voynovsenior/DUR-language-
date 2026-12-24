@@ -121,3 +121,24 @@ C signed overflow is undefined in original C; DUR deliberately provides a
 checked interpretation here, rather than asserting native C equivalence for
 overflowing inputs. This suite is finite testing of the admitted source-only
 subset, not universal import.
+
+## Phase 7: IR4 nested terminal branches
+
+    python3 tools/genesis/test_trinity_ir4.py
+    python3 tools/genesis/trinity_ir4.py --dur target/debug/dur-genesis --report ir4.json
+    python3 tools/genesis/trinity_ir4.py --dur target/debug/dur-genesis --negative-control --report ir4-mutant.json
+
+The fixture nests decisions in both arms, calls a nested function inside a
+condition and distinguishes unselected arithmetic traps from selected ones.
+The hand-written checked Python oracle does not parse DUR, emitted code or IR.
+The nine edge values include signed i64 extrema and the last safe and first
+unsafe square magnitudes. Two unary and three binary functions produce 261
+input vectors. Seven observations per vector cover the DUR VM, actual C/Rust/
+Python exports, VM execution after standalone C and Rust source import, and
+VM execution of recovered DUR. All three source routes also compare recovered
+IR structurally (source spans excepted). The negative control flips only an
+inner branch and must disagree at exactly 36 known vectors per observation.
+It is a successful harness test only when all seven routes detect that exact
+set. The two original foreign-language inputs are fixtures, not arbitrary
+external binaries; the suite does not claim C equivalence for signed
+overflow. A finite match is not a proof or certification.

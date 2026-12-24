@@ -1,5 +1,6 @@
 //! Editable Python 3 export of bounded Genesis IR, preserving checked i64 semantics.
 use super::genesis::{Module, Op};
+use super::genesis_morph::BranchLayout;
 use std::fmt::Write as _;
 
 const PRELUDE: &str = "# DUR Genesis Morph: editable Python 3, checked signed 64-bit arithmetic.\n\nclass DurOverflow(ArithmeticError):\n    pass\n\n\ndef dur_checked(value):\n    if type(value) is not int:\n        raise TypeError('DUR: expected an exact int')\n    if not -(1 << 63) <= value <= (1 << 63) - 1:\n        raise DurOverflow()\n    return value\n";
@@ -37,13 +38,15 @@ pub fn emit(module: &Module) -> Result<String, String> {
             writeln!(out, "    dur_checked({p})").unwrap();
         }
         let mut stack = Vec::<String>::new();
-        let mut indent = "    ";
-        let mut else_at = None;
+        let mut layout = BranchLayout::default();
         let mut returned = false;
         for (i, op) in f.ops.iter().enumerate() {
-            if else_at == Some(i) {
-                out.push_str("    else:\n");
-            }
+            layout.advance(i, |depth, is_else| {
+                if is_else {
+                    writeln!(out, "{}else:", "    ".repeat(1 + depth)).unwrap();
+                }
+            });
+            let indent = "    ".repeat(1 + layout.depth());
             let bad = || format!("Morph Python: {} at op {i}: invalid operand stack", f.name);
             let name = match op {
                 Op::Arg(idx) => params.get(*idx).ok_or_else(bad)?.clone(),
@@ -104,8 +107,7 @@ pub fn emit(module: &Module) -> Result<String, String> {
                 Op::BranchFalse(idx) => {
                     let condition = stack.pop().ok_or_else(bad)?;
                     writeln!(out, "{indent}if {condition}:").unwrap();
-                    indent = "        ";
-                    else_at = Some(*idx);
+                    layout.enter(*idx, f.ops.len());
                     continue;
                 }
                 Op::Ret => {
@@ -121,7 +123,7 @@ pub fn emit(module: &Module) -> Result<String, String> {
             if stack.len() != 1 {
                 return Err("Morph Python: missing return value".into());
             }
-            writeln!(out, "{indent}return {}", stack[0]).unwrap();
+            writeln!(out, "    return {}", stack[0]).unwrap();
         }
     }
     out.push_str("\n\nif __name__ == '__main__':\n    import sys\n    try:\n        print(dur_fn_main())\n    except DurOverflow:\n        print('DUR: arithmetic trap: overflow', file=sys.stderr)\n        sys.exit(1)\n");

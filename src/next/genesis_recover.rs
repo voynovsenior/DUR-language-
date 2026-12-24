@@ -58,8 +58,16 @@ pub fn recover(module: &Module) -> R<String> {
             .join(", ");
         line(&mut out, "", &format!("int {}({signature}) {{", f.name))?;
         let mut branched = false;
-        let mut returns = 0;
-        for op in &f.ops {
+        // Branch targets name the first instruction of each else arm. The
+        // emitted layout is preorder; a return can finish several else arms.
+        let mut frames: Vec<(usize, bool)> = Vec::new();
+        for (pc, op) in f.ops.iter().enumerate() {
+            if let Some((target, in_else)) = frames.last_mut() {
+                if *target == pc && !*in_else {
+                    *in_else = true;
+                    line(&mut out, &"    ".repeat(frames.len()), "} else {")?;
+                }
+            }
             match *op {
                 Op::Arg(i) => stack.push(f.params.get(i).ok_or("recovery arg index")?.clone()),
                 Op::Const(i) => stack.push(i.to_string()),
@@ -114,19 +122,32 @@ pub fn recover(module: &Module) -> R<String> {
                     push(&mut expr, ")")?;
                     stack.push(expr);
                 }
-                Op::BranchFalse(_) => {
+                Op::BranchFalse(target) => {
+                    if frames.len() >= 16 {
+                        return Err("recovery branch depth exceeds 16".into());
+                    }
                     let condition = operand(&mut stack)?;
-                    line(&mut out, "    ", &format!("if ({condition}) {{"))?;
+                    line(
+                        &mut out,
+                        &"    ".repeat(frames.len() + 1),
+                        &format!("if ({condition}) {{"),
+                    )?;
+                    frames.push((target, false));
                     branched = true;
                 }
                 Op::Ret => {
                     let expr = operand(&mut stack)?;
-                    line(&mut out, "        ", &format!("return {expr};"))?;
-                    returns += 1;
-                    match returns {
-                        1 => line(&mut out, "    ", "} else {")?,
-                        2 => line(&mut out, "    ", "}")?,
-                        _ => return Err("recovery invalid terminal return".into()),
+                    if frames.is_empty() {
+                        return Err("recovery stray terminal return".into());
+                    }
+                    line(
+                        &mut out,
+                        &"    ".repeat(frames.len() + 1),
+                        &format!("return {expr};"),
+                    )?;
+                    while matches!(frames.last(), Some((_, true))) {
+                        line(&mut out, &"    ".repeat(frames.len()), "}")?;
+                        frames.pop();
                     }
                 }
             }
@@ -134,7 +155,7 @@ pub fn recover(module: &Module) -> R<String> {
         if !branched {
             let expr = operand(&mut stack)?;
             line(&mut out, "    ", &format!("return {expr};"))?;
-        } else if returns != 2 {
+        } else if !frames.is_empty() {
             return Err("recovery incomplete branch".into());
         }
         if !stack.is_empty() {

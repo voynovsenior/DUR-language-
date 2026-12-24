@@ -46,7 +46,7 @@ def main():
         "int main(){if(1<2){return 3;}}",
         "int main(){if(1<2){int x=3; return x;}else{return 4;}}",
         "int main(){if(1<2){return 3;}else{int x=4;return x;}}",
-        "int main(){if(1<2){if(2<3){return 3;}else{return 4;}}else{return 5;}}",
+        "int main(){if(1<2){if(2<3){return 3;}else{return 4;}}}",
         "int main(){if(true){return 3;}else{return 4;}}",
         "int main(){if(1<2 && 2<3){return 3;}else{return 4;}}",
         "int main(){if(1<2){return 3;}else{return 4;}return 5;}",

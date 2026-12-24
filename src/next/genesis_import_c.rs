@@ -369,6 +369,33 @@ impl<'a> Parser<'a> {
         self.expect(Token::Sym(";"))?;
         self.push(&format!("{indent}return {};\n", expr.text))
     }
+    fn terminal(&mut self, depth: usize) -> R<()> {
+        let indent = "    ".repeat(depth + 1);
+        if self.accept(Token::Name("if")) {
+            if depth >= 16 {
+                return Err("C import branch depth exceeds 16".into());
+            }
+            self.expect(Token::Sym("("))?;
+            let cond = self.expr(1, 0)?;
+            if !cond.boolean {
+                return Err("C import if requires signed comparison".into());
+            }
+            self.expect(Token::Sym(")"))?;
+            self.expect(Token::Sym("{"))?;
+            self.push(&format!("{indent}if ({}) {{\n", cond.text))?;
+            self.terminal(depth + 1)?;
+            self.expect(Token::Sym("}"))?;
+            self.expect(Token::Name("else"))?;
+            self.expect(Token::Sym("{"))?;
+            self.push(&format!("{indent}}} else {{\n"))?;
+            self.terminal(depth + 1)?;
+            self.expect(Token::Sym("}"))?;
+            self.push(&format!("{indent}}}\n"))?;
+        } else {
+            self.ret(&indent)?;
+        }
+        Ok(())
+    }
     fn function(&mut self) -> R<()> {
         self.expect(Token::Name("int64_t"))?;
         let name = self.name()?;
@@ -417,26 +444,7 @@ impl<'a> Parser<'a> {
             self.bindings.insert(local);
             self.push(&format!("    int {local} = {};\n", expr.text))?;
         }
-        if self.accept(Token::Name("if")) {
-            self.expect(Token::Sym("("))?;
-            let cond = self.expr(1, 0)?;
-            if !cond.boolean {
-                return Err("C import if requires signed comparison".into());
-            }
-            self.expect(Token::Sym(")"))?;
-            self.expect(Token::Sym("{"))?;
-            self.push(&format!("    if ({}) {{\n", cond.text))?;
-            self.ret("        ")?;
-            self.expect(Token::Sym("}"))?;
-            self.expect(Token::Name("else"))?;
-            self.expect(Token::Sym("{"))?;
-            self.push("    } else {\n")?;
-            self.ret("        ")?;
-            self.expect(Token::Sym("}"))?;
-            self.push("    }\n")?;
-        } else {
-            self.ret("    ")?;
-        }
+        self.terminal(0)?;
         self.expect(Token::Sym("}"))?;
         self.push("}\n\n")?;
         self.known.insert(name, params.len());

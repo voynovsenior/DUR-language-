@@ -62,6 +62,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/genesis -p 'test_*package.py'
           python3 tools/genesis/preview_smoke.py --dur "$PWD/target/release/dur-genesis" --examples "$PWD/examples/genesis"
+          GENESIS_SENTINEL_DUR="$PWD/target/release/dur-genesis" python3 -m unittest discover -s tools/genesis/sentinel -p 'test_*.py'
       - name: Install LLVM 19 on native macOS
         if: runner.os == 'macOS'
         run: |

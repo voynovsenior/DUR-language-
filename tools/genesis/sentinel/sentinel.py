@@ -10,7 +10,7 @@ import struct
 import sys
 from pathlib import Path
 
-PROFILE = "dur3-leaf-checked-macho-arm64-v4"
+PROFILE = "dur3-leaf-checked-macho-arm64-v5"
 MASK = 2**64 - 1
 MAX_OBJECT = 16 * 1024 * 1024
 MAX_IR = 262144
@@ -101,6 +101,8 @@ def target(ir, name):
     lines = ir[:-1].decode("ascii").split("\n")
     if lines[0]=="DURIR 3 i64-checked":
         return target_ir3(lines,name)
+    if lines[0]=="DURIR 5 i64-checked":
+        return target_ir5(lines,name)
     require(lines[0] == "DURIR 1 i64-checked", "unknown IR profile")
     i, fn_count, prev, found, has_main = 1, 0, "", None, False
     while i < len(lines):
@@ -192,6 +194,126 @@ def target_ir3(lines,name):
     return result
 
 
+# Snapshot of Genesis preview lexer protected spellings and builtin registry.
+# Kept independent of the compiler; changes to the frontend require review.
+# Builtin parameter names are conservatively excluded too.
+IR5_RESERVED = frozenset("""
+Bytes BytesResult CastError IntMap IntResult IntVec Json LoopbackTcpCap Option Result
+StorageReadCap Tuple Vec arg_count arg_text array_get array_len as async auto await bool
+borrow_bytes break byte bytes_concat bytes_ends_with bytes_eq bytes_find bytes_from_hex
+bytes_from_utf8 bytes_get bytes_is_utf8 bytes_len bytes_result_code bytes_result_ok
+bytes_result_or bytes_slice bytes_starts_with bytes_to_hex bytes_to_utf8 cast char
+char_code_point const continue contract deterministic drop ed25519_verify else enum extern
+false float32 float64 float_to_int for i64_from_be i64_from_le i64_to_be i64_to_le if impl
+import in int int128 int128_to_decimal_text int16 int32 int64 int8 int_map_get int_map_len
+int_map_new int_map_remove int_map_set int_result_code int_result_ok int_result_or
+int_to_decimal_text int_to_float json_decode json_encode json_get_int json_get_text
+json_object json_set_int json_set_text loop match module move mut never own own_bytes
+portable_path_valid print_text private pub pure ref replace_bytes return self sha256 spawn
+state static storage_len_with storage_read_cap storage_read_with store_exists store_read
+store_write_new string struct super tcp_exchange tcp_exchange_with tcp_loopback_cap
+text_concat text_ends_with text_eq text_find text_len text_scalar_count text_starts_with
+trait true try_bytes_from_hex try_bytes_get try_bytes_slice try_bytes_to_utf8
+try_code_point_to_text try_decimal_text_to_int try_decimal_text_to_int128
+try_decimal_text_to_uint128 try_decimal_text_to_uint256 try_decimal_text_to_uint64
+try_float_to_int try_i64_from_be try_i64_from_le try_json_decode try_json_get_int
+try_json_get_text try_portable_path_join try_portable_path_leaf try_portable_path_parent
+try_store_read try_tcp_exchange try_text_char_at try_text_scalar_at try_text_scalar_slice
+try_text_scalar_slice_utf8 try_u64_from_be try_u64_from_le try_u64_from_uleb128 try_vec_get
+type u64_to_be u64_to_le u64_to_uleb128 u64_wrapping_add u64_wrapping_mul u64_wrapping_sub
+uint uint128 uint128_to_decimal_text uint16 uint256 uint256_to_decimal_text uint32 uint64
+uint64_to_decimal_text uint8 unsafe vec_get vec_len vec_new vec_push vec_set vector_get
+vector_len vector_new vector_push vector_set vector_truncate void where while wrapping_add
+wrapping_mul wrapping_sub
+""".split())
+
+
+def ir5_name_ok(name,function):
+    return (re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,127}",name) is not None
+            and name not in IR5_RESERVED and (function or name!="main"))
+
+
+def target_ir5(lines,name):
+    """Only direct two-argument div/rem, with other narrow leaf declarations."""
+    i, prev, count, result, has_main, has_divrem=1,"",0,None,False,False
+    while i<len(lines):
+        h=lines[i].split(" "); i+=1
+        require(4<=len(h)<=20 and h[0]=="fn","invalid IR5 function header")
+        params=h[4:]
+        count+=1
+        require(count<=128 and h[1]>prev and len(params)==len(set(params))
+                and ir5_name_ok(h[1],True) and all(ir5_name_ok(x,False) for x in params),
+                "invalid IR5 function or parameter names")
+        prev=h[1]
+        if h[1]=="main":
+            has_main=True
+            require(not params,"main has parameters")
+        require(all(re.fullmatch(r"0|[1-9][0-9]{0,4}",n) for n in h[2:4]),"invalid IR5 source span")
+        span=list(map(int,h[2:4]))
+        require(span[0]<span[1]<=65536,"invalid IR5 source span")
+        body=[]
+        while i<len(lines) and lines[i]!="end":
+            body.append(lines[i]); i+=1
+            require(len(body)<=3,"IR profile: IR5 body outside direct leaf subset")
+        require(i<len(lines),"unterminated IR5 function")
+        i+=1
+        expr=None
+        if len(params)==2 and len(body)==3 and body[:2]==["arg 0","arg 1"]:
+            if body[2] in ("div","rem","add","sub","mul"):
+                expr=(body[2],0,1)
+                has_divrem |= body[2] in ("div","rem")
+        elif len(params)==1 and body==["arg 0","neg"]:
+            expr=("neg",0)
+        if expr is None:
+            m=re.fullmatch(r"(arg|const) (0|-?[1-9][0-9]{0,18})",body[0]) if len(body)==1 else None
+            require(m and len(params)<=7,"IR profile: IR5 body outside direct leaf subset")
+            n=int(m[2])
+            require(0<=n<len(params) if m[1]=="arg" else -(1<<63)<=n<(1<<63),
+                    "invalid IR5 plain leaf operand")
+            expr=(m[1],n if m[1]=="arg" else n & MASK)
+        if h[1]==name:
+            require(expr[0] in ("div","rem"),"IR profile: selected IR5 leaf is not direct div/rem")
+            result=len(params),expr,span
+    require(has_main and has_divrem and result,"missing main or selected direct IR5 div/rem")
+    return result
+
+
+def verify_divrem(code,count,expected):
+    require(count==2 and expected in (("div",0,1),("rem",0,1)),
+            "unsupported IR5 checked expression")
+    # X9=MIN; X8 preserves dividend X0. CMP X0,X9 sets Z iff MIN;
+    # MOV W0,#1 preserves flags. CCMN X1,#1,#0,EQ sets flags from
+    # X1+1 when dividend==MIN, otherwise sets NZCV=0000; Z is
+    # therefore true iff (MIN,-1). CSET W9,EQ saves overflow bit.
+    # CBZ X1 and CBNZ W9 both jump directly to the final RET,
+    # leaving W0=1 and doing no store for zero and overflow.
+    shared=(0xd2f00009,0xaa0003e8,0xeb09001f,0x52800020,0xba410820,0x1a9f17e9)
+    if expected[0]=="div":
+        # CBZ +20 and CBNZ +16 both target byte 44. SDIV rounds
+        # toward zero; it is reached only for representable quotients.
+        # MOV W0,WZR sets success status; STR X8,[X2] then RET.
+        pattern=shared+(0xb40000a1,0x35000089,0x9ac10d08,0x2a1f03e0,
+                        0xf9000048,0xd65f03c0)
+    else:
+        # CBZ +24 and CBNZ +20 both target byte 48. SDIV X9 computes
+        # the same truncating quotient q, and MSUB X8,X9,X1,X8
+        # computes a-q*b modulo 2**64. Exact remainder has |r|<|b|
+        # and sign of a (or zero), hence fits i64 for every admitted
+        # pair. Its modular representation is the exact result bits.
+        pattern=shared+(0xb40000c1,0x350000a9,0x9ac10d09,0x2a1f03e0,
+                        0x9b01a128,0xf9000048,0xd65f03c0)
+    # No extra code accepted in either symbol interval. X1/X2,
+    # X30/SP/callee-preserved registers unchanged; only the output
+    # pointer is written on success. Original flags irrelevant.
+    require(len(code)==4*len(pattern),"IR5 symbol size differs from complete template")
+    for i,word in enumerate(pattern):
+        offset=4*i
+        actual,=unpack("I",code,offset)
+        require(actual==word,
+                "IR5 template mismatch: expected 0x%08x, got 0x%08x"%(word,actual),offset)
+    return 4*len(pattern)
+
+
 def verify_select(code,count,expected):
     require(count==2,"conditional requires two direct i64 arguments")
     # CMP X0,X1 = SUBS XZR,X0,X1, whose N/V/Z determine the signed
@@ -255,6 +377,8 @@ def verify_checked_binary(code, count, expected):
 
 
 def verify(code, count, expected):
+    if expected[0] in ("div","rem"):
+        return verify_divrem(code,count,expected)
     if expected[0] in ("select-args","select-bool"):
         return verify_select(code,count,expected)
     if expected[0] in ("add","sub","neg","mul"):
@@ -332,7 +456,7 @@ def check(ir, obj, name, source=None):
         size=verify(code,count,expected)
         r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size,
                  proof_kind=("-".join(expected) if expected[0] in ("select-args","select-bool")
-                             else "checked-"+expected[0] if expected[0] in ("add","sub","neg","mul")
+                             else "checked-"+expected[0] if expected[0] in ("add","sub","neg","mul","div","rem")
                              else "copy-or-constant"))
     except (Unknown,UnicodeError) as e:
         r["reason"]=str(e)

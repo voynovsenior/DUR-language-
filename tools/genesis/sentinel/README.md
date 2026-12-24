@@ -7,7 +7,7 @@ python3 tools/genesis/sentinel/sentinel.py program.durir program.o identity --so
 python3 -m unittest discover -s tools/genesis/sentinel -p 'test_*.py'
 ```
 
-This prototype does not disassemble arbitrary executables, execute the object, or call the compiler. `VERIFIED_LEAF` means: **for every argument bit pattern**, at entry to the selected function with the documented ABI, the inspected ARM64 instructions implement the selected operation under the checked-i64 ABI. Successful arithmetic writes the result and returns 0; overflow returns 1 without writing the output. For copy/constant, the checker uses symbolic argument identities and 64-bit constants, not example input values. For checked arithmetic, it recognizes only a complete seven- or nine-instruction template and validates both paths.
+This prototype does not disassemble arbitrary executables, execute the object, or call the compiler. `VERIFIED_LEAF` means: **for every argument bit pattern**, at entry to the selected function with the documented ABI, the inspected ARM64 instructions implement the selected operation under the checked-i64 ABI. Successful arithmetic writes the result and returns 0; overflow (and for direct IR5 division/remainder, zero divisors) returns 1 without writing the output. For copy/constant, the checker uses symbolic argument identities and 64-bit constants, not example input values. For checked arithmetic, it recognizes only the prescribed complete seven-, nine-, twelve- or thirteen-instruction templates and validates every path.
 
 **Assumptions:** baseline little-endian ARM64; a valid ordinary call (including return register); the final argument is a valid, aligned, writable, non-code i64 pointer. At most seven signed i64 inputs, no stack arguments. It inspects only a regular pure-instruction section without relocations of a thin ARM64 Mach-O object and a single ordinary external definition. The build toolchain, caller, loader, later linking, and deployment are outside scope. A malformed container is not certified as loadable. No statement about other functions, metadata, or unexecuted trailing bytes. Symbols are accepted only from the object table, not by guessing a byte pattern.
 
@@ -19,7 +19,7 @@ This prototype does not disassemble arbitrary executables, execute the object, o
 
 **MUL:** an exact two-argument `arg 0; arg 1; mul` leaf must encode MUL X8,X0,X1; SMULH X9,X0,X1; CMP X9,X8,ASR #63; B.EQ to byte 24; MOV W0,#1; RET X30; MOV W0,WZR; STR X8,[X2]; RET X30. For any two signed i64 inputs, their exact product fits in signed 128 bits. MUL/SMULH yield respectively the low modulo-2^64 half and signed high half of that product. CMP sets Z if and only if the high half equals the sign extension of the low half (either all zero or all one), which is equivalent to representability as signed i64. Thus B.EQ reaches success exactly for representable products, storing the low half through unchanged X2; overflow returns 1 without a store. These exhaust all inputs, with only caller-clobbered X0/X8/X9/NZCV and the output modified, SP and LR unchanged. This check is exact, not a proof of arbitrary machine-code multiplication strategies.
 
-**Limits:** supports DURIR 1: one `arg` or `const` leaf or a direct checked ADD/SUB/NEG/MUL in exactly the accepted template with the prescribed operands. All other arithmetic, branches, calls, loads, unfamiliar instructions, and DURIR 2 or other IR3 expressions are `UNVERIFIED`, not “compiler error” or “unsafe”. The only return allowed is RET X30; at most 32 instructions are interpreted. No M5 execution is implied. Other architectures/object formats fail closed. No `--certified` flag.
+**Limits:** supports DURIR 1: one `arg` or `const` leaf or a direct checked ADD/SUB/NEG/MUL in exactly the accepted template with the prescribed operands. Only the additional IR3 and IR5 leaves documented below are supported. All other arithmetic, branches, calls, loads, unfamiliar instructions, and DURIR 2/4 or other IR3/5 expressions are `UNVERIFIED`, not “compiler error” or “unsafe”. The only return allowed is RET X30; at most 32 instructions are interpreted. No M5 execution is implied. Other architectures/object formats fail closed. No `--certified` flag.
 
 JSON includes the full object and IR SHA-256, function, profile, byte range (or offending instruction offset when known), and the IR-supplied source span. Optional source SHA-256 identifies the supplied bytes, **not** a proof of source-to-IR correspondence; use the compiler's canonical lowering for that pair. The diagnostic of a mismatching stored value points at the store, not necessarily its producing instruction. Script status is 0 for the bounded success, 2 for an unsupported or unproven pair.
 
@@ -90,3 +90,71 @@ The single-function checker supports precisely four additional IR3 conditional s
 Each exact emitted sequence also sets W0 to zero (without changing flags), stores X8 at the original output pointer X2, and RET X30. In the CSET sequences the status move precedes CSET; it is after CSEL in the operand-selection sequences. Instructions and ordering are checked exactly, including return, store target and operand registers. CMP is 64-bit SUBS to XZR: Z iff equal, N != V iff signed less, Z==0 and N==V iff signed greater; these relations are valid even if the subtraction wraps. Thus CSEL chooses the specified full i64 operand for all bit patterns, and CSET writes exactly 0 or 1 to W8 (architectural zero extension to X8). Both arms are total, so evaluating only the comparison and selection cannot introduce a missing trap. The template writes no other memory and modifies only caller-clobbered X0/X8/NZCV. The proof is conditional on the existing ARM64 and ABI assumptions.
 
 IR3 wire admission is deliberately very narrow: exact argument order, exact branch-false target 6, ret on each direct arm; other declarations must also be exact supported conditionals or plain single-op leaves. Plain IR3 leaves can coexist but are not individually verified under this profile. Arbitrary IR3 control flow, statements, calls, comparisons and operand shapes are not supported. The all-module wrapper remains IR1-only. The fixture `select.dur` / `.durir` / `.macho.b64` was produced with Phase5 DUR Genesis and LLVM 19.1.7 optimized arm64-macos, SHA-256 `94d7d6f8334162951886a27feec417857309ceaa172dc381648bae2ca1488f48`. Four 20-byte machine templates passed, all 640 individual bit mutations and all truncated prefixes rejected. Tested by cross-generation and verification on Linux, not native execution on M5.
+
+## Direct division/remainder leaves (Phase 7)
+
+Leaf machine profile `dur3-leaf-checked-macho-arm64-v5` additionally accepts
+**only** these exact IR5 selected function bodies, with exactly two signed
+i64 parameters:
+
+- `arg 0; arg 1; div`
+- `arg 0; arg 1; rem`
+
+Every other declaration in an admitted IR5 module must itself have a direct
+two-argument add/sub/mul/div/rem, direct one-argument negation, or single
+argument/constant leaf (at most seven arguments for a plain leaf). This is
+structural admission only, not a proof of the other declarations. IR5 additionally rejects the pinned preview lexer reserved spellings, protected
+Option/Result, builtin names (conservatively including parameters), and the
+main parameter name. This is an independent restricted wire grammar, not a
+full source frontend; identifier text does not change arithmetic slot
+semantics. Source correspondence still requires the separate replay wrapper.
+The IR5 header must contain at least one div/rem operation; arbitrary division
+expressions, prefixes, calls, nested branches and other operations are
+unverified. A plain or other arithmetic declaration cannot itself receive a
+proof under IR5. The all-module verifier remains **IR1-only**.
+
+The checker compares the complete symbol interval with an exact twelve-word
+(div) or thirteen-word (rem) template, including both branch displacements,
+all operand and destination registers, success and error status, store and
+RET. Extra instructions, truncated intervals, and alternative templates are
+rejected. For both functions the emitted prefix is:
+
+```text
+MOV   X9,#INT64_MIN
+MOV   X8,X0
+CMP   X0,X9
+MOV   W0,#1
+CCMN  X1,#1,#0,EQ
+CSET  W9,EQ
+CBZ   X1,return
+CBNZ  W9,return
+```
+
+CMP sets Z iff the dividend is INT64_MIN. MOV does not change flags.
+Conditional CMN adds one to the divisor when EQ holds, otherwise loads
+NZCV=0000; therefore Z is true exactly when the dividend is INT64_MIN and
+the divisor is -1. CSET stores that overflow predicate in W9. CBZ and CBNZ
+branch to the same final RET (offset 44 for div, 48 for rem). On either
+invalid-input path W0 already equals 1, and no store is executed.
+
+Otherwise SDIV computes the signed quotient truncated toward zero, which
+fits i64 because both invalid-input cases were excluded. For div it is
+written to X8. For rem, SDIV writes X9 and MSUB X8,X9,X1,X8 computes
+`a - q*b` modulo 2^64. The mathematical remainder has magnitude strictly
+less than that of the nonzero divisor and has dividend sign or is zero,
+so it is representable as i64; the modular result has precisely its
+two's-complement bits. Both success paths return W0=0 after one STR X8
+through unchanged X2. The only modified registers are caller-clobbered
+X0/X8/X9 and NZCV; the output address, stack pointer, return address and
+callee-preserved registers are unchanged. The proof concerns the native
+**generic nonzero error status**, not the VM's separate trap kinds or fuel
+accounting. It assumes the same valid ABI, memory and architecture model
+as prior templates, and is not a mechanized proof of the checker itself.
+
+Pinned `fixtures/divrem.dur` / `.durir` / `.macho.b64` use the actual
+Genesis IR5 compiler and LLVM 19.1.7 optimized arm64-macos object build.
+Object SHA-256:
+`454f5bfbe34553217e1cb5daf529169a1fe6ab9fba09ec9528854717a66edf3f`.
+Proof kinds are `checked-div` (48 bytes) and `checked-rem` (52 bytes).
+Cross-generation on Linux is not native execution on M5, a general IR5
+machine proof or certification of linked programs.

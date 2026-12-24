@@ -5,6 +5,7 @@ The manifest is an integrity inventory, NOT a signature or source provenance.
 Use only an authorized build or a checksum obtained through a trusted channel.
 """
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -25,9 +26,15 @@ EXAMPLES = {
     "nested_demo": (4,4), "divrem_demo": (5,-32),
 }
 BASE = "examples/genesis/"
+SENTINEL = "tools/genesis/sentinel/"
+SENTINEL_PAYLOAD = {
+    SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"README.md",
+    SENTINEL+"proof-divrem.md", SENTINEL+"fixtures/divrem.dur",
+    SENTINEL+"fixtures/divrem.durir", SENTINEL+"fixtures/divrem.macho.b64",
+}
 PAYLOAD = {BIN,"LICENSE","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
            "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs",
-           *(BASE+n+".dur" for n in EXAMPLES)}
+           *(BASE+n+".dur" for n in EXAMPLES), *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -109,11 +116,17 @@ def inspect(archive,target,commit,expected_checksum=None):
         require(isinstance(rec,dict) and set(rec)=={"size","sha256"} and type(rec["size"]) is int and
                 rec["size"]==len(value) and rec["sha256"]==sha(value),f"manifest hash/size mismatch: {name}")
     binary_platform(payload[BIN],target)
-    # Only checked-in examples and timeline script are used as execution inputs.
-    for name,data in payload.items():
-        if name.startswith(BASE) or name=="tools/genesis/time_machine.py":
-            require((HERE/name).read_bytes()==data,f"trusted fixture differs from checkout: {name}")
+    trusted_inputs(payload)
     return payload
+
+
+def trusted_inputs(payload):
+    # Only checked-in examples, timeline and Sentinel files are used as inputs.
+    # Also enforce inventory when called directly by acceptance automation.
+    require(set(payload)==PAYLOAD,"incomplete or unexpected smoke payload")
+    for name,data in payload.items():
+        if name.startswith(BASE) or name=="tools/genesis/time_machine.py" or name in SENTINEL_PAYLOAD:
+            require((HERE/name).read_bytes()==data,f"trusted fixture differs from checkout: {name}")
 
 
 def host_matches(target):
@@ -123,6 +136,8 @@ def host_matches(target):
 
 
 def smoke(data,target):
+    trusted_inputs(data)
+    binary_platform(data[BIN],target)
     require(host_matches(target),f"native host does not match {target}")
     n=0
     with tempfile.TemporaryDirectory() as td:
@@ -172,6 +187,30 @@ def smoke(data,target):
                 check(report["outcome"]=="trapped" and report["trap"]["kind"]==kind,f"{fn}: {kind}")
                 path=root/"trace.json"; path.write_bytes(trace)
                 check(b"event 4 |" in run(root/"tools/genesis/time_machine.py","show",path,"--at","4",exe=sys.executable),"timeline trap")
+        # Execute only checker source matching the trusted checkout. The Mach-O
+        # fixture is data: it is decoded, inspected and mutated, never executed.
+        checker=root/SENTINEL/"verify_source.py"
+        fixture=root/SENTINEL/"fixtures"
+        obj=root/"divrem.o"
+        object_bytes=base64.b64decode((fixture/"divrem.macho.b64").read_bytes())
+        check(sha(object_bytes)=="454f5bfbe34553217e1cb5daf529169a1fe6ab9fba09ec9528854717a66edf3f",
+              "pinned object hash")
+        for fn,offset,size,kind in [("quotient",328,48,"checked-div"),("remainder",376,52,"checked-rem")]:
+            obj.write_bytes(object_bytes)
+            args=[checker,"--dur",cli,fixture/"divrem.dur",fixture/"divrem.durir",obj,fn]
+            proof=json.loads(run(*args,exe=sys.executable))
+            check(proof["status"]=="VERIFIED_LEAF" and proof["source_ir_match"] is True and
+                  proof["checked_bytes"]==size and proof["object_offset"]==offset and
+                  proof["proof_kind"]==kind and proof["compiler_sha256"]==sha(data[BIN]) and
+                  proof["object_sha256"]==sha(object_bytes),
+                  f"source-bound Sentinel {fn}")
+            changed=bytearray(object_bytes)
+            changed[offset+32]^=1  # one bit in the selected SDIV instruction
+            obj.write_bytes(changed)
+            refused=json.loads(run(*args,exe=sys.executable,code=2))
+            check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and
+                  "proof_kind" not in refused and "checked_bytes" not in refused,
+                  f"Sentinel rejects modified {fn}")
         shield=json.loads(run("shield",source))
         check(shield["max_fuel"]>=json.loads(run("run",source))["fuel_used"],"Shield static bound")
     return n

@@ -38,6 +38,13 @@ PAYLOAD = (
     "examples/genesis/import/square.c",
     "examples/genesis/import/square.rs",
     "tools/genesis/time_machine.py",
+    "tools/genesis/sentinel/sentinel.py",
+    "tools/genesis/sentinel/verify_source.py",
+    "tools/genesis/sentinel/README.md",
+    "tools/genesis/sentinel/proof-divrem.md",
+    "tools/genesis/sentinel/fixtures/divrem.dur",
+    "tools/genesis/sentinel/fixtures/divrem.durir",
+    "tools/genesis/sentinel/fixtures/divrem.macho.b64",
 )
 MAX_BINARY = 128 * 1024 * 1024
 MAX_TEXT = 2 * 1024 * 1024

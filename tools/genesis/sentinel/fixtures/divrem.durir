@@ -1,0 +1,14 @@
+DURIR 5 i64-checked
+fn main 111 112
+const 0
+end
+fn quotient 36 41 a b
+arg 0
+arg 1
+div
+end
+fn remainder 82 87 a b
+arg 0
+arg 1
+rem
+end

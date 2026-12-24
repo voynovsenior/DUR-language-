@@ -189,8 +189,56 @@ python3 tools/genesis/time_machine.py find morph-output/trap.json --function quo
 Доступны также `arm64-linux` и `x86_64-linux`. Файл LLVM IR можно
 передать внешнему инструментарию LLVM. Одна лишь выдача этого файла
 не доказывает корректность нативного машинного кода.
-Sentinel пока отдельный ограниченный проверяющий инструмент, а не
-сертификация IR5 в данном CLI.
+Sentinel поставляется отдельно от самого CLI: он проверяет конкретные
+машинные шаблоны в пределах своей модели.
+
+## 6. Sentinel: проверка двух машинных функций
+
+В поставку включена контрольная тройка исходник / канонический IR5 /
+ARM64 Mach-O объект, представленный в Base64. Это два отдельных
+коротких примера: `quotient` и `remainder`. Для проверки достаточно
+Python 3 и доверенного нативного Genesis CLI: объект ARM64 не исполняется
+и проверку можно провести даже на Linux x86-64.
+
+В той же папке распакованного архива:
+
+```sh
+python3 - <<'PYTHON'
+import base64
+from pathlib import Path
+encoded = Path("tools/genesis/sentinel/fixtures/divrem.macho.b64")
+data = base64.b64decode(b"".join(encoded.read_bytes().split()), validate=True)
+with Path("morph-output/divrem.o").open("xb") as out:
+    out.write(data)
+PYTHON
+
+python3 tools/genesis/sentinel/verify_source.py --dur "$PWD/bin/dur-genesis" \
+  tools/genesis/sentinel/fixtures/divrem.dur \
+  tools/genesis/sentinel/fixtures/divrem.durir morph-output/divrem.o quotient
+python3 tools/genesis/sentinel/verify_source.py --dur "$PWD/bin/dur-genesis" \
+  tools/genesis/sentinel/fixtures/divrem.dur \
+  tools/genesis/sentinel/fixtures/divrem.durir morph-output/divrem.o remainder
+```
+
+Команда декодирования создаёт новый файл, не перезаписывая существующий.
+При успешной проверке обе JSON-строки сообщат `VERIFIED_LEAF` и
+`source_ir_match: true`, с видами доказательства `checked-div` и
+`checked-rem` соответственно. Проверены точные машинные тела длиной
+48 и 52 байта: на допустимых i64 оба возвращают корректный результат
+через выходной указатель, на двух запрещённых случаях (делитель ноль
+и MIN/-1) — статус 1 без записи.
+
+`verify_source.py` запускает временную копию выбранного вами доверенного
+компилятора для повторного получения IR. Поэтому используется путь к
+поставленному CLI, а не неизвестный исполняемый файл. Сопоставление
+IR привязывает проверку к выбранному исходнику и компилятору, но не
+доказывает корректность самого компилятора или происхождение файла.
+Модель предполагает корректный ARM64 ABI и допустимый выходной указатель.
+Результат не относится ко всей программе IR5, произвольным инструкциям,
+загрузчику или последующей линковке. Неподдержанный шаблон получает
+UNVERIFIED; несовпадение исходника с каноническим IR —
+SOURCE_IR_MISMATCH. Это не обязательно ошибка компиляции.
+[Объяснение и область доказательства](../tools/genesis/sentinel/proof-divrem.md).
 
 ## Что поддерживает этот preview
 

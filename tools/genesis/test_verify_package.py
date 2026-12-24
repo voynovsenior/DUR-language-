@@ -19,7 +19,7 @@ class PackageBoundary(unittest.TestCase):
         self.archive=Path(self.temp.name)/"bundle.zip"
         self.data={}
         for name in v.PAYLOAD:
-            if name.startswith(v.BASE) or name=="tools/genesis/time_machine.py":
+            if name.startswith(v.BASE) or name=="tools/genesis/time_machine.py" or name in v.SENTINEL_PAYLOAD:
                 self.data[name]=(v.HERE/name).read_bytes()
             else:
                 self.data[name]=b"fixture"
@@ -106,6 +106,19 @@ class PackageBoundary(unittest.TestCase):
         struct.pack_into("<HHH",header,52,64,56,1)
         self.data[v.BIN]=bytes(header)
         self.manifest["files"][v.BIN]={"size":len(header),"sha256":v.sha(self.data[v.BIN])}
+
+    def test_checker_and_fixture_cannot_be_substituted_with_rehashed_payload(self):
+        for name in sorted(v.SENTINEL_PAYLOAD):
+            with self.subTest(name=name):
+                original=self.data[name]
+                altered=original+b"\nsubstitution"
+                self.data[name]=altered
+                self.manifest["files"][name]={"size":len(altered),"sha256":v.sha(altered)}
+                self.make()
+                with self.assertRaisesRegex(ValueError,"trusted fixture differs"):
+                    self.verify()
+                self.data[name]=original
+                self.manifest["files"][name]={"size":len(original),"sha256":v.sha(original)}
 
     def test_checksum(self):
         self.make()

@@ -528,3 +528,7 @@ Sentinel173 actual no skips, 6 UNSAT/4 SAT actual replay and100 VM pairs.
 Studio123 Node+5 package actual bundled GUI. Linux preview226, Windows
 host-harness257 on Linux, unit26. New CI pending, no Stable claim. DUROS
 paused. [Evidence](docs/GENESIS-PHASE39-EVIDENCE.md).
+
+## Phase 40 — local enum payloads, Go conditional Morph, package run, self-hosting parser and L5
+
+Exact Phase39 parent `11f243f6540787f9b819b0f9f33d9df9d820585e`; integrated Genesis SHA `36b6db911b56c6511fb0cec4ea85ccb70c374c90b331b7bca162093f8b0f327c`. Six parallel agents + root. 269 focused compiler +2 library +8 external tests, strict Clippy, no failures. Independent 4,283 positive and 1,276 intended mutant differences, no unexpected, 2,880 constructor order checks, 16 native enum backend checks. Verified package run 16/16 interaction/no-write checks; native DUR pipeline and old lexer 1,842. Sentinel 179/179 including 486 actual machine/VM comparisons. Studio 125/125+5 packaging, actual bundled Electron and screenshot. Linux preview226 and package unit26. Full CI is still a release gate; constrained profiles, not Stable. [Evidence](docs/GENESIS-PHASE40-EVIDENCE.md).

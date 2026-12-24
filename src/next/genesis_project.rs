@@ -792,13 +792,32 @@ fn package_admit(bytes: &[u8], pin: &str, budget: u64) -> R<(TypedSnapshot,super
     Ok((state,plan))
 }
 
-fn package_verify(path: &Path,pin: &str,budget: &str,output_root: Option<&Path>) -> R<String> {
+fn package_load_verified(path: &Path,pin: &str,budget: &str) -> R<(TypedSnapshot,super::genesis_typed_aux::Plan,u64)> {
     let budget=typed_pin_budget(pin,budget)?;
     if path.extension().and_then(|s|s.to_str()) != Some("durpkg") {
         return Err("DPM package: expected .durpkg extension".into());
     }
     let bytes = read_regular(path,MAX_PACKAGE)?;
     let (state,plan) = package_admit(&bytes,pin,budget)?;
+    Ok((state,plan,budget))
+}
+
+fn package_run_verified(path: &Path, pin: &str, budget: &str) -> R<String> {
+    let (state, plan, budget) = package_load_verified(path, pin, budget)?;
+    let outcome = genesis_typed_vm::execute(&state.module, "main", &[], budget, 0)?;
+    if outcome.fuel_used > plan.max_fuel || outcome.fuel_used > budget {
+        return Err("DPM package: VM exceeded verified resource envelope".into());
+    }
+    Ok(format!(
+        r#"{{"profile":"genesis-typed-package-run-v1","project":"{}","version":"{}","package_sha256":"{pin}","lock_sha256":"{}","ir_sha256":"{}","signature_verified":false,"scope":"pure typed IR; not authentication or OS isolation","budget":{budget},"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"executed":true,{},"fuel_used":{}}}"#,
+        state.name, state.version, digest(state.lock.as_bytes()), digest(state.ir.as_bytes()),
+        plan.max_fuel, plan.max_call_depth, plan.max_frame_stack, plan.max_frame_locals,
+        typed_outcome_json(&outcome.outcome, true)?, outcome.fuel_used
+    ) + "\n")
+}
+
+fn package_verify(path: &Path,pin: &str,budget: &str,output_root: Option<&Path>) -> R<String> {
+    let (state,plan,budget) = package_load_verified(path,pin,budget)?;
     if let Some(root)=output_root {
         root_directory(root)?;
         // Fixed basename, verified canonical generated IR; never extract any
@@ -938,6 +957,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         }
         ["project",op @ ("verify"|"run-verified"),dir,"--lock-sha256",sha,"--budget",budget]=>typed_verified_project(&normalized_root(dir)?,sha,budget,*op=="run-verified"),
         ["project","pack",dir,"--lock-sha256",sha,"--budget",budget]=>package_export(&normalized_root(dir)?,sha,budget),
+        ["package","run-verified",file,"--sha256",sha,"--budget",budget]=>package_run_verified(&normalized_root(file)?,sha,budget),
         ["package","verify",file,"--sha256",sha,"--budget",budget]=>package_verify(&normalized_root(file)?,sha,budget,None),
         ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?)),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
@@ -949,7 +969,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR".into()),
     }
 }
 

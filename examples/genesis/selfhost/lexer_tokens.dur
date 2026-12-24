@@ -1,0 +1,147 @@
+module lexer_tokens;
+
+// DUR-written bounded ASCII lexer experiment. This is not the full frontend.
+// Token ranges are zero-based, half-open byte offsets. No input is executed.
+pure bool letter(int b) {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+pure bool digit(int b) {
+    return b >= 48 && b <= 57;
+}
+pure bool white(int b) {
+    return (b >= 9 && b <= 13) || b == 32;
+}
+pure bool single_symbol(int b) {
+    return b == 40 || b == 41 || b == 91 || b == 93 || b == 123 || b == 125 ||
+           b == 44 || b == 59 || b == 58 || b == 46 ||
+           b == 43 || b == 45 || b == 42 || b == 47 || b == 37 ||
+           b == 61 || b == 33 || b == 60 || b == 62 ||
+           b == 38 || b == 124 || b == 94 || b == 126;
+}
+pure bool two_symbol(int a, int b) {
+    return (b == 61 && (a == 61 || a == 33 || a == 60 || a == 62)) ||
+           (a == b && (a == 38 || a == 124 || a == 60 || a == 62));
+}
+pure string token_row(string tag, int first, int endpos) {
+    return text_concat(text_concat(text_concat(text_concat("\n", tag), " "),
+        int_to_decimal_text(first)), text_concat(" ", int_to_decimal_text(endpos)));
+}
+pure string reject_at(string reason, int pos) {
+    return text_concat(text_concat("ERR ", reason), text_concat(" ", int_to_decimal_text(pos)));
+}
+pure bool keyword(Bytes word) {
+    return bytes_eq(word, bytes_from_utf8("int")) || bytes_eq(word, bytes_from_utf8("bool")) ||
+           bytes_eq(word, bytes_from_utf8("true")) || bytes_eq(word, bytes_from_utf8("false")) ||
+           bytes_eq(word, bytes_from_utf8("if")) || bytes_eq(word, bytes_from_utf8("else")) ||
+           bytes_eq(word, bytes_from_utf8("return")) || bytes_eq(word, bytes_from_utf8("pure")) ||
+           bytes_eq(word, bytes_from_utf8("mut")) || bytes_eq(word, bytes_from_utf8("while"));
+}
+
+// Pure scanner. The outer bound is checked before any byte read. Each inner
+// loop advances pos and never reads outside [0,size). Partial token lists
+// are discarded on any rejection; the token cap excludes EOF.
+pub pure IntVec scan(Bytes data) {
+    int size = bytes_len(data);
+    if (size > 4096) { return error_row(1, 0); }
+    for (int i in 0..size) {
+        int b = bytes_get(data, i);
+        if (!white(b) && (b < 32 || b > 126)) { return error_row(2, i); }
+    }
+    mut int pos = 0;
+    mut int count = 0;
+    mut IntVec report = vec_new();
+    while (pos < size) {
+        int first = pos;
+        int b = bytes_get(data, pos);
+        if (white(b)) { pos += 1; continue; }
+        // Sentinel -1 is outside the admitted ASCII byte domain.
+        mut int look = -1;
+        if (pos + 1 < size) { look = bytes_get(data, pos + 1); }
+        if (b == 47 && look == 47) {
+            pos += 2;
+            while (pos < size) {
+                if (bytes_get(data, pos) == 10) { break; }
+                pos += 1;
+            }
+            continue;
+        }
+        if (b == 47 && look == 42) {
+            pos += 2;
+            mut bool closed = false;
+            while (pos + 1 < size) {
+                if (bytes_get(data, pos) == 42 && bytes_get(data, pos + 1) == 47) {
+                    pos += 2;
+                    closed = true;
+                    break;
+                }
+                pos += 1;
+            }
+            if (!closed) { return error_row(3, first); }
+            continue;
+        }
+        mut int tag = 1;
+        if (letter(b)) {
+            pos += 1;
+            while (pos < size) {
+                int nextbyte = bytes_get(data, pos);
+                if (!letter(nextbyte) && !digit(nextbyte)) { break; }
+                pos += 1;
+            }
+            tag = 2;
+            if (keyword(bytes_slice(data, first, pos))) { tag = 3; }
+        } else if (digit(b)) {
+            pos += 1;
+            while (pos < size) {
+                if (!digit(bytes_get(data, pos))) { break; }
+                pos += 1;
+            }
+            if (pos < size) {
+                if (letter(bytes_get(data, pos))) { return error_row(4, pos); }
+            }
+            tag = 4;
+        } else if (two_symbol(b, look)) {
+            pos += 2;
+            tag = 5;
+        } else if (single_symbol(b)) {
+            pos += 1;
+        } else {
+            return error_row(5, pos);
+        }
+        if (count >= 96) { return error_row(6, first); }
+        count += 1;
+        report = push_row(report, tag, first, pos);
+    }
+    return push_row(report, 0, size, size);
+}
+
+
+pure IntVec push_row(IntVec rows, int kind, int start, int endpos) {
+    return vec_push(vec_push(vec_push(rows,kind),start),endpos);
+}
+pure IntVec error_row(int code, int pos) { return push_row(vec_new(),-code,pos,pos); }
+pure string token_name(int tag) {
+    if (tag == 1) { return "symbol"; }
+    if (tag == 2) { return "name"; }
+    if (tag == 3) { return "keyword"; }
+    if (tag == 4) { return "decimal"; }
+    if (tag == 5) { return "compound"; }
+    return "eof";
+}
+pub pure string error_name(int tag) {
+    if (tag == -1) { return "source_limit"; }
+    if (tag == -2) { return "invalid_byte"; }
+    if (tag == -3) { return "unterminated_comment"; }
+    if (tag == -4) { return "numeric_suffix"; }
+    if (tag == -5) { return "unsupported_character"; }
+    return "token_limit";
+}
+pub pure string render(IntVec rows) {
+    int first = vec_get(rows,0);
+    if (first < 0) { return reject_at(error_name(first),vec_get(rows,1)); }
+    mut string out = "OK";
+    for (int i in 0..vec_len(rows)/3) {
+        int at = i*3;
+        out = text_concat(out,token_row(token_name(vec_get(rows,at)),vec_get(rows,at+1),vec_get(rows,at+2)));
+    }
+    return out;
+}

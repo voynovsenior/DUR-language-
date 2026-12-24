@@ -1,0 +1,7 @@
+bool eqv(int a, int b) { return a == b; }
+bool gev(int a, int b) { return a >= b; }
+bool gtv(int a, int b) { return a > b; }
+bool lev(int a, int b) { return a <= b; }
+bool ltv(int a, int b) { return a < b; }
+int main() { return 0; }
+bool nev(int a, int b) { return a != b; }

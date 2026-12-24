@@ -1,0 +1,41 @@
+DURIR 8 i64-bool-checked
+fn eqv 32 38 bool a:i64 b:i64
+arg 0
+arg 1
+eq
+ret
+end
+fn gev 74 80 bool a:i64 b:i64
+arg 0
+arg 1
+ge
+ret
+end
+fn gtv 116 121 bool a:i64 b:i64
+arg 0
+arg 1
+gt
+ret
+end
+fn lev 157 163 bool a:i64 b:i64
+arg 0
+arg 1
+le
+ret
+end
+fn ltv 199 204 bool a:i64 b:i64
+arg 0
+arg 1
+lt
+ret
+end
+fn main 228 229 i64
+const 0
+ret
+end
+fn nev 265 271 bool a:i64 b:i64
+arg 0
+arg 1
+ne
+ret
+end

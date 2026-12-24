@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase39 verified project documentation preview
+name: DUR Studio Genesis phase40 pinned package execution preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase39]
+    branches: [dev/dur-3.0-genesis-phase40]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase39'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase40'
     strategy:
       fail-fast: false
       matrix:

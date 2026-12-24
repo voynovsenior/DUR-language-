@@ -69,7 +69,7 @@ fn rejects_partial_unguarded_or_out_of_profile() {
  wrap("State s=State::Idle;match(s){_=>{return s;}}"),
  wrap("auto s=State::Idle;match(s){_=>{return 42;}}"),
  wrap("return 42;"),
- "enum E{A(int),B} int main(){E e=E::A(2);match(e){E::A(x)=>{return x;},_=>{return 0;}}}".into(),
+ "enum E{A(int),B} int main(){mut E e=E::A(2);match(e){E::A(x)=>{return x;},_=>{return 0;}}}".into(),
  "enum E{A,B} int f(E e){match(e){_=>{return 0;}}} int main(){return f(E::A);}".into(),
  "enum E{A,B,C,D,F,G,H,I,J} int main(){E e=E::B;match(e){_=>{return 0;}}}".into(),
  ]{assert!(ir::lower(&s).is_err(),"unexpectedly admitted {s}");}

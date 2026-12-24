@@ -1,0 +1,84 @@
+module return_pipeline scoped;
+import lexer_tokens;
+
+pure string fail(int pos) { return text_concat("ERR ", int_to_decimal_text(pos)); }
+pure string emit_op(string output, int op) {
+    if (op == 2) { return text_concat(output, " +"); }
+    if (op == 3) { return text_concat(output, " -"); }
+    return text_concat(output, " *");
+}
+pub pure string parse_return(Bytes data) {
+    if (bytes_len(data) > 512) { return "ERR limit"; }
+    IntVec rows = lexer_tokens.scan(data);
+    int first = vec_get(rows,0);
+    if (first < 0) { return lexer_tokens.render(rows); }
+    int end = vec_len(rows);
+    int start = vec_get(rows,1);
+    if (first != 3 || !bytes_eq(bytes_slice(data,start,vec_get(rows,2)),bytes_from_utf8("return"))) { return fail(start); }
+    mut int i = 3;
+    mut string out = "POSTFIX";
+    mut bool operand = true;
+    mut int stack = 0;
+    mut int depth = 0;
+    mut int tokens = 0;
+    while (i < end) {
+        int kind = vec_get(rows,i);
+        int startpos = vec_get(rows,i+1);
+        int stoppos = vec_get(rows,i+2);
+        if (kind == 0) { return fail(startpos); }
+        mut int c = -1;
+        if (kind == 1) { c = bytes_get(data,startpos); }
+        if (c == 59) {
+            if (operand) { return fail(startpos); }
+            while (depth > 0) {
+                int top = stack % 5;
+                if (top == 1) { return fail(startpos); }
+                out = emit_op(out,top); stack = stack / 5; depth -= 1;
+            }
+            if (vec_get(rows,i+3) != 0) { return fail(vec_get(rows,i+4)); }
+            return out;
+        }
+        tokens += 1;
+        if (tokens > 64) { return "ERR token_limit"; }
+        if (operand && kind == 4) {
+            if (stoppos-startpos > 9) { return fail(startpos+9); }
+            mut int num = 0;
+            for (int j in startpos..stoppos) { num = num*10 + bytes_get(data,j)-48; }
+            out = text_concat(text_concat(out," "),int_to_decimal_text(num));
+            operand = false; i += 3; continue;
+        }
+        if (operand && c == 40) {
+            if (depth == 12) { return "ERR stack_limit"; }
+            stack = stack*5 + 1; depth += 1; i += 3; continue;
+        }
+        if (!operand && c == 41) {
+            while (depth > 0 && stack % 5 != 1) {
+                out = emit_op(out,stack%5); stack = stack/5; depth -= 1;
+            }
+            if (depth == 0) { return fail(startpos); }
+            stack = stack/5; depth -= 1; i += 3; continue;
+        }
+        if (!operand && (c == 43 || c == 45 || c == 42)) {
+            mut int op = 2;
+            if (c == 45) { op = 3; }
+            if (c == 42) { op = 4; }
+            while (depth > 0 && stack % 5 != 1 && (op != 4 || stack % 5 == 4)) {
+                out = emit_op(out,stack%5); stack = stack/5; depth -= 1;
+            }
+            if (depth == 12) { return "ERR stack_limit"; }
+            stack = stack*5+op; depth += 1; operand = true; i += 3; continue;
+        }
+        return fail(startpos);
+    }
+    return fail(bytes_len(data));
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded = storage_read_with(cap, "source.dur");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            return print_text(parse_return(bytes_result_or(loaded,bytes_from_utf8(""))));
+        }
+    }
+}

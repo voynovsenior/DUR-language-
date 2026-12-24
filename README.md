@@ -160,3 +160,5 @@ DUR Next добавляет отдельную команду `dur-next`. Она
 [Руководство по 2.1.4-dev](docs/DUR-2.1.4-READINESS-RU.md) · [Протокол измерения скорости](tools/perf/README.md) · [Релизные критерии 2.1.4](docs/stability-gates-2.1.4.json).
 
 Готовность проверяется командой `python3 tools/release/stability.py --candidate 2.1.4 --require-stable`. Проход отдельных тестов или наличие ZIP-артефактов разработки не означает готовность стабильного языка.
+
+Genesis Phase40 local preview: immutable scalar enum payloads; checked Go conditional updates; explicit pinned package VM execution; shared DUR lexical pipeline; narrow x86_64 machine comparison checking. [Reproducible scope and evidence](docs/GENESIS-PHASE40-EVIDENCE.md).

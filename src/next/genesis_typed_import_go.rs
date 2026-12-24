@@ -8,6 +8,8 @@
 //! writes and erased when unknown; only actually assigned locals become DUR
 //! mutable slots, preserving previous immutable translations. The
 //! translated expression still evaluates every original local and operation.
+//! Bounded nonterminal root if/else writes use independent incoming
+//! witnesses and retain only equal known i64 values in the continuation.
 //! Division/remainder must also match IR8 signed trap boundaries; shifts
 //! require a known count in 0..63 and exact representable left result.
 use super::genesis_typed::{self, ScalarType};
@@ -706,6 +708,134 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn is_assignment(&self) -> bool {
+        name_ok(self.peek())
+            && self.tokens.get(self.at + 1).is_some_and(|t| {
+                matches!(
+                    t.text,
+                    "=" | "+="
+                        | "-="
+                        | "*="
+                        | "/="
+                        | "%="
+                        | "&="
+                        | "|="
+                        | "^="
+                        | "<<="
+                        | ">>="
+                        | "&^="
+                )
+            })
+    }
+
+    fn assignment(
+        &mut self,
+        out: &mut String,
+        indent: &str,
+        assigned: &mut BTreeSet<&'a str>,
+    ) -> R<()> {
+        let local = self.name()?;
+        if !self.local_names.contains(local) {
+            return Err(self.error("assignment requires an initialized explicit scalar root local"));
+        }
+        let ty = *self
+            .scope
+            .get(local)
+            .ok_or_else(|| self.error("unknown scalar local"))?;
+        let op = self.peek();
+        self.at += 1;
+        let rhs = self.expression(0, false)?;
+        self.statement_end()?;
+        self.expect_type(&rhs, ty)?;
+        let rendered = rhs.text.clone();
+        let known = if op == "=" {
+            rhs.known
+        } else {
+            // A declared int64 is typed even if its value is statically
+            // known: a compound shift therefore cannot accidentally
+            // infer Go's host-sized int for its left operand.
+            let old = ValueExpr {
+                text: local.to_owned(),
+                ty,
+                lazy: false,
+                known: self.known_locals.get(local).copied(),
+                constant: false,
+            };
+            let known = self.binary_int(old, &op[..op.len() - 1], rhs)?.known;
+            // Go compound assignment reads the local; it is now used.
+            self.used.insert(local);
+            known
+        };
+        if let Some(value) = known {
+            self.known_locals.insert(local, value);
+        } else {
+            self.known_locals.remove(local);
+        }
+        assigned.insert(local);
+        if op == "&^=" {
+            writeln!(out, "{indent}{local} &= (~{rendered});").unwrap();
+        } else {
+            writeln!(out, "{indent}{local} {op} {rendered};").unwrap();
+        }
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated function exceeds limit"));
+        }
+        Ok(())
+    }
+
+    // Distinguish an assignment-only if statement from the existing terminal
+    // returns. Go requires a statement terminator after the closed else arm
+    // and does not permit a newline semicolon between the two arms. The lexer
+    // enforces both rules in the admitted token subset.
+    fn root_join(&mut self, out: &mut String, assigned: &mut BTreeSet<&'a str>) -> R<bool> {
+        let start = self.at;
+        if !self.eat("if") {
+            return Ok(false);
+        }
+        let prior_used = self.used.clone();
+        let condition = self.expression(0, true)?;
+        self.expect_type(&condition, ScalarType::Bool)?;
+        self.need("{")?;
+        if !self.is_assignment() {
+            self.at = start;
+            self.used = prior_used;
+            return Ok(false);
+        }
+        let incoming = self.known_locals.clone();
+        writeln!(out, "    if ({}) {{", condition.text).unwrap();
+        self.join_arm(out, assigned)?;
+        let then_known = std::mem::replace(&mut self.known_locals, incoming);
+        self.need("else")?;
+        self.need("{")?;
+        writeln!(out, "    }} else {{").unwrap();
+        self.join_arm(out, assigned)?;
+        // Mutability and usage are syntactic unions across the arms; exact
+        // arithmetic witnesses are semantic facts and must instead intersect.
+        self.known_locals
+            .retain(|name, value| then_known.get(name) == Some(value));
+        self.statement_end()?;
+        writeln!(out, "    }}").unwrap();
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated function exceeds limit"));
+        }
+        Ok(true)
+    }
+
+    fn join_arm(&mut self, out: &mut String, assigned: &mut BTreeSet<&'a str>) -> R<()> {
+        let mut statements = 0;
+        while self.is_assignment() {
+            statements += 1;
+            if statements > 32 {
+                return Err(self.error("conditional assignment arm exceeds 32 statements"));
+            }
+            self.assignment(out, "        ", assigned)?;
+        }
+        if statements == 0 {
+            return Err(self.error("conditional arm must contain root assignments"));
+        }
+        self.need("}")
+    }
+
     fn function(&mut self) -> R<String> {
         self.need("func")?;
         self.scope.clear();
@@ -766,74 +896,13 @@ impl<'a> Parser<'a> {
         let mut assigned = BTreeSet::new();
         loop {
             if !self.eat("var") {
-                if !name_ok(self.peek())
-                    || !self.tokens.get(self.at + 1).is_some_and(|t| {
-                        matches!(
-                            t.text,
-                            "=" | "+="
-                                | "-="
-                                | "*="
-                                | "/="
-                                | "%="
-                                | "&="
-                                | "|="
-                                | "^="
-                                | "<<="
-                                | ">>="
-                                | "&^="
-                        )
-                    })
-                {
+                if self.root_join(&mut out, &mut assigned)? {
+                    continue;
+                }
+                if !self.is_assignment() {
                     break;
                 }
-                let local = self.name()?;
-                if !self.local_names.contains(local) {
-                    return Err(
-                        self.error("assignment requires an initialized explicit scalar root local")
-                    );
-                }
-                let ty = *self
-                    .scope
-                    .get(local)
-                    .ok_or_else(|| self.error("unknown scalar local"))?;
-                let op = self.peek();
-                self.at += 1;
-                let rhs = self.expression(0, false)?;
-                self.need(";")?;
-                self.expect_type(&rhs, ty)?;
-                let rendered = rhs.text.clone();
-                let known = if op == "=" {
-                    rhs.known
-                } else {
-                    // A declared int64 is typed even if its value is statically
-                    // known: a compound shift therefore cannot accidentally
-                    // infer Go's host-sized int for its left operand.
-                    let old = ValueExpr {
-                        text: local.to_owned(),
-                        ty,
-                        lazy: false,
-                        known: self.known_locals.get(local).copied(),
-                        constant: false,
-                    };
-                    let known = self.binary_int(old, &op[..op.len() - 1], rhs)?.known;
-                    // Go compound assignment reads the local; it is now used.
-                    self.used.insert(local);
-                    known
-                };
-                if let Some(value) = known {
-                    self.known_locals.insert(local, value);
-                } else {
-                    self.known_locals.remove(local);
-                }
-                assigned.insert(local);
-                if op == "&^=" {
-                    writeln!(out, "    {local} &= (~{rendered});").unwrap();
-                } else {
-                    writeln!(out, "    {local} {op} {rendered};").unwrap();
-                }
-                if out.len() > MAX_SOURCE {
-                    return Err(self.error("translated function exceeds limit"));
-                }
+                self.assignment(&mut out, "    ", &mut assigned)?;
                 continue;
             }
             let local = self.name()?;

@@ -64,6 +64,13 @@
 <label for="dpmPin">Ожидаемый SHA-256</label><input id="dpmPin" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 строчных hex-символа" disabled>
 <div class="dpm-budget"><label for="dpmBudget">Бюджет fuel</label><input id="dpmBudget" type="text" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="1–65536" disabled><button id="dpmVerify" disabled>Проверить pin</button></div>
 </section>
+<section id="dpmPackageControls" hidden aria-label="Запуск независимо проверенного пакета">
+<strong>ПАКЕТ · Ограниченная VM</strong>
+<button id="dpmPackagePick" disabled>Выбрать .durpkg</button> <span id="dpmPackageName">Пакет не выбран</span>
+<label for="dpmPackagePin">SHA-256 пакета из независимого источника</label><input id="dpmPackagePin" type="text" maxlength="64" autocomplete="off" spellcheck="false" disabled>
+<label for="dpmPackageBudget">Fuel 1–65536</label><input id="dpmPackageBudget" type="text" inputmode="numeric" maxlength="5" autocomplete="off" disabled>
+<button id="dpmPackageRun" disabled>Проверить и запустить пакет</button>
+</section>
 <div id="dpmStatus" role="status" aria-live="polite">Выбери папку проекта DPM с готовым lock-файлом.</div>
 <div id="dpmResults" role="list" aria-label="Результаты тестов"></div>
 </section>

@@ -123,3 +123,60 @@ fn symlink_input_and_destination_refusal(){
     symlink(&protected,target.join("project.durir")).unwrap();
     assert!(f.import(&pin,"100",&target).is_err());assert_eq!(fs::read(&protected).unwrap(),b"keep");
 }
+
+#[test]
+fn pinned_direct_package_execution_cli_outcome_and_refusals() {
+    fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files = fs::read_dir(root).unwrap().map(|e| {
+            let path = e.unwrap().path();
+            (path.clone(), fs::read(path).unwrap())
+        }).collect::<Vec<_>>();
+        files.sort();
+        files
+    }
+    for multi in [false, true] {
+        let f = Fixture::new(multi);
+        let lock = f.build();
+        f.pack(&lock, "100").unwrap();
+        let package = fs::read(f.path()).unwrap();
+        let pin = sha(&package);
+        let before = snapshot(&f.0);
+        for binary in [env!("CARGO_BIN_EXE_dur-genesis"),env!("CARGO_BIN_EXE_dur")] {
+            let call = |pin: &str, budget: &str| Command::new(binary)
+                .args(["typed","package","run-verified",f.path().to_str().unwrap(),"--sha256",pin,"--budget",budget])
+                .output().unwrap();
+            let result = call(&pin, "100");
+            assert!(result.status.success(), "{result:?}");
+            let json = String::from_utf8(result.stdout).unwrap();
+            for expected in [r#""profile":"genesis-typed-package-run-v1""#,r#""outcome":"returned""#,r#""int":"42""#,r#""signature_verified":false"#,r#""executed":true"#] {
+                assert!(json.contains(expected), "{json}");
+            }
+            assert!(json.contains(&pin));
+            assert!(json.contains(&lock));
+            for (p,b) in [("invalid","100"),(&"0".repeat(64),"100"),(&pin,"1"),(&pin,"0"),(&pin,"65537")] {
+                let refused = call(p,b);
+                assert!(!refused.status.success() && refused.stdout.is_empty(), "{refused:?}");
+            }
+            assert_eq!(snapshot(&f.0), before);
+        }
+        let mut altered = package;
+        altered.push(0);
+        fs::write(f.path(), &altered).unwrap();
+        let before = snapshot(&f.0);
+        let result=Command::new(env!("CARGO_BIN_EXE_dur-genesis")).args(["typed","package","run-verified",f.path().to_str().unwrap(),"--sha256",&sha(&altered),"--budget","100"]).output().unwrap();
+        assert!(!result.status.success() && result.stdout.is_empty());
+        assert_eq!(snapshot(&f.0),before);
+    }
+    let f=Fixture::new(false);
+    fs::write(f.0.join("main.dur"),b"int main(){return 1 / 0;}").unwrap();
+    let lock=f.build();
+    f.pack(&lock,"100").unwrap();
+    let pin=sha(&fs::read(f.path()).unwrap());
+    let before=snapshot(&f.0);
+    let result=Command::new(env!("CARGO_BIN_EXE_dur-genesis")).args(["typed","package","run-verified",f.path().to_str().unwrap(),"--sha256",&pin,"--budget","100"]).output().unwrap();
+    assert!(result.status.success(),"{result:?}");
+    let out=String::from_utf8(result.stdout).unwrap();
+    assert!(out.contains(r#""outcome":"trapped""#) && out.contains(r#""kind":"division_by_zero""#));
+    assert!(!out.contains(r#""value":"#));
+    assert_eq!(snapshot(&f.0),before);
+}

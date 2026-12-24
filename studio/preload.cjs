@@ -44,6 +44,15 @@ api.verifyProjectPinned=(...args)=>{
      typeof args[2]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[2])||Number(args[2])>65536)throw Error('Некорректный pin или бюджет.');
   return ipcRenderer.invoke('dur:verifyProjectPinned',...args);
 };
+for(const name of ['pickPackage','invalidatePackage'])api[name]=(...args)=>{
+  if(args.length)throw Error('Недопустимый запрос.');
+  return ipcRenderer.invoke('dur:'+name);
+};
+api.runPinnedPackage=(...args)=>{
+  if(args.length!==3||typeof args[0]!=='string'||!/^[a-f0-9-]{36}$/.test(args[0])||
+    typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1])||typeof args[2]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[2])||Number(args[2])>65536)throw Error('Недопустимые аргументы пакета.');
+  return ipcRenderer.invoke('dur:runPinnedPackage',...args);
+};
 api.docProject=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль документации.');
   return ipcRenderer.invoke('dur:docProject','typed');

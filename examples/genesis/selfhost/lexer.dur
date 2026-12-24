@@ -1,116 +1,5 @@
-// DUR-written bounded ASCII lexer experiment. This is not the full frontend.
-// Token ranges are zero-based, half-open byte offsets. No input is executed.
-pure bool letter(int b) {
-    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
-}
-pure bool digit(int b) {
-    return b >= 48 && b <= 57;
-}
-pure bool white(int b) {
-    return (b >= 9 && b <= 13) || b == 32;
-}
-pure bool single_symbol(int b) {
-    return b == 40 || b == 41 || b == 91 || b == 93 || b == 123 || b == 125 ||
-           b == 44 || b == 59 || b == 58 || b == 46 ||
-           b == 43 || b == 45 || b == 42 || b == 47 || b == 37 ||
-           b == 61 || b == 33 || b == 60 || b == 62 ||
-           b == 38 || b == 124 || b == 94 || b == 126;
-}
-pure bool two_symbol(int a, int b) {
-    return (b == 61 && (a == 61 || a == 33 || a == 60 || a == 62)) ||
-           (a == b && (a == 38 || a == 124 || a == 60 || a == 62));
-}
-pure string token_row(string tag, int first, int endpos) {
-    return text_concat(text_concat(text_concat(text_concat("\n", tag), " "),
-        int_to_decimal_text(first)), text_concat(" ", int_to_decimal_text(endpos)));
-}
-pure string reject_at(string reason, int pos) {
-    return text_concat(text_concat("ERR ", reason), text_concat(" ", int_to_decimal_text(pos)));
-}
-pure bool keyword(Bytes word) {
-    return bytes_eq(word, bytes_from_utf8("int")) || bytes_eq(word, bytes_from_utf8("bool")) ||
-           bytes_eq(word, bytes_from_utf8("true")) || bytes_eq(word, bytes_from_utf8("false")) ||
-           bytes_eq(word, bytes_from_utf8("if")) || bytes_eq(word, bytes_from_utf8("else")) ||
-           bytes_eq(word, bytes_from_utf8("return")) || bytes_eq(word, bytes_from_utf8("pure")) ||
-           bytes_eq(word, bytes_from_utf8("mut")) || bytes_eq(word, bytes_from_utf8("while"));
-}
-
-// Pure scanner. The outer bound is checked before any byte read. Each inner
-// loop advances pos and never reads outside [0,size). Partial token lists
-// are discarded on any rejection; the token cap excludes EOF.
-pure string lex_ascii(Bytes data) {
-    int size = bytes_len(data);
-    if (size > 4096) { return reject_at("source_limit", 0); }
-    for (int i in 0..size) {
-        int b = bytes_get(data, i);
-        if (!white(b) && (b < 32 || b > 126)) { return reject_at("invalid_byte", i); }
-    }
-    mut int pos = 0;
-    mut int count = 0;
-    mut string report = "OK";
-    while (pos < size) {
-        int first = pos;
-        int b = bytes_get(data, pos);
-        if (white(b)) { pos += 1; continue; }
-        // Sentinel -1 is outside the admitted ASCII byte domain.
-        mut int look = -1;
-        if (pos + 1 < size) { look = bytes_get(data, pos + 1); }
-        if (b == 47 && look == 47) {
-            pos += 2;
-            while (pos < size) {
-                if (bytes_get(data, pos) == 10) { break; }
-                pos += 1;
-            }
-            continue;
-        }
-        if (b == 47 && look == 42) {
-            pos += 2;
-            mut bool closed = false;
-            while (pos + 1 < size) {
-                if (bytes_get(data, pos) == 42 && bytes_get(data, pos + 1) == 47) {
-                    pos += 2;
-                    closed = true;
-                    break;
-                }
-                pos += 1;
-            }
-            if (!closed) { return reject_at("unterminated_comment", first); }
-            continue;
-        }
-        mut string tag = "symbol";
-        if (letter(b)) {
-            pos += 1;
-            while (pos < size) {
-                int nextbyte = bytes_get(data, pos);
-                if (!letter(nextbyte) && !digit(nextbyte)) { break; }
-                pos += 1;
-            }
-            tag = "name";
-            if (keyword(bytes_slice(data, first, pos))) { tag = "keyword"; }
-        } else if (digit(b)) {
-            pos += 1;
-            while (pos < size) {
-                if (!digit(bytes_get(data, pos))) { break; }
-                pos += 1;
-            }
-            if (pos < size) {
-                if (letter(bytes_get(data, pos))) { return reject_at("numeric_suffix", pos); }
-            }
-            tag = "decimal";
-        } else if (two_symbol(b, look)) {
-            pos += 2;
-            tag = "compound";
-        } else if (single_symbol(b)) {
-            pos += 1;
-        } else {
-            return reject_at("unsupported_character", pos);
-        }
-        if (count >= 96) { return reject_at("token_limit", first); }
-        count += 1;
-        report = text_concat(report, token_row(tag, first, pos));
-    }
-    return text_concat(report, token_row("eof", size, size));
-}
+module selfhost_lexer scoped;
+import lexer_tokens;
 
 // Explicit host adapter: reads one named fixture using an opaque read
 // capability, writes only the report to stdout. No arbitrary path or network.
@@ -121,7 +10,7 @@ int main() {
             BytesResult loaded = storage_read_with(cap, "source.dur");
             if (!bytes_result_ok(loaded)) { return -2; }
             Bytes data = bytes_result_or(loaded, bytes_from_utf8(""));
-            string result = lex_ascii(data);
+            string result = lexer_tokens.render(lexer_tokens.scan(data));
             return print_text(result);
         }
     }

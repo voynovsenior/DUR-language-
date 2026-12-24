@@ -1,7 +1,7 @@
-//! Typed source-only lowering for a local closed, fieldless enum. No
+//! Typed source-only lowering for a local closed enum. No
 //! fabricated external tag values: only checked nominal constructors inhabit
 //! the root, and it cannot escape the function or be passed as a scalar.
-use super::ast::{AssignOp, Binary, Expr, Program, Stmt, Type};
+use super::ast::{AssignOp, Binary, Expr, Function, Program, Stmt, Type};
 use std::collections::{BTreeMap, BTreeSet};
 
 type R<T> = Result<T, String>;
@@ -28,6 +28,167 @@ fn tag(e: &Expr, kind: &str, variants: &[String]) -> R<Expr> {
     }
     Err("IR8 enum requires an explicit matching fieldless constructor".into())
 }
+// Payload roots have exactly one known constructor, with runtime scalar
+// payloads. We bind each argument in source order even if its pattern ignores
+// it. Only the matching arm runs, and its bindings are replaced by fresh
+// immutable scalar slots. Nominal values never reach the scalar ABI.
+fn payload_root(
+    f: &mut Function,
+    kind: &str,
+    variants: &[(String, Vec<Type>)],
+    function_names: &BTreeSet<String>,
+) -> R<()> {
+    let [Stmt::Let {
+        mutable: false,
+        name: root,
+        value: Expr::Variant(owner, selected, args),
+        initializer_range,
+        binding_range,
+        ..
+    }, Stmt::Match {
+        value: Expr::Name(scrutinee, _),
+        arms,
+    }] = &f.body[..]
+    else {
+        return Err(
+            "IR8 payload enum requires immutable constructor followed by terminal match".into(),
+        );
+    };
+    if owner != kind || root != scrutinee {
+        return Err("IR8 payload enum nominal root mismatch".into());
+    }
+    let (_, types) = variants
+        .iter()
+        .find(|(n, _)| n == selected)
+        .ok_or("IR8 unknown payload constructor")?;
+    if types.len() != args.len() {
+        return Err("IR8 payload constructor arity".into());
+    }
+    // Require supported expressions even in dead arms. No builtin calls or
+    // values of nominal type may disappear merely by selecting the arm.
+    fn expr(e: &Expr, root: &str, functions: &BTreeSet<String>, outer: &BTreeSet<String>) -> bool {
+        match e {
+            Expr::Int(_) | Expr::Bool(_) => true,
+            Expr::Name(n, _) => n != root && outer.contains(n),
+            Expr::Call(n, a, _) => {
+                functions.contains(n) && a.iter().all(|e| expr(e, root, functions, outer))
+            }
+            Expr::Unary(_, v) => expr(v, root, functions, outer),
+            Expr::Binary(Binary::And | Binary::Or, _, _) => false,
+            Expr::Binary(_, a, b) => {
+                expr(a, root, functions, outer) && expr(b, root, functions, outer)
+            }
+            _ => false,
+        }
+    }
+    fn substitute(e: &mut Expr, slots: &BTreeMap<String, String>) {
+        match e {
+            Expr::Name(n, _) => {
+                if let Some(slot) = slots.get(n) {
+                    *n = slot.clone();
+                }
+            }
+            Expr::Call(_, a, _) => {
+                for e in a {
+                    substitute(e, slots);
+                }
+            }
+            Expr::Unary(_, v) => substitute(v, slots),
+            Expr::Binary(_, a, b) => {
+                substitute(a, slots);
+                substitute(b, slots);
+            }
+            _ => {}
+        }
+    }
+    let params: BTreeSet<_> = f.params.iter().map(|(_, n)| n.clone()).collect();
+    let mut reserved = params.clone();
+    reserved.extend(function_names.iter().cloned());
+    reserved.insert(root.clone());
+    reserved.extend(arms.iter().flat_map(|a| a.bindings.iter().cloned()));
+    let mut body = Vec::new();
+    let mut names = Vec::new();
+    for (i, (ty, e)) in types.iter().zip(args).enumerate() {
+        if !expr(e, root, function_names, &params) {
+            return Err("IR8 payload initializer must be a scalar expression".into());
+        }
+        let name = format!("genesis_enum_payload_{i}");
+        if !reserved.insert(name.clone())
+            || super::builtins::resolve(&name).is_some()
+            || super::check::name_ok(&name, false).is_err()
+        {
+            return Err("IR8 payload generated local collision".into());
+        }
+        names.push(name.clone());
+        body.push(Stmt::Let {
+            mutable: false,
+            ty: ty.clone(),
+            name,
+            value: e.clone(),
+            initializer_range: *initializer_range,
+            binding_range: *binding_range,
+        });
+    }
+    let mut used = BTreeSet::new();
+    let mut chosen = None;
+    let mut wildcard = false;
+    for (index, a) in arms.iter().enumerate() {
+        let is_selected = if a.wildcard() {
+            if index + 1 != arms.len() {
+                return Err("IR8 payload wildcard must be final".into());
+            }
+            wildcard = true;
+            chosen.is_none()
+        } else {
+            let (_, types) = variants
+                .iter()
+                .find(|(n, _)| n == &a.variant)
+                .ok_or("IR8 unknown payload match arm")?;
+            if a.enum_name != kind || !used.insert(&a.variant) || types.len() != a.bindings.len() {
+                return Err("IR8 payload invalid match arm".into());
+            }
+            &a.variant == selected
+        };
+        let mut visible = params.clone();
+        let mut slots = BTreeMap::new();
+        for (i, n) in a.bindings.iter().enumerate() {
+            if n == "_" {
+                continue;
+            }
+            if n == root || !visible.insert(n.clone()) {
+                return Err("IR8 payload pattern must not shadow parameters or root".into());
+            }
+            if is_selected {
+                slots.insert(
+                    n.clone(),
+                    names.get(i).ok_or("IR8 payload binding index")?.clone(),
+                );
+            }
+        }
+        let [Stmt::Return(e, range)] = &a.body[..] else {
+            return Err("IR8 payload arm requires one scalar return".into());
+        };
+        // A dead arm is erased before IR8's graph validator. Do not allow
+        // a call edge there to evade the conservative recursion/budget gate.
+        // Selected-arm calls remain ordinary IR8 calls and are checked there.
+        let empty = BTreeSet::new();
+        let allowed_calls = if is_selected { function_names } else { &empty };
+        if !expr(e, root, allowed_calls, &visible) {
+            return Err("IR8 payload arm requires a supported scalar expression".into());
+        }
+        if is_selected {
+            let mut e = e.clone();
+            substitute(&mut e, &slots);
+            chosen = Some(Stmt::Return(e, *range));
+        }
+    }
+    if !wildcard && used.len() != variants.len() {
+        return Err("IR8 payload match is nonexhaustive".into());
+    }
+    body.push(chosen.ok_or("IR8 payload match missing selected constructor")?);
+    f.body = body;
+    Ok(())
+}
 pub(super) fn flatten(p: &mut Program) -> R<()> {
     // Check an independent AST: inference and normalization of the original
     // must not widen admission for unrelated functions after tag lowering.
@@ -43,7 +204,7 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
         })
     {
         return Err(
-            "IR8 enum profile requires concrete fieldless enums and scalar function boundaries"
+            "IR8 enum profile requires concrete local scalar-payload enums and scalar function boundaries"
                 .into(),
         );
     }
@@ -52,9 +213,15 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
         if !def.type_params.is_empty()
             || def.has_concrete_projections
             || !(2..=8).contains(&def.variants.len())
-            || def.variants.iter().any(|(_, t)| !t.is_empty())
+            || def
+                .variants
+                .iter()
+                .any(|(_, t)| t.len() > 4 || t.iter().any(|ty| !scalar(ty)))
         {
-            return Err("IR8 enum profile requires 2..8 concrete fieldless variants".into());
+            return Err(
+                "IR8 enum profile requires 2..8 concrete variants with at most 4 int/bool payloads"
+                    .into(),
+            );
         }
         layouts.insert(
             def.name.clone(),
@@ -64,6 +231,13 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
                 .collect::<Vec<_>>(),
         );
     }
+    let payloads: BTreeMap<_, _> = p
+        .enums
+        .iter()
+        .filter(|d| d.variants.iter().any(|(_, t)| !t.is_empty()))
+        .map(|d| (d.name.clone(), d.variants.clone()))
+        .collect();
+    let functions = p.functions.iter().map(|f| f.name.clone()).collect();
     let mut used = BTreeSet::new();
     for f in &mut p.functions {
         if !matches!(
@@ -74,6 +248,18 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
             })
         ) {
             continue;
+        }
+        if let Some(Stmt::Let {
+            ty: Type::Named(kind),
+            ..
+        }) = f.body.first()
+        {
+            if let Some(variants) = payloads.get(kind) {
+                let kind = kind.clone();
+                payload_root(f, &kind, variants, &functions)?;
+                used.insert(kind);
+                continue;
+            }
         }
         let Some((decl, rest)) = f.body.split_first_mut() else {
             unreachable!()

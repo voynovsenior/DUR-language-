@@ -839,6 +839,45 @@ async function verifyProjectPinned(binary,selectedRoot,sha,budget,stillCurrent){
   }catch{return fail('Не удалось подтвердить сборку проекта.');}
 }
 
+// A picked immutable package is admitted by the actual CLI using an independent
+// pin, bounded VM budget, and no extraction or write. The report is not a signature.
+const PACKAGE_LIMIT=512*1024;
+function validatePackageRun(raw,sha,budget){
+  const fail=()=>{throw Error('Некорректный результат пакета.');};
+  if(!validProjectPin(sha,budget)||typeof raw!=='string'||Buffer.byteLength(raw,'utf8')>16384)fail();
+  let r;try{r=JSON.parse(raw);}catch{fail();}
+  const fields=['profile','project','version','package_sha256','lock_sha256','ir_sha256','signature_verified','scope','budget','max_fuel','max_call_depth','max_frame_stack','max_frame_locals','executed','outcome',r?.outcome==='returned'?'value':'trap','fuel_used'];
+  if(!exactFields(r,fields)||Object.keys(r).some((k,i)=>k!==fields[i])||raw!==JSON.stringify(r)+'\n'||
+     r.profile!=='genesis-typed-package-run-v1'||!projectName(r.project)||!versionName(r.version)||
+     r.package_sha256!==sha||![r.lock_sha256,r.ir_sha256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||
+     r.signature_verified!==false||r.scope!=='pure typed IR; not authentication or OS isolation'||r.executed!==true||
+     r.budget!==Number(budget)||!inRange(r.max_fuel,1,r.budget)||!inRange(r.max_call_depth,1,32)||
+     !inRange(r.max_frame_stack,1,4096)||!inRange(r.max_frame_locals,0,4096)||!inRange(r.fuel_used,1,r.max_fuel))fail();
+  if(r.outcome==='returned'){if(!exactFields(r.value,['int'])||!signedI64(r.value.int))fail();}
+  else if(r.outcome==='trapped'){
+    const t=r.trap;
+    if(!exactFields(t,['kind','function','pc','span'])||!['overflow','division_by_zero','invalid_shift','fuel_exhausted'].includes(t.kind)||
+       !identifier(t.function)||!inRange(t.pc,0,4095)||!Array.isArray(t.span)||t.span.length!==2||
+       !inRange(t.span[0],0,65535)||!inRange(t.span[1],1,65536)||t.span[0]>=t.span[1]||
+       (t.kind==='fuel_exhausted'&&r.fuel_used!==r.budget))fail();
+  }else fail();
+  return r;
+}
+async function runPinnedPackage(binary,file,sha,budget,stillCurrent){
+  const started=Date.now(),failed=()=>({ok:false,report:null,status:'error',stderr:'Запуск не подтверждён: проверь pin, бюджет и пакет.',elapsed:Date.now()-started});
+  if(!validProjectPin(sha,budget)||typeof binary!=='string'||!binary||typeof file!=='string'||!path.isAbsolute(file)||!file.endsWith('.durpkg')||typeof stillCurrent!=='function')return failed();
+  try{
+    const exe=path.resolve(binary),a=await fs.lstat(exe,{bigint:true}),b=await fs.lstat(file,{bigint:true});
+    if(!a.isFile()||!b.isFile()||b.size>BigInt(PACKAGE_LIMIT)||await fs.realpath(exe)!==exe||await fs.realpath(file)!==file||!await stillCurrent())return failed();
+    const child=await new Promise(resolve=>execFile(exe,['typed','package','run-verified',file,'--sha256',sha,'--budget',budget],{
+      cwd:path.dirname(exe),timeout:10000,maxBuffer:16384,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    if(!await stillCurrent()||child.error||child.stderr.length||child.stdout.length>16384)return failed();
+    const report=validatePackageRun(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(child.stdout),sha,budget);
+    return {ok:true,status:report.outcome,report,stderr:'',elapsed:Date.now()-started};
+  }catch{return failed();}
+}
+
 // Explicit first lock only. The compiler stages and publishes via exclusive
 // hard link, never overwriting an existing file. Directory identity checks
 // bound the normal path; they are not a concurrent-filesystem sandbox.
@@ -932,4 +971,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, validateProjectDoc, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, validateProjectDoc, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validatePackageRun, runPinnedPackage, PACKAGE_LIMIT, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };

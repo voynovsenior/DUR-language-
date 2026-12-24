@@ -26,7 +26,7 @@ def value(row,mut=False):
     x=x^7 if a else x&-8
     x=x|16 if b else x^(3 if mut else 5)
     return x^42
-def qualify(binary,reference,rustc,go,cc):
+def qualify(binary,reference,rustc,go,cc,reference_supports_rust_conditional=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     stats={}
     rows=[a.Case('choose',(aa,b,x),0) for aa,b,x in itertools.product((False,True),(False,True),a.EDGES)]+[a.Case('known',(x,),42) for x in (False,True)]+[a.Case('main',(),42)]
@@ -38,9 +38,10 @@ def qualify(binary,reference,rustc,go,cc):
             wd=root/str(mut);wd.mkdir()
             source=S.replace('x^=5i64;','x^=3i64;') if mut else S
             p=wd/'original.rs';p.write_text(source)
-            typed('import-source',p,'--from','rust',exe=reference,reject=True)
+            if not reference_supports_rust_conditional:typed('import-source',p,'--from','rust',exe=reference,reject=True)
             out=wd/'source.dur';out.write_bytes(typed('import-source',p,'--from','rust'))
             ir=wd/'source.durir';ir.write_bytes(typed('ir',out));assert typed('ir',ir)==ir.read_bytes()
+            if reference_supports_rust_conditional:assert typed('import-source',p,'--from','rust',exe=reference)==out.read_bytes() and typed('ir',out,exe=reference)==ir.read_bytes()
             rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(ir.read_bytes())
             expect=[value(x,mut) for x in rows]
             def cmp(label,values):
@@ -56,5 +57,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-rust-conditional',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_rust_conditional);x.report.write_text(json.dumps(res,indent=2)+'\n')

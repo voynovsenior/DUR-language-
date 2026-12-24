@@ -25,8 +25,9 @@
     }
     return {equal:locked===editor,removed,added,rows};
   }
-  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, createLock, verifyControls,pinInput,budgetInput,verify, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, createLock, verifyControls,pinInput,budgetInput,verify, packageControls,packagePick,packageName,packagePin,packageBudget,packageRun, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
+    let packageToken=null,packageLabel='';
     let receipt=null,previewButtons=[],previewBox=null,diffBox=null,verifyResult=false;
     const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
     const reportProfiles=Object.freeze({legacy:"genesis-project-test-v1",typed:"genesis-typed-project-test-v1"});
@@ -53,6 +54,16 @@
       if(verifyResult||busy==='verify'){revision++;clear();idleStatus();}
       sync();
     }
+    function clearPackage(){
+      packageToken=null;packageLabel='';
+      if(packagePin)packagePin.value='';if(packageBudget)packageBudget.value='';
+      if(packageName)packageName.textContent='Пакет не выбран';
+      if(packageControls)Promise.resolve(api.invalidatePackage?.()).catch(()=>{});
+    }
+    const validPackage=()=>packageToken!==null&&/^[a-f0-9]{64}$/.test(packagePin?.value||'')&&/^[1-9][0-9]{0,4}$/.test(packageBudget?.value||'')&&Number(packageBudget.value)<=65536;
+    function packageChanged(){
+      if(busy==='package-run'||verifyResult){revision++;clear();idleStatus();}sync();
+    }
     function sync(){
       selectedLabel.textContent=selected||'Проект не выбран';selectedLabel.title=selected||'';
       profileSelect.value=profile;profileSelect.disabled=!visible;
@@ -60,6 +71,12 @@
       pick.disabled=!!busy||!visible;
       run.disabled=!!busy||!visible||!selected||dirty;
       if(verifyControls)verifyControls.hidden=profile!=='typed';
+      if(packageControls)packageControls.hidden=profile!=='typed';
+      if(packagePick)packagePick.disabled=!!busy||!visible||dirty||profile!=='typed';
+      if(packageName)packageName.textContent=packageLabel||'Пакет не выбран';
+      if(packagePin)packagePin.disabled=!!busy||!visible||dirty||profile!=='typed'||!packageToken;
+      if(packageBudget)packageBudget.disabled=packagePin.disabled;
+      if(packageRun)packageRun.disabled=!!busy||!visible||dirty||profile!=='typed'||!validPackage();
       if(pinInput)pinInput.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       if(budgetInput)budgetInput.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       if(verify)verify.disabled=!!busy||!visible||!selected||dirty||profile!=='typed'||!validPin();
@@ -76,13 +93,13 @@
     function close(){
       // A child operation may still finish; never present a hidden or stale
       // result on reopening, and don't imply cancellation of the process.
-      visible=false;panel.hidden=true;selected=null;revision++;clear();resetPin();idleStatus();sync();
+      visible=false;panel.hidden=true;selected=null;revision++;clear();resetPin();clearPackage();idleStatus();sync();
     }
     function setDirty(value){
       value=!!value;
       if(dirty===value)return;
       dirty=value;
-      if(dirty){revision++;clear();resetPin();}
+      if(dirty){revision++;clear();resetPin();clearPackage();}
       if(visible)idleStatus();
       sync();
     }
@@ -91,7 +108,7 @@
       if(!visible){sync();return;}
       if(next!=='legacy'&&next!=='typed'){sync();return;}
       if(next===profile)return;
-      profile=next;selected=null;revision++;clear();resetPin();idleStatus();sync();
+      profile=next;selected=null;revision++;clear();resetPin();clearPackage();idleStatus();sync();
     }
     async function choose(){
       if(!visible||busy)return;
@@ -330,6 +347,45 @@
       }catch{if(visible&&request===revision)setStatus('Документация недоступна.','error');}
       finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
     }
+    async function choosePackage(){
+      if(!visible||busy||dirty||profile!=='typed')return;
+      clear();clearPackage();busy='package-pick';const request=++revision;setStatus('Выбор пакета…');sync();
+      try{
+        const r=await api.pickPackage();
+        if(!visible||request!==revision||dirty)return;
+        if(r?.selected&&typeof r.name==='string'&&typeof r.token==='string'&&/^[a-f0-9-]{36}$/.test(r.token)){
+          packageToken=r.token;packageLabel=clipped(r.name);setStatus('Введи независимый SHA-256 пакета и бюджет. Код не запускался.','ok');
+        }else setStatus('Пакет не выбран.');
+      }catch{if(visible&&request===revision)setStatus('Не удалось выбрать пакет.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
+    async function executePackage(){
+      if(!visible||busy||dirty||profile!=='typed'||!validPackage())return;
+      clear();busy='package-run';const request=++revision,pin=packagePin.value,budget=packageBudget.value,token=packageToken;
+      setStatus('Проверка pin и запуск ограниченной VM…');sync();
+      try{
+        const r=await api.runPinnedPackage(token,pin,budget);
+        if(!visible||request!==revision||dirty||token!==packageToken||pin!==packagePin.value||budget!==packageBudget.value)return;
+        const report=r?.report;
+        if(r?.ok!==true||!['returned','trapped'].includes(r.status)||report?.profile!=='genesis-typed-package-run-v1'||
+          report.package_sha256!==pin||report.budget!==Number(budget)||report.executed!==true||report.signature_verified!==false||report.outcome!==r.status){
+          setStatus('Запуск не подтверждён: проверь pin, бюджет и пакет.','error');return;
+        }
+        verifyResult=true;
+        const value=r.status==='returned'?report.value?.int:report.trap?.kind;
+        setStatus((r.status==='returned'?'VM вернула результат: ':'VM остановлена (trap): ')+clipped(value),r.status==='returned'?'ok':'error');
+        results.append(make('div','dpm-report-heading','Пакет · '+clipped(report.project)+' · '+clipped(report.version)));
+        for(const [label,v] of [['SHA-256 пакета',report.package_sha256],['Результат / trap',value],['Fuel использовано',report.fuel_used],['Верхняя граница fuel',report.max_fuel],['Бюджет',report.budget]]){
+          const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','dpm-package-value',clipped(v)));results.append(row);
+        }
+        results.append(make('p','dpm-verify-scope','Ограниченная typed VM; подпись не проверена. Не изоляция ОС и не машинная сертификация.'));
+      }catch{if(visible&&request===revision)setStatus('Запуск не подтверждён.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
+    if(packagePick)packagePick.onclick=choosePackage;
+    if(packageRun)packageRun.onclick=executePackage;
+    if(packagePin)packagePin.oninput=packageChanged;
+    if(packageBudget)packageBudget.oninput=packageChanged;
     if(documentation)documentation.onclick=showDocumentation;pick.onclick=choose;run.onclick=execute;if(createLock)createLock.onclick=lockProject;if(verify)verify.onclick=verifyPinned;if(pinInput)pinInput.oninput=pinChanged;if(budgetInput)budgetInput.oninput=pinChanged;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
     return Object.freeze({open,close,setDirty,invalidateComparison});
   }

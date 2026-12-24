@@ -14,16 +14,18 @@ class Element {
 }
 function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 function fixture(){
-  const nodes=Object.fromEntries(['panel','toggle','pick','run','documentation','profileSelect','selectedLabel','status','results'].map(key=>[key,new Element()]));
+  const nodes=Object.fromEntries(['panel','toggle','pick','run','documentation','packageControls','packagePick','packageName','packagePin','packageBudget','packageRun','profileSelect','selectedLabel','status','results'].map(key=>[key,new Element()]));
   nodes.panel.hidden=true;
-  const calls=[],picker=[],runs=[],docs=[];
+  const calls=[],picker=[],runs=[],docs=[],packages=[],packageRuns=[];
   const api={
     pickTestProject(...args){calls.push(['pick',args]);const d=deferred();picker.push(d);return d.promise;},
+    pickPackage(...args){calls.push(['packagePick',args]);const d=deferred();packages.push(d);return d.promise;},
+    runPinnedPackage(...args){calls.push(['packageRun',args]);const d=deferred();packageRuns.push(d);return d.promise;},
     docProject(...args){calls.push(['doc',args]);const d=deferred();docs.push(d);return d.promise;},
     testProject(...args){calls.push(['test',args]);const d=deferred();runs.push(d);return d.promise;}
   };
   const controller=createDpmPanel({api,...nodes,document:{createElement:tag=>new Element(tag)}});
-  return {controller,...nodes,calls,picker,runs,docs};
+  return {controller,...nodes,calls,picker,runs,docs,packages,packageRuns};
 }
 const report=(failed=false,profile='legacy')=>({profile,ok:!failed,status:failed?'failed':'passed',stderr:'',elapsed:2,report:{
   profile:profile==='typed'?'genesis-typed-project-test-v1':'genesis-project-test-v1',project:'<project>',version:'0.1.0',
@@ -208,4 +210,21 @@ test('documentation only explicitly requested on typed selection, plain text, di
  assert.equal(f.results.children.length,0);assert.ok(f.documentation.disabled);
  f.controller.setDirty(false);op=f.documentation.onclick();f.controller.close();
  f.docs.at(-1).resolve(doc);await op;assert.equal(f.results.children.length,0);
+});
+
+test('package selection never executes; typed pin and budget required; stale result suppressed',async()=>{
+ const f=fixture(),token='a'.repeat(36),pin='b'.repeat(64);
+ f.controller.open();assert.ok(f.packagePick.disabled);
+ f.profileSelect.value='typed';f.profileSelect.onchange();
+ assert.ok(f.packageRun.disabled);let pending=f.packagePick.onclick();
+ f.packages.at(-1).resolve({selected:true,name:'project.durpkg',token});await pending;
+ assert.ok(f.packageRun.disabled);assert.equal(f.packageName.textContent,'project.durpkg');
+ f.packagePin.value=pin;f.packagePin.oninput();f.packageBudget.value='100';f.packageBudget.oninput();
+ assert.equal(f.packageRun.disabled,false);assert.equal(f.packageRuns.length,0);
+ const response={ok:true,status:'returned',report:{profile:'genesis-typed-package-run-v1',project:'demo',version:'0.1.0',package_sha256:pin,budget:100,executed:true,signature_verified:false,outcome:'returned',value:{int:'42'},fuel_used:1,max_fuel:2}};
+ pending=f.packageRun.onclick();assert.deepEqual(f.calls.at(-1),['packageRun',[token,pin,'100']]);f.packageRuns.at(-1).resolve(response);await pending;
+ assert.equal(f.status.className,'ok');assert.match(text(f.results),/42/);
+ f.packagePin.value='c'.repeat(64);f.packagePin.oninput();assert.equal(f.results.children.length,0);
+ pending=f.packageRun.onclick();f.controller.close();f.packageRuns.at(-1).resolve(response);await pending;
+ assert.equal(f.results.children.length,0);assert.ok(f.packageRun.disabled);
 });

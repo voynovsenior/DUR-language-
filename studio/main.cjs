@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, recordTypedTimeline, diagnoseTyped } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, runPinnedPackage, PACKAGE_LIMIT, recordTypedTimeline, diagnoseTyped } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -340,6 +340,48 @@ handle('verifyProjectPinned',async (...args)=>{
     return {...r,profile:'typed'};
   }catch{return failed('Не удалось проверить сборку.');}
   finally{testBusy=false;}
+});
+let packageSelection=null,packageEpoch=0,smokePackageSelections=null;
+async function packageIdentity(file){
+  if(typeof file!=='string'||!path.isAbsolute(file)||!file.endsWith('.durpkg'))throw Error('package');
+  const st=await fs.lstat(file,{bigint:true});
+  if(!st.isFile()||st.size>BigInt(PACKAGE_LIMIT)||await fs.realpath(file)!==file)throw Error('package');
+  return {file,dev:st.dev,ino:st.ino,size:st.size,mtime:st.mtimeNs,ctime:st.ctimeNs};
+}
+handle('invalidatePackage',(...args)=>{
+  if(args.length)throw Error('Недопустимый запрос.');
+  packageSelection=null;packageEpoch++;
+});
+handle('pickPackage',async (...args)=>{
+  if(args.length)throw Error('Недопустимый запрос.');
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)throw Error('Дождись завершения текущего действия.');
+  packageSelection=null;const epoch=++packageEpoch;testPicking=true;
+  try{
+    const picked=smokePackageSelections!==null?(smokePackageSelections.shift()||{canceled:true}):
+      await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'DUR package',extensions:['durpkg']}]});
+    if(picked.canceled||epoch!==packageEpoch)return {selected:false};
+    if(picked.filePaths?.length!==1)throw Error('package');
+    const record=await packageIdentity(picked.filePaths[0]);if(epoch!==packageEpoch)return {selected:false};
+    packageSelection={...record,token:randomUUID()};
+    return {selected:true,name:path.basename(record.file).slice(0,128),token:packageSelection.token};
+  }catch{throw Error('Не удалось выбрать обычный пакет .durpkg.');}
+  finally{testPicking=false;}
+});
+handle('runPinnedPackage',async (...args)=>{
+  if(args.length!==3||typeof args[0]!=='string'||!/^[a-f0-9-]{36}$/.test(args[0])||!validProjectPin(args[1],args[2]))throw Error('Недопустимый pin или бюджет.');
+  const failed=()=>({ok:false,status:'error',report:null,stderr:'Запуск не подтверждён.',elapsed:0});
+  const selected=packageSelection,epoch=packageEpoch,version=dirtyVersion;
+  if(!selected||selected.token!==args[0]||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return failed();
+  testBusy=true;
+  const current=async()=>{
+    if(packageSelection!==selected||epoch!==packageEpoch||dirty||version!==dirtyVersion)return false;
+    try{const actual=await packageIdentity(selected.file);
+      return packageSelection===selected&&epoch===packageEpoch&&!dirty&&version===dirtyVersion&&
+        ['file','dev','ino','size','mtime','ctime'].every(k=>actual[k]===selected[k]);}catch{return false;}
+  };
+  try{if(!await current())return failed();const result=await runPinnedPackage(genesisBin,selected.file,args[1],args[2],current);
+    return await current()?result:failed();}
+  catch{return failed();}finally{testBusy=false;}
 });
 handle('invalidateInventory',(...args)=>{
   if(args.length!==0)throw Error('Недопустимый запрос состава.');
@@ -811,6 +853,43 @@ async function smokeLiveDiagnostics(){
   })()`);
 }
 // Local editor search, exercised using the same installed UI and real textarea.
+async function smokePinnedPackage(){
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'studio-package-smoke-'));
+  const child=require('node:child_process'),hash=x=>createHash('sha256').update(x).digest('hex');
+  const cli=args=>child.execFileSync(genesisBin,args,{encoding:'utf8',timeout:10000,maxBuffer:16384,windowsHide:true});
+  const fixtures=[];
+  const snap=async dir=>JSON.stringify(Object.fromEntries(await Promise.all((await fs.readdir(dir)).sort().map(async name=>[name,hash(await fs.readFile(path.join(dir,name)))]))));
+  try{
+    for(const [name,source] of [['returned','int main(){return 42;}'],['trapped','int main(){return 1/0;}']]){
+      const root=path.join(temp,name);cli(['typed','new',root]);await fs.writeFile(path.join(root,'main.dur'),source);
+      await fs.unlink(path.join(root,'dur.lock')).catch(()=>{});cli(['typed','project','lock',root]);cli(['typed','project','build',root]);
+      const lock=hash(await fs.readFile(path.join(root,'dur.lock')));cli(['typed','project','pack',root,'--lock-sha256',lock,'--budget','100']);
+      const file=path.join(root,'project.durpkg'),pin=hash(await fs.readFile(file));fixtures.push({root,file,pin,before:await snap(root)});
+    }
+    smokePackageSelections=fixtures.map(x=>({canceled:false,filePaths:[x.file]}));
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPackagePick'),
+        pin=by('dpmPackagePin'),budget=by('dpmPackageBudget'),run=by('dpmPackageRun'),status=by('dpmStatus'),results=by('dpmResults');
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,50));}throw Error(label+': '+status.textContent);};
+      const pins=${JSON.stringify(fixtures.map(x=>x.pin))};
+      const set=(el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));};
+      toggle.click();profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+      if(!run.disabled||results.textContent)throw Error('Package ran on open');
+      for(const [i,expected] of ['42','division_by_zero'].entries()){
+        pick.click();await wait(()=>!pin.disabled,'Package picker');if(!run.disabled||results.textContent)throw Error('Package ran on pick');
+        set(pin,pins[i]);set(budget,'100');if(run.disabled||results.textContent)throw Error('Package ran on input');
+        run.click();await wait(()=>!run.disabled&&results.querySelector('.dpm-package-value'),'Pinned package VM');
+        const values=Array.from(results.querySelectorAll('.dpm-package-value')).map(x=>x.textContent);
+        if(values[0]!==pins[i]||values[1]!==expected||status.className!==(i===0?'ok':'error'))throw Error('Package report mismatch');
+        set(pin,'0'.repeat(64));if(results.textContent)throw Error('Stale package report');
+        run.click();await wait(()=>!run.disabled&&status.className==='error','Bad package pin');
+        if(results.textContent)throw Error('Refused package exposed report');
+      }
+      toggle.click();if(!run.disabled||results.textContent)throw Error('Package close retained result');
+    })()`);
+    for(const f of fixtures)if(await snap(f.root)!==f.before)throw Error('Package run modified fixture');
+  }finally{smokePackageSelections=null;packageSelection=null;packageEpoch++;await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeEditorFind(){
   await win.webContents.executeJavaScript(`(async()=>{
     const by=id=>document.getElementById(id),editor=by('source'),input=by('findInput');
@@ -1351,9 +1430,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-project-doc' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-pinned-package' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

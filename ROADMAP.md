@@ -12,3 +12,5 @@
 - [ ] DURchain implementation on DUR
 - [ ] DUROS integration
 Existing alpha interpreter is not the finished compiler.
+
+Phase40 local implementation evidence: [payloads, conditional Go, pinned packages, shared parser, machine comparisons](docs/GENESIS-PHASE40-EVIDENCE.md). Stage qualification remains separate from Stable acceptance.

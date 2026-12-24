@@ -54,7 +54,7 @@ BAD=[
  'enum E{A,B} int main(){mut E e=E::A;if(true){e=E::B;}else{}match(e){_=>{return 42;}}}',
  'enum E{A,B} struct R{int x;} int main(){E e=E::A;match(e){_=>{return 42;}}}',
 ]
-def qualify(binary,reference,cc,rustc,go):
+def qualify(binary,reference,cc,rustc,go,reference_supports_enums=False,candidate_supports_payload=False,reference_supports_payload=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     stats={};counts={}
     def count(k):counts[k]=counts.get(k,0)+1
@@ -83,7 +83,10 @@ def qualify(binary,reference,cc,rustc,go):
             for wildcard in (False,True):
                 for mut in (False,True):
                     folder=root/f'module-{k}-{wildcard}-{mut}';folder.mkdir()
-                    s=folder/'source.dur';s.write_text(program(layout,order,wildcard,mut));typed('ir',s,exe=reference,reject=True);count('prior-enum-refusal')
+                    s=folder/'source.dur';s.write_text(program(layout,order,wildcard,mut))
+                    if reference_supports_enums:
+                        assert typed('ir',s)==typed('ir',s,exe=reference);count('prior-enum-wire')
+                    else:typed('ir',s,exe=reference,reject=True);count('prior-enum-refusal')
                     ir=folder/'source.durir';ir.write_bytes(typed('ir',s));assert typed('ir',ir)==ir.read_bytes()
                     out=folder/'recovered.dur';typed('recover',ir,'--out',out);assert a.structural(typed('ir',out))==a.structural(ir.read_bytes());count('recovery')
                     original=[x.result for x in rows];expected=[expect(x,mut) for x in rows];traces=None
@@ -103,7 +106,18 @@ def qualify(binary,reference,cc,rustc,go):
                             compare(f'{mut}-native-{target}',tr.native_results(binary,ir,subset,target,cc,rustc,go),[collapse(x.result) for x in subset],[collapse(expect(x,mut)) for x in subset])
         bad=root/'bad.dur';dest=root/'bad.durir'
         for src in BAD:
-            bad.write_text(src);typed('ir',bad,'--out',dest,reject=True);assert bad.read_text()==src and not dest.exists();count('refusal')
+            bad.write_text(src)
+            if candidate_supports_payload and src=='enum E{A(int),B} int main(){E e=E::A(2);match(e){E::A(x)=>{return x;},_=>{return 0;}}}':
+                wd=root/'payload-admitted';wd.mkdir()
+                wire=wd/'wire.durir';wire.write_bytes(typed('ir',bad));assert typed('ir',wire)==wire.read_bytes()
+                if reference_supports_payload:
+                    assert typed('ir',bad,exe=reference)==wire.read_bytes();count('payload-prior-wire')
+                else:typed('ir',bad,exe=reference,reject=True);count('payload-prior-refusal')
+                rec=wd/'recovered.dur';typed('recover',wire,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(wire.read_bytes())
+                row=CASE('main',(),2)
+                for path in (bad,wire,rec):assert a.value(a.vm(binary,path,row))==2;count('payload-admitted-vm')
+                for target in ('c','rust','go','python'):assert tr.native_results(binary,wire,[row],target,cc,rustc,go)==[2];count('payload-admitted-native')
+            else:typed('ir',bad,'--out',dest,reject=True);assert bad.read_text()==src and not dest.exists();count('refusal')
         # Upper bound on constructors and module enum count is tested independently.
         for n in (2,8):
             names=tuple('V'+str(i) for i in range(n));src='enum E{'+','.join(names)+'}int main(){E e=E::'+names[-1]+';match(e){E::'+names[0]+'=>{return 0;},_=>{return 42;}}}'
@@ -121,5 +135,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.cc,x.rustc,x.go);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-enums',action='store_true');p.add_argument('--candidate-supports-payload',action='store_true');p.add_argument('--reference-supports-payload',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.cc,x.rustc,x.go,x.reference_supports_enums,x.candidate_supports_payload,x.reference_supports_payload);x.report.write_text(json.dumps(res,indent=2)+'\n')

@@ -1,0 +1,185 @@
+{
+  "compiler_sha256": "fc9ab8452d6ffb72da8e3841f884f61ac7e2bee67cd5ae81c26d917d3ead5c28",
+  "expected_checksum": "13761246923647951776",
+  "host": "Linux x86_64",
+  "host_kernel": "6.18.64",
+  "iterations_per_run": 5000000,
+  "memory_metric": "native wait4 child/descendant ru_maxrss reported by host kernel; max per command, not combined pipeline peak; runtime separate",
+  "repeats": 5,
+  "results": {
+    "C++": {
+      "compile": {
+        "max_direct_child_rss_bytes": 15204352,
+        "median_wall_ms": 29.486,
+        "observed_wall_ms": [
+          33.268,
+          29.486,
+          24.942,
+          28.831,
+          31.295
+        ]
+      },
+      "executable_bytes": 16216,
+      "link": {
+        "max_direct_child_rss_bytes": 7331840,
+        "median_wall_ms": 22.328,
+        "observed_wall_ms": [
+          22.154,
+          20.729,
+          22.328,
+          32.044,
+          24.824
+        ]
+      },
+      "median_ns_per_call": 6.712,
+      "object_bytes": 1104,
+      "runtime_ns": [
+        24398199,
+        25376933,
+        40988076,
+        39838036,
+        33558751
+      ],
+      "runtime_rss_bytes": [
+        524288,
+        524288,
+        524288,
+        524288,
+        524288
+      ]
+    },
+    "DUR Genesis LLVM": {
+      "compile": {
+        "max_direct_child_rss_bytes": 36278272,
+        "median_wall_ms": 86.588,
+        "observed_wall_ms": [
+          135.357,
+          86.588,
+          71.415,
+          83.557,
+          99.694
+        ]
+      },
+      "executable_bytes": 16240,
+      "link": {
+        "max_direct_child_rss_bytes": 7331840,
+        "median_wall_ms": 28.896,
+        "observed_wall_ms": [
+          60.121,
+          28.896,
+          27.449,
+          37.479,
+          22.962
+        ]
+      },
+      "median_ns_per_call": 5.388,
+      "object_bytes": 1016,
+      "runtime_ns": [
+        26940785,
+        37813009,
+        24213150,
+        28582752,
+        25377613
+      ],
+      "runtime_rss_bytes": [
+        524288,
+        524288,
+        524288,
+        524288,
+        524288
+      ]
+    },
+    "Rust": {
+      "compile": {
+        "max_direct_child_rss_bytes": 83075072,
+        "median_wall_ms": 26.383,
+        "observed_wall_ms": [
+          37.538,
+          25.345,
+          21.363,
+          26.383,
+          29.353
+        ]
+      },
+      "executable_bytes": 16280,
+      "link": {
+        "max_direct_child_rss_bytes": 7331840,
+        "median_wall_ms": 28.466,
+        "observed_wall_ms": [
+          22.512,
+          30.758,
+          36.214,
+          18.904,
+          28.466
+        ]
+      },
+      "median_ns_per_call": 6.467,
+      "object_bytes": 984,
+      "runtime_ns": [
+        38642261,
+        27085654,
+        30346851,
+        32333832,
+        94605726
+      ],
+      "runtime_rss_bytes": [
+        524288,
+        524288,
+        524288,
+        524288,
+        524288
+      ]
+    },
+    "Zig": {
+      "compile": {
+        "max_direct_child_rss_bytes": 95428608,
+        "median_wall_ms": 86.452,
+        "observed_wall_ms": [
+          86.452,
+          89.673,
+          115.253,
+          63.106,
+          73.634
+        ]
+      },
+      "executable_bytes": 26752,
+      "link": {
+        "max_direct_child_rss_bytes": 7335936,
+        "median_wall_ms": 24.356,
+        "observed_wall_ms": [
+          33.799,
+          24.18,
+          24.356,
+          31.524,
+          22.956
+        ]
+      },
+      "median_ns_per_call": 6.12,
+      "object_bytes": 23416,
+      "runtime_ns": [
+        33732280,
+        30602463,
+        25042697,
+        33392304,
+        26197063
+      ],
+      "runtime_rss_bytes": [
+        524288,
+        524288,
+        524288,
+        524288,
+        524288
+      ]
+    }
+  },
+  "scope": "one pure total i64 bitwise function, same separate C caller, no LTO, no language-wide claim",
+  "tools": {
+    "cc": "cc (Debian 14.2.0-19) 14.2.0",
+    "cpp": "c++ (Debian 14.2.0-19) 14.2.0",
+    "llvm_llc": "Debian LLVM version 19.1.7",
+    "llvm_opt": "Debian LLVM version 19.1.7",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "zig": "0.15.2"
+  },
+  "unavailable": []
+}

@@ -38,6 +38,7 @@ PAYLOAD = (
     "examples/genesis/nested_demo.dur",
     "examples/genesis/import/square.c",
     "examples/genesis/import/square.rs",
+    "examples/genesis/import/mask.py",
     "tools/genesis/time_machine.py",
 )
 MAX_BINARY = 128 * 1024 * 1024

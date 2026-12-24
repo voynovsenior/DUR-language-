@@ -38,6 +38,7 @@ PAYLOAD = (
     "examples/genesis/nested_demo.dur",
     "examples/genesis/import/square.c",
     "examples/genesis/import/square.rs",
+    "examples/genesis/import/mask.py",
     "tools/genesis/time_machine.py",
     "tools/genesis/sentinel/sentinel.py",
     "tools/genesis/sentinel/verify_source.py",
@@ -50,6 +51,10 @@ PAYLOAD = (
     "tools/genesis/sentinel/fixtures/bitwise.dur",
     "tools/genesis/sentinel/fixtures/bitwise.durir",
     "tools/genesis/sentinel/fixtures/bitwise.macho.b64",
+    "tools/genesis/sentinel/proof-bitwise-compose.md",
+    "tools/genesis/sentinel/fixtures/bitwise-compose.dur",
+    "tools/genesis/sentinel/fixtures/bitwise-compose.durir",
+    "tools/genesis/sentinel/fixtures/bitwise-compose.macho.b64",
 )
 MAX_BINARY = 128 * 1024 * 1024
 MAX_TEXT = 2 * 1024 * 1024

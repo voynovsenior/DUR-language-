@@ -1,0 +1,101 @@
+# DUR Studio Genesis Preview: separate native package
+
+Development packaging path for both the historical DUR compiler and Genesis
+IR6. This is not a new stable compiler or the old Studio distribution.
+The package app name and macOS bundle ID are distinct; it does not replace the
+old installation or reuse its Electron user-data identity.
+
+## Build and gate
+
+On a matching native Mac ARM64 or Windows x64 host with the pinned Rust
+1.100.1 toolchain, first compile both genuine native binaries. For example,
+on Apple Silicon:
+
+```sh
+cargo build --locked --release --target aarch64-apple-darwin --bin dur --bin dur-genesis
+python3 tools/release/studio_genesis_preview.py --platform macOS-arm64 \
+  --legacy target/aarch64-apple-darwin/release/dur \
+  --genesis target/aarch64-apple-darwin/release/dur-genesis \
+  --commit "$(git rev-parse HEAD)" --out dist-studio-genesis
+```
+
+For Windows use target `x86_64-pc-windows-msvc`, both `.exe` binaries
+and `--platform Windows-x64`. The packaging script reuses the established
+historical packaging helpers for the upstream Electron 45.8.2 runtime,
+checking the pinned official SHA-256 before extraction. It explicitly checks
+native executable formats, bundles **both** compiler binaries at the fixed
+trusted resource paths, and retains the Electron notices/license. macOS
+signs both binaries and nested framework code ad hoc, then verifies the
+bundle; no Apple Developer ID or notarization. Windows does not have a
+DUR publisher signature.
+
+The archive is staged privately, then extracted to a directory with spaces
+in its path. Before publication the script verifies both extracted
+compiler hashes against the post-signing staged bytes and runs:
+- old DUR check/build/run -> 42;
+- Genesis canonical IR6 output, VM result 7, C/Rust/Python export;
+- normal Electron BrowserWindow with actual Run click, then actual Live
+  Morph open, IR6 source editing, three target selections, invalid-source
+  diagnostic/cleared output and panel close.
+
+The packager requires the explicit UI marker `ok:genesis-ir6`; an old
+Run-only `ok`, missing second compiler, failure or timeout cannot pass.
+Neither archive nor observation files are published by this script until
+all gates pass. Publication uses no-overwrite local links and creates
+archive SHA-256 and a JSON native-host observation. If a target is
+unsupported, does not have a desktop/session, or the upstream runtime cannot
+be obtained, the build fails rather than substitutes a mock GUI.
+
+Outputs:
+`DUR-Studio-Genesis-3.0.0-dev-{macOS-arm64|Windows-x64}.zip`,
+matching `.zip.sha256`, and `.json` observation. No GitHub Release upload.
+The CI matrix `genesis-studio-preview.yml` is restricted to the
+`dev/dur-3.0-genesis-phase15` staging branch and read-only contents.
+It uploads only after extracted native UI validation. The historical
+Studio package workflow and filenames remain unchanged.
+
+## Tested vs pending
+
+Linux host test results: existing 4 packaging tests plus 5 new package-layout,
+native-header, no-clobber, extracted hash and *mocked marker rejection* test
+groups passed. The new packager's compiler smoke was run against real local
+Linux x86-64 compiler binaries (legacy 42; IR6 VM 7, three exports). The
+existing Studio Node suite passed 9/9 with both real binaries.
+
+## Actual Linux Electron headless desktop-path smoke
+
+The native display server could not establish local listeners, but a second
+verified runtime download succeeded. The official
+[Electron v45.8.2 release](https://github.com/electron/electron/releases/tag/v45.8.2)
+SHA-256 of Linux x64 ZIP was
+`fac4e412c83c71d4fe78c098aba46486db84e76e7511bce28dfe914ee2c737a3`;
+the downloaded bytes exactly matched the release's SHASUMS256.txt. We extracted
+it, used the integrated preview injection helper to bundle the **exact phase15
+Linux release binaries** and verified their staged bytes:
+
+| Embedded binary | SHA-256 |
+| --- | --- |
+| dur | 9d0a27f2f330a2636966cc9d0006516de308e25d678b25da8170cc3a1da53e9a |
+| dur-genesis | fc9ab8452d6ffb72da8e3841f884f61ac7e2bee67cd5ae81c26d917d3ead5c28 |
+
+The official runtime loaded `resources/app` and both files from the packaged
+resource paths, with no development compiler override. The actual command
+(after staging in a fresh temporary directory) was equivalent to:
+
+```sh
+env -u DUR_COMPILER_PATH -u DUR_GENESIS_PATH \
+  DUR_STUDIO_REQUIRE_GENESIS=1 DUR_STUDIO_SMOKE_RESULT="$WORK/phase15.result" \
+  timeout 60 "$WORK/phase15-runtime/electron" --ozone-platform=headless \
+  --user-data-dir="$WORK/phase15-profile" --dur-studio-smoke
+```
+
+Observed exit **0**, marker **ok:genesis-ir6**. The app ran its real BrowserWindow
+renderer + IPC tests, old Run 42, C/Rust/Python Live Morph, invalid source
+rejection/clear and close, without disabling the Electron sandbox. A separate
+negative run withheld only the temporary bundled Genesis compiler and returned
+exit **1** with explicit error `Required bundled Genesis compiler missing.`;
+the compiler was then restored. GPU and D-Bus diagnostics were nonfatal in
+the headless environment. This validates the app/runtime resource integration
+on Linux headlessly; it does not demonstrate a visible desktop, GPU draw,
+a macOS/Windows archive, personal Mac install or native Mac/Windows smoke.
+Those actual artifacts still require the separate native CI runs.

@@ -1,0 +1,129 @@
+"""Host-independent layout/negative checks; no fake claim of native GUI."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest import mock
+import subprocess
+import zipfile
+
+import studio_genesis_preview as p
+
+
+def pe(machine=0x8664,flags=2,magic=0x20b):
+    b=bytearray(96)
+    b[:2]=b"MZ"
+    struct.pack_into("<I",b,60,64)
+    b[64:68]=b"PE\0\0"
+    struct.pack_into("<H",b,68,machine)
+    struct.pack_into("<H",b,86,flags)
+    struct.pack_into("<H",b,88,magic)
+    return bytes(b)
+
+
+class PreviewPackaging(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        self.legacy=self.root/"dur"
+        self.genesis=self.root/"dur-genesis"
+        self.legacy.write_bytes(pe()+b"fixture old")
+        self.genesis.write_bytes(pe()+b"fixture new")
+
+    def test_isolated_names_and_injected_second_binary(self):
+        for win in (True,False):
+            with self.subTest(windows=win):
+                folder=self.root/str(win)/p.DISPLAY
+                _,resources=p.paths(folder,win)
+                resources.mkdir(parents=True)
+                first,second=p.inject(resources,self.legacy,self.genesis,win)
+                self.assertEqual((first,second),p.compiler_paths(resources,win))
+                self.assertEqual(first.read_bytes(),self.legacy.read_bytes())
+                self.assertEqual(second.read_bytes(),self.genesis.read_bytes())
+                app=json.loads((resources/"app/package.json").read_text())
+                self.assertEqual(app["productName"],p.DISPLAY)
+                self.assertNotEqual(app["name"],"dur-studio")
+                self.assertTrue((resources/"app/morph_scheduler.js").is_file())
+                self.assertFalse((resources/"app/test").exists())
+                p.docs(folder,win)
+                self.assertIn("Live Morph",(folder/"START-HERE.txt").read_text(encoding="utf-8"))
+                self.assertEqual((folder/"example/ir6.dur").read_text(encoding="utf-8"),p.IR6)
+        self.assertNotIn("Alpha",p.name_for("macOS-arm64"))
+
+    def test_header_refuses_wrong_arch_dll_invalid_offset(self):
+        p.header(self.legacy,"Windows-x64")
+        for raw in (pe(machine=0xaa64),pe(flags=0x2002),pe(magic=0x10b),b"MZ"+b"\x00"*80):
+            bad=self.root/"bad.exe"
+            bad.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                p.header(bad,"Windows-x64")
+        with self.assertRaises(ValueError):
+            p.header(self.legacy,"macOS-arm64")
+        if os.name!="nt":
+            b=bytearray(64)
+            b[:4]=b"\xcf\xfa\xed\xfe"
+            struct.pack_into("<I",b,4,0x100000c)
+            struct.pack_into("<I",b,12,2)
+            native=self.root/"native"
+            native.write_bytes(b);native.chmod(0o755)
+            p.header(native,"macOS-arm64")
+            struct.pack_into("<I",b,4,0x1000007)
+            native.write_bytes(b)
+            with self.assertRaises(ValueError): p.header(native,"macOS-arm64")
+
+    def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
+        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir6",1,False),
+                                 ("ok:genesis-ir6",0,True)):
+            with self.subTest(observed=observed,code=code):
+                work=Path(tempfile.mkdtemp(dir=self.root))
+                def fake(argv,**kw):
+                    env=kw["env"]
+                    self.assertEqual(env["DUR_STUDIO_REQUIRE_GENESIS"],"1")
+                    self.assertNotIn("DUR_GENESIS_PATH",env)
+                    self.assertNotIn("DUR_COMPILER_PATH",env)
+                    self.assertIn("--dur-studio-smoke",argv)
+                    if observed: Path(env["DUR_STUDIO_SMOKE_RESULT"]).write_text(observed)
+                    return subprocess.CompletedProcess(argv,code)
+                with mock.patch.object(p.subprocess,"run",side_effect=fake), contextlib.redirect_stdout(io.StringIO()):
+                    if ok: p.ui_smoke(work/"app",work,work)
+                    else:
+                        with self.assertRaises(RuntimeError): p.ui_smoke(work/"app",work,work)
+
+    def test_extracted_compiler_hash_mismatch_fails_before_ui(self):
+        stage=self.root/p.DISPLAY
+        exe,resources=p.paths(stage,True)
+        resources.mkdir(parents=True)
+        exe.write_bytes(b"fixture app")
+        first,second=p.inject(resources,self.legacy,self.genesis,True)
+        p.docs(stage,True)
+        archive=self.root/p.name_for("Windows-x64")
+        p.LEGACY.zip_windows(stage,archive)
+        with mock.patch.object(p,"compiler_smoke") as compiler,mock.patch.object(p,"ui_smoke") as gui:
+            with self.assertRaisesRegex(ValueError,"differs"):
+                p.smoke_zip(archive,"Windows-x64",[p.sha(first),"0"*64])
+            compiler.assert_not_called()
+            gui.assert_not_called()
+            p.smoke_zip(archive,"Windows-x64",[p.sha(first),p.sha(second)])
+            compiler.assert_called_once()
+            gui.assert_called_once()
+            self.assertNotEqual(compiler.call_args.args[0],first)
+            self.assertNotEqual(compiler.call_args.args[1],second)
+
+    def test_native_host_and_existing_output_guard_before_download(self):
+        out=self.root/"out";out.mkdir()
+        (out/p.name_for("Windows-x64")).write_bytes(b"preserve")
+        with mock.patch.object(p.LEGACY,"check_host") as host,mock.patch.object(p.LEGACY,"official_runtime") as dl:
+            with self.assertRaisesRegex(ValueError,"already exists"):
+                p.build("Windows-x64",self.legacy,self.genesis,"0"*40,out)
+            host.assert_called_once_with("Windows-x64")
+            dl.assert_not_called()
+        self.assertEqual((out/p.name_for("Windows-x64")).read_bytes(),b"preserve")
+
+
+if __name__=="__main__":
+    unittest.main()

@@ -1,0 +1,8 @@
+int and_not(int a, int b) { return a & ~b; }
+int or_not(int a, int b) { return a | ~b; }
+int xor_not(int a, int b) { return a ^ ~b; }
+int mix_three(int a, int b, int c) { return (a & b) | (a ^ c); }
+int nand_bits(int a, int b) { return ~(a & b); }
+int simplify(int a, int b) { return (a ^ a) ^ b; }
+int twice_not(int a) { return ~~a; }
+int main() { return 0; }

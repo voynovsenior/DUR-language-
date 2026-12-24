@@ -141,7 +141,7 @@ def llvm_results(binary,wd,rows,cc,llvm_bin):
     return result
 
 
-def suite(binary,cc,rustc,llvm_bin,mutant=False,source_only=False):
+def suite(binary,cc,rustc,llvm_bin,mutant=False,source_only=False,python_source_only=False):
     rows=cases()
     original=[e for _,_,e in rows]
     altered=[expected(n,a,mutant=mutant) for n,a,_ in rows]
@@ -195,6 +195,10 @@ def suite(binary,cc,rustc,llvm_bin,mutant=False,source_only=False):
                 if (route/'fixture.durir').read_bytes().splitlines()[0]!=b'DURIR 6 i64-checked':
                     raise ValueError('not canonical source-only IR6')
                 compare('source-'+lang+'_vm',vm_values(route))
+    if python_source_only:
+        import trinity_python_source
+        out['python_source_lane']=trinity_python_source.suite(binary,cc,rustc,llvm_bin,mutant)
+        out['passed'] &= out['python_source_lane']['passed']
     if mutant and not intended: out['passed']=False
     return out
 
@@ -205,10 +209,11 @@ def main():
     p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc')
     p.add_argument('--llvm-bin',type=Path);p.add_argument('--negative-control',action='store_true')
     p.add_argument('--source-only',action='store_true',help='also require metadata-free bitwise C/Rust import')
+    p.add_argument('--python-source-only',action='store_true',help='also require independent actual Python source/import comparison')
     p.add_argument('--report',type=Path)
     a=p.parse_args()
     try:
-        report=suite(a.dur.resolve(strict=True),a.cc,a.rustc,a.llvm_bin,a.negative_control,a.source_only)
+        report=suite(a.dur.resolve(strict=True),a.cc,a.rustc,a.llvm_bin,a.negative_control,a.source_only,a.python_source_only)
     except (ValueError,OSError,subprocess.SubprocessError,KeyError) as e:
         report={'passed':False,'error':str(e)}
     text=json.dumps(report,indent=2,sort_keys=True)+'\n'

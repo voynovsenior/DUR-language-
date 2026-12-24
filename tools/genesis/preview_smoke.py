@@ -163,6 +163,11 @@ def qualify(binary, examples, cc, rustc):
             wire=dur('ir',restored)
             record('source_import_ir6_'+lang,wire.startswith(b'DURIR 6 i64-checked') and value(vm(restored),6))
 
+        imported=wd/'python-source-mask.dur'
+        dur('import-source',examples/'import'/'mask.py','--from','python','--out',imported)
+        wire=dur('ir',imported)
+        record('source_import_ir6_python',wire.startswith(b'DURIR 6 i64-checked') and value(vm(imported),8) and value(vm(imported,'mask',(-1,0)),0))
+
         # Native executables are generated exclusively from shipped demo data
         # and the release compiler. Each target must produce the exact decimal.
         for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32),('bitwise_demo.durir',11)]:

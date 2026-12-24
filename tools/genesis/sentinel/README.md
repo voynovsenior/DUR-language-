@@ -178,3 +178,32 @@ instructions admitted. Its finite-path argument is detailed in
 four total operators on a valid ABI invocation; the status is always 0 and
 the exactly one output store is through the original last argument. No
 compiler optimization correctness or general IR6 proof is inferred.
+
+## IR6 bounded bitwise composition (independent truth-table profile)
+
+A second, separate leaf result profile
+`dur3-leaf-bitwise-truthtable-macho-arm64-v1` admits a selected pure bitwise
+function with **1–3** argument variables and **2–8** bitwise operations.
+The exact-template IR6 direct-leaf verifier above remains first and its
+successful proof profile and admission are unchanged. Only the new
+composition path uses truth tables. The surrounding module is still limited
+to plain leaves and narrow bitwise trees (up to 8 operations, no constants
+inside composition, calls, locals, branches or arithmetic); a plain
+declaration is admitted structurally, not proved automatically.
+
+Each bit position is independent because the admitted operations do not
+shift or mix positions. For at most three inputs, there are at most eight
+Boolean assignments. The IR parser computes the expected table, and a
+separate machine interpreter computes the stored table. This proves equality
+for every 64-bit argument bit pattern under the stated ABI assumptions,
+not merely for eight sample integers. The verifier accepts unshifted
+64-bit AND/ORR/EOR and BIC/ORN/EON only, plus the exact MOV W0,WZR,
+one 64-bit output store at zero offset, and the final exact RET X30.
+Instructions are limited to 32 and writes to volatile X0–X15 excluding
+the output-pointer register. No flags, loads, extra stores, unconditional
+or conditional branches, unknown operands or trailing bytes. Equivalent
+optimizations may be accepted; unfamiliar encodings are rejected.
+
+See [proof-bitwise-compose.md](proof-bitwise-compose.md) for precise
+assumptions, independent table argument, limitations and mutation evidence.
+Whole-module verification remains IR1-only; no general IR6 or x86 proof.

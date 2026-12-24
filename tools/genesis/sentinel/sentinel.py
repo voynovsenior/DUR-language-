@@ -12,6 +12,7 @@ from pathlib import Path
 
 PROFILE = "dur3-leaf-checked-macho-arm64-v5"
 PROFILE_IR6 = "dur3-leaf-checked-macho-arm64-v6"
+PROFILE_IR6_COMPOSE = "dur3-leaf-bitwise-truthtable-macho-arm64-v1"
 MASK = 2**64 - 1
 MAX_OBJECT = 16 * 1024 * 1024
 MAX_IR = 262144
@@ -103,7 +104,10 @@ def target(ir, name):
     if lines[0]=="DURIR 3 i64-checked":
         return target_ir3(lines,name)
     if lines[0]=="DURIR 6 i64-checked":
-        return target_ir6(lines,name)
+        try:
+            return target_ir6(lines,name)
+        except Unknown:
+            return target_ir6_compose(lines,name)
     if lines[0]=="DURIR 5 i64-checked":
         return target_ir5(lines,name)
     require(lines[0] == "DURIR 1 i64-checked", "unknown IR profile")
@@ -325,6 +329,121 @@ def target_ir6(lines,name):
     return result
 
 
+def bit_table(count,index):
+    # Table bit n corresponds to input tuple whose kth value is (n>>k)&1.
+    return sum(1<<n for n in range(1<<count) if (n>>index)&1)
+
+
+def target_ir6_compose(lines,name):
+    """Admit bounded pure bitwise trees or plain leaves; selected tree has >=2 ops."""
+    i,prev,fn_count,result,has_main=1,"",0,None,False
+    while i<len(lines):
+        h=lines[i].split(" "); i+=1
+        require(4<=len(h)<=20 and h[0]=="fn","invalid IR6 composition function header")
+        params=h[4:]
+        fn_count+=1
+        require(fn_count<=128 and h[1]>prev and len(params)==len(set(params))
+                and ir5_name_ok(h[1],True) and all(ir5_name_ok(x,False) for x in params),
+                "invalid IR6 composition names")
+        prev=h[1]
+        if h[1]=="main":
+            has_main=True
+            require(not params,"main has parameters")
+        require(all(re.fullmatch(r"0|[1-9][0-9]{0,4}",n) for n in h[2:4]),
+                "invalid IR6 composition source span")
+        span=list(map(int,h[2:4]))
+        require(span[0]<span[1]<=MAX_SOURCE,"invalid IR6 composition source span")
+        body=[]
+        while i<len(lines) and lines[i]!="end":
+            body.append(lines[i]); i+=1
+            require(len(body)<=17,"IR profile: IR6 composition row limit")
+        require(i<len(lines),"unterminated IR6 composition")
+        i+=1
+        argc=len(params)
+        if len(body)==1:
+            m=re.fullmatch(r"(arg|const) (0|-?[1-9][0-9]{0,18})",body[0])
+            require(m and argc<=7,"IR profile: invalid plain leaf in IR6 composition module")
+            n=int(m[2])
+            require(0<=n<argc if m[1]=="arg" else -(1<<63)<=n<(1<<63),
+                    "invalid plain leaf operand")
+            require(h[1]!=name,"IR profile: selected IR6 composition needs at least two operations")
+            continue
+        require(1<=argc<=3,"IR profile: IR6 composition arity outside one to three")
+        mask=(1<<(1<<argc))-1
+        stack=[]
+        ops=0
+        for row in body:
+            arg=re.fullmatch(r"arg ([0-2])",row)
+            if arg:
+                index=int(arg[1])
+                require(index<argc,"invalid IR6 composition argument index")
+                stack.append(bit_table(argc,index))
+            elif row=="bitnot":
+                require(stack,"IR6 composition stack underflow")
+                stack[-1]^=mask
+                ops+=1
+            elif row in ("bitand","bitor","bitxor"):
+                require(len(stack)>=2,"IR6 composition stack underflow")
+                b,a=stack.pop(),stack.pop()
+                stack.append(a&b if row=="bitand" else a|b if row=="bitor" else a^b)
+                ops+=1
+            else:
+                raise Unknown("IR profile: unsupported IR6 composition instruction")
+            require(ops<=8,"IR profile: IR6 composition operation limit")
+        require(len(stack)==1 and ops>0,"invalid IR6 composition expression")
+        if h[1]==name:
+            require(ops>=2,"IR profile: selected IR6 composition needs at least two operations")
+            result=argc,("bit-table",stack[0]),span
+    require(has_main and result,"missing main or selected supported IR6 composition")
+    return result
+
+
+def verify_bit_table(code,count,expected):
+    """Independently interpret full unshifted ARM64 logical instructions as truth tables."""
+    require(1<=count<=3 and len(expected)==2,"unsupported IR6 truth table signature")
+    mask=(1<<(1<<count))-1
+    want=expected[1]
+    require(type(want) is int and 0<=want<=mask,"invalid expected truth table")
+    require(0<len(code)<=128 and len(code)%4==0,"IR6 composition machine size outside profile")
+    regs={i:bit_table(count,i) for i in range(count)}
+    # The output pointer is never a truth-table operand and may not be modified.
+    out_reg=count
+    stored=False
+    def read(r,offset):
+        require(r==31 or r in regs,"unknown or non-value logical operand",offset)
+        return 0 if r==31 else regs[r]
+    for off in range(0,len(code),4):
+        word,=unpack("I",code,off)
+        rd=word&31
+        if word==0xd65f03c0:  # RET X30, exact final instruction
+            require(off+4==len(code) and stored and regs.get(0)==0,
+                    "return before complete output/status proof or trailing code",off)
+            return len(code)
+        if word & 0xffc00000 == 0xf9000000:  # STR Xt,[Xn,imm12*8]
+            rn=(word>>5)&31
+            require(rn==out_reg and ((word>>10)&4095)==0 and not stored,
+                    "unexpected output address or duplicate store",off)
+            require(read(rd,off)==want,"stored truth table differs from IR6",off)
+            stored=True
+            continue
+        require(rd<=15 and rd!=out_reg,"writes outside permitted volatile values or to output pointer",off)
+        if word==0x2a1f03e0:  # exactly MOV W0,WZR (zero-extends full X0)
+            regs[0]=0
+            continue
+        # sf=1, fixed logical shifted-register opcode, shift=LSL #0,
+        # imm6=0. opc=0/1/2 selects AND/ORR/EOR; N=1 inverts Rm
+        # (BIC/ORN/EON). ANDS/BICS, 32-bit and shifts are rejected.
+        require(word & 0x9fc0fc00 == 0x8a000000,
+                "instruction outside unshifted 64-bit logical profile",off)
+        opc=(word>>29)&3
+        require(opc<3,"flag-setting logical instruction outside profile",off)
+        a=read((word>>5)&31,off)
+        b=read((word>>16)&31,off)
+        if (word>>21)&1:
+            b^=mask
+        regs[rd]=a&b if opc==0 else a|b if opc==1 else a^b
+    raise Unknown("missing final RET in IR6 composition")
+
 def verify_bitwise(code,count,expected):
     # Every instruction is matched, including the complete store and RET.
     # Bitwise ops are total on every i64 bit pattern; no checked arithmetic,
@@ -446,6 +565,8 @@ def verify_checked_binary(code, count, expected):
 
 
 def verify(code, count, expected):
+    if expected[0]=="bit-table":
+        return verify_bit_table(code,count,expected)
     if expected[0] in ("bitand","bitor","bitxor","bitnot"):
         return verify_bitwise(code,count,expected)
     if expected[0] in ("div","rem"):
@@ -522,6 +643,8 @@ def check(ir, obj, name, source=None):
         if ir.startswith(b"DURIR 6 i64-checked\n"):
             r["profile"]=PROFILE_IR6
         count, expected, span = target(ir,name)
+        if expected[0]=="bit-table":
+            r["profile"]=PROFILE_IR6_COMPOSE
         r["source_span"]=span
         if source is not None:
             require(span[1] <= len(source), "source span exceeds supplied source")
@@ -531,6 +654,7 @@ def check(ir, obj, name, source=None):
                  proof_kind=("-".join(expected) if expected[0] in ("select-args","select-bool")
                              else "checked-"+expected[0] if expected[0] in ("add","sub","neg","mul","div","rem")
                              else "total-"+expected[0] if expected[0] in ("bitand","bitor","bitxor","bitnot")
+                             else "bitwise-truth-table" if expected[0]=="bit-table"
                              else "copy-or-constant"))
     except (Unknown,UnicodeError) as e:
         r["reason"]=str(e)

@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Distinct native Electron preview with legacy DUR + Genesis; no release upload."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("legacy_studio_packaging", ROOT/"tools/studio/package.py")
+LEGACY = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(LEGACY)
+VERSION = "3.0.0-dev"
+DISPLAY = "DUR Studio Genesis Preview"
+BUNDLE_ID = "dev.durlang.studio.genesis.preview"
+PLATFORMS = ("macOS-arm64","Windows-x64")
+IR6 = "int combine(int a,int b){return (a & b) | (a ^ b);} int main(){return combine(5,3);}\n"
+EXPECTED_TARGETS = {"c":"int64_t", "rust":"fn ", "python":"def "}
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def require(ok, text):
+    if not ok:
+        raise ValueError(text)
+
+
+def run(argv, *, timeout=30, **kwargs):
+    return subprocess.run([str(x) for x in argv], check=True, timeout=timeout, **kwargs)
+
+
+def sha(path):
+    return LEGACY.sha256(path)
+
+
+def suffix(win):
+    return ".exe" if win else ""
+
+
+def paths(folder,win):
+    if win:
+        return folder/(DISPLAY+".exe"),folder/"resources"
+    contents=folder/(DISPLAY+".app")/"Contents"
+    return contents/"MacOS"/DISPLAY, contents/"Resources"
+
+
+def compiler_paths(resources,win):
+    return tuple(resources/"compiler"/(name+suffix(win)) for name in ("dur","dur-genesis"))
+
+
+def header(path,variant):
+    """Check selected native executable architecture; smoke verifies behavior."""
+    st=path.lstat()
+    require(stat.S_ISREG(st.st_mode) and 64<=st.st_size<=128*1024*1024,"not a bounded regular executable")
+    with path.open("rb") as f:
+        start=f.read(64)
+        if variant=="Windows-x64":
+            require(start[:2]==b"MZ","not a PE executable")
+            offset=struct.unpack_from("<I",start,60)[0]
+            require(64<=offset<=st.st_size-26 and offset<=1024*1024,"invalid PE offset")
+            f.seek(offset)
+            h=f.read(26)
+            require(h[:4]==b"PE\0\0" and struct.unpack_from("<H",h,4)[0]==0x8664
+                    and struct.unpack_from("<H",h,22)[0]&2 and not struct.unpack_from("<H",h,22)[0]&0x2000
+                    and struct.unpack_from("<H",h,24)[0]==0x20b,"not a Windows x64 PE32+ executable")
+        else:
+            require(variant=="macOS-arm64" and start[:4]==b"\xcf\xfa\xed\xfe"
+                    and struct.unpack_from("<I",start,4)[0]==0x0100000c
+                    and struct.unpack_from("<I",start,12)[0]==2,"not an ARM64 Mach-O executable")
+            require(st.st_mode&0o111,"compiler is not executable")
+
+
+def inject(resources,legacy,genesis,win):
+    # Existing app copy strips test files/node_modules and rejects input symlinks.
+    embedded=LEGACY.inject_studio(resources,legacy,win)
+    _,second=compiler_paths(resources,win)
+    require(not second.exists() and not second.is_symlink(),"unexpected bundled Genesis")
+    shutil.copy2(genesis,second)
+    if not win:
+        second.chmod(0o755)
+    app_manifest=resources/"app/package.json"
+    app=json.loads(app_manifest.read_text(encoding="utf-8"))
+    # Distinct profile/name: never use the installed historical Studio's data.
+    app.update(name="dur-studio-genesis-preview",productName=DISPLAY,version=VERSION)
+    app_manifest.write_text(json.dumps(app,indent=2)+"\n",encoding="utf-8")
+    return embedded,second
+
+
+def docs(folder,win):
+    LEGACY.docs_and_example(folder,win)
+    (folder/"example/ir6.dur").write_text(IR6,encoding="utf-8")
+    app=DISPLAY+(".exe" if win else ".app")
+    (folder/"START-HERE.txt").write_text(
+        f"{DISPLAY} {VERSION}\n\n"
+        f"Распакуйте ZIP полностью и откройте {app}. "
+        "Старый DUR Studio менять/удалять не нужно.\n"
+        "Встроены два локальных компилятора: исторический dur (Run/Check) "
+        "и экспериментальный dur-genesis (Live Morph).\n"
+        "Откройте example/hello.dur и нажмите Run: 42.\n"
+        "Откройте example/ir6.dur, нажмите Live Morph и выберите C11, Rust или Python 3. "
+        "Правая панель только для чтения; не запускает сгенерированный код. "
+        "IR6-пример не является гарантией поддержки старой кнопкой Run.\n"
+        "Это экспериментальный preview, не стабильный Genesis/DUROS. "
+        "Нет Developer ID/нотаризации Apple или собственной подписи издателя Windows. "
+        "Не отключайте защитные механизмы ОС.\n",
+        encoding="utf-8")
+
+
+def mac_bundle(runtime,stage,work):
+    # Reuse pinned runtime layout, all framework symlinks and notices, then
+    # rename the app and adjust identity before ad-hoc sealing.
+    original=LEGACY.mac_bundle(runtime,stage,work)
+    bundle=stage/(DISPLAY+".app")
+    original.rename(bundle)
+    info=bundle/"Contents/Info.plist"
+    with info.open("rb") as f:
+        p=plistlib.load(f)
+    executable=bundle/"Contents/MacOS"/p["CFBundleExecutable"]
+    executable.rename(executable.with_name(DISPLAY))
+    p.update(CFBundleExecutable=DISPLAY,CFBundleName=DISPLAY,CFBundleDisplayName=DISPLAY,
+             CFBundleIdentifier=BUNDLE_ID,CFBundleShortVersionString="3.0.0",CFBundleVersion="1")
+    with info.open("wb") as f:
+        plistlib.dump(p,f)
+    return bundle
+
+
+def mac_sign(bundle,embedded):
+    first,second=embedded
+    # Seal both independent native compilers before frameworks and outer app.
+    run(["codesign","--force","--sign","-",second])
+    LEGACY.mac_sign(bundle,first)
+
+
+def compiler_smoke(legacy,genesis,work):
+    LEGACY.compiler_smoke(legacy,work)
+    source=work/"bitwise preview.dur"
+    source.write_text(IR6,encoding="utf-8")
+    caps=json.loads(run([genesis,"capabilities"],capture_output=True).stdout)
+    require("DURIR 6 i64-checked" in caps.get("formats",[]) and set(caps.get("export",[]))==set(EXPECTED_TARGETS),
+            "Genesis binary lacks expected IR6/export capability")
+    wire=run([genesis,"ir",source],capture_output=True).stdout
+    require(wire.startswith(b"DURIR 6 i64-checked\n"),"IR6 compiler failed to produce canonical wire")
+    result=json.loads(run([genesis,"run",source],capture_output=True).stdout)
+    require(result.get("outcome")=="returned" and result.get("value")=="7","IR6 VM result mismatch")
+    for language,needle in EXPECTED_TARGETS.items():
+        out=run([genesis,"convert",source,"--to",language],capture_output=True).stdout
+        require(b"combine" in out and needle.encode() in out,"IR6 conversion missing expected output")
+    print("Bundled Genesis: IR6 wire + VM 7 + C/Rust/Python export",flush=True)
+
+
+def ui_smoke(executable,folder,work):
+    marker=work/"ui.result"
+    logfile=work/"electron.log"
+    env=os.environ.copy()
+    for name in ("DUR_COMPILER_PATH","DUR_GENESIS_PATH","ELECTRON_RUN_AS_NODE"):
+        env.pop(name,None)
+    env.update(DUR_STUDIO_SMOKE_RESULT=str(marker),DUR_STUDIO_REQUIRE_GENESIS="1",
+               ELECTRON_ENABLE_LOGGING="1",ELECTRON_LOG_FILE=str(logfile))
+    argv=[str(executable),f"--user-data-dir={work/'profile'}",
+          "--enable-logging=file",f"--log-file={logfile}","--dur-studio-smoke"]
+    try:
+        p=subprocess.run(argv,cwd=folder,env=env,timeout=120)
+        failure=f"exit {p.returncode}" if p.returncode else ""
+    except subprocess.TimeoutExpired:
+        failure="UI timeout"
+    observed=LEGACY.read_smoke_log(marker).strip()
+    if failure or observed!="ok:genesis-ir6":
+        print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
+        raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
+    print("Extracted desktop app: Run 42; real IR6 Live Morph C/Rust/Python; bad buffer rejected.",flush=True)
+
+
+def smoke_zip(artifact,variant,expected):
+    win=variant.startswith("Windows")
+    with tempfile.TemporaryDirectory(prefix="studio genesis smoke ",ignore_cleanup_errors=True) as raw:
+        temp=Path(raw).resolve()
+        if win:
+            LEGACY.normal_windows_extract(artifact,temp)
+        else:
+            run(["ditto","-x","-k",artifact,temp],timeout=180)
+        folder=temp/DISPLAY
+        exe,resources=paths(folder,win)
+        compilers=compiler_paths(resources,win)
+        require(exe.is_file(),"missing packaged application")
+        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6,
+                "missing preview quick start/example")
+        require(json.loads((resources/"app/package.json").read_text(encoding="utf-8"))["productName"]==DISPLAY,
+                "incorrect preview identity")
+        for p,want in zip(compilers,expected,strict=True):
+            header(p,variant)
+            require(sha(p)==want,"bundled binary differs from staged binary")
+        if not win:
+            run(["codesign","--verify","--deep","--strict",folder/(DISPLAY+".app")])
+        compiler_smoke(*compilers,temp)
+        ui_smoke(exe,folder,temp)
+
+
+def name_for(variant):
+    return f"DUR-Studio-Genesis-{VERSION}-{variant}.zip"
+
+
+def build(variant,legacy,genesis,commit,out):
+    require(variant in PLATFORMS and SHA.fullmatch(commit),"invalid preview platform/commit")
+    LEGACY.check_host(variant)
+    win=variant.startswith("Windows")
+    require(not legacy.is_symlink() and not genesis.is_symlink(),"compiler links are not admitted")
+    legacy,genesis=legacy.resolve(strict=True),genesis.resolve(strict=True)
+    require(legacy!=genesis,"two distinct compiler executables are required")
+    header(legacy,variant);header(genesis,variant)
+    out.mkdir(parents=True,exist_ok=True)
+    artifact=out/name_for(variant)
+    report=artifact.with_suffix(".json")
+    checksum=artifact.with_suffix(".zip.sha256")
+    require(not any(os.path.lexists(p) for p in (artifact,report,checksum)),"preview output already exists")
+    # Keep incomplete or failed archives private; only publish after extracted
+    # native smoke has proven both binaries and GUI. No release API or upload.
+    with tempfile.TemporaryDirectory(prefix=".studio-genesis-preview-",dir=out) as raw:
+        work=Path(raw).resolve()
+        stage=work/DISPLAY
+        stage.mkdir()
+        runtime=LEGACY.official_runtime(variant,work)
+        if win:
+            LEGACY.normal_windows_extract(runtime,stage)
+            (stage/"electron.exe").rename(stage/(DISPLAY+".exe"))
+        docs(stage,win)
+        if not win:
+            bundle=mac_bundle(runtime,stage,work)
+        _,resources=paths(stage,win)
+        embedded=inject(resources,legacy,genesis,win)
+        if not win:
+            mac_sign(bundle,embedded)
+        # Compare actual post-signing staged bytes (ad-hoc signing can change
+        # Mach-O binaries) to those extracted from the ZIP.
+        hashes=[sha(p) for p in embedded]
+        pending=work/artifact.name
+        if win:
+            LEGACY.zip_windows(stage,pending)
+        else:
+            run(["ditto","-c","-k","--sequesterRsrc","--keepParent",stage,pending],timeout=180)
+        smoke_zip(pending,variant,hashes)
+        digest=sha(pending)
+        record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
+                "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
+                "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ui-live-morph-ir6"],
+                "scope":"native CI host only; not a stable release, notarization or publisher signature"}
+        pending_report=work/report.name
+        pending_sum=work/checksum.name
+        pending_report.write_text(json.dumps(record,sort_keys=True,indent=2)+"\n",encoding="utf-8")
+        pending_sum.write_text(f"{digest}  {artifact.name}\n",encoding="ascii")
+        published=[]
+        try:
+            for src,dst in ((pending,artifact),(pending_report,report),(pending_sum,checksum)):
+                os.link(src,dst)
+                published.append((src,dst))
+        except OSError:
+            for src,dst in reversed(published):
+                if dst.exists() and os.path.samefile(src,dst): dst.unlink()
+            raise
+    print(json.dumps(record,sort_keys=True))
+    return artifact
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--platform",required=True,choices=PLATFORMS)
+    p.add_argument("--legacy",required=True,type=Path)
+    p.add_argument("--genesis",required=True,type=Path)
+    p.add_argument("--commit",required=True)
+    p.add_argument("--out",required=True,type=Path)
+    a=p.parse_args()
+    try:
+        build(a.platform,a.legacy,a.genesis,a.commit,a.out)
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as err:
+        p.exit(1,f"Studio preview: {err}\n")

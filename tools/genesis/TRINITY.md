@@ -196,3 +196,30 @@ Those fixed foreign-language fragments are never run directly on undefined
 signed division/overflow inputs. The default does not claim source-only
 bitwise import. All results are finite differential observations, not a
 formal proof or machine certification. LLVM execution covers the current host.
+
+## Python source-only lane (representable signed bitwise subset)
+
+    python3 tools/genesis/test_trinity_python_source.py
+    python3 tools/genesis/trinity_python_source.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --report python-source.json
+    python3 tools/genesis/trinity_python_source.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --negative-control --report python-source-mutant.json
+
+The original Python fixture contains no DUR metadata, has exact `int` annotated
+parameters/results, a root local, signed i64 literal, earlier function call
+and nested terminal comparisons. It uses only bounded signed bitwise
+operations (&, |, ^, ~); it intentionally excludes Python unbounded
+arithmetic and floor division. Native Python source results are compared with
+the independent two's-complement digit oracle and imported IR6 execution.
+Nine functions yield 869 distinct function/input vectors. Seven observations
+per vector are: exact input Python executed in an isolated Python subprocess,
+imported DUR VM, compiled C and Rust exports of imported IR, executed Python
+export, linked native LLVM host object and recovered VM. Structural recovery
+ignores source spans only. No arbitrary external Python input is executed by
+this harness: it generates only fixed trusted fixtures. A deliberate xor-to-or
+edit must yield exactly 164 deviations per route and the independently
+calculated alternative result; this is not a language-wide equivalence proof.
+
+The lane can also be requested on the existing IR6 driver by
+`--source-only --python-source-only`. The latter flag adds a separately
+reported `python_source_lane` object; prior IR6 report fields and the C/Rust
+`--source-only` gate are unchanged. Keep vector/observation counts separate
+when reporting since some test input sets overlap.

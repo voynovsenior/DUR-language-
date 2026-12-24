@@ -1,0 +1,62 @@
+name: Genesis phase15 Python and composed-leaf qualification
+on:
+  push:
+    branches: [dev/dur-3.0-genesis-phase15]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase15'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin compiler and reference
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 3775130e00247ee715f030af2c032363d3b89c26
+          rustc -vV
+          cargo fetch --locked
+          mkdir -p "$RUNNER_TEMP/genesis-reference"
+          git archive HEAD^ | tar -xf - -C "$RUNNER_TEMP/genesis-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-reference/Cargo.toml" --bin dur-genesis
+      - name: Build and verify Genesis
+        run: |
+          cargo test --locked --offline --test 'genesis_*'
+          cargo clippy --locked --offline --all-targets -- -D warnings
+          cargo build --locked --offline --bin dur-genesis --bin dur
+      - name: Native source import differential and Studio API
+        run: |
+          set -euo pipefail
+          python3 tools/genesis/qa/acceptance14.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          DUR_COMPILER_PATH="$PWD/target/debug/dur" DUR_GENESIS_PATH="$PWD/target/debug/dur-genesis" node --test studio/test/*.test.cjs
+          GENESIS_SENTINEL_DUR="$PWD/target/debug/dur-genesis" python3 -m unittest discover -s tools/genesis/sentinel -p 'test_*.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir6.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_python_source.py'
+          python3 -m unittest discover -s tools/release -p 'test_studio_genesis_preview.py'
+          python3 -m unittest discover -s tools/studio -p 'test_*.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_*package*.py'
+      - name: Install LLVM 19
+        run: |
+          if [ ! -x /usr/lib/llvm-19/bin/llc ] || [ ! -x /usr/lib/llvm-19/bin/opt ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends llvm-19
+          fi
+      - name: Actual host LLVM and translation comparisons
+        run: |
+          python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --source-only --python-source-only
+          python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --source-only --python-source-only --negative-control
+          python3 tools/genesis/bench/bitwise_compare.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --iterations 10000 --repeats 1
+          python3 tools/genesis/preview_smoke.py --dur "$PWD/target/debug/dur-genesis" --examples "$PWD/examples/genesis"

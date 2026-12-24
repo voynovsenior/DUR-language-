@@ -181,7 +181,10 @@ app.whenReady().then(async()=>{
         return output;})()`);
       // Extended preview smoke is opt-in via the presence of the trusted
       // second compiler. Historical Studio builds retain their Run-only gate.
-      if ((await fs.stat(genesisBin).catch(() => null))?.isFile()) {
+      const hasGenesis = (await fs.stat(genesisBin).catch(() => null))?.isFile() === true;
+      const requireGenesis = process.env.DUR_STUDIO_REQUIRE_GENESIS === '1';
+      if (requireGenesis && !hasGenesis) throw Error('Required bundled Genesis compiler missing.');
+      if (hasGenesis) {
         phase = 'exercise IR6 Live Morph preview';
         await win.webContents.executeJavaScript(`(async()=>{
           const editor=document.querySelector('#source'), toggle=document.querySelector('#morphToggle');
@@ -211,7 +214,7 @@ app.whenReady().then(async()=>{
         })()`);
       }
       phase = 'write success marker';
-      await writeSmokeResult('ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir6' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

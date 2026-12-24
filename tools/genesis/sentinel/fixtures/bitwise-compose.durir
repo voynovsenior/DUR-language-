@@ -1,0 +1,49 @@
+DURIR 6 i64-checked
+fn and_not 35 41 a b
+arg 0
+arg 1
+bitnot
+bitand
+end
+fn main 356 357
+const 0
+end
+fn mix_three 178 195 a b c
+arg 0
+arg 1
+bitand
+arg 0
+arg 2
+bitxor
+bitor
+end
+fn nand_bits 236 244 a b
+arg 0
+arg 1
+bitand
+bitnot
+end
+fn or_not 79 85 a b
+arg 0
+arg 1
+bitnot
+bitor
+end
+fn simplify 284 295 a b
+arg 0
+arg 0
+bitxor
+arg 1
+bitxor
+end
+fn twice_not 329 332 a
+arg 0
+bitnot
+bitnot
+end
+fn xor_not 124 130 a b
+arg 0
+arg 1
+bitnot
+bitxor
+end

@@ -33,9 +33,11 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/divrem.durir", SENTINEL+"fixtures/divrem.macho.b64",
     SENTINEL+"proof-bitwise.md", SENTINEL+"fixtures/bitwise.dur",
     SENTINEL+"fixtures/bitwise.durir", SENTINEL+"fixtures/bitwise.macho.b64",
+    SENTINEL+"proof-bitwise-compose.md", SENTINEL+"fixtures/bitwise-compose.dur",
+    SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs",
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",
            *(BASE+n+".dur" for n in EXAMPLES), *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -190,6 +192,9 @@ def smoke(data,target):
             dest=root/f"bitwise-recovered-{lang}.dur"
             run("import-source",input_file,"--from",lang,"--out",dest)
             check(run("ir",dest).startswith(b"DURIR 6 i64-checked") and json.loads(run("run",dest))["value"]=="6",f"IR6 {lang} source import")
+        dest=root/"python-source-mask.dur"
+        run("import-source",root/BASE/"import/mask.py","--from","python","--out",dest)
+        check(run("ir",dest).startswith(b"DURIR 6 i64-checked") and json.loads(run("run",dest))["value"]=="8","Python source import IR6")
         source=root/BASE/"divrem_demo.dur"
         for fn in ("quotient","remainder"):
             for a,b,kind in [("7","0","division_by_zero"),("-9223372036854775808","-1","overflow")]:
@@ -237,6 +242,17 @@ def smoke(data,target):
             changed=bytearray(object_bytes); changed[offset]^=1; obj.write_bytes(changed)
             refused=json.loads(run(*args,exe=sys.executable,code=2))
             check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused and "checked_bytes" not in refused,f"Sentinel rejects modified IR6 {fn}")
+        object_bytes=base64.b64decode((fixture/"bitwise-compose.macho.b64").read_bytes())
+        check(sha(object_bytes)=="36f542dfe42d85f3ddd4437122eaed2dbcd6a58150f7d0e7d252514a071561c0","pinned IR6 composition object hash")
+        obj=root/"bitwise-compose.o"
+        for fn,offset,size in [("and_not",392,16),("or_not",468,16),("xor_not",512,16),("mix_three",424,24),("nand_bits",448,20),("simplify",484,12),("twice_not",496,16)]:
+            obj.write_bytes(object_bytes)
+            args=[checker,"--dur",cli,fixture/"bitwise-compose.dur",fixture/"bitwise-compose.durir",obj,fn]
+            proof=json.loads(run(*args,exe=sys.executable))
+            check(proof["status"]=="VERIFIED_LEAF" and proof["source_ir_match"] is True and proof["profile"]=="dur3-leaf-bitwise-truthtable-macho-arm64-v1" and proof["proof_kind"]=="bitwise-truth-table" and proof["checked_bytes"]==size and proof["object_offset"]==offset and proof["compiler_sha256"]==sha(data[BIN]) and proof["object_sha256"]==sha(object_bytes),f"source-bound IR6 composition {fn}")
+            changed=bytearray(object_bytes);changed[offset+size-4]^=1;obj.write_bytes(changed)  # corrupt final RET
+            refused=json.loads(run(*args,exe=sys.executable,code=2))
+            check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused and "checked_bytes" not in refused,f"Sentinel rejects modified IR6 composition {fn}")
         shield=json.loads(run("shield",source))
         check(shield["max_fuel"]>=json.loads(run("run",source))["fuel_used"],"Shield static bound")
     return n

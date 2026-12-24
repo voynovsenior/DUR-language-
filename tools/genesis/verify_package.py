@@ -36,7 +36,7 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"proof-bitwise-compose.md", SENTINEL+"fixtures/bitwise-compose.dur",
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
-PAYLOAD = {BIN,"LICENSE","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
+PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
            "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",
            *(BASE+n+".dur" for n in EXAMPLES), *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
@@ -129,7 +129,7 @@ def trusted_inputs(payload):
     # Also enforce inventory when called directly by acceptance automation.
     require(set(payload)==PAYLOAD,"incomplete or unexpected smoke payload")
     for name,data in payload.items():
-        if name.startswith(BASE) or name=="tools/genesis/time_machine.py" or name in SENTINEL_PAYLOAD:
+        if name.startswith(BASE) or name in ("tools/genesis/time_machine.py","THIRD_PARTY_NOTICES.txt") or name in SENTINEL_PAYLOAD:
             require((HERE/name).read_bytes()==data,f"trusted fixture differs from checkout: {name}")
 
 
@@ -195,6 +195,12 @@ def smoke(data,target):
         dest=root/"python-source-mask.dur"
         run("import-source",root/BASE/"import/mask.py","--from","python","--out",dest)
         check(run("ir",dest).startswith(b"DURIR 6 i64-checked") and json.loads(run("run",dest))["value"]=="8","Python source import IR6")
+        project=root/"dpm-smoke"
+        run("new",project);run("project","lock",project);run("project","check",project);run("project","build",project)
+        lock=(project/"dur.lock").read_bytes()
+        check(lock.startswith(b"DURLOCK 1\n") and json.loads(run("project","run",project))["value"]=="42" and json.loads(run("run",project/"project.durir"))["value"]=="42","Genesis DPM locked project")
+        run("project","lock",project,code=1)
+        check((project/"dur.lock").read_bytes()==lock,"DPM no-clobber lock")
         source=root/BASE/"divrem_demo.dur"
         for fn in ("quotient","remainder"):
             for a,b,kind in [("7","0","division_by_zero"),("-9223372036854775808","-1","overflow")]:

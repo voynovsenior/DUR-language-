@@ -19,7 +19,7 @@ class PackageBoundary(unittest.TestCase):
         self.archive=Path(self.temp.name)/"bundle.zip"
         self.data={}
         for name in v.PAYLOAD:
-            if name.startswith(v.BASE) or name=="tools/genesis/time_machine.py" or name in v.SENTINEL_PAYLOAD:
+            if name.startswith(v.BASE) or name in ("tools/genesis/time_machine.py","THIRD_PARTY_NOTICES.txt") or name in v.SENTINEL_PAYLOAD:
                 self.data[name]=(v.HERE/name).read_bytes()
             else:
                 self.data[name]=b"fixture"

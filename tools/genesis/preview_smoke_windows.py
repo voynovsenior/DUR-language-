@@ -251,6 +251,13 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         wire=dur('ir',imported)
         record('source_import_ir6_python',wire.startswith(b'DURIR 6 i64-checked') and value(vm(imported),8) and value(vm(imported,'mask',(-1,0)),0))
 
+        # Test the real locked project path, not a simulated package manager.
+        project=wd/'dpm-smoke';dur('new',project)
+        dur('project','lock',project);dur('project','check',project)
+        dur('project','build',project)
+        result=json.loads(dur('project','run',project))
+        record('dpm_locked_project',value(result,42) and value(vm(project/'project.durir'),42) and (project/'dur.lock').read_bytes().startswith(b'DURLOCK 1\n'))
+
         # Native executables are generated exclusively from shipped demo data
         # and the release compiler. Each target must produce the exact decimal.
         for fname,_,want in EXAMPLES:

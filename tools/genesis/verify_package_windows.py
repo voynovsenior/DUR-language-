@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parents[2]
 BIN = "bin/dur-genesis.exe"
 BASE = "examples/genesis/"
 PAYLOAD = {
-    BIN,"LICENSE","README.md","docs/GENESIS-QUICKSTART-RU.md",
+    BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md",
     "docs/GENESIS-WINDOWS-PREVIEW-RU.md","tools/genesis/time_machine.py",
     BASE+"import/square.c", BASE+"import/square.rs", BASE+"import/mask.py",
     *(BASE+n+".dur" for n in ("bitwise_demo","branch_demo","calls_demo","divrem_demo","morph_demo","nested_demo")),

@@ -99,6 +99,7 @@ def inject(resources,legacy,genesis,win):
 
 def docs(folder,win):
     LEGACY.docs_and_example(folder,win)
+    shutil.copy2(ROOT/"THIRD_PARTY_NOTICES.txt",folder/"THIRD_PARTY_NOTICES.txt")
     (folder/"example/ir6.dur").write_text(IR6,encoding="utf-8")
     app=DISPLAY+(".exe" if win else ".app")
     (folder/"START-HERE.txt").write_text(

@@ -27,6 +27,7 @@ BINARY_PATH = "bin/dur-genesis.exe"
 MANIFEST_PATH = "MANIFEST.json"
 PAYLOAD = (
     "LICENSE",
+    "THIRD_PARTY_NOTICES.txt",
     "README.md",
     "docs/GENESIS-QUICKSTART-RU.md",
     "docs/GENESIS-WINDOWS-PREVIEW-RU.md",

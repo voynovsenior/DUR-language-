@@ -27,6 +27,7 @@ BINARY_PATH = "bin/dur-genesis"
 MANIFEST_PATH = "MANIFEST.json"
 PAYLOAD = (
     "LICENSE",
+    "THIRD_PARTY_NOTICES.txt",
     "README.md",
     "docs/DUR-3.0-GENESIS-RU.md",
     "docs/GENESIS-QUICKSTART-RU.md",

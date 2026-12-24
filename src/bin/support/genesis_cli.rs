@@ -1,7 +1,7 @@
 //! The opt-in Genesis CLI is deliberately separate from established DUR VM and native profiles.
 use durc::next::{
     genesis, genesis_import_c, genesis_import_python, genesis_import_rust, genesis_llvm,
-    genesis_morph, genesis_morph_import, genesis_python, genesis_recover, genesis_shield,
+    genesis_morph, genesis_morph_import, genesis_project, genesis_python, genesis_recover, genesis_shield,
     genesis_vm,
 };
 use std::{
@@ -9,7 +9,7 @@ use std::{
     io::{self, Read, Write},
 };
 
-pub const USAGE: &str = "usage: dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
+pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
 
 fn load(input: &str) -> Result<genesis::Module, String> {
     let path = std::path::Path::new(input);
@@ -213,7 +213,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let encoded = module.encode();
             format!("OK {} ({} functions; no machine certification)\n", encoded.lines().next().ok_or("missing IR profile")?, module.functions.len())
         }
-        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked","DURIR 4 i64-checked","DURIR 5 i64-checked","DURIR 6 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg/div/rem; signed i64 bitwise and/or/xor/not; signed comparisons and nested terminal lazy conditionals (depth <= 16)","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","reference_executor":"genesis-vm-v1","trace":"bounded before/after snapshots","shield":"pure scalar static resource envelope; not OS isolation","metadata_recovery":true,"canonical_c_rust_import":true,"bounded_source_import":["c","rust","python"],"universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
+        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked","DURIR 4 i64-checked","DURIR 5 i64-checked","DURIR 6 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg/div/rem; signed i64 bitwise and/or/xor/not; signed comparisons and nested terminal lazy conditionals (depth <= 16)","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","reference_executor":"genesis-vm-v1","trace":"bounded before/after snapshots","shield":"pure scalar static resource envelope; not OS isolation","metadata_recovery":true,"canonical_c_rust_import":true,"bounded_source_import":["c","rust","python"],"local_project":"single-entry content-locked; no resolved dependencies or network","universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
+        ["new", _] | ["project", "lock" | "check" | "build" | "run", _] if out.is_none() => genesis_project::command(argv)?,
         ["run", input, flags @ ..] => vm_command(input, flags)?,
         ["shield", input, flags @ ..] => shield_command(input, flags)?,
         ["ir", input] => load(input)?.encode(),

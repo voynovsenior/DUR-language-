@@ -60,6 +60,18 @@ python3 tools/genesis/time_machine.py show trace.json --at 0
 
 The reference executor returns `49` and bounded snapshots; Time Machine browses recorded snapshots, not the live native process. The Shield plan bounds pure-scalar resources and is not an OS sandbox. [Reference executor contract](docs/adr/0236-genesis-reference-executor.md).
 
+### DPM local project (experimental)
+
+```sh
+./target/debug/dur-genesis new alpha
+./target/debug/dur-genesis project lock alpha
+./target/debug/dur-genesis project check alpha
+./target/debug/dur-genesis project build alpha
+./target/debug/dur-genesis project run alpha
+```
+
+Real single-entry project, SHA-256 lock over exact manifest/source/canonical IR, exclusive artifact `project.durir`, bounded VM result 42. The `dur new` and `dur project` aliases work without changing historical build/run commands. Stale or missing locks refuse execution; no automatic overwrite. This is not a dependency-linking compiler. [Project quickstart](docs/GENESIS-DPM-LOCAL-PROJECT-RU.md). A separate [local pinned dependency adapter](docs/GENESIS-DPM-OFFLINE-DEPS-RU.md) uses the existing offline resolver to produce/verify a canonical envelope without network or code execution. It does not install/link dependencies. [ADR 0243](docs/adr/0243-genesis-local-project-and-dependencies.md).
+
 ### Native development preview
 
 The branch-specific [Genesis native preview workflow](.github/workflows/genesis-preview.yml) builds and checks release-mode CLI ZIP artifacts on Apple Silicon and Linux x64; it does not publish releases or certify the machine code. See [Russian quickstart](docs/GENESIS-QUICKSTART-RU.md) and [preview CI contract](docs/GENESIS-PREVIEW-CI.md). An artifact is available only after the actual native job succeeds.

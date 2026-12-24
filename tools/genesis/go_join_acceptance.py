@@ -27,7 +27,8 @@ def main():
         parser.add_argument("--"+key,type=pathlib.Path,required=True)
     parser.add_argument("--cc",default="cc")
     p=parser.parse_args()
-    base,candidate,compiler,go=(x.resolve() for x in (p.baseline,p.candidate,p.rustc,p.go))
+    base,candidate,go=(x.resolve() for x in (p.baseline,p.candidate,p.go))
+    compiler=p.rustc.absolute()
     root=pathlib.Path(__file__).resolve().parents[2]
     fixture=(root/"tests/genesis_typed_import_go_joins.rs").read_text()
     original=fixture.split('const SOURCE: &str = r#"',1)[1].split('"#;',1)[0]

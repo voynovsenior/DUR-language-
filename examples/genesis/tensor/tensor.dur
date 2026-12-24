@@ -1,0 +1,72 @@
+module tensor;
+
+// Signed i64 arithmetic: reject before potentially overflowing operations.
+// Error 10 = incompatible/invalid shape, 11 = arithmetic overflow.
+pub pure Result<int,int> checked_add(int a, int b) {
+    if (b > 0) {
+        if (a > 9223372036854775807 - b) { return Result<int,int>::Err(11); }
+    } else if (b < 0) {
+        if (a < (-9223372036854775807 - 1) - b) { return Result<int,int>::Err(11); }
+    }
+    return Result<int,int>::Ok(a + b);
+}
+pub pure Result<int,int> checked_multiply(int a, int b) {
+    if (a == 0 || b == 0) { return Result<int,int>::Ok(0); }
+    if (a > 0) {
+        if (b > 0) {
+            if (a > 9223372036854775807 / b) { return Result<int,int>::Err(11); }
+        } else {
+            if (b < (-9223372036854775807 - 1) / a) { return Result<int,int>::Err(11); }
+        }
+    } else if (b > 0) {
+        if (a < (-9223372036854775807 - 1) / b) { return Result<int,int>::Err(11); }
+    } else {
+        // Both negative; MAX / b is safe, even b == MIN.
+        if (a < 9223372036854775807 / b) { return Result<int,int>::Err(11); }
+    }
+    return Result<int,int>::Ok(a * b);
+}
+
+pub pure Result<int,int> reduce_sum(IntVec data) {
+    int count = vec_len(data);
+    if (count < 1 || count > 64) { return Result<int,int>::Err(10); }
+    mut int total = 0;
+    for (int i in 0..count) {
+        total = checked_add(total, vec_get(data, i))?;
+    }
+    return Result<int,int>::Ok(total);
+}
+
+pub pure Result<int,int> dot(IntVec left, IntVec right) {
+    int count = vec_len(left);
+    if (count < 1 || count > 64 || vec_len(right) != count) { return Result<int,int>::Err(10); }
+    mut int total = 0;
+    for (int i in 0..count) {
+        int term = checked_multiply(vec_get(left, i), vec_get(right, i))?;
+        total = checked_add(total, term)?;
+    }
+    return Result<int,int>::Ok(total);
+}
+
+// Row-major R x K times K x C, each dimension 1..8. Exact shape checks
+// precede indexed reads; all intermediate products and left-fold sums checked.
+pub pure Result<IntVec,int> matmul(IntVec left, int rows, int inner, IntVec right, int cols) {
+    if (rows < 1 || rows > 8 || inner < 1 || inner > 8 || cols < 1 || cols > 8) {
+        return Result<IntVec,int>::Err(10);
+    }
+    if (vec_len(left) != rows * inner || vec_len(right) != inner * cols) {
+        return Result<IntVec,int>::Err(10);
+    }
+    mut IntVec result = vec_new();
+    for (int r in 0..rows) {
+        for (int c in 0..cols) {
+            mut int total = 0;
+            for (int k in 0..inner) {
+                int term = checked_multiply(vec_get(left, r * inner + k), vec_get(right, k * cols + c))?;
+                total = checked_add(total, term)?;
+            }
+            result = vec_push(result, total);
+        }
+    }
+    return Result<IntVec,int>::Ok(result);
+}

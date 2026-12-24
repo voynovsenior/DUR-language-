@@ -492,3 +492,21 @@ Phase37 first dedicated CI stopped at an old Rust mutable Bool refusal.
 The test-only successor qualifies that explicit fixture through actual Rust,
 source, IR, recovery and historical reference instead; all other historical
 refusals remain. Actual acceptance22 rerun passed. New exact CI required.
+
+## Phase38 — sequential joins, Go mutation, CPU tensor, total-local SMT, Find
+
+Phase37 test-only CI successor `4ccc76e1` fixes obsolete acceptance22
+refusal; awaiting full+dedicated green, no premature promotion. Phase38
+exact Genesis `419b4f3689869ffed8cafde92ed777480257a79281d17f540c59dc4015b42e95`.
+Two/three bounded scalar joins, Go explicit mutable scalar source import,
+DUR checked integer CPU vector/matrix functions, independent total-local
+terminal solver profile and real Studio active-buffer Find. 254 focused
+Rust +2 lib +7 external native, strict Clippy. Six new/historical QA suites
+15,845 positive/4,303 expected mutant changes, no unexpected, 17 oracle.
+Native tensor 1,458 dynamic+3 direct/authority and mutant detected. Sentinel
+169 actual no-skip (5 new UNSAT/4 SAT, 150 VM pairs). Studio121 Node+5
+package and actual sandboxed packed-layout GUI marker ok:genesis-editor-find.
+Linux preview224, Windows host-harness255 (Linux), package26. Stage38
+CI pending; not Stable. DUROS paused; subsequent candidates separate.
+[ADR](docs/adr/0264-genesis-sequential-joins-go-mutation-cpu-tensor-find.md)
+· [Evidence](docs/GENESIS-PHASE38-EVIDENCE.md).

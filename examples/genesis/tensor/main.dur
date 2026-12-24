@@ -1,0 +1,70 @@
+module tensor_demo scoped;
+import tensor;
+
+// Controlled local input adapter for DTA1; all data is validated before reads.
+// Tensor operations themselves are pure and never access host I/O.
+pure IntVec read_values(Bytes data, int first, int count) {
+    mut IntVec result = vec_new();
+    for (int i in 0..count) {
+        int at = 8 + (first + i) * 8;
+        result = vec_push(result, i64_from_le(bytes_slice(data, at, at+8)));
+    }
+    return result;
+}
+pure Result<IntVec,int> calculate(Bytes data) {
+    if (bytes_len(data) < 8 || bytes_len(data) > 1032) { return Result<IntVec,int>::Err(10); }
+    if (bytes_get(data, 0) != 68 || bytes_get(data, 1) != 84 ||
+        bytes_get(data, 2) != 65 || bytes_get(data, 3) != 49) {
+        return Result<IntVec,int>::Err(10);
+    }
+    int op = bytes_get(data, 4);
+    int rows = bytes_get(data, 5);
+    int inner = bytes_get(data, 6);
+    int cols = bytes_get(data, 7);
+    if (op == 1 || op == 2) {
+        if (rows < 1 || rows > 64 || inner != 0 || cols != 0) { return Result<IntVec,int>::Err(10); }
+        mut int count = rows;
+        if (op == 1) { count += rows; }
+        if (bytes_len(data) != 8 + count * 8) { return Result<IntVec,int>::Err(10); }
+        IntVec left = read_values(data, 0, rows);
+        if (op == 1) {
+            int value = tensor.dot(left, read_values(data, rows, rows))?;
+            return Result<IntVec,int>::Ok(vec_push(vec_new(), value));
+        }
+        int value = tensor.reduce_sum(left)?;
+        return Result<IntVec,int>::Ok(vec_push(vec_new(), value));
+    }
+    if (op == 3) {
+        if (rows < 1 || rows > 8 || inner < 1 || inner > 8 || cols < 1 || cols > 8) {
+            return Result<IntVec,int>::Err(10);
+        }
+        int a_count = rows * inner;
+        int b_count = inner * cols;
+        if (bytes_len(data) != 8 + (a_count + b_count) * 8) { return Result<IntVec,int>::Err(10); }
+        IntVec left = read_values(data, 0, a_count);
+        IntVec right = read_values(data, a_count, b_count);
+        return tensor.matmul(left, rows, inner, right, cols);
+    }
+    return Result<IntVec,int>::Err(10);
+}
+pure string render(IntVec data) {
+    mut string out = text_concat("OK ", int_to_decimal_text(vec_len(data)));
+    for (int i in 0..vec_len(data)) {
+        out = text_concat(text_concat(out, "\n"), int_to_decimal_text(vec_get(data, i)));
+    }
+    return out;
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded = storage_read_with(cap, "tensor.dta");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data = bytes_result_or(loaded, bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(values) => { return print_text(render(values)); },
+                Result::Err(code) => { return print_text(text_concat("ERR ", int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

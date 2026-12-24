@@ -783,6 +783,32 @@ async function smokeLiveDiagnostics(){
     set(${JSON.stringify(SAMPLE)});await window.studio.dirty(false);
   })()`);
 }
+// Local editor search, exercised using the same installed UI and real textarea.
+async function smokeEditorFind(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id),editor=by('source'),input=by('findInput');
+    const bar=by('findBar'),count=by('findCount'),next=by('findNext'),prev=by('findPrevious');
+    const text='// 🌌 literal [ ].\\nint main(){return 42;}// [ ]';
+    const set=value=>{editor.value=value;editor.dispatchEvent(new Event('input',{bubbles:true}));};
+    const query=value=>{input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));};
+    const key=(target,key,extra={})=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}));
+    const selected=(start,end)=>editor.selectionStart===start&&editor.selectionEnd===end;
+    const a=text.indexOf('[ ]'),b=text.lastIndexOf('[ ]');
+    set(text);editor.setSelectionRange(0,0);
+    key(editor,'f',{code:'KeyF',ctrlKey:true});
+    if(bar.hidden||document.activeElement!==input)throw Error('Find shortcut did not open');
+    query('[ ]');if(count.textContent!=='Найдено: 2'||next.disabled||prev.disabled)throw Error('Find literal count failed');
+    key(input,'Enter');if(!selected(a,a+3)||count.textContent!=='1 из 2')throw Error('Find first Unicode offset failed');
+    next.click();if(!selected(b,b+3)||count.textContent!=='2 из 2')throw Error('Find second Unicode offset failed');
+    next.click();if(!selected(a,a+3))throw Error('Find forward wrap failed');
+    prev.click();if(!selected(b,b+3)||editor.value!==text)throw Error('Find reverse wrap or source modified');
+    set('int main(){return 1;}');if(count.textContent!=='Нет совпадений'||!next.disabled||!prev.disabled)throw Error('Find retained stale offsets');
+    set(text);query('🌌');next.click();const unicode=text.indexOf('🌌');
+    if(!selected(unicode,unicode+2))throw Error('Find supplementary character failed');
+    key(editor,'Escape');if(!bar.hidden||document.activeElement!==editor)throw Error('Find close/focus failed');
+    set(${JSON.stringify(SAMPLE)});await window.studio.dirty(false);
+  })()`);
+}
 async function smokeTimeMachine(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
   const trap='int main(){return 1/0;}';
@@ -1290,9 +1316,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-live-diagnostics' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-find' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

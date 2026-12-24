@@ -92,7 +92,7 @@ fn bounded_join_rejects_early_returns_nested_joins_aliases_and_capture_overflow(
     for s in [
         "int main(){mut int x=1;if(true){x=42;return x;}else{x=2;}return x;}",
         "int main(){mut int x=1;if(true){x=2;if(true){x=3;}}else{x=4;}return x;}",
-        "int main(){mut int x=1;if(true){x=2;}else{x=3;}if(true){x=42;}else{x=0;}return x;}",
+        "int main(){mut int x=1;if(true){x=2;}else{x=3;}if(true){x=4;}else{x=5;}if(true){x=6;}else{x=7;}if(true){x=8;}else{x=9;}return x;}",
         "int main(){mut int x=1;if(true){int y=42;x=y;}else{x=2;}return x;}",
         "int main(){mut int x=1;mut ref int p=mut ref x;if(true){x=42;}else{x=0;}return *p;}",
         "int main(){mut int x=1;if(true){x=true;}else{x=0;}return x;}",
@@ -158,4 +158,109 @@ fn exact_join_inventory_and_generated_function_limits() {
             .unwrap_err()
             .contains("expansion function limit")
     );
+}
+
+#[test]
+fn three_sequential_joins_only_execute_selected_continuations() {
+    let source = "bool cond(bool b){return b;} int finish(int n){return n;} int choose(bool a,bool b,bool c){mut int x=0;if(cond(a)){x+=20;}else{x+=1;}if(cond(b)){x+=20;}else{x+=2;}if(cond(c)){x+=2;}else{x+=4;}return finish(x);} int main(){return choose(true,true,true);}";
+    assert!(durc::next::check(source).is_ok());
+    let m = ir::lower(source).unwrap();
+    assert_eq!(m, ir::decode(&m.encode()).unwrap());
+    assert_eq!(m.encode(), ir::lower(source).unwrap().encode());
+    assert_eq!(
+        m.functions
+            .iter()
+            .filter(|f| f.name.starts_with("genesis_join_"))
+            .count(),
+        14
+    );
+    for a in [false, true] {
+        for b in [false, true] {
+            for c in [false, true] {
+                let report = vm::execute(
+                    &m,
+                    "choose",
+                    &[vm::Value::Bool(a), vm::Value::Bool(b), vm::Value::Bool(c)],
+                    65536,
+                    4096,
+                )
+                .unwrap();
+                let expected =
+                    (if a { 20 } else { 1 }) + (if b { 20 } else { 2 }) + (if c { 2 } else { 4 });
+                assert_eq!(report.outcome, vm::Outcome::Value(vm::Value::Int(expected)));
+                assert_eq!(
+                    report
+                        .trace
+                        .iter()
+                        .filter(|e| e.function == "cond"
+                            && e.pc == 0
+                            && e.phase == vm::Phase::Before)
+                        .count(),
+                    3
+                );
+                assert_eq!(
+                    report
+                        .trace
+                        .iter()
+                        .filter(|e| e.function == "finish"
+                            && e.pc == 0
+                            && e.phase == vm::Phase::Before)
+                        .count(),
+                    1
+                );
+                let active = report
+                    .trace
+                    .iter()
+                    .filter(|e| e.function.starts_with("genesis_join_"))
+                    .map(|e| e.function.as_str())
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert_eq!(active.len(), 3);
+            }
+        }
+    }
+    assert_eq!(run(source), vm::Outcome::Value(vm::Value::Int(42)));
+    let dependent = "int main(){mut int x=0;if(true){x=20;}else{x=1;}int y=x+1;if(y==21){x+=22;}else{x=0;}return x;}";
+    assert_eq!(run(dependent), vm::Outcome::Value(vm::Value::Int(42)));
+}
+#[test]
+fn sequence_traps_prevent_later_condition_and_continuation() {
+    let first = "bool cond(){return true;} int finish(int n){return n;} int main(){mut int x=0;if(true){x=1/0;}else{x=1;}if(cond()){x+=2;}else{x+=3;}return finish(x);}";
+    let second = "bool cond(){return true;} int finish(int n){return n;} int main(){mut int x=0;if(false){x=1/0;}else{x=1;}if(cond()){x=1/0;}else{x+=3;}return finish(x);}";
+    for (s, cond_count) in [(first, 0), (second, 1)] {
+        let m = ir::lower(s).unwrap();
+        let r = vm::execute(&m, "main", &[], 65536, 4096).unwrap();
+        let vm::Outcome::Trap(t) = r.outcome else {
+            panic!("lost join trap")
+        };
+        assert_eq!(t.kind, vm::TrapKind::DivisionByZero);
+        assert_eq!(
+            r.trace
+                .iter()
+                .filter(|e| e.function == "cond" && e.pc == 0 && e.phase == vm::Phase::Before)
+                .count(),
+            cond_count
+        );
+        assert!(!r.trace.iter().any(|e| e.function == "finish"));
+    }
+}
+#[test]
+fn sequence_expanded_decision_budget_and_source_depth() {
+    let f = |name: &str, n: usize| {
+        format!(
+            "int {name}(){{mut int x=0;{}return x;}}",
+            "if(true){x+=1;}else{x-=1;}".repeat(n)
+        )
+    };
+    let accepted = format!("{}{}int main(){{return f0();}}", f("f0", 3), f("f1", 1));
+    let m = ir::lower(&accepted).unwrap();
+    assert_eq!(m.functions.len(), 19);
+    assert_eq!(run(&accepted), vm::Outcome::Value(vm::Value::Int(3)));
+    let excess = format!("{}{}int main(){{return f0();}}", f("f0", 3), f("f1", 2));
+    assert!(
+        ir::lower(&excess)
+            .unwrap_err()
+            .contains("expansion function limit")
+    );
+    let four = format!("{}int main(){{return f0();}}", f("f0", 4));
+    assert!(ir::lower(&four).unwrap_err().contains("three sequential"));
 }

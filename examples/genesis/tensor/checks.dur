@@ -1,0 +1,36 @@
+module tensor_checks scoped;
+import tensor;
+
+// Native check of the public pure API outside the binary adapter.
+int main() {
+    IntVec empty = vec_new();
+    IntVec one = vec_push(empty, 1);
+    IntVec two = vec_push(one, 2);
+    match (tensor.dot(one, two)) {
+        Result::Ok(value) => { return -1; },
+        Result::Err(code) => { if (code != 10) { return -2; } }
+    }
+    match (tensor.reduce_sum(empty)) {
+        Result::Ok(value) => { return -3; },
+        Result::Err(code) => { if (code != 10) { return -4; } }
+    }
+    match (tensor.matmul(one, 1, 2, two, 1)) {
+        Result::Ok(value) => { return -5; },
+        Result::Err(code) => { if (code != 10) { return -6; } }
+    }
+    match (tensor.checked_multiply(-9223372036854775807 - 1, -1)) {
+        Result::Ok(value) => { return -7; },
+        Result::Err(code) => { if (code != 11) { return -8; } }
+    }
+    match (tensor.checked_add(9223372036854775807, 1)) {
+        Result::Ok(value) => { return -9; },
+        Result::Err(code) => { if (code != 11) { return -10; } }
+    }
+    match (tensor.matmul(two, 1, 2, two, 1)) {
+        Result::Err(code) => { return -code; },
+        Result::Ok(values) => {
+            if (vec_len(values) != 1 || vec_get(values, 0) != 5) { return -12; }
+            return 42;
+        }
+    }
+}

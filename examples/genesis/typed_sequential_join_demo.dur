@@ -1,0 +1,7 @@
+// Two bounded scalar joins preserve the selected continuation exactly once.
+int main() {
+    mut int value = 20;
+    if (true) { value += 1; } else { value -= 1; }
+    if (true) { value *= 2; } else { value += 10; }
+    return value;
+}

@@ -101,7 +101,7 @@ def checked_invoke(argv, cwd, *, reject=False):
     return p.stderr
 
 
-def qualify(binary,reference,cc,rustc,go,skip_native=False):
+def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_range=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,k,d):
@@ -116,7 +116,12 @@ def qualify(binary,reference,cc,rustc,go,skip_native=False):
             old.write_text(source)
             for args in [('ir',old),('run',old),*[('convert',old,'--to',x) for x in ('c','rust','python','go')]]:
                 check(typed(*args)==typed(*args,exe=reference),'old-profile-bytes',args[0])
-        old.write_text(program());typed('ir',old,exe=reference,reject=True);check(True,'baseline','prior range refusal')
+        old.write_text(program())
+        if reference_supports_range:
+            check(typed('ir',old)==typed('ir',old,exe=reference),'prior-range-wire','exact canonical prior range')
+            for target in ('c','rust','python','go'):
+                check(typed('convert',old,'--to',target)==typed('convert',old,'--to',target,exe=reference),'prior-range-export',target)
+        else:typed('ir',old,exe=reference,reject=True);check(True,'baseline','prior range refusal')
         def compare(route,name,vals,selected,mutation,collapsed=False):
             def collapse(x):return 'arithmetic_trap' if collapsed and type(x) is str else x
             orig=[collapse(r.result) for r in selected];expect=[collapse(oracle(r.name,r.args,mutation)) for r in selected]
@@ -171,8 +176,8 @@ def qualify(binary,reference,cc,rustc,go,skip_native=False):
             bad.write_text(source);check(a.value(a.vm(binary,bad,Case('main',(),want)))==want,'order-counterexample',want)
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'reexport_vectors':len(subset),'observations':observations,'proof':False}
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-range',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_range);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

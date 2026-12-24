@@ -131,7 +131,7 @@ fn go_refuses_unsupported_effects_shadowing_types_and_lazy_values() {
         "package main\nfunc f(a bool,b bool) bool{return (a&&b)==true}\nfunc main() int64{return 0}",
         "package main\nfunc f(a bool,b bool) bool{return a==b!=true}\nfunc main() int64{return 0}",
         "package main\nfunc f(a bool,b bool) bool{return a & b}\nfunc main() int64{return 0}",
-        "package main\nfunc f(a bool,b bool) bool{var x bool=a;x=b;return x}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{var x bool=a;if a{x=b;return x}else{return x}}\nfunc main() int64{return 0}",
         "package main\nfunc f(a bool) bool{println(a);return a}\nfunc main() int64{return 0}",
         "package main\nimport \"fmt\"\nfunc main() int64{return 0}",
         "package main\n//go:linkname f x\nfunc main() int64{return 0}",
@@ -473,7 +473,7 @@ func main() int64{if true{return 42}else{return 1/0}}",
 func f() int64{return 1}
 func main() int64{return f()<<1}",
         "package main
-func main() int64{var a int64=1;a<<=2;return a}",
+func main() int64{var a int64=1;a<<=63;return a}",
     ] {
         assert!(import_go(s).is_err(), "accepted {s}");
     }
@@ -537,7 +537,7 @@ fn go_witnesses_refuse_wrap_unknown_and_ambiguous_shift_context() {
         "func main() int64 {var n int64=2;return (1+1)<<(n+1)}",
         "func f(a int64) int64 {var x int64=a;return x+1}\nfunc main() int64{return f(1)}",
         "func f() int64{return 1}\nfunc main() int64 {var x int64=f();return x+1}",
-        "func main() int64 {var x int64=1;x=2;return x+1}",
+        "func main() int64 {var x int64=1;x=9223372036854775807;return x+1}",
         "func main() int64 {var x int64=1;var x int64=2;return x}",
         "func main() int64 {var x int64=0;if true{return 42}else{return 1/x}}",
         "func f() int64 {var x int64=1;return x}\nfunc main() int64{return x+1}",
@@ -567,4 +567,166 @@ fn go_typed_known_local_boundary_operations() {
             vm::Outcome::Value(vm::Value::Int(expected))
         );
     }
+}
+
+#[test]
+#[ignore = "requires actual Go compiler; explicit native differential gate"]
+fn go_linear_mutation_witness_vm_and_native() {
+    use std::{fs, process::Command};
+    #[path = "support/temp_dir.rs"]
+    mod temp;
+    let mut source = String::from("package main\n");
+    let mut cases = Vec::new();
+    for (i, (a, op, b)) in [
+        (20, "+=", 22),
+        (45, "-=", 3),
+        (21, "*=", 2),
+        (84, "/=", 2),
+        (85, "%=", 43),
+        (43, "&=", 42),
+        (40, "|=", 2),
+        (40, "^=", 2),
+        (21, "<<=", 1),
+        (84, ">>=", 1),
+        (43, "&^=", 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = format!("f{i}");
+        source.push_str(&format!(
+            "func {n}() int64{{var x int64={a};x {op} {b};return x}}\n"
+        ));
+        cases.push((n, 42i64));
+    }
+    source.push_str(
+        "func prior() int64{var x int64=20;var old int64=x;x+=1;x*=2;x=x-old;x+=old;return x}\n",
+    );
+    cases.push(("prior".into(), 42));
+    source.push_str("func bits(x int64) int64 {var y int64=x;y^=1;y|=2;y&=7;y&^=1;return y}\n");
+    source.push_str("func boolmain() int64{var b bool=false;b=!b;var old bool=b;b=false;if old&&!b{return 42}else{return 0}}\n");
+    cases.push(("boolmain".into(), 42));
+    source.push_str("func main() int64{var x int64=bits(9);x=21;x*=2;return x}\n");
+    cases.push(("main".into(), 42));
+    let dur = import_go(&source).unwrap();
+    assert!(dur.contains("mut int x"));
+    assert!(dur.contains("int old = x;"));
+    assert!(!dur.contains("mut int old"));
+    for op in ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="] {
+        assert!(dur.contains(op), "{op}");
+    }
+    assert!(dur.contains("x &= (~1);"));
+    let m = ir::lower(&dur).unwrap();
+    assert_eq!(ir::decode(&m.encode()).unwrap(), m);
+    let mut native = source.replace("func main() int64", "func dur_fragment_main() int64");
+    native = native.replacen("package main\n", "package main\nimport \"fmt\"\n", 1);
+    native.push_str("\nfunc main(){\n");
+    let mut expected = String::new();
+    for (name, want) in cases {
+        assert_eq!(
+            vm::execute(&m, &name, &[], 65536, 0).unwrap().outcome,
+            vm::Outcome::Value(vm::Value::Int(want))
+        );
+        let name = if name == "main" {
+            "dur_fragment_main"
+        } else {
+            &name
+        };
+        native.push_str(&format!("fmt.Println({name}())\n"));
+        expected.push_str(&format!("{want}\n"));
+    }
+    for x in [i64::MIN, -42, -1, 0, 1, 42, i64::MAX] {
+        let want = (((x ^ 1) | 2) & 7) & !1;
+        assert_eq!(
+            vm::execute(&m, "bits", &[vm::Value::Int(x)], 65536, 0)
+                .unwrap()
+                .outcome,
+            vm::Outcome::Value(vm::Value::Int(want))
+        );
+        native.push_str(&format!("fmt.Println(bits({x}))\n"));
+        expected.push_str(&format!("{want}\n"));
+    }
+    native.push_str("}\n");
+    // Pure scalar used only for a compound statement is considered used
+    // by Go (whereas a plain assignment-only local remains invalid).
+    let native_only = "package main\nfunc main() int64{var x int64=42;x+=1;return 0}";
+    assert!(import_go(native_only).is_ok());
+    assert!(import_go("package main\nfunc main() int64{var x int64=42;x=1;return 0}").is_err());
+    let root = temp::reserve("typed-go-mutation");
+    let file = root.join("native.go");
+    fs::write(&file, native).unwrap();
+    let exe = root.join(format!("native{}", std::env::consts::EXE_SUFFIX));
+    let built = Command::new("go")
+        .args(["build", "-trimpath", "-o"])
+        .arg(&exe)
+        .arg(&file)
+        .env("GOTOOLCHAIN", "local")
+        .env("GO111MODULE", "off")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .env(
+            "GOCACHE",
+            std::env::var_os("GOCACHE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| root.join("cache")),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let actual = Command::new(&exe).output().unwrap();
+    assert!(actual.status.success());
+    assert_eq!(String::from_utf8(actual.stdout).unwrap(), expected);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn go_linear_mutation_refusal_and_newline_placement() {
+    for body in [
+        "var x int64=9223372036854775807;x+=1;x=42;return x",
+        "var x int64=-9223372036854775808;x/=-1;return x",
+        "var x int64=-9223372036854775808;x%=-1;return x",
+        "var x int64=42;x/=0;return x",
+        "var x int64=42;x%=0;return x",
+        "var x int64=1;x<<=63;return x",
+        "var x int64=0;x>>=64;return x",
+        "var x int64=0;x<<=-1;return x",
+        "var x int64=42;x=true;return x",
+        "var x bool=true;x&=false;return 0",
+        "var x int64=42;x=1;var x int64=0;return x",
+        "var x int64=42;if true{x=0;return x}else{return x}",
+        "var x int64=42;x++;return x",
+        "var x int64=42;x--;return x",
+        "x:=42;x=0;return x",
+        "var x int64=42;var y int64=1;x,y=0,0;return x+y",
+        "var x int64=42;x\n+=1;return x",
+        "var x int64=42;x\n=1;return x",
+        "var x int64=42;x=42;x+=9223372036854775807;return x",
+        "var x int64=42;x=0;for true{x=42};return x",
+        "var x int64;x=42;return x",
+        "var x int64=1;x=1;return 0",
+    ] {
+        let s = format!("package main\nfunc main() int64{{{body}}}");
+        assert!(import_go(&s).is_err(), "admitted unsupported mutation {s}");
+    }
+    for s in [
+        "func f(x int64) int64{x=42;return x}\nfunc main() int64{return f(0)}",
+        "func f(a int64) int64{var x int64=42;x=a;x+=1;return x}\nfunc main() int64{return f(0)}",
+        "func f(a int64) int64{var x int64=42;x^=a;x+=1;return x}\nfunc main() int64{return f(0)}",
+        "func f() int64{return 42}\nfunc main() int64{var x int64=1;x=f();x*=0;return x}",
+    ] {
+        assert!(
+            import_go(&format!("package main\n{s}")).is_err(),
+            "admitted unsupported mutation {s}"
+        );
+    }
+    let source = "package main\nfunc main() int64 {\nvar x int64=20\nx +=\n22\nreturn x\n}";
+    let m = ir::lower(&import_go(source).unwrap()).unwrap();
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
 }

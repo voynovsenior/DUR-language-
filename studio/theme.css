@@ -101,3 +101,4 @@
 #diagnosticStatus,#diagnosticLocation{margin:0;padding:7px 10px;font:12px/1.5 var(--mono);color:var(--soft);overflow-wrap:anywhere}
 #diagnosticStatus.ok{color:var(--green)}#diagnosticStatus.error{color:#ff8790}
 #diagnosticDetail{margin:8px 10px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;background:#15191f;border:1px solid var(--stroke);border-radius:4px;color:#d4dbea;font:13px/1.6 var(--mono);user-select:text}
+#findBar:not([hidden]){display:inline-flex;gap:4px;align-items:center}#findInput{width:clamp(7em,14vw,17em);background:var(--base);color:var(--ink);border:1px solid var(--stroke);border-radius:4px;padding:3px 6px}#findCount{font-variant-numeric:tabular-nums;color:var(--soft)}#findBar button{padding:1px 5px}

@@ -1,11 +1,13 @@
-//! Bounded nonterminal scalar branch with a shared continuation. IR8 cannot
+//! Bounded sequence of nonterminal scalar branches with shared continuations. IR8 cannot
 //! bind within a terminal arm: use two ordinary scalar continuation helpers.
 //! Only the selected helper executes; its local versioning preserves each
 //! assignment/RHS/trap. The synthetic calls have ordinary IR8 fuel costs.
 use super::ast::{Expr, Function, Program, Stmt, TextRange, Type};
 use std::collections::BTreeSet;
 type R<T> = Result<T, String>;
+// Count all expanded decision nodes (including cloned continuations).
 const MAX_JOINS: usize = 8;
+const MAX_SEQUENCE: usize = 3;
 const MAX_CAPTURES: usize = 16;
 const MAX_ROOT_STATEMENTS: usize = 32;
 const MAX_FUNCTIONS: usize = 128;
@@ -44,6 +46,13 @@ fn simple_prefix(body: &[Stmt]) -> bool {
             .iter()
             .all(|s| matches!(s,Stmt::Let{ty,..} if scalar(ty)) || matches!(s, Stmt::Assign { .. }))
 }
+fn simple_continuation(body: &[Stmt]) -> bool {
+    body.len() <= MAX_ROOT_STATEMENTS
+        && body.iter().all(|s| {
+            matches!(s, Stmt::Let{ty,..} if scalar(ty))
+                || matches!(s, Stmt::Assign { .. } | Stmt::If { .. })
+        })
+}
 pub(super) fn flatten(program: &mut Program) -> R<()> {
     // Reject inferred mutable declarations before original checking can
     // erase Auto. Check *all* original declarations, including dead paths.
@@ -72,21 +81,32 @@ pub(super) fn flatten(program: &mut Program) -> R<()> {
         }));
     }
     let original_count = program.functions.len();
-    let mut helpers = Vec::new();
     let mut count = 0;
-    for (f_index, f) in program.functions.iter_mut().enumerate() {
+    // Breadth-first worklist: original declarations retain their positions;
+    // children are appended in deterministic true/false order. The first
+    // join of a previously admitted program generates the exact same names
+    // and bodies. Further joins in a selected continuation are transformed
+    // only in their cloned helper, never executed speculatively.
+    let mut f_index = 0;
+    while f_index < program.functions.len() {
+        let mut helpers = Vec::new();
+        let f = &mut program.functions[f_index];
         let sites = join_sites(f);
         if sites.is_empty() {
+            f_index += 1;
             continue;
         }
-        let [at] = sites.as_slice() else {
-            return Err("IR8 at most one nonterminal root join per function".into());
-        };
+        if sites.len() > MAX_SEQUENCE {
+            return Err(
+                "IR8 at most three sequential nonterminal root joins per original function".into(),
+            );
+        }
+        let at = sites[0];
         count += 1;
         if count > MAX_JOINS || original_count + count * 2 > MAX_FUNCTIONS {
             return Err("IR8 join expansion function limit".into());
         }
-        let (prefix, rest) = f.body.split_at(*at);
+        let (prefix, rest) = f.body.split_at(at);
         let Some((branch, tail)) = rest.split_first() else {
             return Err("IR8 missing root join".into());
         };
@@ -103,7 +123,7 @@ pub(super) fn flatten(program: &mut Program) -> R<()> {
             return Err("IR8 join requires a common terminal continuation".into());
         };
         if !simple_prefix(prefix)
-            || !simple_prefix(continuation)
+            || !simple_continuation(continuation)
             || !matches!(last, Stmt::Return(..) | Stmt::If { .. })
         {
             return Err(
@@ -207,7 +227,8 @@ pub(super) fn flatten(program: &mut Program) -> R<()> {
             no: vec![returns.remove(0)],
         });
         f.body = body;
+        program.functions.extend(helpers);
+        f_index += 1;
     }
-    program.functions.extend(helpers);
     Ok(())
 }

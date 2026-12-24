@@ -135,7 +135,7 @@ def join_bound(n):return ''.join(f'int f{i}(){{mut int x=0;if(true){{x=42;}}else
 def prefix_bound(n):return 'int main(){mut int x=0;'+'x+=1;'*(n-1)+'if(true){x+=1;}else{x=0;}return x;}'
 def continuation_bound(n):return 'int main(){mut int x=0;if(true){x=1;}else{x=0;}'+'x+=1;'*n+'return x;}'
 def function_bound(n):return ''.join(f'int f{i}(){{return {i};}}' for i in range(n-1))+'int main(){mut int x=0;if(true){x=42;}else{x=0;}return x;}'
-def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_joins=False):
+def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_joins=False,candidate_supports_sequential_joins=False,reference_supports_sequential_joins=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,k,d):
@@ -199,7 +199,13 @@ def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_jo
             observations[wd.name]=route
         bad=root/'bad-source.dur';dest=root/'bad-output.durir'
         for source in NESTED_BAD:
-            bad.write_text(source);typed('ir',bad,'--out',dest,reject=True);check(not dest.exists() and bad.read_text()==source,'refusal',source)
+            bad.write_text(source)
+            if candidate_supports_sequential_joins and source=='int main(){mut int x=1;if(true){x=2;}else{x=3;}if(true){x=42;}else{x=0;}return x;}':
+                check(a.value(a.vm(binary,bad,Case('main',(),42)))==42,'sequential-admitted',source)
+                if reference_supports_sequential_joins:
+                    check(typed('ir',bad)==typed('ir',bad,exe=reference),'sequential-prior-bytes',source)
+                else:typed('ir',bad,exe=reference,reject=True);check(True,'sequential-prior-refusal',source)
+            else:typed('ir',bad,'--out',dest,reject=True);check(not dest.exists() and bad.read_text()==source,'refusal',source)
         for src,want in [
             ('int main(){mut int x=1;if(true){x=1/0;}else{x=42;}x=9223372036854775807+1;return x;}','division_by_zero'),
             ('int main(){mut int x=1;if(false){x=1/0;}else{x=42;}x=9223372036854775807+1;return x;}','overflow'),
@@ -215,8 +221,8 @@ def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_jo
                 else:typed('ir',bad,'--out',dest,reject=True);check(not dest.exists(),'bound',(gen.__name__,n))
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'reexport_vectors':len(subset),'observations':observations,'proof':False}
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-joins',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_joins);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-joins',action='store_true');p.add_argument('--candidate-supports-sequential-joins',action='store_true');p.add_argument('--reference-supports-sequential-joins',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_joins,args.candidate_supports_sequential_joins,args.reference_supports_sequential_joins);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

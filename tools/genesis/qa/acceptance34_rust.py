@@ -80,7 +80,7 @@ def native(root,source,rows,rustc,checks='yes'):
     lines=a.invoke([exe],root).decode('ascii').splitlines()
     if len(lines)!=len(rows):raise ValueError('native output count differs')
     return [(line=='true') if type(row.result) is bool and line in ('true','false') else int(line) for line,row in zip(lines,rows)]
-def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
+def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_mutable_rust=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import trinity_ir8 as tr
     rows,bad=corpus();subset=l.representative(rows);counts=collections.Counter();observations={}
@@ -98,7 +98,13 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
     with tempfile.TemporaryDirectory(prefix='dur-ir8-known-rust-mutation-') as td:
         root=Path(td)
         def typed(*args,exe=binary,reject=False):return checked_invoke([exe,'typed',*args],root,reject=reject)
-        p=root/'chain.rs';p.write_text(CHAIN);typed('import-source',p,'--from','rust',exe=reference,reject=True);check(True,'baseline','prior Rust mut refused')
+        p=root/'chain.rs';p.write_text(CHAIN)
+        if reference_supports_mutable_rust:
+            content=typed('import-source',p,'--from','rust')
+            check(content==typed('import-source',p,'--from','rust',exe=reference),'prior-mutable-rust-source','exact prior source')
+            prior=root/'prior-chain.dur';prior.write_bytes(content)
+            check(typed('ir',prior)==typed('ir',prior,exe=reference),'prior-mutable-rust-ir','exact prior wire')
+        else:typed('import-source',p,'--from','rust',exe=reference,reject=True);check(True,'baseline','prior Rust mut refused')
         wd=root/'chain';wd.mkdir();d=wd/'source.dur';d.write_bytes(typed('import-source',p,'--from','rust'));ir=wd/'source.durir';ir.write_bytes(typed('ir',d));rest=wd/'restored.dur';typed('recover',ir,'--out',rest)
         check(a.structural(typed('ir',rest))==a.structural(ir.read_bytes()),'chain-recovery','exact IR')
         nrows=chain_rows();v1=native(wd,CHAIN,nrows,rustc,'yes');v2=native(wd,CHAIN,nrows,rustc,'no')
@@ -135,8 +141,8 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
             text=body+'\n'+TAIL;badfile.write_text(text);typed('import-source',badfile,'--from','rust','--out',dest,reject=True);check(not dest.exists() and badfile.read_text()==text,'unknown-refusal',body)
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'reexport_vectors':len(subset),'observations':observations,'proof':False}
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-mutable-rust',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_mutable_rust);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

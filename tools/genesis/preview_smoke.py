@@ -191,6 +191,10 @@ def qualify(binary, examples, cc, rustc):
         rust_mutation=wd/'typed-rust-mutation.dur'
         dur('typed','import-source',examples/'import'/'typed_rust_mutation.rs','--from','rust','--out',rust_mutation)
         record('typed Rust linear mutation source',json.loads(dur('typed','run',rust_mutation))['value']=={'int':'42'})
+        record('typed sequential scalar joins',json.loads(dur('typed','run',examples/'typed_sequential_join_demo.dur'))['value']=={'int':'42'})
+        go_mutation=wd/'typed-go-mutation.dur'
+        dur('typed','import-source',examples/'import'/'typed_go_mutation.go','--from','go','--out',go_mutation)
+        record('typed Go linear mutation source',json.loads(dur('typed','run',go_mutation))['value']=={'int':'42'})
         rust_array=wd/'typed-rust-array.dur'
         dur('typed','import-source',examples/'import'/'typed_rust_array.rs','--from','rust','--out',rust_array)
         record('typed Rust fixed array source',json.loads(dur('typed','run',rust_array))['value']=={'int':'42'})

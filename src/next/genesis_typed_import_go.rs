@@ -4,7 +4,9 @@
 //! comments/directives and all other Go forms are intentionally excluded.
 //! Dynamic signed arithmetic is refused because Go wraps where IR8 traps.
 //! Each arithmetic intermediate must be statically known and representable.
-//! Immutable explicitly typed locals may carry known i64 witnesses; the
+//! Explicitly typed locals may carry known i64 witnesses, updated on root
+//! writes and erased when unknown; only actually assigned locals become DUR
+//! mutable slots, preserving previous immutable translations. The
 //! translated expression still evaluates every original local and operation.
 //! Division/remainder must also match IR8 signed trap boundaries; shifts
 //! require a known count in 0..63 and exact representable left result.
@@ -174,9 +176,30 @@ fn lex(source: &str) -> R<Vec<Token<'_>>> {
                     "Typed Go import at byte {start}: increment/decrement/comments unsupported"
                 ));
             }
+            _ if matches!(bytes.get(at..at + 3), Some(b"<<=" | b">>=" | b"&^=")) => {
+                at += 3;
+            }
             _ if matches!(
                 bytes.get(at..at + 2),
-                Some(b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=" | b"&^" | b"<<" | b">>")
+                Some(
+                    b"=="
+                        | b"!="
+                        | b"&&"
+                        | b"||"
+                        | b"<="
+                        | b">="
+                        | b"&^"
+                        | b"<<"
+                        | b">>"
+                        | b"+="
+                        | b"-="
+                        | b"*="
+                        | b"/="
+                        | b"%="
+                        | b"&="
+                        | b"|="
+                        | b"^="
+                )
             ) =>
             {
                 at += 2;
@@ -739,7 +762,80 @@ impl<'a> Parser<'a> {
         };
         self.need("{")?;
         let mut out = format!("{} {name}({}) {{\n", type_name(ret), decl.join(", "));
-        while self.eat("var") {
+        let mut declarations = Vec::new();
+        let mut assigned = BTreeSet::new();
+        loop {
+            if !self.eat("var") {
+                if !name_ok(self.peek())
+                    || !self.tokens.get(self.at + 1).is_some_and(|t| {
+                        matches!(
+                            t.text,
+                            "=" | "+="
+                                | "-="
+                                | "*="
+                                | "/="
+                                | "%="
+                                | "&="
+                                | "|="
+                                | "^="
+                                | "<<="
+                                | ">>="
+                                | "&^="
+                        )
+                    })
+                {
+                    break;
+                }
+                let local = self.name()?;
+                if !self.local_names.contains(local) {
+                    return Err(
+                        self.error("assignment requires an initialized explicit scalar root local")
+                    );
+                }
+                let ty = *self
+                    .scope
+                    .get(local)
+                    .ok_or_else(|| self.error("unknown scalar local"))?;
+                let op = self.peek();
+                self.at += 1;
+                let rhs = self.expression(0, false)?;
+                self.need(";")?;
+                self.expect_type(&rhs, ty)?;
+                let rendered = rhs.text.clone();
+                let known = if op == "=" {
+                    rhs.known
+                } else {
+                    // A declared int64 is typed even if its value is statically
+                    // known: a compound shift therefore cannot accidentally
+                    // infer Go's host-sized int for its left operand.
+                    let old = ValueExpr {
+                        text: local.to_owned(),
+                        ty,
+                        lazy: false,
+                        known: self.known_locals.get(local).copied(),
+                        constant: false,
+                    };
+                    let known = self.binary_int(old, &op[..op.len() - 1], rhs)?.known;
+                    // Go compound assignment reads the local; it is now used.
+                    self.used.insert(local);
+                    known
+                };
+                if let Some(value) = known {
+                    self.known_locals.insert(local, value);
+                } else {
+                    self.known_locals.remove(local);
+                }
+                assigned.insert(local);
+                if op == "&^=" {
+                    writeln!(out, "    {local} &= (~{rendered});").unwrap();
+                } else {
+                    writeln!(out, "    {local} {op} {rendered};").unwrap();
+                }
+                if out.len() > MAX_SOURCE {
+                    return Err(self.error("translated function exceeds limit"));
+                }
+                continue;
+            }
             let local = self.name()?;
             if local == name || self.scope.contains_key(local) || self.funcs.contains_key(local) {
                 return Err(self.error("shadowed or duplicate binding unsupported"));
@@ -757,12 +853,23 @@ impl<'a> Parser<'a> {
             }
             self.local_names.insert(local);
             self.all_names.insert(local);
+            declarations.push((out.len() + 4, local));
             writeln!(out, "    {} {local} = {};", type_name(ty), expr.text).unwrap();
             if out.len() > MAX_SOURCE {
                 return Err(self.error("translated function exceeds limit"));
             }
         }
         self.terminal(&mut out, 0, ret)?;
+        // Reverse insertion preserves every recorded byte offset. A formerly
+        // accepted no-write program receives no additional text or wire ops.
+        for (offset, local) in declarations.into_iter().rev() {
+            if assigned.contains(local) {
+                out.insert_str(offset, "mut ");
+            }
+        }
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated function exceeds limit"));
+        }
         if self
             .local_names
             .iter()

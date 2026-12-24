@@ -106,7 +106,7 @@ fn refuse_joins_loops_aliasing_aggregate_mutation_and_bad_types() {
         "int main(){mut int x=1;x=true;return x;}",
         "int main(){mut bool x=false;x+=true;return 0;}",
         "int main(){mut int x=1;if(true){x=42;return x;}else{return 0;}}",
-        "int main(){mut int x=1;if(true){x=2;}else{x=3;}if(true){x=4;}else{x=5;}return x;}",
+        "int main(){mut int x=1;if(true){x=2;}else{x=3;}if(true){x=4;}else{x=5;}if(true){x=6;}else{x=7;}if(true){x=8;}else{x=9;}return x;}",
         "int main(){mut int x=0;while(x<3){x+=1;}return x;}",
         "int main(){mut auto x=1;x=2;return x;}",
         "int main(){mut int x=1;int genesis_mut_2=2;x=42;return x;}",

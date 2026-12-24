@@ -443,6 +443,7 @@ pub fn decode(text: &str) -> Result<Module, String> {
 // Share source continuations, with incremental expanded op and depth limits.
 enum Terminal<'a> {
     Statement(&'a Stmt),
+    BoolReturn(bool),
     Condition {
         expr: &'a Expr,
         yes: Rc<Terminal<'a>>,
@@ -512,7 +513,7 @@ impl Lowerer<'_> {
                     Binary::Add=>Op::Add,Binary::Sub=>Op::Sub,Binary::Mul=>Op::Mul,Binary::Div=>Op::Div,Binary::Rem=>Op::Rem,
                     Binary::BitAnd=>Op::BitAnd,Binary::BitOr=>Op::BitOr,Binary::BitXor=>Op::BitXor,Binary::Shl=>Op::Shl,Binary::Shr=>Op::Shr,
                     Binary::Eq=>Op::Eq,Binary::Ne=>Op::Ne,Binary::Lt=>Op::Lt,Binary::Le=>Op::Le,Binary::Gt=>Op::Gt,Binary::Ge=>Op::Ge,
-                    Binary::And|Binary::Or=>return Err("IR8 lazy logical operators are admitted only directly in terminal conditions".into()),
+                    Binary::And|Binary::Or=>return Err("IR8 lazy logical operators are admitted only directly in terminal conditions or Bool returns".into()),
                 };
                 self.expr(left)?;
                 self.expr(right)?;
@@ -526,7 +527,22 @@ impl Lowerer<'_> {
     fn terminal(&mut self, plan: &Terminal<'_>, depth: usize) -> Result<(), String> {
         match plan {
             Terminal::Statement(Stmt::Return(expr, _)) => {
+                if lazy_tree(expr) {
+                    // Materialize the final Bool only at terminal leaves; there
+                    // is no join, eager evaluation or hidden temporary local.
+                    return self.condition(
+                        expr,
+                        &Rc::new(Terminal::BoolReturn(true)),
+                        &Rc::new(Terminal::BoolReturn(false)),
+                        depth,
+                        0,
+                    );
+                }
                 self.expr(expr)?;
+                self.push(Op::Ret)
+            }
+            Terminal::BoolReturn(value) => {
+                self.push(Op::Bool(*value))?;
                 self.push(Op::Ret)
             }
             Terminal::Statement(Stmt::If { cond, yes, no, .. }) => {

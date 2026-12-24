@@ -139,6 +139,16 @@ def qualify(binary, examples, cc, rustc):
             recovered=wd/('typed-source-'+lang+'.dur')
             dur('typed','import-source',source,'--from',lang,'--out',recovered)
             record(f'typed source import:{lang}',json.loads(dur('typed','run',recovered,'--function','flip','--arg','false'))['value']=={'bool':True} and json.loads(dur('typed','run',recovered))['value']=={'int':'0'})
+        lazy=wd/'typed_lazy_demo.dur'
+        shutil.copyfile(examples/'typed_lazy_demo.dur',lazy)
+        lazy_wire=wd/'typed_lazy_demo.durir'
+        lazy_wire.write_bytes(dur('typed','ir',lazy))
+        record('typed lazy return main',json.loads(dur('typed','run',lazy_wire))['value']=={'int':'42'})
+        record('typed lazy return skipped div',json.loads(dur('typed','run',lazy_wire,'--function','guard','--arg','false','--arg','0'))['value']=={'bool':False})
+        record('typed lazy return reached div',json.loads(dur('typed','run',lazy_wire,'--function','guard','--arg','true','--arg','0'))['trap']['kind']=='division_by_zero')
+        recovered=wd/'lazy-recovered.dur'
+        dur('typed','recover',lazy_wire,'--out',recovered)
+        record('typed lazy return recovery',structural_ir(dur('typed','ir',recovered))==structural_ir(lazy_wire.read_bytes()))
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'

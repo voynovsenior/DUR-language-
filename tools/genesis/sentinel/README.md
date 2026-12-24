@@ -307,3 +307,5 @@ non-equivalence. Exit 0 only for VERIFIED_EQUIVALENT, otherwise 2.
 ## Typed IR8 L4 Boolean leaf
 
 [Exact finite truth-table checker](proof-l4-ir8-bool.md) certifies only return equivalence for a bounded pure Bool leaf across every Boolean input (up to 256 tuples), not machine code.
+
+The typed L4 verifier now supports canonical terminal Bool-only branch trees as a separate proof profile, exhaustively enumerating up to 256 input tuples. Legacy straight-line reports remain byte-identical. No integer arithmetic, calls, locals or machine proof.

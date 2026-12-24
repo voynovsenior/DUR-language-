@@ -27,7 +27,7 @@ PAYLOAD = {
     BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md",
     "docs/GENESIS-WINDOWS-PREVIEW-RU.md","tools/genesis/time_machine.py",
     BASE+"import/square.c", BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs",
-    *(BASE+n+".dur" for n in ("bitwise_demo","branch_demo","calls_demo","divrem_demo","morph_demo","nested_demo","shift_demo","logical_demo","bool_demo","generic_demo","typed_demo")),
+    *(BASE+n+".dur" for n in ("bitwise_demo","branch_demo","calls_demo","divrem_demo","morph_demo","nested_demo","shift_demo","logical_demo","bool_demo","generic_demo","typed_demo","typed_lazy_demo")),
 }
 LIMIT = 136*1024*1024
 MAX_BINARY = 128*1024*1024

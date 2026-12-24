@@ -187,8 +187,8 @@ C_BAD = [
     ('mixed_equality','bool f(bool x){return x==1;}'),
     ('arithmetic','bool f(bool x){return x+1;}'),
     ('bitwise','bool f(bool x,bool y){return x&y;}'),
-    ('logical_and','bool f(bool x,bool y){return x&&y;}'),
-    ('logical_or','bool f(bool x,bool y){return x||y;}'),
+    ('lazy_local','bool f(bool x,bool y){const bool z=x&&y;return z;}'),
+    ('lazy_equality','bool f(bool x,bool y){return (x||y)==true;}'),
     ('ordered_comparison','bool f(bool x,bool y){return x<y;}'),
     ('cast','bool f(bool x){return (_Bool)1;}'),
     ('assignment','bool f(bool x){x=false;return x;}'),
@@ -231,8 +231,8 @@ RUST_BAD = [
     ('integer_not','fn f(a:i64)->i64{!a}'),
     ('arithmetic','fn f(a:i64,b:i64)->i64{a+b}'),
     ('ordered_comparison','fn f(a:i64,b:i64)->bool{a<b}'),
-    ('logical_and','fn f(a:bool,b:bool)->bool{a&&b}'),
-    ('logical_or','fn f(a:bool,b:bool)->bool{a||b}'),
+    ('lazy_local','fn f(a:bool,b:bool)->bool{let v:bool=a&&b;v}'),
+    ('lazy_equality','fn f(a:bool,b:bool)->bool{(a||b)==true}'),
     ('bitwise','fn f(a:bool,b:bool)->bool{a&b}'),
     ('cast','fn f(a:bool)->i64{a as i64}'),
     ('suffixless','fn f()->i64{42}'),
@@ -286,7 +286,7 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False):
         check(caps.get('source_import') is True and caps.get('source_import_languages')==['c','rust'] and caps.get('machine_certification') is False,'boundary','restricted typed source import capabilities, no certificate')
         baseline_caps=json.loads(typed('capabilities',exe=reference)) if reference else None
         if baseline_caps is not None:
-            check(baseline_caps.get('source_import') is False,'boundary','baseline no typed source importer')
+            check(baseline_caps.get('source_import') in (True,False),'boundary','explicit baseline typed source importer capability')
         for dialect,original in [('c-bool',C_BOOL),('c-native',C_NATIVE),('rust',RUST)]:
             lang='rust' if dialect=='rust' else 'c'
             rows=cases(dialect)
@@ -306,6 +306,9 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False):
                 typed('import-source',foreign,'--from',lang,'--out',imported,reject=True)
                 check(imported.read_bytes()==text,'import','no clobber')
                 ir=case_dir/'imported.durir';ir.write_bytes(typed('ir',imported))
+                if baseline_caps and baseline_caps.get('source_import') is True:
+                    check(typed('import-source',foreign,'--from',lang,exe=reference)==text,'prior-typed','byte-identical previous source import')
+                    check(typed('ir',imported,exe=reference)==ir.read_bytes(),'prior-typed','byte-identical previous typed IR8')
                 check(ir.read_bytes().startswith(b'DURIR 8 i64-bool-checked\n'),'wire','canonical typed header')
                 check(typed('ir',ir)==ir.read_bytes(),'wire','canonical typed roundtrip')
                 restored=case_dir/'restored.dur';typed('recover',ir,'--out',restored)

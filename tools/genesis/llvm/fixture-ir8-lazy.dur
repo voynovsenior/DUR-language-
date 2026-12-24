@@ -1,0 +1,6 @@
+bool trap_if_zero(int x){return 1/x>0;}
+bool and_lazy(bool a,int x){return a&&trap_if_zero(x);}
+bool or_lazy(bool a,int x){return a||trap_if_zero(x);}
+bool neg_lazy(bool a,bool b){return !(a&&b);}
+bool nested_lazy(bool a,bool b,bool c){return (a||b)&&c;}
+int main(){if(and_lazy(false,0)){return 0;}else{if(or_lazy(true,0)){return 42;}else{return 0;}}}

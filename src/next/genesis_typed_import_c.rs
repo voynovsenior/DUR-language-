@@ -1,6 +1,8 @@
 //! Source-only C11 Boolean subset to the explicitly selected Genesis typed IR8.
 //! No preprocessing or C execution; all admitted expressions are pure, total
-//! and Boolean-valued (C's promotions for !/==/!= are harmless in {0,1}).
+//! and Boolean-valued (C's promotions for !/==/!=/&&/|| are harmless in {0,1}).
+//! Lazy &&/|| and negation are admitted only under terminal Bool return
+//! or if conditions, not in local initializers, call arguments or equality operands.
 //! `int main(void)` returns only nonnegative portable signed-int literals.
 //! The result is a DUR source program, not a reconstruction of a C executable.
 use super::genesis_typed::lower;
@@ -68,7 +70,10 @@ fn lex(mut s: &str) -> R<(bool, Vec<Tok<'_>>)> {
                 i += 1;
             }
             Tok::Num(&s[start..i])
-        } else if s[i..].starts_with("==") || s[i..].starts_with("!=") {
+        } else if ["==", "!=", "&&", "||"]
+            .iter()
+            .any(|op| s[i..].starts_with(op))
+        {
             i += 2;
             Tok::Sym(&s[start..i])
         } else if b"(){};,=!".contains(&b) {
@@ -116,6 +121,18 @@ fn safe_name(n: &str) -> bool {
     ]
     .iter()
     .any(|p| n.starts_with(p))
+}
+struct BoolExpr {
+    text: String,
+    lazy: bool,
+}
+impl BoolExpr {
+    fn simple(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            lazy: false,
+        }
+    }
 }
 struct Parser<'a> {
     tokens: Vec<Tok<'a>>,
@@ -171,21 +188,32 @@ impl<'a> Parser<'a> {
             Ok(())
         }
     }
-    fn atom(&mut self, depth: usize) -> R<String> {
+    fn atom(&mut self, depth: usize, allow_lazy: bool) -> R<BoolExpr> {
         Self::bounded(depth)?;
         if self.accept(Tok::Sym("(")) {
-            let e = self.expr(depth + 1)?;
+            let e = if allow_lazy {
+                self.logical_or(depth + 1)?
+            } else {
+                self.equality(depth + 1, false)?
+            };
             self.need(Tok::Sym(")"))?;
-            return Ok(format!("({e})"));
+            return Ok(BoolExpr {
+                text: format!("({})", e.text),
+                lazy: e.lazy,
+            });
         }
         if self.accept(Tok::Sym("!")) {
-            return Ok(format!("!({})", self.atom(depth + 1)?));
+            let e = self.atom(depth + 1, allow_lazy)?;
+            return Ok(BoolExpr {
+                text: format!("!({})", e.text),
+                lazy: e.lazy,
+            });
         }
         if self.stdbool && self.accept(Tok::Name("true")) {
-            return Ok("true".into());
+            return Ok(BoolExpr::simple("true"));
         }
         if self.stdbool && self.accept(Tok::Name("false")) {
-            return Ok("false".into());
+            return Ok(BoolExpr::simple("false"));
         }
         let n = self.name()?;
         if self.accept(Tok::Sym("(")) {
@@ -202,6 +230,8 @@ impl<'a> Parser<'a> {
                     if args.len() >= arity {
                         return Err("typed C import call arity mismatch".into());
                     }
+                    // Call argument expressions never admit && or ||, even
+                    // when the call itself appears in a terminal condition.
                     args.push(self.expr(depth + 1)?);
                     if self.accept(Tok::Sym(")")) {
                         break;
@@ -212,28 +242,70 @@ impl<'a> Parser<'a> {
             if args.len() != arity {
                 return Err("typed C import call arity mismatch".into());
             }
-            return Ok(format!("{n}({})", args.join(", ")));
+            return Ok(BoolExpr::simple(format!("{n}({})", args.join(", "))));
         }
         if !self.vars.contains(n) {
             return Err("typed C import unbound Boolean identifier".into());
         }
-        Ok(n.into())
+        Ok(BoolExpr::simple(n))
     }
-    fn expr(&mut self, depth: usize) -> R<String> {
+    fn equality(&mut self, depth: usize, allow_lazy: bool) -> R<BoolExpr> {
         Self::bounded(depth)?;
-        let lhs = self.atom(depth)?;
+        let lhs = self.atom(depth, allow_lazy)?;
         if matches!(self.peek(), Tok::Sym("==" | "!=")) {
             let Tok::Sym(op) = self.peek() else {
                 unreachable!()
             };
             self.i += 1;
-            let rhs = self.atom(depth + 1)?;
+            let rhs = self.atom(depth + 1, allow_lazy)?;
+            if lhs.lazy || rhs.lazy {
+                return Err("typed C import rejects lazy equality operands".into());
+            }
             if matches!(self.peek(), Tok::Sym("==" | "!=")) {
                 return Err(
                     "typed C import requires parentheses around chained Boolean comparisons".into(),
                 );
             }
-            return Ok(format!("({lhs} {op} {rhs})"));
+            return Ok(BoolExpr::simple(format!(
+                "({} {op} {})",
+                lhs.text, rhs.text
+            )));
+        }
+        Ok(lhs)
+    }
+    fn expr(&mut self, depth: usize) -> R<String> {
+        Ok(self.equality(depth, false)?.text)
+    }
+    // C precedence: prefix !, equality, logical AND, then logical OR.
+    // Explicit parentheses preserve the grouping and evaluation order through
+    // the canonical DUR frontend; no eager bitwise replacement of lazy ops.
+    fn logical_and(&mut self, depth: usize) -> R<BoolExpr> {
+        Self::bounded(depth)?;
+        let mut lhs = self.equality(depth, true)?;
+        let mut count = 0;
+        while self.accept(Tok::Sym("&&")) {
+            count += 1;
+            Self::bounded(depth + count)?;
+            let rhs = self.equality(depth + count, true)?;
+            lhs = BoolExpr {
+                text: format!("({} && {})", lhs.text, rhs.text),
+                lazy: true,
+            };
+        }
+        Ok(lhs)
+    }
+    fn logical_or(&mut self, depth: usize) -> R<BoolExpr> {
+        Self::bounded(depth)?;
+        let mut lhs = self.logical_and(depth)?;
+        let mut count = 0;
+        while self.accept(Tok::Sym("||")) {
+            count += 1;
+            Self::bounded(depth + count)?;
+            let rhs = self.logical_and(depth + count)?;
+            lhs = BoolExpr {
+                text: format!("({} || {})", lhs.text, rhs.text),
+                lazy: true,
+            };
         }
         Ok(lhs)
     }
@@ -260,7 +332,7 @@ impl<'a> Parser<'a> {
             let v = if is_main {
                 self.integer()?
             } else {
-                self.expr(depth)?
+                self.logical_or(depth)?.text
             };
             self.need(Tok::Sym(";"))?;
             writeln!(self.out, "{pad}return {v};").unwrap();
@@ -268,7 +340,7 @@ impl<'a> Parser<'a> {
         }
         self.need(Tok::Name("if"))?;
         self.need(Tok::Sym("("))?;
-        let cond = self.expr(depth)?;
+        let cond = self.logical_or(depth)?.text;
         self.need(Tok::Sym(")"))?;
         self.need(Tok::Sym("{"))?;
         writeln!(self.out, "{pad}if ({cond}) {{").unwrap();

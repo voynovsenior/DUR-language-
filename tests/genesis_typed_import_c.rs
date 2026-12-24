@@ -29,6 +29,15 @@ fn fixtures() -> Vec<(String, i64)> {
         (format!("{HEADER}bool left(bool x){{return x;}} bool right(bool y){{return left(y);}} int main(void){{if(right(!true)==false){{return 99;}}else{{return 0;}}}}"),99),
         (format!("{HEADER}int main(void){{const bool flag=true; if(flag){{return 0;}}else{{return 1;}}}}"),0),
     ]);
+    for a in [false, true] {
+        for b in [false, true] {
+            for c in [false, true] {
+                cases.push((format!("{HEADER}bool gate(bool a,bool b,bool c){{return a || b && c;}} int main(void){{if(gate({a},{b},{c})){{return 42;}}else{{return 7;}}}}"),if a||(b&&c){42}else{7}));
+                cases.push((format!("{HEADER}bool gate(bool a,bool b,bool c){{return !(a || b) && c;}} int main(void){{if(gate({a},{b},{c})){{return 13;}}else{{return 0;}}}}"),if !(a||b)&&c{13}else{0}));
+            }
+        }
+    }
+    cases.push((format!("{HEADER}bool helper(bool x){{return !x;}} bool gate(bool a,bool b){{return a==b && helper(false);}} int main(void){{if(false || gate(true,true) && !false){{return 42;}}else{{return 0;}}}}"),42));
     cases
 }
 #[test]
@@ -88,7 +97,15 @@ fn typed_c_fail_closed_unsafe_or_ambiguous() {
         "bool f(bool x){return x==1;}int main(void){return 0;}",
         "bool f(bool x){return x==true==false;}int main(void){return 0;}",
         "bool f(bool x){return x<true;}int main(void){return 0;}",
-        "bool f(bool x){return x&&true;}int main(void){return 0;}",
+        "bool f(bool x){const bool y=x&&true;return y;}int main(void){return 0;}",
+        "bool f(bool x){return x==(true&&false);}int main(void){return 0;}",
+        "bool f(bool x){return (x||true)!=false;}int main(void){return 0;}",
+        "bool f(bool x){return x;}bool g(bool x){return f(x||false);}int main(void){return 0;}",
+        "bool f(bool x){return x;}int main(void){if(f(true&&false)){return 1;}else{return 0;}}",
+        "bool f(bool x){return x||1;}int main(void){return 0;}",
+        "bool f(bool x){return 0&&x;}int main(void){return 0;}",
+        "bool f(bool x){return x&true;}int main(void){return 0;}",
+        "int main(void){return true||false;}",
         "bool f(bool x){return x|true;}int main(void){return 0;}",
         "bool f(bool x){return x++;}int main(void){return 0;}",
         "bool f(bool x){return (bool)1;}int main(void){return 0;}",
@@ -134,6 +151,7 @@ fn typed_c_native_differential() {
                 "-Wall",
                 "-Wextra",
                 "-Werror",
+                "-Wno-error=parentheses", // Deliberately test C precedence without parens.
                 "-fsanitize=undefined",
             ])
             .arg(&input)
@@ -172,4 +190,40 @@ fn typed_c_native_differential() {
         assert!(result.stderr.is_empty());
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn prior_rendering_exact_and_lazy_branches_skip_calls() {
+    let source=format!("{HEADER}bool flip(bool x){{return !x;}} int main(void){{if(flip(false)){{return 42;}}else{{return 0;}}}}");
+    assert_eq!(import_c(&source).unwrap(),"bool flip(bool x) {\n    return !(x);\n}\nint main() {\n    if (flip(false)) {\n        return 42;\n    } else {\n        return 0;\n    }\n}\n");
+    use durc::next::genesis_typed_vm::{execute, Outcome, Value};
+    for (expr, expected, visits) in [
+        ("false && helper(true)", false, false),
+        ("true || helper(true)", true, false),
+        ("true && helper(true)", false, true),
+        ("false || helper(false)", true, true),
+        ("!(false && helper(true))", true, false),
+    ] {
+        let source=format!("{HEADER}bool helper(bool x){{return !x;}} bool gate(void){{return {expr};}} int main(void){{if(gate()){{return 42;}}else{{return 0;}}}}");
+        let ir = lower(&import_c(&source).unwrap()).unwrap();
+        let report = execute(&ir, "gate", &[], 65536, 4096).unwrap();
+        assert_eq!(
+            report.outcome,
+            Outcome::Value(Value::Bool(expected)),
+            "{expr}"
+        );
+        assert_eq!(
+            report.trace.iter().any(|e| e.function == "helper"),
+            visits,
+            "{expr}"
+        );
+        assert!(ir
+            .functions
+            .iter()
+            .find(|f| f.name == "gate")
+            .unwrap()
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::BranchFalse(_))));
+    }
 }

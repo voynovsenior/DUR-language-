@@ -137,7 +137,7 @@ fn source_conditions_lazy_and_unsupported_types_fail_closed() {
         "bool main(){return true;}",
         "bool bad(bool a,bool b){return a<b;} int main(){return 0;}",
         "bool bad(int a,bool b){return a==b;} int main(){return 0;}",
-        "bool bad(bool a,bool b){return a&&b;} int main(){return 0;}",
+        "bool bad(bool a,bool b){return (a&&b)==true;} int main(){return 0;}",
         "int main(){bool b=true||false;return 0;}",
         "int main(){mut bool b=false;b=true;return 0;}",
         "int main(){if(true){bool b=true;return 1;}else{return 0;}}",

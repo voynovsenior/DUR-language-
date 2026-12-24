@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent L4 truth-table proof for an explicit bounded IR8 Bool leaf."""
+"""Independent L4 exhaustive proof for bounded IR8 Bool functions."""
 import argparse
 import hashlib
 import itertools
@@ -14,10 +14,17 @@ PROFILE = "dur3-l4-ir8-bool-exhaustive-v1"
 SCOPE = ("Selected straight-line Bool function with at most eight Boolean "
          "arguments; all positional inputs, returned Bool only. No source "
          "lowering, resource equivalence, trace, native code or whole-program proof.")
+BRANCH_PROFILE = "dur3-l4-ir8-bool-tree-exhaustive-v2"
+BRANCH_SCOPE = ("Selected canonical terminal Bool tree with at most eight Boolean "
+                "arguments and 16 branch levels; all positional inputs, returned "
+                "Bool only. No source lowering, resource equivalence, trace, "
+                "native code or whole-program proof.")
 MAX_PARAMS = 8
 MAX_OPS = 256
+MAX_BRANCH_DEPTH = 16
 NUMBER = re.compile(r"0|[1-9][0-9]{0,4}")
 ARG = re.compile(r"arg (0|[1-9][0-9]?)")
+BRANCH = re.compile(r"brfalse (0|[1-9][0-9]{0,2})")
 require = sentinel.require
 
 
@@ -26,7 +33,7 @@ def digest(b):
 
 
 def parse(data, selected):
-    """Admit only two canonical functions: selected Bool leaf and zero main."""
+    """Admit only two canonical functions: selected Bool tree and zero main."""
     require(isinstance(data, bytes) and 0 < len(data) <= sentinel.MAX_IR
             and data.endswith(b"\n"), "invalid byte length or final LF")
     require(selected != "main" and sentinel.ir5_name_ok(selected, True),
@@ -68,45 +75,88 @@ def parse(data, selected):
             continue
         require(result == "bool" and rows and rows[-1] == "ret",
                 "requires Bool return and explicit terminal ret")
-        ops, depth = [], 0
-        for row in rows[:-1]:
+        ops = []
+        for row in rows:
             m = ARG.fullmatch(row)
+            b = BRANCH.fullmatch(row)
             if m:
                 n = int(m[1])
                 require(n < len(params), "argument outside signature")
                 ops.append(("arg", n))
-                depth += 1
             elif row in ("bool true", "bool false"):
                 ops.append(("lit", row == "bool true"))
-                depth += 1
-            elif row == "not":
-                require(depth >= 1, "operand stack underflow")
-                ops.append(("not", None))
-            elif row in ("eq", "ne"):
-                require(depth >= 2, "operand stack underflow")
+            elif row in ("not", "eq", "ne", "ret"):
                 ops.append((row, None))
-                depth -= 1
+            elif b:
+                ops.append(("brfalse", int(b[1])))
             else:
-                raise sentinel.Unknown("unsupported instruction in Bool leaf")
-        require(depth == 1, "return stack must contain one Bool")
+                raise sentinel.Unknown("unsupported instruction in Bool tree")
+        validate_tree(ops, 0, len(ops), 0)
         functions[name] = (len(params), ops)
     require(set(functions) == {selected, "main"}, "missing selected function or main")
     return functions[selected]
 
 
+def validate_tree(ops, start, end, depth):
+    """Independently admit a depth-first terminal tree, all paths checked.
+
+    Each expression starts with an empty stack and produces exactly one
+    Bool at a branch or return. A branch partitions the remaining interval
+    into disjoint nonempty terminal subtrees. There is no fallthrough,
+    sharing, backedge, jump across a subtree, or residual stack.
+    """
+    stack_depth = 0
+    for pc in range(start, end):
+        op, value = ops[pc]
+        if op in ("arg", "lit"):
+            stack_depth += 1
+        elif op == "not":
+            require(stack_depth >= 1, "operand stack underflow")
+        elif op in ("eq", "ne"):
+            require(stack_depth >= 2, "operand stack underflow")
+            stack_depth -= 1
+        elif op == "ret":
+            require(pc > start and pc+1 == end and stack_depth == 1,
+                    "invalid terminal return or Bool stack")
+            return
+        elif op == "brfalse":
+            require(depth < MAX_BRANCH_DEPTH and pc > start
+                    and pc+1 < value < end and stack_depth == 1,
+                    "invalid branch tree, depth or Bool stack")
+            validate_tree(ops, pc+1, value, depth+1)
+            validate_tree(ops, value, end, depth+1)
+            return
+        else:
+            raise sentinel.Unknown("unsupported instruction in Bool tree")
+    raise sentinel.Unknown("missing terminal return")
+
+
 def evaluate(ops, args):
     stack = []
-    for op, value in ops:
+    pc = 0
+    # Successful structural validation proves forward progress and finite
+    # execution for every input. An explicit bound also fails closed if
+    # the interpreter is ever called with an invalid internal program.
+    for _ in range(len(ops)):
+        op, value = ops[pc]
         if op == "arg":
             stack.append(args[value])
         elif op == "lit":
             stack.append(value)
         elif op == "not":
             stack.append(not stack.pop())
-        else:
+        elif op in ("eq", "ne"):
             right, left = stack.pop(), stack.pop()
             stack.append(left == right if op == "eq" else left != right)
-    return stack[0]
+        elif op == "brfalse":
+            pc = pc+1 if stack.pop() else value
+            continue
+        elif op == "ret":
+            return stack[0]
+        else:
+            raise sentinel.Unknown("unexpected validated instruction")
+        pc += 1
+    raise sentinel.Unknown("evaluation exceeded structural bound")
 
 
 def compare(before, after, selected):
@@ -120,8 +170,10 @@ def compare(before, after, selected):
         n, lhs = parse(before, selected)
         m, rhs = parse(after, selected)
         require(n == m, "different positional input domains")
-        report.update(arity=n, domain_size=2**n, before_operations=len(lhs)+1,
-                      after_operations=len(rhs)+1, checked_inputs=0)
+        if any(op == "brfalse" for op, _ in lhs+rhs):
+            report.update(profile=BRANCH_PROFILE, scope=BRANCH_SCOPE)
+        report.update(arity=n, domain_size=2**n, before_operations=len(lhs),
+                      after_operations=len(rhs), checked_inputs=0)
         left_table, right_table = bytearray(), bytearray()
         for args in itertools.product((False, True), repeat=n):
             a, b = evaluate(lhs, args), evaluate(rhs, args)

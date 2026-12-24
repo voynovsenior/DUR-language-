@@ -47,7 +47,10 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
                 at += 1;
             }
             continue;
-        } else if matches!(bytes.get(at..at + 2), Some(b"->" | b"==" | b"!=")) {
+        } else if matches!(
+            bytes.get(at..at + 2),
+            Some(b"->" | b"==" | b"!=" | b"&&" | b"||")
+        ) {
             at += 2;
         } else if b"(){}:,;=-!".contains(&ch) {
             at += 1;
@@ -158,36 +161,75 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn expression(&mut self, depth: usize) -> R<String> {
+    // Rust precedence: prefix !, equality, lazy &&, lazy ||. Only
+    // terminal conditions/returns can opt in to a logical tree.
+    // These output strings contain no comments, strings or source-controlled
+    // punctuation except grammar tokens, so lazy token detection is exact.
+    fn has_lazy(expression: &str) -> bool {
+        expression.contains("&&") || expression.contains("||")
+    }
+
+    fn expression(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
         if depth >= MAX_NESTING {
             return Err(self.error("expression nesting limit exceeded"));
         }
-        let lhs = self.prefix(depth)?;
+        let mut lhs = self.logical_and(depth, allow_lazy)?;
+        let mut count = 0;
+        while allow_lazy && self.eat("||") {
+            count += 1;
+            if depth + count >= MAX_NESTING {
+                return Err(self.error("logical chain limit exceeded"));
+            }
+            let rhs = self.logical_and(depth, allow_lazy)?;
+            lhs = format!("({lhs} || {rhs})");
+        }
+        Ok(lhs)
+    }
+
+    fn logical_and(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+        let mut lhs = self.comparison(depth, allow_lazy)?;
+        let mut count = 0;
+        while allow_lazy && self.eat("&&") {
+            count += 1;
+            if depth + count >= MAX_NESTING {
+                return Err(self.error("logical chain limit exceeded"));
+            }
+            let rhs = self.comparison(depth, allow_lazy)?;
+            lhs = format!("({lhs} && {rhs})");
+        }
+        Ok(lhs)
+    }
+
+    fn comparison(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+        let lhs = self.prefix(depth, allow_lazy)?;
         if matches!(self.peek(), "==" | "!=") {
             let op = self.peek();
             self.at += 1;
-            let rhs = self.prefix(depth)?;
+            let rhs = self.prefix(depth, allow_lazy)?;
             if matches!(self.peek(), "==" | "!=") {
                 return Err(self.error("unparenthesized comparison chain unsupported"));
+            }
+            if Self::has_lazy(&lhs) || Self::has_lazy(&rhs) {
+                return Err(self.error("lazy logical expression cannot be a comparison operand"));
             }
             return Ok(format!("({lhs} {op} {rhs})"));
         }
         Ok(lhs)
     }
 
-    fn prefix(&mut self, depth: usize) -> R<String> {
+    fn prefix(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
         if depth >= MAX_NESTING {
             return Err(self.error("expression nesting limit exceeded"));
         }
         if self.eat("!") {
-            let child = self.prefix(depth + 1)?;
+            let child = self.prefix(depth + 1, allow_lazy)?;
             return Ok(format!("(!{child})"));
         }
         if self.eat("-") {
             return self.literal(true).map(|value| format!("({value})"));
         }
         if self.eat("(") {
-            let e = self.expression(depth + 1)?;
+            let e = self.expression(depth + 1, allow_lazy)?;
             self.need(")")?;
             return Ok(format!("({e})"));
         }
@@ -215,7 +257,7 @@ impl<'a> Parser<'a> {
                 if args.len() == 16 {
                     return Err(self.error("too many arguments"));
                 }
-                args.push(self.expression(depth + 1)?);
+                args.push(self.expression(depth + 1, false)?);
                 if self.eat(")") {
                     break;
                 }
@@ -228,34 +270,34 @@ impl<'a> Parser<'a> {
         Ok(format!("{n}({})", args.join(", ")))
     }
 
-    fn result_expr(&mut self) -> R<String> {
+    fn result_expr(&mut self, ret: &str) -> R<String> {
         let explicit = self.eat("return");
-        let value = self.expression(0)?;
+        let value = self.expression(0, ret == "bool")?;
         if explicit {
             self.need(";")?;
         }
         Ok(value)
     }
 
-    fn terminal(&mut self, out: &mut String, depth: usize) -> R<()> {
+    fn terminal(&mut self, out: &mut String, depth: usize, ret: &str) -> R<()> {
         let indent = "    ".repeat(depth + 1);
         if self.eat("if") {
             if depth >= 16 {
                 return Err(self.error("branch depth exceeds 16"));
             }
-            let condition = self.expression(0)?;
+            let condition = self.expression(0, true)?;
             self.need("{")?;
             out.push_str(&format!("{indent}if ({condition}) {{\n"));
-            self.terminal(out, depth + 1)?;
+            self.terminal(out, depth + 1, ret)?;
             self.need("}")?;
             self.need("else")?;
             self.need("{")?;
             out.push_str(&format!("{indent}}} else {{\n"));
-            self.terminal(out, depth + 1)?;
+            self.terminal(out, depth + 1, ret)?;
             self.need("}")?;
             out.push_str(&format!("{indent}}}\n"));
         } else {
-            let e = self.result_expr()?;
+            let e = self.result_expr(ret)?;
             out.push_str(&format!("{indent}return {e};\n"));
         }
         if out.len() > MAX_SOURCE {
@@ -305,14 +347,14 @@ impl<'a> Parser<'a> {
             self.need(":")?;
             let ty = self.ty()?;
             self.need("=")?;
-            let e = self.expression(0)?;
+            let e = self.expression(0, false)?;
             self.need(";")?;
             out.push_str(&format!("    {ty} {local} = {e};\n"));
             if out.len() > MAX_SOURCE {
                 return Err(self.error("translated function exceeds limit"));
             }
         }
-        self.terminal(&mut out, 0)?;
+        self.terminal(&mut out, 0, ret)?;
         self.need("}")?;
         out.push_str("}\n");
         Ok(out)

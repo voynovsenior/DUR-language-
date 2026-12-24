@@ -31,6 +31,7 @@ IR7 = "int shiftleft(int a,int b){return a << b;} int shiftright(int a,int b){re
 LOGICAL = (ROOT/"examples/genesis/logical_demo.dur").read_text(encoding="utf-8")
 BOOL = (ROOT/"examples/genesis/bool_demo.dur").read_text(encoding="utf-8")
 TYPED = (ROOT/"examples/genesis/typed_demo.dur").read_text(encoding="utf-8")
+TYPED_LAZY = (ROOT/"examples/genesis/typed_lazy_demo.dur").read_text(encoding="utf-8")
 DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
 DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
 TYPED_DPM_EXAMPLE = b"bool flip(bool v){return !v;} int test_bool(){if(flip(false)){return 0;}else{return 1;}} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
@@ -113,6 +114,7 @@ def docs(folder,win):
     (folder/"example/logical.dur").write_text(LOGICAL,encoding="utf-8")
     (folder/"example/bool.dur").write_text(BOOL,encoding="utf-8")
     (folder/"example/typed.dur").write_text(TYPED,encoding="utf-8")
+    (folder/"example/typed-lazy.dur").write_text(TYPED_LAZY,encoding="utf-8")
     project=folder/"example/studio-dpm-demo"
     project.mkdir()
     (project/"dur.project").write_bytes(DPM_MANIFEST)
@@ -248,6 +250,12 @@ def compiler_smoke(legacy,genesis,work):
     for language,needle in EXPECTED_TARGETS.items():
         out=run([genesis,"typed","convert",typed,"--to",language],capture_output=True).stdout
         require(b"flip" in out and needle.encode() in out,"typed conversion missing expected output")
+    lazy=work/"typed lazy preview.dur"
+    lazy.write_text(TYPED_LAZY,encoding="utf-8")
+    main=json.loads(run([genesis,"typed","run",lazy],capture_output=True).stdout)
+    skip=json.loads(run([genesis,"typed","run",lazy,"--function","guard","--arg","false","--arg","0"],capture_output=True).stdout)
+    trap=json.loads(run([genesis,"typed","run",lazy,"--function","guard","--arg","true","--arg","0"],capture_output=True).stdout)
+    require(main.get("value")=={"int":"42"} and skip.get("value")=={"bool":False} and trap.get("trap",{}).get("kind")=="division_by_zero","typed lazy return smoke failed")
     project=work/"typed-project"
     run([genesis,"typed","new",project],capture_output=True)
     source=project/"main.dur"
@@ -296,7 +304,7 @@ def smoke_zip(artifact,variant,expected):
         exe,resources=paths(folder,win)
         compilers=compiler_paths(resources,win)
         require(exe.is_file(),"missing packaged application")
-        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL and (folder/"example/bool.dur").read_text(encoding="utf-8")==BOOL and (folder/"example/typed.dur").read_text(encoding="utf-8")==TYPED,
+        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL and (folder/"example/bool.dur").read_text(encoding="utf-8")==BOOL and (folder/"example/typed.dur").read_text(encoding="utf-8")==TYPED and (folder/"example/typed-lazy.dur").read_text(encoding="utf-8")==TYPED_LAZY,
                 "missing preview quick start/example")
         require(json.loads((resources/"app/package.json").read_text(encoding="utf-8"))["productName"]==DISPLAY,
                 "incorrect preview identity")
@@ -360,7 +368,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

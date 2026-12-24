@@ -203,3 +203,30 @@ inventory, independent trust/publisher policy and payloads, 83/83 host
 tests, no real device or install. User added a future own local DUR AI
 model goal; prioritize verified local inference/tensor functionality first,
 not training a large neural network before the language foundations.
+
+## Phase26 — terminal short-circuit Bool return, strict host imports and L4 tree
+
+Six Astra6.2 agents: Core (returned from Mac at user's request), C and
+Rust strict source import, independently checked Bool L4 tree, Trinity
+qualification and DUROS transitions. Root integrated exact typed IR8
+with unchanged wire; terminal Bool returns use lazy branches, parser
+rejects arbitrary nonterminal uses. L4 finite pure Bool terminal tree
+exhaustive domain <=8 args, depth16, ops256, selected return property
+only. Exact local Genesis 3d424851d13f2d55c8bfb8b4e8653960c3b28e102d6eef779702c75f64818cc7.
+164 focused Rust +4 external SDK/native gates separately pass +2 lib,
+strict Clippy. 13,549 named independent acceptance23 checks, 8,944
+positive actual route observations; mutant same 8,944 with 32 expected
+differences, no unexpected. Separate source-only native C/Rust 376
+positive plus376 mutant (32 intended differences), 24 refusals.
+Independent Rust138, C 62 native original/export, LLVM242 host x64 ABI,
+previous acceptance20 2410,21 411,22 177 group assertions+67 extra;
+Sentinel102/102 (no general machine proof). Portable186, extracted159,
+Windows harness217 on Linux, package26, Node62/62, actual sandboxed Linux
+Electron old+new behavior with exact binaries, no native stage26 yet.
+[Evidence](docs/GENESIS-PHASE26-EVIDENCE.md).
+
+Phase25 dedicated qualification [PASS](https://github.com/voynovsenior/DUR-language-/actions/runs/51595540105);
+full exact CI still pending as of checkpoint; do not promote before both.
+DUROS 0.1.12 signed deterministic local package transition dry-run,
+actual added/updated/retired/unchanged, 89/89 host groups, no install,
+removal/device or state update.

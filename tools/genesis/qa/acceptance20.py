@@ -136,7 +136,7 @@ def qualify(binary,reference=None,cc="cc",rustc="rustc",go=None,llvm_bin=None,ba
             for a in values:flags.extend(["--arg",a])
             typed("run",ir,*flags,deny=True);check(True,"refusal",(fn,values))
         # A bare typed comparison/Bool value is legal; scalar truthiness,
-        # mixed equality, Bool-valued lazy operators, and arithmetic on Bool are not.
+        # mixed equality, nonterminal lazy operands, and arithmetic on Bool are not.
         bad_sources=[
             "bool main(){return true;}",
             "int main(bool a){if(a){return 1;}else{return 0;}}",
@@ -144,8 +144,8 @@ def qualify(binary,reference=None,cc="cc",rustc="rustc",go=None,llvm_bin=None,ba
             "int main(){if(1){return 1;}else{return 0;}}",
             "int main(){if(true==1){return 1;}else{return 0;}}",
             "bool f(bool a,bool b){return a<b;} int main(){return 0;}",
-            "bool f(bool a,bool b){return a&&b;} int main(){return 0;}",
-            "bool f(bool a,bool b){return a||b;} int main(){return 0;}",
+            "bool f(bool a,bool b){return (a&&b)==true;} int main(){return 0;}",
+            "bool f(bool a){return a;} bool g(bool a,bool b){return f(a||b);} int main(){return 0;}",
             "int main(){bool a=true&&false;return 0;}",
             "int main(){bool a=1;return 0;}",
             "int main(){int a=true;return a;}",

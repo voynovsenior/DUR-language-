@@ -40,7 +40,7 @@ SENTINEL_PAYLOAD = {
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
            "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs",
-           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", *SENTINEL_PAYLOAD}
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -242,6 +242,10 @@ def smoke(data,target):
             dest=root/f"typed-source-{lang}.dur"
             run("typed","import-source",root/BASE/"import"/f"typed_bool.{suffix}","--from",lang,"--out",dest)
             check(json.loads(run("typed","run",dest,"--function","flip","--arg","false"))["value"]=={"bool":True},f"typed source-only {lang}")
+        lazy=root/BASE/"typed_lazy_demo.dur"
+        check(json.loads(run("typed","run",lazy))["value"]=={"int":"42"},"typed lazy return main")
+        check(json.loads(run("typed","run",lazy,"--function","guard","--arg","false","--arg","0"))["value"]=={"bool":False},"typed lazy return skipped trap")
+        check(json.loads(run("typed","run",lazy,"--function","guard","--arg","true","--arg","0"))["trap"]["kind"]=="division_by_zero","typed lazy return reached trap")
         typed_project=root/"typed-dpm-smoke"
         run("typed","new",typed_project)
         starter=typed_project/"main.dur"

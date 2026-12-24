@@ -289,7 +289,7 @@ def qualify_boolean_checker(binary,checker):
             "before":"bool proof(bool a,bool b){return !(a!=b);} int main(){return 0;}",
             "after":"bool proof(bool a,bool b){return a==b;} int main(){return 0;}",
             "mutant":"bool proof(bool a,bool b){return !a==b;} int main(){return 0;}",
-            "branch":"bool proof(bool a,bool b){if(a){return b;}else{return !b;}} int main(){return 0;}",
+            "branch":"bool proof(bool a,bool b){if(a){return b;}else{return 1/0>0;}} int main(){return 0;}",
         }
         def wire(n):return root/(n+".durir")
         for n,text in samples.items():
@@ -319,7 +319,7 @@ def qualify_boolean_checker(binary,checker):
         check(vm("before",pair)==r["counterexample"]["before"] and vm("mutant",pair)==r["counterexample"]["after"],
               "l4-vm","counterexample reproduces actual VM")
         r=compare("branch",2)
-        check(r["status"]=="UNSUPPORTED","l4-scope","actual compiled branch outside leaf profile")
+        check(r["status"]=="UNSUPPORTED","l4-scope","actual compiled arithmetic branch outside Bool proof profile")
         # A successfully compiled input is removed to exercise unreadable
         # input UNKNOWN rather than confuse it with proof counterexample.
         wire("after").rename(root/"moved.durir")

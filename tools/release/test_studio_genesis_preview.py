@@ -58,6 +58,7 @@ class PreviewPackaging(unittest.TestCase):
                 self.assertEqual((folder/"example/logical.dur").read_text(encoding="utf-8"),p.LOGICAL)
                 self.assertEqual((folder/"example/bool.dur").read_text(encoding="utf-8"),p.BOOL)
                 self.assertEqual((folder/"example/typed.dur").read_text(encoding="utf-8"),p.TYPED)
+                self.assertEqual((folder/"example/typed-lazy.dur").read_text(encoding="utf-8"),p.TYPED_LAZY)
                 self.assertEqual((folder/"example/studio-dpm-demo/main.dur").read_bytes(),p.DPM_EXAMPLE)
                 self.assertEqual((folder/"example/studio-dpm-demo/dur.project").read_bytes(),p.DPM_MANIFEST)
                 self.assertEqual((folder/"example/studio-typed-demo/main.dur").read_bytes(),p.TYPED_DPM_EXAMPLE)

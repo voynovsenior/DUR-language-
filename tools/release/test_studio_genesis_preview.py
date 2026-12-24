@@ -50,6 +50,7 @@ class PreviewPackaging(unittest.TestCase):
                 self.assertNotEqual(app["name"],"dur-studio")
                 self.assertTrue((resources/"app/morph_scheduler.js").is_file())
                 self.assertTrue((resources/"app/execution_panel.js").is_file())
+                self.assertTrue((resources/"app/import_panel.js").is_file())
                 self.assertFalse((resources/"app/test").exists())
                 p.docs(folder,win)
                 self.assertIn("Live Morph",(folder/"START-HERE.txt").read_text(encoding="utf-8"))
@@ -88,7 +89,7 @@ class PreviewPackaging(unittest.TestCase):
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
         for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",0,False),("ok:genesis-go",0,False),("ok:genesis-ir8",1,False),
-                                 ("ok:genesis-ir8",0,False),("ok:genesis-ir8-run",1,False),("ok:genesis-ir8-run",0,False),("ok:genesis-typed-dpm",1,False),("ok:genesis-typed-dpm",0,True)):
+                                 ("ok:genesis-ir8",0,False),("ok:genesis-ir8-run",1,False),("ok:genesis-ir8-run",0,False),("ok:genesis-typed-dpm",1,False),("ok:genesis-typed-dpm",0,False),("ok:genesis-typed-import",1,False),("ok:genesis-typed-import",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):

@@ -1,0 +1,162 @@
+use durc::next::{genesis_typed as ir, genesis_typed_import_go::import_go, genesis_typed_vm as vm};
+
+#[test]
+fn go_boolean_typed_pure_lazy_and_trace() {
+    let source = "package main
+func inv(a bool) bool { return !a }
+func both(a bool,b bool) bool {
+    return a && inv(b)
+}
+func either(a bool,b bool) bool { return a || inv(b); }
+func mix(a bool,b bool,c bool) bool {
+    var v bool = !a == b
+    return v || b && c
+}
+func neg(a bool,b bool) bool { return !(a || inv(b)) }
+func main() int64 {
+    var yes bool = both(true,false)
+    if yes && !false {
+        return -9223372036854775808
+    } else {
+        return 9223372036854775807
+    }
+}
+";
+    let dur = import_go(source).unwrap();
+    let module = ir::lower(&dur).unwrap();
+    assert_eq!(ir::decode(&module.encode()).unwrap(), module);
+    assert_eq!(import_go(source).unwrap(), dur);
+    for a in [false, true] {
+        for b in [false, true] {
+            for (name, expected, evaluate_rhs) in [
+                ("both", a && !b, a),
+                ("either", a || !b, !a),
+                ("neg", !(a || !b), !a),
+            ] {
+                let report = vm::execute(
+                    &module,
+                    name,
+                    &[vm::Value::Bool(a), vm::Value::Bool(b)],
+                    65536,
+                    256,
+                )
+                .unwrap();
+                assert_eq!(
+                    report.outcome,
+                    vm::Outcome::Value(vm::Value::Bool(expected)),
+                    "{name}"
+                );
+                assert_eq!(
+                    report.trace.iter().any(|e| e.function == "inv"),
+                    evaluate_rhs,
+                    "{name}"
+                );
+                if !evaluate_rhs {
+                    assert_eq!(report.fuel_used, 4);
+                }
+            }
+            for c in [false, true] {
+                let report = vm::execute(
+                    &module,
+                    "mix",
+                    &[vm::Value::Bool(a), vm::Value::Bool(b), vm::Value::Bool(c)],
+                    65536,
+                    0,
+                )
+                .unwrap();
+                assert_eq!(
+                    report.outcome,
+                    vm::Outcome::Value(vm::Value::Bool(!a == b || b && c))
+                );
+            }
+        }
+    }
+    assert_eq!(
+        vm::execute(&module, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(i64::MIN))
+    );
+}
+
+#[test]
+fn go_semicolon_insertion_and_boundaries() {
+    for s in [
+        "package main; func main() int64 { return 42; };",
+        "package main\nfunc main() int64 { return 42 }",
+        "package main\r\nfunc main() int64 {\r\nreturn 42\r\n}\r\n",
+        "package main\nfunc cmp(a bool,\nb bool,\n) bool { return a == b }\nfunc main() int64 { if cmp(true,\nfalse,\n) { return -9223372036854775808 } else { return 9223372036854775807 } }",
+        "package main\nfunc f(a bool,b bool) bool { return a &&\nb }\nfunc main() int64 { if f(false,true) {return 1} else {return 2} }",
+        "package main\nfunc f(a bool,b bool,c bool) bool {return (a==b)==c}\nfunc main() int64 {return 0}",
+    ] {
+        assert!(import_go(s).is_ok(), "{s}");
+    }
+    for s in [
+        "package main func main() int64 { return 1 }",
+        "package main\nfunc main()\nint64 {return 1}",
+        "package main\nfunc main() int64\n{return 1}",
+        "package main\nfunc main() int64 {return\n1}",
+        "package main\nfunc main() int64 {if true\n{return 1}else{return 0}}",
+        "package main\nfunc main() int64 {if true{return 1}\nelse{return 0}}",
+        "package main\nfunc f(a bool\n) bool{return a}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{return a\n&& b}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{return a==b}\nfunc main() int64{if f(true,\nfalse\n){return 1}else{return 0}}",
+        "package main\nfunc f() bool{return true} func main() int64{return 0}",
+        "package main\nfunc main() int64{return 1}\n\x0b",
+        "package main\rfunc main() int64{return 1}",
+    ] {
+        assert!(import_go(s).is_err(), "accepted invalid Go {s}");
+    }
+}
+
+#[test]
+fn go_refuses_unsupported_effects_shadowing_types_and_lazy_values() {
+    for s in [
+        "package other\nfunc main() int64{return 0}",
+        "package main\nfunc main(){return}",
+        "package main\nfunc main() bool{return true}",
+        "package main\nfunc f(x int64) bool{return true}\nfunc main() int64{return 0}",
+        "package main\nfunc f(x bool) int64{return 1}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a,b bool) bool{return a&&b}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{var x bool=true;return a}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{var x bool=x;return x}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{var a bool=false;return a}\nfunc main() int64{return 0}",
+        "package main\nfunc f(true bool) bool{return true}\nfunc main() int64{return 0}",
+        "package main\nfunc false(a bool) bool{return a}\nfunc main() int64{return 0}",
+        "package main\nfunc init(a bool) bool{return a}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{return a}\nfunc g(f bool) bool{return f}\nfunc main() int64{return 0}",
+        "package main\nfunc f(g bool) bool{return g}\nfunc g(a bool) bool{return a}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{return f(a)}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{return g(a)}\nfunc g(a bool) bool{return a}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{return !1}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{return a==0}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{var x bool=a&&b;return x}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{return a}\nfunc g(a bool,b bool) bool{return f(a||b)}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{return (a&&b)==true}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{return a==b!=true}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{return a & b}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool,b bool) bool{var x bool=a;x=b;return x}\nfunc main() int64{return 0}",
+        "package main\nfunc f(a bool) bool{println(a);return a}\nfunc main() int64{return 0}",
+        "package main\nimport \"fmt\"\nfunc main() int64{return 0}",
+        "package main\n//go:linkname f x\nfunc main() int64{return 0}",
+        "package main\n/* comment */\nfunc main() int64{return 0}",
+        "package main\nfunc main() int64{return 9223372036854775808}",
+        "package main\nfunc main() int64{return -9223372036854775809}",
+        "package main\nfunc main() int64{return 042}",
+        "package main\nfunc main() int64{return 0x42}",
+        "package main\nfunc main() int64{return 4_2}",
+        "package main\nfunc main() int64{return int64(42)}",
+        "package main\nfunc main() int64{return 1+2}",
+        "package main\nfunc main() int64{return true}",
+        "package main\nfunc main() int64{if 1{return 1}else{return 0}}",
+        "package main\nfunc main() int64{return 0}\nfunc main() int64{return 1}",
+    ] {
+        assert!(import_go(s).is_err(), "accepted {s}");
+    }
+    for op in [" && ", " || "] {
+        let condition = std::iter::repeat_n("true", 17).collect::<Vec<_>>().join(op);
+        let source = format!(
+            "package main\nfunc f() bool{{return {condition}}}\nfunc main() int64{{return 0}}"
+        );
+        assert!(import_go(&source).is_err());
+    }
+    assert!(import_go(&" ".repeat(65537)).is_err());
+}

@@ -256,7 +256,11 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,llvm_bin=None,skip_na
         def run(*args,exe=binary,reject=False):return invoke([exe,*args],root,reject=reject)
         def typed(*args,exe=binary,reject=False):return run('typed',*args,exe=exe,reject=reject)
         baseline=root/'baseline.dur';baseline.write_text('bool f(bool a,bool b){return a&&b;} int main(){return 0;}',encoding='ascii')
-        typed('ir',baseline,exe=reference,reject=True);check(True,'baseline','new feature refused before')
+        oldcaps=json.loads(typed('capabilities',exe=reference))
+        if 'Bool returns only' in oldcaps.get('source',''):
+            check(typed('ir',baseline)==typed('ir',baseline,exe=reference),'baseline','previous lazy return wire unchanged')
+        else:
+            typed('ir',baseline,exe=reference,reject=True);check(True,'baseline','new feature refused before')
         # Preserve actual old wire on IR1--7 and typed IR8 that already admitted
         # scalar Bool returns and terminal lazy conditions. Compare exact CLI bytes.
         old_programs=[

@@ -52,6 +52,9 @@ pub mod genesis_typed_morph;
 pub mod genesis_typed_morph_import;
 pub mod genesis_typed_import_c;
 pub mod genesis_typed_import_rust;
+pub mod genesis_typed_import_python;
+pub mod genesis_typed_import_go;
+mod genesis_typed_specialize;
 pub mod genesis_typed_llvm;
 
 use diagnostics::{Failure, Stage};

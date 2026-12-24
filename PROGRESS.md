@@ -230,3 +230,34 @@ full exact CI still pending as of checkpoint; do not promote before both.
 DUROS 0.1.12 signed deterministic local package transition dry-run,
 actual added/updated/retired/unchanged, 89/89 host groups, no install,
 removal/device or state update.
+
+## Phase27 — typed specialization, Python/Go source imports, live Studio import
+
+Phase25 [full frontend](https://github.com/voynovsenior/DUR-language-/actions/runs/51595539987)
+745 tests passed, zero failed + four explicit external gates;
+phase26 [full frontend](https://github.com/voynovsenior/DUR-language-/actions/runs/51596847733)
+751 passed + four external gates, both dedicated passed. Both primary and
+Windows development refs advanced sequentially to 2c7fe10. Stage26 native
+Apple Silicon [actual Studio ZIP](https://github.com/voynovsenior/DUR-language-/actions/runs/51596847777/artifacts/17772462774)
+passed 62 Node and19 extracted checks. Windows Stage25/26 DPM UI test
+failed; stage27 adjusts test fixture async realpath and diagnostics only;
+no weakening of production guard. Native Windows rerun required.
+
+Six Astra6.2 agents: Python/Go source-only import, Studio import + exact
+Windows fixture correction, independent differential, generic independent
+audit, DUROS integrity. Root added typed single explicit Bool/i64 generic
+specialization and integrated. Exact local Genesis SHA
+81918a725209992f92b7b5edc42bb0374fe1b1d277617ceb36ceb51b6406247d:
+174 focused Rust +5 external gates actual pass +2 lib tests, strict Clippy.
+Independent acceptance24 784 positive actual observations, mutant64
+expected no unexpected,100 clean refusals,246 assertions; extra actual
+Go151, Python46 executions, generic original/native C/Rust/VM42.
+Prior acceptance20 2410,21 411,22 177 +67 extra,23 regression13,539
+(skip-native old exporter lane), Sentinel102. Portable190, extracted163,
+Windows harness221 Linux, package26, Node72/72 real sandboxed Linux GUI
+marker ok:genesis-typed-import, 8 real source/metadata imported VM42.
+[Evidence](docs/GENESIS-PHASE27-EVIDENCE.md).
+No full general generics, unsafe/ arbitrary source imports, machine proof,
+or Stable; native exact stage27 pending. DUROS 0.1.13 now records verified
+package transition in existing integrity journal with independent pinned
+plan, CAS head and checkpoint distinction; 95/95 host. No device action.

@@ -38,6 +38,7 @@ PAYLOAD = (
     "examples/genesis/generic_demo.dur",
     "examples/genesis/typed_demo.dur",
     "examples/genesis/typed_lazy_demo.dur",
+    "examples/genesis/typed_generic_demo.dur",
     "examples/genesis/branch_demo.dur",
     "examples/genesis/calls_demo.dur",
     "examples/genesis/divrem_demo.dur",
@@ -50,6 +51,8 @@ PAYLOAD = (
     "examples/genesis/import/literal_shift.py",
     "examples/genesis/import/typed_bool.c",
     "examples/genesis/import/typed_bool.rs",
+    "examples/genesis/import/typed_bool.py",
+    "examples/genesis/import/typed_bool.go",
     "tools/genesis/time_machine.py",
 )
 MAX_BINARY = 128 * 1024 * 1024

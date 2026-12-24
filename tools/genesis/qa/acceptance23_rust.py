@@ -30,7 +30,10 @@ fn main()->i64{cond(false,true,true)}
  grid=list(itertools.product([False,True],repeat=3))
  p=d/'fragment.rs';p.write_text(src)
  # Prior source-only grammar rejects lazy syntax, no false assumption of prior support.
- call(BASE,'typed','import-source',p,'--from','rust',ok=False);count+=1
+ if 'Bool returns only' in json.loads(call(BASE,'typed','capabilities')).get('source',''):
+  assert call(BASE,'typed','import-source',p,'--from','rust')==call(DUR,'typed','import-source',p,'--from','rust');count+=1
+ else:
+  call(BASE,'typed','import-source',p,'--from','rust',ok=False);count+=1
  dur=d/'fragment.dur';dur.write_text(call(DUR,'typed','import-source',p,'--from','rust'))
  native=d/'host.rs';native.write_text(src.replace('fn main()', 'fn fragment_main()')+'\nfn main(){\n'+''.join('println!("{}",'+f+'('+','.join(str(a).lower() for a in args)+'));\n' for f in fnames for args in grid)+'assert_eq!(fragment_main(),42);\n}')
  exe=d/'host';call(RUST,'--edition=2024',native,'-o',exe)

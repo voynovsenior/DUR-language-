@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -17,11 +17,11 @@ const bin = (!distributed && process.env.DUR_COMPILER_PATH) ||
 const genesisBin = (!distributed && process.env.DUR_GENESIS_PATH) ||
   path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur-genesis.exe' : 'dur-genesis');
 const docs = new Map(), projectFiles = new Map();
-let win, root = null, busy = false, morphBusy = false, dirty = false;
+let win, root = null, busy = false, morphBusy = false, importBusy = false, dirty = false;
 let dirtyVersion = 0, testSelection = null, testPicking = false, testBusy = false;
 // Never populated in normal operation; smoke creates only its own pinned
 // temporary fixtures internally. No environment or renderer path override.
-let smokeSelections = null;
+let smokeSelections = null, smokeImportSelections = null;
 function remember(file, content) {
   for (const [id, value] of docs) if (value.file === file) { return {id,name:path.basename(file),content}; }
   const id = randomUUID();
@@ -154,7 +154,7 @@ function projectDiagnostic(stderr) {
 handle('pickTestProject', async (...args) => {
   const profile=projectProfile(args);
   const tagged=result=>args.length?{...result,profile}:result;
-  if (testBusy || testPicking) throw Error('Дождись завершения текущего действия.');
+  if (testBusy || testPicking || importBusy) throw Error('Дождись завершения текущего действия.');
   testPicking = true;
   testSelection = null; // cancellation, error and prior selection cannot leak stale state
   try {
@@ -177,7 +177,7 @@ handle('testProject', async (...args) => {
   const profile=projectProfile(args);
   const tagged=result=>args.length?{...result,profile}:result;
   const failed=msg=>tagged(testError(msg));
-  if (testPicking || testBusy || busy || morphBusy)
+  if (testPicking || testBusy || busy || morphBusy || importBusy)
     return failed('Компилятор или выбор папки уже работает.');
   if (dirty) return failed('Сначала сохрани или закрой изменённый буфер; тесты читают файлы с диска.');
   const selected = testSelection;
@@ -221,7 +221,7 @@ handle('execute', async (...args) => {
   if (!['check','run'].includes(mode)||!['legacy','typed'].includes(profile))
     throw Error('Неизвестная команда или профиль.');
   validateText(content);
-  if(busy || testBusy)throw Error('Компилятор уже запущен.');
+  if(busy || testBusy || importBusy)throw Error('Компилятор уже запущен.');
   busy=true;
   try {
     if(profile==='typed') {
@@ -233,7 +233,7 @@ handle('execute', async (...args) => {
   } finally {busy=false;}
 });
 handle('morphPreview', async (target, content) => {
-  if (morphBusy || testBusy) throw Error('Компилятор уже работает.');
+  if (morphBusy || testBusy || importBusy) throw Error('Компилятор уже работает.');
   morphBusy = true;
   try {
     // Older Studio packages contain only the historical bytecode CLI.
@@ -241,6 +241,40 @@ handle('morphPreview', async (target, content) => {
       return {ok:false, stdout:'', stderr:'DUR Genesis не установлен в этой сборке Studio.', elapsed:0};
     return await morphPreview(genesisBin,target,content);
   } finally { morphBusy=false; }
+});
+// No renderer-chosen path or args: the only inputs are two exact enums.
+// Each file must be picked through a native dialog, and then is read as a
+// bounded immutable snapshot. The user explicitly initiated this one import;
+// canceling either dialog prevents the subprocess entirely.
+handle('importTypedFiles',async (...args)=>{
+  if(args.length!==2)throw Error('Недопустимые аргументы импорта.');
+  const [mode,language]=args, choice=importChoice(mode,language);
+  const started=Date.now();
+  const result=(status,stderr='')=>({ok:false,status,mode,language,stdout:'',stderr,elapsed:Date.now()-started});
+  if(busy||morphBusy||testBusy||testPicking||importBusy)return result('error','Компилятор или выбор файла уже работает.');
+  importBusy=true;
+  try {
+    if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())
+      return result('error','DUR Genesis не установлен в этой сборке Studio.');
+    async function choose(extension,name,limit) {
+      const picked=smokeImportSelections!==null
+        ? (smokeImportSelections.shift()||{canceled:true,filePaths:[]})
+        : await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name,extensions:[extension]}]});
+      if(picked.canceled)return null;
+      if(!Array.isArray(picked.filePaths)||picked.filePaths.length!==1)
+        throw Error('Некорректный выбор файла.');
+      return readImportSnapshot(picked.filePaths[0],extension,limit);
+    }
+    const source=await choose(choice.extension,'Исходный файл '+language,choice.sourceLimit);
+    if(source===null)return result('cancelled');
+    let ir=null;
+    if(mode==='metadata'){
+      ir=await choose('durir','Канонический IR8',IMPORT_IR_LIMIT);
+      if(ir===null)return result('cancelled');
+    }
+    return await importTyped(genesisBin,mode,language,source,ir);
+  }catch{return result('error','Не удалось прочитать или импортировать выбранный текстовый файл.');}
+  finally{importBusy=false;}
 });
 async function writeSmokeResult(value) {
   const marker = process.env.DUR_STUDIO_SMOKE_RESULT;
@@ -374,6 +408,82 @@ async function smokeDpm() {
     testSelection=null;
     await fs.rm(temp,{recursive:true,force:true});
   }
+}
+// Trusted smoke fixture queue is populated only in this test launch; real
+// import never accepts a renderer path or synthetic file selector. Target
+// export comes from the actual bundled compiler; the matching IR is pinned.
+async function smokeTypedImport() {
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-import-smoke-'));
+  const original=[];
+  const source='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}else{return 0;}}\n';
+  const ir='DURIR 8 i64-bool-checked\nfn flip 25 27 bool b:bool\narg 0\nnot\nret\nend\nfn main 44 81 i64\nbool false\ncall 0\nbrfalse 5\nconst 42\nret\nconst 0\nret\nend\n';
+  const inputs=[
+    ['c','c','int main(void){return 42;}\n'],
+    ['rust','rs','fn main()->i64 { 42i64 }\n'],
+    ['python','py','def main() -> int:\n    return 42\n'],
+    ['go','go','package main\nfunc main() int64 { return 42; }\n'],
+  ];
+  async function put(name,text){
+    const target=path.join(temp,name);
+    await fs.writeFile(target,text,{flag:'wx',mode:0o600});
+    original.push([target,text]);return target;
+  }
+  const picked=filename=>({canceled:false,filePaths:[filename]});
+  const cancelled={canceled:true,filePaths:[]};
+  try{
+    const sidecar=await put('exact.durir',ir),queue=[],metadata=[];
+    for(const [language,extension,text] of inputs)queue.push(picked(await put('native.'+extension,text)));
+    for(const [language,extension] of inputs){
+      const exported=await morphPreview(genesisBin,'typed:'+language,source);
+      if(!exported.ok)throw Error('Typed export fixture failed');
+      const target=await put('exact.'+extension,exported.stdout);
+      metadata.push([target,exported.stdout]);queue.push(picked(target),picked(sidecar));
+    }
+    const altered=await put('altered.c',metadata[0][1]+'\n');
+    queue.push(picked(altered),picked(sidecar),picked(metadata[0][0]),cancelled,cancelled);
+    smokeImportSelections=queue;
+    const recovered=await win.webContents.executeJavaScript(`(async()=>{
+      const toggle=document.querySelector('#importToggle'),panel=document.querySelector('#importPanel');
+      const mode=document.querySelector('#importMode'),lang=document.querySelector('#importLanguage'),start=document.querySelector('#importStart');
+      const status=document.querySelector('#importStatus'),code=document.querySelector('#importCode'),editor=document.querySelector('#source');
+      const snapshot=editor.value,tabs=document.querySelector('#tabs').textContent,values=[];
+      if(!toggle||!panel||!mode||!lang||!start||!status||!code)throw Error('Import panel missing');
+      const choose=(control,value)=>{control.value=value;control.dispatchEvent(new Event('change',{bubbles:true}));};
+      async function run(expected){
+        start.click();
+        for(let i=0;i<200&&start.disabled;i++)await new Promise(resolve=>setTimeout(resolve,100));
+        if(start.disabled||status.className!==expected)throw Error('Import result mismatch: '+status.textContent);
+        if(expected==='ok'){
+          if(!code.textContent.includes('main')||!code.textContent.includes('42'))throw Error('Recovered source missing');
+          values.push(code.textContent);
+        }else if(code.textContent)throw Error('Import refusal/cancel retained source');
+        if(editor.value!==snapshot||document.querySelector('#tabs').textContent!==tabs)
+          throw Error('Import modified editor or tabs');
+      }
+      toggle.click();if(panel.hidden)throw Error('Import did not open');
+      choose(mode,'source');
+      for(const value of ['c','rust','python','go']){choose(lang,value);await run('ok');}
+      choose(mode,'metadata');
+      for(const value of ['c','rust','python','go']){choose(lang,value);await run('ok');}
+      choose(lang,'c');await run('error');
+      if(!status.textContent.includes('не совпадает'))throw Error('Metadata mismatch not reported');
+      await run('');if(!status.textContent.includes('отменён'))throw Error('Metadata cancel not reported');
+      await run('');if(!status.textContent.includes('отменён'))throw Error('Source cancel not reported');
+      toggle.click();if(!panel.hidden||code.textContent)throw Error('Import close did not clear output');
+      return values;
+    })()`);
+    if(!Array.isArray(recovered)||recovered.length!==8||smokeImportSelections.length!==0)
+      throw Error('Import smoke picker sequence incomplete');
+    // Independently validate the read-only rendered output, not an automatic
+    // feature: normal import never invokes a run or check command on input.
+    for(const text of recovered){
+      const run=await executeTyped(genesisBin,'run',text);
+      if(!run.ok||run.value?.int!=='42')throw Error('Recovered DUR smoke VM mismatch');
+    }
+    for(const [file,text] of original)
+      if(await fs.readFile(file,'utf8')!==text)throw Error('Import modified input');
+    if((await fs.readdir(temp)).length!==original.length)throw Error('Import added files');
+  }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
 let phase = 'ready';
 const notes = [];
@@ -536,8 +646,9 @@ app.whenReady().then(async()=>{
         phase = 'exercise DPM project picker + passing/failing test reports';
         await smokeDpm();
       }
+      if(hasGenesis){phase='exercise explicit Typed Morph source and metadata import';await smokeTypedImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-dpm' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-import' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

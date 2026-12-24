@@ -59,3 +59,16 @@ project writes; stale results, cancellation and cross-profile lock mismatch
 are rejected. Preview includes two genuinely locked 2/2 demos with
 appropriate profile selectors. Native package requires marker
 `ok:genesis-typed-dpm`. Typed source import is currently CLI only.
+
+### Phase27: explicit Typed Import
+
+A separate read-only panel allows either bounded typed source-only import
+(C/Rust/Python/Go) or the exact unchanged generated source plus canonical
+IR8 sidecar. Native file dialogs choose the paths independently; no renderer
+path authority, no interpreter execution, no editor overwrite, no fallback.
+Input is snapshotted from bounded regular files, source <=64 KiB, metadata
+target <=2 MiB in Studio, sidecar <=256 KiB, output <=64 KiB, fixed CLI and
+timeout. Closing/cancelling invalidates stale results. Native packager now
+requires marker `ok:genesis-typed-import`. A Windows independent DPM test
+fixture uses async canonical path just like the main/core; no production
+path guard was loosened. Native rerun required.

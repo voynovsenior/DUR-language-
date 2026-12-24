@@ -74,6 +74,98 @@ async function morphPreview(binary, target, text) {
       stderr: result.stderr.slice(0, 4096), elapsed: Date.now() - started };
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
+// Import is a separate read-only typed action. Input snapshots originate in
+// a native chooser controlled by main; never execute selected source files.
+const IMPORT_LANGUAGES = new Map([['c','c'],['rust','rs'],['python','py'],['go','go']]);
+const IMPORT_TARGET_LIMIT = 2 * 1024 * 1024;
+const IMPORT_IR_LIMIT = 262144;
+function importChoice(mode,language) {
+  if (!['source','metadata'].includes(mode)||!IMPORT_LANGUAGES.has(language))
+    throw Error('Неизвестный режим или язык импорта.');
+  return {mode,language,extension:IMPORT_LANGUAGES.get(language),
+    sourceLimit:mode==='metadata'?IMPORT_TARGET_LIMIT:LIMIT};
+}
+function validImportBytes(bytes,limit) {
+  if (!Buffer.isBuffer(bytes)||bytes.length===0||bytes.length>limit)
+    throw Error('Файл импорта пуст или превышает ограничение размера.');
+  // Check UTF-8 without changing any bytes; exact metadata verification
+  // must see the original target bytes including line endings or BOM.
+  new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+  if (bytes.includes(0)) throw Error('Нужен текстовый файл.');
+}
+async function readImportSnapshot(filename, extension, limit) {
+  if (typeof filename!=='string'||!path.isAbsolute(filename)||
+      path.extname(filename).toLowerCase()!=='.'+extension||
+      ![LIMIT,IMPORT_TARGET_LIMIT,IMPORT_IR_LIMIT].includes(limit))
+    throw Error('Неподходящий файл импорта.');
+  const before=await fs.lstat(filename,{bigint:true});
+  if (!before.isFile()||before.size<1n||before.size>BigInt(limit))
+    throw Error('Нужен обычный текстовый файл допустимого размера.');
+  const canonical=await fs.realpath(filename);
+  const c=require('node:fs').constants;
+  const handle=await fs.open(canonical,c.O_RDONLY|(c.O_NOFOLLOW||0)|(c.O_NONBLOCK||0));
+  try {
+    const stat=await handle.stat({bigint:true});
+    if(!stat.isFile()||stat.dev!==before.dev||stat.ino!==before.ino||stat.size!==before.size)
+      throw Error('Выбранный файл изменился.');
+    const buffer=Buffer.alloc(Number(before.size)+1);
+    let offset=0;
+    while(offset<buffer.length){
+      const {bytesRead}=await handle.read(buffer,offset,buffer.length-offset,offset);
+      if(!bytesRead)break;offset+=bytesRead;
+    }
+    const after=await handle.stat({bigint:true});
+    const named=await fs.lstat(filename,{bigint:true});
+    if(offset!==Number(before.size)||after.size!==stat.size||after.mtimeNs!==stat.mtimeNs||
+       after.ctimeNs!==stat.ctimeNs||!named.isFile()||named.dev!==stat.dev||named.ino!==stat.ino||
+       named.size!==stat.size||named.mtimeNs!==stat.mtimeNs||named.ctimeNs!==stat.ctimeNs)
+      throw Error('Выбранный файл изменился.');
+    const data=buffer.subarray(0,offset);
+    validImportBytes(data,limit);
+    return data;
+  } finally {await handle.close();}
+}
+function importRefusal(message) {
+  const err=typeof message==='string'?message:'';
+  if(err.includes('target differs at byte'))return 'Экспорт не совпадает с IR8. Выбери неизменённый экспорт и соответствующий .durir.';
+  if(err.includes('invalid canonical IR8 sidecar'))return 'Некорректный канонический IR8 .durir.';
+  return 'Исходник не поддерживается выбранным ограниченным Typed Morph. Другой режим автоматически не используется.';
+}
+async function importTyped(binary,mode,language,source,ir=null) {
+  const choice=importChoice(mode,language);
+  validImportBytes(source,choice.sourceLimit);
+  if(mode==='metadata')validImportBytes(ir,IMPORT_IR_LIMIT);
+  else if(ir!==null)throw Error('Для импорта без метаданных IR8 не требуется.');
+  const started=Date.now();
+  const fail=(stderr)=>({ok:false,status:'error',mode,language,stdout:'',stderr,elapsed:Date.now()-started});
+  if(typeof binary!=='string'||!binary)return fail('DUR Genesis недоступен.');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dur-typed-import-'));
+  try {
+    const target=path.join(dir,'source.'+choice.extension),sidecar=path.join(dir,'source.durir');
+    await fs.writeFile(target,source,{flag:'wx',mode:0o600});
+    if(mode==='metadata')await fs.writeFile(sidecar,ir,{flag:'wx',mode:0o600});
+    const args=mode==='metadata'
+      ?['typed','import',target,'--from',language,'--ir',sidecar]
+      :['typed','import-source',target,'--from',language];
+    return await new Promise(resolve=>execFile(path.resolve(binary),args,{
+      cwd:dir,timeout:10000,maxBuffer:128*1024,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>{
+      if(error&&(error.code!==1||error.killed||error.signal))
+        return resolve(fail('Импорт прерван или недоступен.'));
+      try {
+        const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+        const err=decoder.decode(stderr);
+        if(error)return resolve(fail(importRefusal(err)));
+        if(err!=='')return resolve(fail('Некорректный ответ импорта.'));
+        validImportBytes(stdout,LIMIT);
+        const text=decoder.decode(stdout);
+        if(!text.trim())return resolve(fail('Пустой результат импорта.'));
+        return resolve({ok:true,status:'imported',mode,language,stdout:text,stderr:'',elapsed:Date.now()-started});
+      }catch{return resolve(fail('Некорректный или слишком большой результат импорта.'));}
+    }));
+  } finally {await fs.rm(dir,{recursive:true,force:true});}
+}
+
 const TEST_REPORT_LIMIT = 128 * 1024;
 const TEST_COUNT_LIMIT = 32;
 const TEST_FUEL = 65536;
@@ -326,4 +418,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT };

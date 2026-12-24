@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>DUR Studio</title>
-<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="dpm_panel.js"></script><script defer src="execution_panel.js"></script><script defer src="renderer.js"></script></head>
+<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="dpm_panel.js"></script><script defer src="execution_panel.js"></script><script defer src="import_panel.js"></script><script defer src="renderer.js"></script></head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="i-tree" viewBox="0 0 24 24"><path d="M4 5h6l2 3h8v11H4z"/></symbol>
@@ -18,6 +18,7 @@
 <div class="brand"><span class="mark">D<span>/</span></span><b>DUR <em>Studio</em></b></div>
 <span class="modeTag">WORKBENCH</span><div class="grow"></div>
 <button id="morphToggle" aria-expanded="false" aria-controls="morphPanel" title="Открыть Live Morph — ограниченный экспорт Genesis"><svg><use href="#i-code"/></svg>Live Morph</button>
+<button id="importToggle" aria-expanded="false" aria-controls="importPanel" title="Явный импорт Typed Morph"><svg><use href="#i-file"/></svg>Morph · импорт</button>
 <button id="dpmToggle" aria-expanded="false" aria-controls="dpmPanel" title="Тесты локального проекта DPM"><svg><use href="#i-check"/></svg>DPM · тесты</button>
 <div class="execution-profile"><label for="executionProfile">Режим</label><select id="executionProfile" title="Выбор компилятора для проверки и запуска. Без автоматического переключения."><option value="legacy" selected>DUR · обычный</option><option value="typed">Genesis · IR8 Bool</option></select></div>
 <button id="check" title="Проверить в выбранном режиме"><svg><use href="#i-check"/></svg>Проверить</button>
@@ -54,6 +55,16 @@
 </div>
 <div id="dpmStatus" role="status" aria-live="polite">Выбери папку проекта DPM с готовым lock-файлом.</div>
 <div id="dpmResults" role="list" aria-label="Результаты тестов"></div>
+</section>
+<section id="importPanel" hidden aria-label="Typed Morph импорт" aria-busy="false">
+<div class="morphHead"><strong>TYPED MORPH · ИМПОРТ</strong><span>Только чтение</span></div>
+<div class="import-controls">
+<label for="importMode">Режим</label><select id="importMode"><option value="source">Исходник (ограниченный)</option><option value="metadata">Точный экспорт + IR8</option></select>
+<label for="importLanguage">Язык</label><select id="importLanguage"><option value="c">C11</option><option value="rust">Rust</option><option value="python">Python 3</option><option value="go">Go</option></select>
+<button id="importStart" class="primary" disabled>Выбрать файлы и импортировать</button>
+</div>
+<p id="importHint"></p><div id="importStatus" role="status" aria-live="polite"></div>
+<pre id="importCode" tabindex="0" aria-label="Восстановленный DUR — только чтение"></pre>
 </section></div>
 <section class="output"><div class="outhead"><div class="outlabel"><svg><use href="#i-console"/></svg>Консоль</div><span id="task">ОЖИДАНИЕ</span><div class="grow"></div><button id="clear" class="quiet" title="Очистить консоль">Очистить</button></div>
 <div class="outbody" id="console" role="log" aria-live="polite"></div></section>

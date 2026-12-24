@@ -1,0 +1,50 @@
+'use strict';
+// Recovered source is a read-only text preview. Never pass it to the active
+// editor, build/run path, clipboard, or file writer implicitly.
+(function(root){
+  const LANGS=['c','rust','python','go'],MODES=['source','metadata'];
+  function createImportPanel({api,panel,toggle,mode,language,start,status,output,hint}){
+    let visible=false,busy=false,revision=0;
+    function setStatus(text,cls=''){status.textContent=text;status.className=cls;}
+    function clear(){output.textContent='';}
+    function sync(){
+      panel.hidden=!visible;panel.setAttribute('aria-busy',String(busy));
+      toggle.setAttribute('aria-expanded',String(visible));
+      start.disabled=mode.disabled=language.disabled=!visible||busy;
+      hint.textContent=mode.value==='metadata'
+        ?'Неизменённый экспорт до 2 МиБ и соответствующий .durir до 256 КиБ.'
+        :'Поддерживаемое подмножество исходного языка, файл до 64 КиБ.';
+    }
+    function open(){visible=true;revision++;clear();setStatus('Выбери режим и язык.');sync();}
+    function close(){visible=false;revision++;clear();setStatus('');sync();}
+    function changed(){revision++;clear();setStatus('Выбери файлы заново.');sync();}
+    async function run(){
+      if(!visible||busy)return;
+      const selectedMode=mode.value,selectedLanguage=language.value;
+      if(!MODES.includes(selectedMode)||!LANGS.includes(selectedLanguage)){
+        clear();setStatus('Недопустимый режим или язык.','error');return;
+      }
+      const ticket=++revision;busy=true;clear();
+      setStatus('Выбор файлов и локальный импорт…');sync();
+      try{
+        const r=await api.importTypedFiles(selectedMode,selectedLanguage);
+        if(!visible||ticket!==revision)return;
+        if(!r||r.mode!==selectedMode||r.language!==selectedLanguage||typeof r.ok!=='boolean'||
+          typeof r.stdout!=='string'||typeof r.stderr!=='string'||
+          !Number.isFinite(r.elapsed)||r.elapsed<0||
+          (r.ok?(r.status!=='imported'||!r.stdout.trim()||r.stderr!==''||
+            new TextEncoder().encode(r.stdout).length>65536):
+            (!['error','cancelled'].includes(r.status)||r.stdout!=='')))
+          throw Error('Некорректный результат импорта.');
+        if(r.ok){output.textContent=r.stdout;setStatus('Импорт готов · только чтение · '+r.elapsed+' мс','ok');}
+        else if(r.status==='cancelled')setStatus('Выбор отменён.');
+        else setStatus(r.stderr.slice(0,512)||'Импорт недоступен.','error');
+      }catch{if(visible&&ticket===revision){clear();setStatus('Импорт не выполнен.','error');}}
+      finally{busy=false;sync();}
+    }
+    mode.onchange=language.onchange=changed;start.onclick=run;sync();
+    return {open,close,run};
+  }
+  if(typeof module==='object'&&module.exports)module.exports={createImportPanel};
+  else root.createImportPanel=createImportPanel;
+})(typeof window==='object'?window:globalThis);

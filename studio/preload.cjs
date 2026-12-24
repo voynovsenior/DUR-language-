@@ -16,4 +16,9 @@ for (const name of ['pickTestProject','testProject'])
       throw Error('Недопустимый профиль проекта.');
     return ipcRenderer.invoke('dur:' + name,...args);
   };
+api.importTypedFiles=(...args)=>{
+  if(args.length!==2||!['source','metadata'].includes(args[0])||!['c','rust','python','go'].includes(args[1]))
+    throw Error('Недопустимые аргументы импорта.');
+  return ipcRenderer.invoke('dur:importTypedFiles',...args);
+};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

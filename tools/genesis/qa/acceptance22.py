@@ -283,7 +283,7 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False):
             check(True,'baseline','typed import-source unavailable')
             return {'counts':dict(counts),'routes':routes,'binary_sha256':sha(binary.read_bytes()),'proof':False}
         caps=json.loads(typed('capabilities'))
-        check(caps.get('source_import') is True and caps.get('source_import_languages')==['c','rust'] and caps.get('machine_certification') is False,'boundary','restricted typed source import capabilities, no certificate')
+        check(caps.get('source_import') is True and caps.get('source_import_languages')==['c','rust','python','go'] and caps.get('machine_certification') is False,'boundary','restricted typed source import capabilities, no certificate')
         baseline_caps=json.loads(typed('capabilities',exe=reference)) if reference else None
         if baseline_caps is not None:
             check(baseline_caps.get('source_import') in (True,False),'boundary','explicit baseline typed source importer capability')
@@ -352,8 +352,8 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False):
         sample=root/'typed.c';sample.write_text(C_BOOL,encoding='ascii')
         call('import-source',sample,'--from','c',reject=True)
         check(True,'boundary','legacy importer cannot reinterpret typed Bool')
-        typed('import-source',sample,'--from','python',reject=True)
-        check(True,'boundary','unsupported typed Python source import')
+        typed('import-source',sample,'--from','java',reject=True)
+        check(True,'boundary','unsupported typed Java source import')
     return {'counts':dict(counts),'routes':routes,'binary_sha256':sha(binary.read_bytes()),
             'reference_sha256':sha(reference.read_bytes()) if reference else None,'proof':False}
 

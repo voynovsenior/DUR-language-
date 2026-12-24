@@ -1,0 +1,149 @@
+#![forbid(unsafe_code)]
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
+use durc::next::{
+    genesis_typed::{decode, lower, Op},
+    genesis_typed_import_python::import_python,
+    genesis_typed_vm::{execute, Outcome, Value},
+};
+use std::{fs, process::Command};
+fn fixtures() -> Vec<(String, i64)> {
+    let mut cases = Vec::new();
+    let py = |v: bool| if v { "True" } else { "False" };
+    for a in [false, true] {
+        for b in [false, true] {
+            for c in [false, true] {
+                let (sa, sb, sc) = (py(a), py(b), py(c));
+                cases.push((format!("def gate(a: bool, b: bool, c: bool) -> bool:\n    return not a == b or b and c\ndef main() -> int:\n    if gate({sa}, {sb}, {sc}):\n        return 42\n    else:\n        return 7\n"),if a!=b||(b&&c){42}else{7}));
+                cases.push((format!("def gate(a: bool, b: bool, c: bool) -> bool:\n    return not (a or b) and c\ndef main() -> int:\n    if gate({sa}, {sb}, {sc}):\n        return 13\n    else:\n        return 0\n"),if !(a||b)&&c{13}else{0}));
+            }
+        }
+    }
+    cases.extend([
+        ("def flip(x: bool) -> bool:\n    return not x\ndef both(x: bool, y: bool) -> bool:\n    flag: bool = flip(x) != y\n    return flag\ndef main() -> int:\n    if both(True, True):\n        return 9223372036854775807\n    else:\n        return -9223372036854775808\n".to_owned(),i64::MAX),
+        ("def main() -> int:\n    return -9223372036854775808\n".to_owned(),i64::MIN),
+        ("def main() -> int:\n    return 9223372036854775807\n".to_owned(),i64::MAX),
+        ("def zero() -> bool:\n    return False\ndef main() -> int:\n    flag: bool = not zero()\n    if flag:\n        if (not False) == True:\n            return -42\n        else:\n            return 0\n    else:\n        return 1\n".to_owned(),-42),
+        ("def main() -> int:\n    return -0\n".to_owned(),0),
+        ("def eq(a: bool, b: bool, c: bool) -> bool:\n    return (a == b) == c\ndef main() -> int:\n    if eq(True, False, False):\n        return 9\n    else:\n        return 1\n".to_owned(),9),
+        ("def main() -> int:\r\n    return 1\r\n".to_owned(),1),
+    ]);
+    cases
+}
+#[test]
+fn typed_python_canonical_and_vm() {
+    for (source, want) in fixtures() {
+        let dur = import_python(&source).unwrap_or_else(|e| panic!("{source}: {e}"));
+        let ir = lower(&dur).unwrap();
+        assert_eq!(decode(&ir.encode()).unwrap(), ir);
+        assert!(ir.encode().starts_with("DURIR 8 i64-bool-checked\n"));
+        assert_eq!(
+            execute(&ir, "main", &[], 65536, 0).unwrap().outcome,
+            Outcome::Value(Value::Int(want))
+        );
+    }
+    let min =
+        lower(&import_python("def main() -> int:\n    return -9223372036854775808\n").unwrap())
+            .unwrap();
+    assert_eq!(min.functions[0].ops, vec![Op::Const(i64::MIN), Op::Ret]);
+    assert!(durc::next::genesis_import_python::import_python(
+        "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n"
+    )
+    .is_err());
+}
+#[test]
+fn lazy_trace_visits_only_needed_call() {
+    for (expr, want, visits) in [
+        ("False and helper(True)", false, false),
+        ("True or helper(True)", true, false),
+        ("True and helper(True)", false, true),
+        ("False or helper(False)", true, true),
+        ("not (False and helper(True))", true, false),
+    ] {
+        let source=format!("def helper(x: bool) -> bool:\n    return not x\ndef gate() -> bool:\n    return {expr}\ndef main() -> int:\n    if gate():\n        return 42\n    else:\n        return 0\n");
+        let ir = lower(&import_python(&source).unwrap()).unwrap();
+        let report = execute(&ir, "gate", &[], 65536, 4096).unwrap();
+        assert_eq!(report.outcome, Outcome::Value(Value::Bool(want)));
+        assert_eq!(report.trace.iter().any(|e| e.function == "helper"), visits);
+        assert!(ir
+            .functions
+            .iter()
+            .find(|f| f.name == "gate")
+            .unwrap()
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::BranchFalse(_))));
+    }
+}
+#[test]
+fn typed_python_strict_refusal() {
+    for source in [
+        "def main():\n    return 0\n","def main(x: bool) -> int:\n    return 0\n","def main() -> bool:\n    return True\n",
+        "def main() -> int:\n return 0\n","def main() -> int:\n\treturn 0\n","def main() -> int: return 0\n","def main() -> int:\n    return 0; print(1)\n",
+        "def main() -> int:\n    return 9223372036854775808\n","def main() -> int:\n    return -9223372036854775809\n","def main() -> int:\n    return 01\n","def main() -> int:\n    return 1_000\n","def main() -> int:\n    return 0x10\n","def main() -> int:\n    return 1.0\n","def main() -> int:\n    return +1\n","def main() -> int:\n    return 1 - 2\n","def main() -> int:\n    return True\n","def main() -> int:\n    return True and False\n",
+        "def main() -> int:\n    if 1:\n        return 1\n    else:\n        return 0\n",
+        "def main() -> int:\n    if True:\n        return 1\n","def main() -> int:\n    return 0\n    return 1\n","def main() -> int:\n    return 0\nmain()\n",
+        "@decorator\ndef main() -> int:\n    return 0\n","import os\ndef main() -> int:\n    return 0\n","# coding: utf-7\ndef main() -> int:\n    return 0\n","def main() -> int:\n    return 0 # comment\n","def main() -> int:\n    return \\\n0\n","def main() -> int:\r    return 0\r","def main() -> int:\n    return 0\0\n",
+        "def bool(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n","def f(x: int) -> bool:\n    return True\ndef main() -> int:\n    return 0\n","def f(x: bool) -> int:\n    return 0\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool = True) -> bool:\n    return x\ndef main() -> int:\n    return 0\n","def f(x: bool, /) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return f(x)\ndef main() -> int:\n    return 0\n","def f(x: bool) -> bool:\n    return g(x)\ndef g(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    if f(x=True):\n        return 1\n    else:\n        return 0\n",
+        "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    if f(True, False):\n        return 1\n    else:\n        return 0\n",
+        "def f(x: bool) -> bool:\n    return x\ndef g(x: bool) -> bool:\n    return f(x or False)\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x\ndef g(x: bool) -> bool:\n    return f(not (x or False))\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    flag: bool = not (x and True)\n    return flag\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x == True == False\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return (x or True) == False\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x == not False\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x is True\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x == 1\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x and 1\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x & True\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    flag = x\n    return flag\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    flag: bool = flag\n    return flag\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    x: bool = False\n    return x\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x\ndef g(f: bool) -> bool:\n    return f\ndef main() -> int:\n    return 0\n",
+        "def f(x: bool) -> bool:\n    return x\n",
+    ]{assert!(import_python(source).is_err(),"admitted {source}");}
+    let depth = format!(
+        "def f(x: bool) -> bool:\n    return {}x\ndef main() -> int:\n    return 0\n",
+        "not ".repeat(100)
+    );
+    assert!(import_python(&depth).is_err());
+    assert!(import_python(&" ".repeat(65537)).is_err());
+}
+#[test]
+#[ignore = "requires actual CPython 3; explicit differential gate"]
+fn typed_python_native_differential() {
+    let dir = temp_dir::reserve("typed-python-import");
+    for (i, (source, want)) in fixtures().into_iter().enumerate() {
+        let dur = import_python(&source).unwrap();
+        let ir = lower(&dur).unwrap();
+        let input = dir.join(format!("case{i}.py"));
+        fs::write(&input, format!("{source}\nprint(main())\n")).unwrap();
+        let out = Command::new("python3")
+            .arg("-I")
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{source}: {out:?}");
+        assert!(out.stderr.is_empty());
+        assert_eq!(out.stdout, format!("{want}\n").as_bytes());
+        let generated = durc::next::genesis_typed_morph::emit(&ir, "python").unwrap();
+        let exported = dir.join(format!("export{i}.py"));
+        fs::write(&exported, generated).unwrap();
+        let result = Command::new("python3")
+            .arg("-I")
+            .arg(&exported)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{dur}: {result:?}");
+        assert_eq!(result.stdout, out.stdout);
+        assert!(result.stderr.is_empty());
+        assert_eq!(
+            execute(&ir, "main", &[], 65536, 0).unwrap().outcome,
+            Outcome::Value(Value::Int(want))
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

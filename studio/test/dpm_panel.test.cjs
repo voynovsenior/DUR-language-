@@ -162,8 +162,10 @@ test('real locked typed and legacy projects render actual Core/CLI reports witho
   {skip:!process.env.DUR_GENESIS_PATH},async t=>{
   const os=require('node:os');const {execFileSync}=require('node:child_process');
   const core=require('../core.cjs');
-  const binary=fs.realpathSync(path.resolve(process.env.DUR_GENESIS_PATH));
-  const tmp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'studio-dpm-ui-')));
+  // Match actual main picker and runProjectTests canonicalization. Node's
+  // sync realpath can use a different spelling (especially Windows).
+  const binary=await fs.promises.realpath(path.resolve(process.env.DUR_GENESIS_PATH));
+  const tmp=await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(),'studio-dpm-ui-')));
   t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
   const typed=path.join(tmp,'typed-ui'),legacy=path.join(tmp,'legacy-ui');
   const cmd=(...args)=>execFileSync(binary,args,{encoding:'utf8',shell:false});
@@ -178,14 +180,16 @@ test('real locked typed and legacy projects render actual Core/CLI reports witho
   cmd('new',legacy);fs.writeFileSync(path.join(legacy,'main.dur'),'int test_ok() { return 0; }\nint main() { return 9; }\n');
   cmd('project','lock',legacy);
   const f=fixture();f.controller.open();selectProfile(f,'typed');await choose(f,'typed-ui');
-  const actualTyped={...await core.runProjectTests(binary,fs.realpathSync(typed),'typed'),profile:'typed'};
+  const actualTyped={...await core.runProjectTests(binary,await fs.promises.realpath(typed),'typed'),profile:'typed'};
+  assert.equal(actualTyped.status,'failed',actualTyped.stderr);assert.ok(actualTyped.report,actualTyped.stderr);
   assert.equal(actualTyped.profile,'typed');assert.equal(actualTyped.report.profile,'genesis-typed-project-test-v1');
   await run(f,actualTyped);assert.match(f.status.textContent,/1\/2/);assert.match(text(f.results),/Typed · IR8.*test_pass.*test_trap.*division_by_zero/);
-  const actualMismatch={...await core.runProjectTests(binary,fs.realpathSync(legacy),'typed'),profile:'typed'};
+  const actualMismatch={...await core.runProjectTests(binary,await fs.promises.realpath(legacy),'typed'),profile:'typed'};
   assert.equal(actualMismatch.status,'error');assert.equal(actualMismatch.report,null);
   await run(f,actualMismatch);assert.equal(f.results.children.length,0);assert.equal(f.status.className,'error');
   selectProfile(f,'legacy');assert.equal(f.run.disabled,true);await choose(f,'legacy-ui');
-  const actualLegacy={...await core.runProjectTests(binary,fs.realpathSync(legacy),'legacy'),profile:'legacy'};
+  const actualLegacy={...await core.runProjectTests(binary,await fs.promises.realpath(legacy),'legacy'),profile:'legacy'};
+  assert.equal(actualLegacy.status,'passed',actualLegacy.stderr);assert.ok(actualLegacy.report,actualLegacy.stderr);
   assert.equal(actualLegacy.profile,'legacy');assert.equal(actualLegacy.report.profile,'genesis-project-test-v1');
   await run(f,actualLegacy);assert.equal(f.status.className,'ok');assert.match(text(f.results),/Legacy · IR1–7.*test_ok/);
 });

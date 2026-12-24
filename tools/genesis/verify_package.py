@@ -39,8 +39,8 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs",
-           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", *SENTINEL_PAYLOAD}
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go",
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -238,7 +238,7 @@ def smoke(data,target):
             target.write_bytes(target.read_bytes()+b"\n")
             run("typed","import",target,"--from",lang,"--ir",typed_wire,code=1)
             check(True,f"typed metadata edit refusal {lang}")
-        for lang,suffix in [("c","c"),("rust","rs")]:
+        for lang,suffix in [("c","c"),("rust","rs"),("python","py"),("go","go")]:
             dest=root/f"typed-source-{lang}.dur"
             run("typed","import-source",root/BASE/"import"/f"typed_bool.{suffix}","--from",lang,"--out",dest)
             check(json.loads(run("typed","run",dest,"--function","flip","--arg","false"))["value"]=={"bool":True},f"typed source-only {lang}")
@@ -246,6 +246,9 @@ def smoke(data,target):
         check(json.loads(run("typed","run",lazy))["value"]=={"int":"42"},"typed lazy return main")
         check(json.loads(run("typed","run",lazy,"--function","guard","--arg","false","--arg","0"))["value"]=={"bool":False},"typed lazy return skipped trap")
         check(json.loads(run("typed","run",lazy,"--function","guard","--arg","true","--arg","0"))["trap"]["kind"]=="division_by_zero","typed lazy return reached trap")
+        generic=root/BASE/"typed_generic_demo.dur"
+        check(json.loads(run("typed","run",generic))["value"]=={"int":"42"},"typed generic main")
+        check(json.loads(run("typed","run",generic,"--function","select_value","--arg","false"))["value"]=={"bool":False},"typed generic Bool specialization")
         typed_project=root/"typed-dpm-smoke"
         run("typed","new",typed_project)
         starter=typed_project/"main.dur"

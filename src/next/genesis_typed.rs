@@ -628,8 +628,11 @@ fn terminal_span(stmt: &Stmt, depth: usize) -> Result<(u32, u32), String> {
 
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
-    // No specializations or bypasses: this uses the unchanged real typed,
-    // ownership and deterministic-control-flow frontend before lowering.
+    // Explicit, single concrete scalar specialization has a separate original
+    // generic admission gate. All resulting programs use the ordinary frontend.
+    if ast.functions.iter().any(|f| !f.type_params.is_empty()) {
+        super::genesis_typed_specialize::specialize(&mut ast)?;
+    }
     super::check_deterministic_program(&mut ast)?;
     if !ast.record_templates.is_empty()
         || !ast.enum_templates.is_empty()

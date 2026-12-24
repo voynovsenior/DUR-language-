@@ -1,0 +1,9 @@
+T select_value<T>(T value) { T copy = value; return copy; }
+T select_number<T>(T value) { return value; }
+int main() {
+    if (select_value::<bool>(true)) {
+        return select_number::<int>(42);
+    } else {
+        return 0;
+    }
+}

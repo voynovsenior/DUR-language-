@@ -1,0 +1,103 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
+const vm=require('node:vm');
+const sync=require('node:fs');
+const {execFileSync}=require('node:child_process');
+const core=require('../core.cjs');
+const {createImportPanel}=require('../import_panel.js');
+const bin=process.env.DUR_GENESIS_PATH;
+const inputs=[['c','c','int main(void){return 42;}\n'],['rust','rs','fn main()->i64 { 42i64 }\n'],['python','py','def main() -> int:\n    return 42\n'],['go','go','package main\nfunc main() int64 { return 42; }\n']];
+const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}else{return 0;}}\n';
+const recovered='int main(){return 42;}\n';
+async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
+test('strict import enums, byte limits and metadata required before subprocess',async()=>{
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null]])assert.throws(()=>core.importChoice(m,l));
+  for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
+    ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
+    await assert.rejects(()=>core.importTyped('unused',...args));
+});
+test('native chooser snapshot bytes unchanged and regular extension/size/UTF-8 enforced',async t=>{
+  const dir=await temp(t),file=path.join(dir,'sample.c');
+  const bytes=Buffer.from('\uFEFFfirst\r\nnext\n');await fs.writeFile(file,bytes);
+  assert.deepEqual(await core.readImportSnapshot(file,'c',65536),bytes);
+  await assert.rejects(()=>core.readImportSnapshot(file,'rs',65536));
+  await assert.rejects(()=>core.readImportSnapshot(file,'c',1));
+  await fs.writeFile(file,Buffer.alloc(65537,97));await assert.rejects(()=>core.readImportSnapshot(file,'c',65536));
+  await fs.writeFile(file,Buffer.from([0xff]));await assert.rejects(()=>core.readImportSnapshot(file,'c',65536));
+  await fs.writeFile(file,'ok');
+  if(process.platform!=='win32'){
+    const link=path.join(dir,'link.c');await fs.symlink(file,link);await assert.rejects(()=>core.readImportSnapshot(link,'c',65536));
+  }
+  const folder=path.join(dir,'folder.c');await fs.mkdir(folder);await assert.rejects(()=>core.readImportSnapshot(folder,'c',65536));
+});
+test('fixed source/metadata subprocess argv, snapshots, failure no retry',{skip:process.platform==='win32'},async t=>{
+  const dir=await temp(t),binary=path.join(dir,'fixture'),log=path.join(dir,'log');
+  await fs.writeFile(binary,'#!/usr/bin/env node\n'+
+    'const fs=require("node:fs"),a=process.argv.slice(2),src=fs.readFileSync(a[2],"utf8");'+
+    'fs.appendFileSync('+JSON.stringify(log)+',JSON.stringify({a,src,ir:a.length===7?fs.readFileSync(a[6],"utf8"):null})+"\\n");'+
+    'if(src==="REFUSE"){process.stdout.write("partial");process.stderr.write("private/path");process.exit(1);}'+
+    'process.stdout.write('+JSON.stringify(recovered)+');\n',{mode:0o700});
+  for(const [lang,ext,source] of inputs){
+    assert.equal((await core.importTyped(binary,'source',lang,Buffer.from(source))).stdout,recovered);
+    assert.equal((await core.importTyped(binary,'metadata',lang,Buffer.from(source),Buffer.from('IR8'))).stdout,recovered);
+  }
+  const refusal=await core.importTyped(binary,'source','c',Buffer.from('REFUSE'));
+  assert.equal(refusal.ok,false);assert.equal(refusal.stdout,'');assert.ok(!refusal.stderr.includes('private/path'));
+  const r=(await fs.readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(r.length,9);
+  for(let i=0;i<4;i++){
+    const [l,e,s]=inputs[i];const a=r[i*2],b=r[i*2+1];
+    assert.deepEqual([a.a[0],a.a[1],path.basename(a.a[2]),...a.a.slice(3)],['typed','import-source','source.'+e,'--from',l]);
+    assert.deepEqual([b.a[0],b.a[1],path.basename(b.a[2]),...b.a.slice(3,6),path.basename(b.a[6])],['typed','import','source.'+e,'--from',l,'--ir','source.durir']);
+    assert.equal(a.src,s);assert.equal(b.src,s);assert.equal(b.ir,'IR8');
+    await assert.rejects(()=>fs.stat(path.dirname(a.a[2])));await assert.rejects(()=>fs.stat(path.dirname(b.a[2])));
+  }
+});
+test('preload permits only exact mode/language no paths or flags',()=>{
+  let publicApi;const calls=[];
+  vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
+    assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
+  }});
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}]])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go']]);
+});
+test('import panel read-only and stale or malformed result discarded',async()=>{
+  const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+  const obj=Object.fromEntries(['panel','toggle','mode','language','start','status','output','hint'].map(n=>[n,make()]));
+  obj.mode.value='source';obj.language.value='c';
+  const calls=[];let resolve;
+  const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return new Promise(r=>{resolve=r;});}}});
+  const good={ok:true,status:'imported',mode:'source',language:'c',stdout:recovered,stderr:'',elapsed:0};
+  panel.open();assert.equal(calls.length,0);let run=panel.run();assert.deepEqual(calls,[['source','c']]);assert.equal(obj.start.disabled,true);
+  resolve(good);await run;assert.equal(obj.output.textContent,recovered);
+  run=panel.run();panel.close();resolve(good);await run;assert.equal(obj.output.textContent,'');
+  panel.open();run=panel.run();resolve({...good,mode:'metadata'});await run;assert.equal(obj.status.className,'error');assert.equal(obj.output.textContent,'');
+  run=panel.run();resolve({...good,ok:false,status:'cancelled',stdout:'',stderr:''});await run;assert.match(obj.status.textContent,/отменён/);
+});
+test('real C/Rust source import and four exact metadata exports, mismatch refusal',{skip:!bin},async t=>{
+  const dir=await temp(t),binary=path.resolve(bin),src=path.join(dir,'source.dur');await fs.writeFile(src,dur);
+  const ir=execFileSync(binary,['typed','ir',src],{shell:false});
+  for(const [lang,ext,text] of inputs){
+    if(lang==='c'||lang==='rust'){
+      const r=await core.importTyped(binary,'source',lang,Buffer.from(text));assert.equal(r.ok,true,r.stderr);
+      const run=await core.executeTyped(binary,'run',r.stdout);assert.equal(run.value.int,'42');
+    }
+    const exported=execFileSync(binary,['typed','convert',src,'--to',lang],{shell:false});
+    const result=await core.importTyped(binary,'metadata',lang,exported,ir);assert.equal(result.ok,true,result.stderr);
+    assert.equal((await core.executeTyped(binary,'run',result.stdout)).value.int,'42');
+    const reject=await core.importTyped(binary,'metadata',lang,Buffer.concat([exported,Buffer.from('\n')]),ir);
+    assert.equal(reject.ok,false);assert.equal(reject.stdout,'');
+  }
+});
+test('real Python/Go typed source import returns 42',{skip:!bin},async()=>{
+  const binary=path.resolve(bin);
+  for(const [lang,ext,text] of inputs.slice(2)){
+    const r=await core.importTyped(binary,'source',lang,Buffer.from(text));assert.equal(r.ok,true,r.stderr);
+    assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+  }
+});

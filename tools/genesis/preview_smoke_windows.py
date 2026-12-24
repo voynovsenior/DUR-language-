@@ -213,7 +213,7 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
             recovered=wd/('typed-metadata-'+lang+'.dur')
             dur('typed','import',target_file,'--from',lang,'--ir',typed_wire,'--out',recovered)
             record(f'typed metadata import:{lang}',structural_ir(dur('typed','ir',recovered))==structural_ir(typed_wire.read_bytes()))
-        for lang,suffix in [('c','c'),('rust','rs')]:
+        for lang,suffix in [('c','c'),('rust','rs'),('python','py'),('go','go')]:
             source=examples/'import'/('typed_bool.'+suffix)
             recovered=wd/('typed-source-'+lang+'.dur')
             dur('typed','import-source',source,'--from',lang,'--out',recovered)
@@ -228,6 +228,12 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         recovered=wd/'lazy-recovered.dur'
         dur('typed','recover',lazy_wire,'--out',recovered)
         record('typed lazy return recovery',structural_ir(dur('typed','ir',recovered))==structural_ir(lazy_wire.read_bytes()))
+        generic=wd/'typed_generic_demo.dur'
+        shutil.copyfile(examples/'typed_generic_demo.dur',generic)
+        generic_wire=wd/'typed_generic_demo.durir'
+        generic_wire.write_bytes(dur('typed','ir',generic))
+        record('typed generic main',json.loads(dur('typed','run',generic_wire))['value']=={'int':'42'})
+        record('typed generic Bool specialization',json.loads(dur('typed','run',generic_wire,'--function','select_value','--arg','false'))['value']=={'bool':False})
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'

@@ -292,3 +292,22 @@ bool inverse(bool a, bool b) { return !(a && b); }
 вызова, локальных переменных или операндах сравнения пока отклоняются.
 Строгий импорт ограниченных C/Rust Bool-фрагментов теперь принимает
 &&/|| в терминальном Bool-возврате и условии. [ADR 0252](adr/0252-genesis-terminal-lazy-bool-returns.md).
+
+### Phase27: Python, Go и первое типизированное generic-правило
+
+```sh
+dur-genesis typed import-source examples/genesis/import/typed_bool.py --from python --out sample-py.dur
+dur-genesis typed import-source examples/genesis/import/typed_bool.go --from go --out sample-go.dur
+dur-genesis typed run sample-go.dur --function flip --arg false
+dur-genesis typed run examples/genesis/typed_generic_demo.dur
+```
+
+Первая ограниченная специализация выбирается явно (`select_value::<bool>`
+или `select_number::<int>`). Для одного шаблона разрешён ровно один
+конкретный тип. Исходный generic проверяется до преобразования, конкретная
+программа проверяется снова. Формат IR8 прежний, результат примера 42.
+Нет общей системы generics/traits; нет произвольных библиотек Python/Go.
+В Studio теперь есть отдельная панель Typed Import: выберите исходник
+или точный экспорт и соответствующий IR8-файл. Восстановленный DUR
+показывается отдельно и не выполняется и не заменяет открытый файл.
+См. [ADR 0253](adr/0253-genesis-typed-scalar-specialization-and-imports.md).

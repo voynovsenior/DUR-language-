@@ -5,10 +5,20 @@
   const source=$('#source'), colour=$('#colour'), gutter=$('#gutter'), numbers=$('#numbers'), consoleBox=$('#console');
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
-  let active, project, counter=1, morphOpen=false, dpmOpen=false;
+  let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
     pick:$('#dpmPick'),run:$('#dpmRun'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults')});
+  const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
+    mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),
+    output:$('#importCode'),hint:$('#importHint')});
+  function closeImport(){if(importOpen){importOpen=false;importer.close();}}
+  $('#importToggle').onclick=()=>{
+    if(importOpen){closeImport();return;}
+    if(morphOpen)setMorph(false);
+    if(dpmOpen){dpmOpen=false;dpm.close();}
+    importOpen=true;importer.open();
+  };
   const morphPanel=$('#morphPanel'), morphTarget=$('#morphTarget'), morphProfile=$('#morphProfile'), morphStatus=$('#morphStatus'),
     morphCode=$('#morphCode');
   const morphScheduler=window.createMorphScheduler({
@@ -28,11 +38,13 @@
     if(open)refreshMorph();else morphScheduler.stop();
   }
   $('#morphToggle').onclick=()=>{
+    if(!morphOpen)closeImport();
     if(!morphOpen&&dpmOpen){dpmOpen=false;dpm.close();}
     setMorph(!morphOpen);
   };
   $('#dpmToggle').onclick=()=>{
     dpmOpen=!dpmOpen;
+    if(dpmOpen)closeImport();
     if(dpmOpen){if(morphOpen)setMorph(false);dpm.open();}
     else dpm.close();
   };

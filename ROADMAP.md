@@ -20,3 +20,5 @@ Phase41: [implemented and tested bounded enum, Python, collections, constant IR,
 Phase42: [tested C root mutation, standard math, constant bytecode, x64 Bool L5 and Studio](docs/GENESIS-PHASE42-EVIDENCE.md); remote release gates remain pending.
 
 Phase43: [tested native components, scoped Sentinel report, Python writes, DVI1 and Studio](docs/GENESIS-PHASE43-EVIDENCE.md). No full compiler or correctness certificate claim.
+
+Phase44: [logical scalar resource budgeting, conditional C, sorted table, typed return and ARM64 Bool profile](docs/GENESIS-PHASE44-EVIDENCE.md). No OS memory claim.

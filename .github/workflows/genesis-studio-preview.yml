@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase43 editor indent preview
+name: DUR Studio Genesis phase44 editor and Shield-compatible preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase43]
+    branches: [dev/dur-3.0-genesis-phase44]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase43'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase44'
     strategy:
       fail-fast: false
       matrix:

@@ -14,6 +14,7 @@ MACHINES=(
     ("typed-cmp.dur", "typed-cmp.durir","typed-cmp.elf.b64","eqv","x86-i64-compare"),
     ("typed-cmp.dur", "typed-cmp.durir","typed-cmp-arm64.macho.b64","eqv","arm64-i64-compare"),
     ("typed-bool-abi.dur", "typed-bool-abi.durir","typed-bool-abi.elf.b64","eqv","x86-bool-abi"),
+    ("typed-bool-abi.dur", "typed-bool-abi.durir","typed-bool-abi-arm64.macho.b64","eqv","arm64-bool-abi"),
 )
 class Boundary(unittest.TestCase):
     def test_bad_envelope_is_refused(self):
@@ -49,7 +50,7 @@ class Native(unittest.TestCase):
     def certified_never(self,r):
         self.assertFalse(r["certified"]);self.assertIsNone(r["certificate"])
         for n in ("L2","L3","L4"):self.assertEqual(r["levels"][n]["status"],"UNSUPPORTED")
-    def test_all_three_actual_profiles_source_and_ir(self):
+    def test_all_four_actual_profiles_source_and_ir(self):
         for i in range(len(MACHINES)):
             src,ir,obj,fn,profile=self.fixtures(i)
             for path in (src,ir):

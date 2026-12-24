@@ -1,0 +1,76 @@
+module sorted_table;
+
+pub struct Table {
+    IntVec keys;
+    IntVec values;
+}
+
+// 50 = mismatched length or capacity above 64; 51 = noncanonical key order.
+// 52 = insertion would exceed 64 distinct keys.
+pure Result<int,int> validate(IntVec keys, IntVec values) {
+    int count = vec_len(keys);
+    if (count < 0 || count > 64 || vec_len(values) != count) { return Result<int,int>::Err(50); }
+    for (int i in 1..count) {
+        if (vec_get(keys,i-1) >= vec_get(keys,i)) { return Result<int,int>::Err(51); }
+    }
+    return Result<int,int>::Ok(count);
+}
+pure int boundary(IntVec keys, int count, int key) {
+    mut int lo=0;
+    mut int hi=count;
+    while (lo < hi) {
+        int mid=lo+(hi-lo)/2;
+        if (vec_get(keys,mid) < key) { lo=mid+1; } else { hi=mid; }
+    }
+    return lo;
+}
+pub pure Result<Option<int>,int> lookup(IntVec keys, IntVec values, int key) {
+    int count=validate(keys,values)?;
+    int at=boundary(keys,count,key);
+    if (at < count) {
+        if (vec_get(keys,at) == key) { return Result<Option<int>,int>::Ok(Option<int>::Some(vec_get(values,at))); }
+    }
+    return Result<Option<int>,int>::Ok(Option<int>::None);
+}
+
+pub pure Result<Table,int> upsert(IntVec keys,IntVec values,int key,int value) {
+    int count=validate(keys,values)?;
+    int at=boundary(keys,count,key);
+    if (at < count) {
+        if (vec_get(keys,at) == key) {
+            return Result<Table,int>::Ok(Table{keys:keys,values:vec_set(values,at,value)});
+        }
+    }
+    if (count == 64) { return Result<Table,int>::Err(52); }
+    mut IntVec out_keys=vec_new();
+    mut IntVec out_values=vec_new();
+    for (int i in 0..count) {
+        if (i == at) {
+            out_keys=vec_push(out_keys,key);
+            out_values=vec_push(out_values,value);
+        }
+        out_keys=vec_push(out_keys,vec_get(keys,i));
+        out_values=vec_push(out_values,vec_get(values,i));
+    }
+    if (at == count) {
+        out_keys=vec_push(out_keys,key);
+        out_values=vec_push(out_values,value);
+    }
+    return Result<Table,int>::Ok(Table{keys:out_keys,values:out_values});
+}
+
+pub pure Result<Table,int> remove(IntVec keys,IntVec values,int key) {
+    int count=validate(keys,values)?;
+    int at=boundary(keys,count,key);
+    if (at == count) { return Result<Table,int>::Ok(Table{keys:keys,values:values}); }
+    if (vec_get(keys,at) != key) { return Result<Table,int>::Ok(Table{keys:keys,values:values}); }
+    mut IntVec out_keys=vec_new();
+    mut IntVec out_values=vec_new();
+    for (int i in 0..count) {
+        if (i != at) {
+            out_keys=vec_push(out_keys,vec_get(keys,i));
+            out_values=vec_push(out_values,vec_get(values,i));
+        }
+    }
+    return Result<Table,int>::Ok(Table{keys:out_keys,values:out_values});
+}

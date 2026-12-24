@@ -27,6 +27,7 @@ PROFILES={
     "x86-i64-compare":"sentinel_typed_bool_cmp_elf",
     "arm64-i64-compare":"sentinel_typed_bool_cmp_macho",
     "x86-bool-abi":"sentinel_typed_bool_abi_elf",
+    "arm64-bool-abi":"sentinel_typed_bool_abi_macho",
 }
 HEX=re.compile(r"[0-9a-f]{64}")
 CHECK=re.compile(rb"OK DURIR 8 i64-bool-checked \(([1-9][0-9]{0,2}) functions; no machine certification\)\n")

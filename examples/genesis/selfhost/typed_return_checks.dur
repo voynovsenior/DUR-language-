@@ -1,0 +1,19 @@
+module typed_return_checks scoped;
+import typed_return_ir;
+pure IntVec pair(IntVec v,int op,int arg) { return vec_push(vec_push(v,op),arg); }
+int main() {
+    IntVec empty=vec_new();
+    IntVec iv=pair(empty,1,1);
+    IntVec bv=pair(empty,5,1);
+    if (!text_eq(typed_return_ir.inspect(empty),"ERR IR length")) { return 1; }
+    if (!text_eq(typed_return_ir.inspect(pair(empty,5,2)),"ERR IR literal")) { return 2; }
+    if (!text_eq(typed_return_ir.inspect(pair(empty,1,-1)),"ERR IR literal")) { return 3; }
+    if (!text_eq(typed_return_ir.inspect(pair(iv,2,0)),"ERR IR instruction")) { return 4; }
+    if (!text_eq(typed_return_ir.inspect(pair(pair(iv,5,1),6,0)),"ERR type 2")) { return 5; }
+    if (!text_eq(typed_return_ir.inspect(pair(pair(bv,5,0),2,0)),"ERR type 2")) { return 6; }
+    if (!text_eq(typed_return_ir.inspect(pair(pair(bv,5,0),8,0)),"ERR type 2")) { return 7; }
+    if (!text_eq(typed_return_ir.inspect(pair(iv,1,2)),"ERR IR stack")) { return 8; }
+    if (!text_eq(typed_return_ir.inspect(pair(pair(iv,1,2),9,7)),"ERR IR instruction")) { return 9; }
+    if (!text_eq(typed_return_ir.inspect(pair(pair(bv,5,0),7,0)),"TYPED-RETURN-IR-v1\nPUSH_BOOL true\nPUSH_BOOL false\nNE_BOOL\nRESULT BOOL true")) { return 10; }
+    return 0;
+}

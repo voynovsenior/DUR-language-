@@ -1,0 +1,56 @@
+module sorted_table_checks scoped;
+import sorted_table;
+int main() {
+    IntVec empty=vec_new();
+    IntVec keys=vec_push(vec_push(empty,1),3);
+    IntVec values=vec_push(vec_push(empty,10),30);
+    match (sorted_table.lookup(keys,values,3)) {
+        Result::Ok(found) => {
+            match (found) {
+                Option::Some(value) => { if (value != 30) { return 1; } },
+                Option::None => { return 2; }
+            }
+        },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_table.lookup(keys,values,2)) {
+        Result::Ok(found) => {
+            match (found) {
+                Option::Some(value) => { return 3; },
+                Option::None => {}
+            }
+        },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_table.upsert(keys,values,2,20)) {
+        Result::Ok(table) => {
+            if (vec_len(table.keys) != 3 || vec_get(table.keys,1) != 2 || vec_get(table.values,1) != 20) { return 4; }
+        },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_table.remove(keys,values,1)) {
+        Result::Ok(table) => {
+            if (vec_len(table.keys) != 1 || vec_get(table.keys,0) != 3 || vec_get(table.values,0) != 30) { return 5; }
+        },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_table.upsert(keys,values,1,100)) {
+        Result::Ok(table) => {
+            if (vec_len(table.keys) != 2 || vec_get(table.values,0) != 100) { return 6; }
+        },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_table.lookup(keys,empty,1)) {
+        Result::Ok(found) => { return 7; },
+        Result::Err(code) => { if (code != 50) { return 8; } }
+    }
+    IntVec dup=vec_push(vec_push(empty,1),1);
+    match (sorted_table.remove(dup,values,1)) {
+        Result::Ok(table) => { return 9; },
+        Result::Err(code) => { if (code != 51) { return 10; } }
+    }
+    // Old immutable vector snapshots still contain original keys and values.
+    if (vec_len(keys) != 2 || vec_get(keys,0) != 1 || vec_get(keys,1) != 3 ||
+        vec_len(values) != 2 || vec_get(values,0) != 10 || vec_get(values,1) != 30) { return 11; }
+    return 42;
+}

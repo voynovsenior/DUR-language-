@@ -168,3 +168,5 @@ Genesis Phase41 local preview: dynamic scalar enum selection, checked Python wri
 Genesis Phase42 local preview: checked C mutation, signed integer math, DUR-written CIB1 bytecode, x86-64 Boolean ABI checks and bracket navigation. [Evidence](docs/GENESIS-PHASE42-EVIDENCE.md).
 
 Genesis Phase43 local preview: conditional Python Morph, unified scoped Sentinel report, DVI1 integer wire, native DUR immutable bindings and multiline Studio indentation. [Evidence](docs/GENESIS-PHASE43-EVIDENCE.md).
+
+Genesis Phase44 local preview: actual Shield slot-budget admission and VM monitor; C conditional writes, sorted table, typed returns and ARM64 Boolean machine verification. [Evidence](docs/GENESIS-PHASE44-EVIDENCE.md).

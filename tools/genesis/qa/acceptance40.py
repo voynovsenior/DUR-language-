@@ -101,7 +101,7 @@ def oracle3(row,mut=False):
     x=x^3 if aa else x&15
     x=x|32 if b else x^(5 if mut else 9)
     return x&-2 if cc else x^1
-def qualify(binary,reference,rustc,go,cc):
+def qualify(binary,reference,rustc,go,cc,reference_supports_python_joins=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True);stats={};counts={}
     def count(k):counts[k]=counts.get(k,0)+1
     def compare(key,values,original,expected):
@@ -127,9 +127,11 @@ def qualify(binary,reference,rustc,go,cc):
             for mut in (False,True):
                 wd=root/f'{label}-{mut}';wd.mkdir()
                 text=program.replace(old,new) if mut else program
-                p=wd/'original.py';p.write_text(text);typed('import-source',p,'--from','python',exe=reference,reject=True);count('prior-join-refusal')
+                p=wd/'original.py';p.write_text(text)
+                if not reference_supports_python_joins:typed('import-source',p,'--from','python',exe=reference,reject=True);count('prior-join-refusal')
                 out=wd/'source.dur';out.write_bytes(typed('import-source',p,'--from','python'))
                 ir=wd/'source.durir';ir.write_bytes(typed('ir',out));assert typed('ir',ir)==ir.read_bytes()
+                if reference_supports_python_joins:assert typed('import-source',p,'--from','python',exe=reference)==out.read_bytes() and typed('ir',out,exe=reference)==ir.read_bytes();count('prior-join-source-wire')
                 rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(ir.read_bytes());count('recovery')
                 expect=[calc(x,mut) for x in rs];orig=[x.result for x in rs]
                 native=pyqa.native_observations(wd,text,'python',[(r.name,r.args,v) for r,v in zip(rs,expect)],go)
@@ -146,5 +148,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-python-joins',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_python_joins);x.report.write_text(json.dumps(res,indent=2)+'\n')

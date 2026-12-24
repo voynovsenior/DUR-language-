@@ -11,7 +11,7 @@ use std::{
     io::{self, Read, Write},
 };
 
-const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed import TARGET --from c|rust|python|go --ir INPUT.durir | typed import-source TARGET --from c|rust|python|go | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] | typed new DIR | typed project lock|check|inventory|doc|build|run|test DIR | typed project verify|run-verified|pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
+const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N | --slot-budget N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed import TARGET --from c|rust|python|go --ir INPUT.durir | typed import-source TARGET --from c|rust|python|go | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] [--slot-budget N] | typed new DIR | typed project lock|check|inventory|doc|build|run|test DIR | typed project verify|run-verified|pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
 
 pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run|test DIR | dur-genesis test DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python|go [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version | dur-genesis typed --help | dur-genesis chain (init|batch|replay|verify)";
 
@@ -250,6 +250,7 @@ fn typed_run(input: &str, flags: &[&str]) -> Result<String, String> {
     let mut values = Vec::new();
     let mut fuel = None;
     let mut trace = None;
+    let mut slot_budget = None;
     let (pairs,remainder)=flags.as_chunks::<2>();
     if !remainder.is_empty(){return Err(TYPED_USAGE.into());}
     for entry in pairs {
@@ -258,30 +259,44 @@ fn typed_run(input: &str, flags: &[&str]) -> Result<String, String> {
             ["--arg",v] if values.len()<16 =>values.push(typed_arg(v)?),
             ["--fuel",v] if fuel.is_none()=>fuel=Some(unsigned(v,"fuel")?),
             ["--trace",v] if trace.is_none()=>trace=Some(usize::try_from(unsigned(v,"trace")?).map_err(|_|"invalid trace limit")?),
+            ["--slot-budget",v] if slot_budget.is_none()=>slot_budget=Some(usize::try_from(unsigned(v,"slot budget")?).map_err(|_|"invalid slot budget")?),
             _=>return Err(TYPED_USAGE.into()),
         }
     }
-    let report=genesis_typed_vm::execute(&load_typed(input)?,function.unwrap_or("main"),&values,fuel.unwrap_or(65536),trace.unwrap_or(0))?;
+    let m=load_typed(input)?;
+    if let Some(cap)=slot_budget {
+        if trace.unwrap_or(0)!=0 {return Err("Genesis: slot-budget mode excludes trace snapshots".into());}
+        let r=genesis_typed_vm::execute_with_slot_budget(&m,function.unwrap_or("main"),&values,fuel.unwrap_or(65536),cap)?;
+        let base=typed_report_json(&r.report);
+        return Ok(format!(r#"{},"slot_budget":{},"static_live_scalar_slots":{},"peak_live_scalar_slots":{}}}"#,base.trim_end().strip_suffix('}').ok_or("invalid VM report")?,cap,r.static_bound,r.peak_slots)+"\n");
+    }
+    let report=genesis_typed_vm::execute(&m,function.unwrap_or("main"),&values,fuel.unwrap_or(65536),trace.unwrap_or(0))?;
     Ok(typed_report_json(&report))
 }
 
 fn typed_shield(input: &str, flags: &[&str]) -> Result<String,String> {
     let mut function=None;
     let mut budget=None;
+    let mut slot_budget=None;
     let (pairs,remainder)=flags.as_chunks::<2>();
     if !remainder.is_empty(){return Err(TYPED_USAGE.into());}
     for entry in pairs {
         match entry {
             ["--function",v] if function.is_none()=>function=Some(*v),
             ["--budget",v] if budget.is_none()=>budget=Some(unsigned(v,"budget")?),
+            ["--slot-budget",v] if slot_budget.is_none()=>slot_budget=Some(usize::try_from(unsigned(v,"slot budget")?).map_err(|_|"invalid slot budget")?),
             _=>return Err(TYPED_USAGE.into()),
         }
     }
     let function=function.unwrap_or("main");
     let plan=genesis_typed_aux::plan(&load_typed(input)?,function)?;
     if let Some(b)=budget{plan.require_budget(b)?;}
-    Ok(format!(r#"{{"profile":"genesis-typed-shield-v1","scope":"admitted pure typed scalar IR; not OS isolation","function":{},"effects":[],"capabilities":[],"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"budget":{}}}"#,
-        quote(function),plan.max_fuel,plan.max_call_depth,plan.max_frame_stack,plan.max_frame_locals,budget.map_or("null".to_owned(),|v|v.to_string()))+"\n")
+    if let Some(cap)=slot_budget{plan.require_slot_budget(cap)?;}
+    let base=format!(r#"{{"profile":"genesis-typed-shield-v1","scope":"admitted pure typed scalar IR; not OS isolation","function":{},"effects":[],"capabilities":[],"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"budget":{}}}"#,
+        quote(function),plan.max_fuel,plan.max_call_depth,plan.max_frame_stack,plan.max_frame_locals,budget.map_or("null".to_owned(),|v|v.to_string()));
+    if let Some(cap)=slot_budget {
+        Ok(format!(r#"{},"slot_budget":{},"max_live_scalar_slots":{}}}"#,base.strip_suffix('}').ok_or("invalid Shield report")?,cap,plan.max_live_scalar_slots)+"\n")
+    } else {Ok(base+"\n")}
 }
 
 fn typed_command(args:&[&str],out:Option<&str>)->Result<String,String>{

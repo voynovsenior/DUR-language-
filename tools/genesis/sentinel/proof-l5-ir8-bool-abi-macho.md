@@ -1,0 +1,16 @@
+# L5 exact checked Bool byte ABI leaves, Apple ARM64 Mach-O
+
+Sibling of Phase42's x86-64 ELF raw-byte Bool ABI verification; inherits only independent IR signature/admission. Only four pure leaves are admitted: Bool identity, negation, equality, inequality. Trivial nullary zero main is inventory-only, not proven.
+
+Assume normal Apple ARM64 ABI: uint8 arguments are zero-extended in W0/W1 (the compiler declares i8 zeroext); W1 is an input only for binary functions, X1 is the output pointer for unary functions and X2 for binary functions. Valid writable one-byte output disjoint from instruction bytes/live stack; valid X30 return address; no external memory exceptions or concurrent corruption. The proof covers all 0..255 byte values with the specified zero extension; it makes no ABI claim for arbitrary high-bit-contaminated registers.
+
+* Identity: CMP W0,#2; B.LO to success at +16; MOV W0,#1; RET is failure. Success copies W0 to W8, zeroes W0, masks W8 with 1, STRB W8,[X1], RET. Exactly one canonical byte and success status zero; input >=2 returns one with no output store.
+* Negation: save W0 in W8; CMP W0,#2; MOV W0,#1 (non-flag-changing); B.HS to RET at +28. Otherwise BIC W8,W0,W8 computes low bit of not W8 (W0 still one); zero W0; STRB W8,[X1]; RET. Invalid byte returns one without write.
+* Equality: CMP W0,#1; B.LS to +16, otherwise status one and RET. Save W0 in W8; CMP W1,#2; MOV W0,#1; B.HS to RET at +48. Thus either invalid input returns one and bypasses store. Success EOR W8,W8,W1; BIC W8,W0,W8 yields 1 XOR inequality for canonical bits, then W0=0, STRB W8,[X2], RET.
+* Inequality: CMP W0,#1; B.HI to failure at +16. Otherwise CMP W1,#2; B.LO to success at +24; failure returns one. Success copies W0 to W8, zeroes W0, EOR W8,W8,W1; AND W8,#1; STRB W8,[X2]; RET.
+
+Unsigned condition flags (C and Z) implement each >=2 or <=1 byte guard. MOV operations here do not modify flags. All control transfers are exact in-symbol forward branches and ABI returns. All success paths have exactly one STRB byte write; all failures have none. Only caller-clobbered W0/W8/NZCV change; SP and callee-saved registers remain intact. This proof argument is for every ABI byte input, not a conclusion drawn from the model grid.
+
+Reuses Phase41 strict independent Mach-O section/symbol/interval/relocation admission, including exact unwind shape and no text relocations. Other symbols, linked executable, unwind semantics, source correctness and arbitrary program behavior are not proven. The optional trusted compiler replay establishes exact IR bytes only. No certificate.
+
+Actual LLVM19.1.7 generated object 960 bytes SHA-256 3b645df0461573121478e5e6ba169d617d8ae96c41694635688cb8a6597f6839. Four selected leaves sizes 52,36,48,32. Independent actual-word mini-model exhaustively checks 131584 ABI byte-domain cases: 12 canonical cases separately agree with actual typed VM, 131572 malformed raw-byte cases give status one and no modeled store. These are modeled ARM64 instructions, not hardware/QEMU execution. Actual originals generated from trusted DUR compiler, and byte-identical regeneration checked. Rejects 1344 selected one-bit instruction mutations, 3840 truncations and corrupt symbol/relocation/section/unwind metadata and IR. QEMU unavailable; native Mac not used.

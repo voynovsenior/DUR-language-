@@ -64,7 +64,7 @@ def native(root,txt,rows,cc,opt):
     a.invoke([cc,'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fno-sanitize-recover=all',f'-{opt}',path,'-o',exe],root)
     lines=a.invoke([exe],root).decode('ascii').splitlines();assert len(lines)==len(rows)
     return [(v=='true') if type(r.result) is bool and v in ('true','false') else int(v) for r,v in zip(rows,lines)]
-def qualify(binary,reference,rustc,go,cc,reference_supports_mutable_c=False):
+def qualify(binary,reference,rustc,go,cc,reference_supports_mutable_c=False,candidate_supports_c_joins=False,reference_supports_c_joins=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True);stats={};counts={}
     def count(k):counts[k]=counts.get(k,0)+1
     rows,bad=corpus()
@@ -113,11 +113,20 @@ int64_t main(void){return f(INT64_C(0),INT64_C(0));}
         for x,y,op in bad:
             text=source([('f',x,y,op,0,op,0)]);badfile.write_text(text);typed('import-source',badfile,'--from','c','--out',dest,reject=True);assert badfile.read_text()==text and not dest.exists()
         for text in BAD:
-            badfile.write_text(HEAD+text+'\n'+TAIL);typed('import-source',badfile,'--from','c','--out',dest,reject=True);assert not dest.exists()
-    return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'observations':stats,'counts':counts,'refusals':len(bad)+len(BAD),'proof':False}
+            full=HEAD+text+'\n'+TAIL;badfile.write_text(full)
+            if candidate_supports_c_joins and text=='int64_t f(void){int64_t x=INT64_C(1);if(true){x=INT64_C(42);}else{x=INT64_C(0);}return x;}':
+                wd=root/'admitted-join';wd.mkdir();current=typed('import-source',badfile,'--from','c');out=wd/'source.dur';out.write_bytes(current);ir=wd/'wire.durir';ir.write_bytes(typed('ir',out));rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert typed('ir',ir)==ir.read_bytes() and a.structural(typed('ir',rec))==a.structural(ir.read_bytes())
+                if reference_supports_c_joins:assert typed('import-source',badfile,'--from','c',exe=reference)==current and typed('ir',out,exe=reference)==ir.read_bytes()
+                else:typed('import-source',badfile,'--from','c',exe=reference,reject=True)
+                row=a.Case('f',(),42)
+                for opt in ('O0','O2'):compare('admitted-join-original-'+opt,native(wd,full,[row],cc,opt),[42],[42])
+                for label,file in [('source',out),('wire',ir),('recovered',rec)]:compare('admitted-join-'+label,[a.value(a.vm(binary,file,row))],[42],[42])
+                for target in ('c','rust','go','python'):compare('admitted-join-native-'+target,tr.native_results(binary,ir,[row],target,cc,rustc,go),[42],[42])
+            else:typed('import-source',badfile,'--from','c','--out',dest,reject=True);assert not dest.exists()
+    return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'observations':stats,'counts':counts,'refusals':len(bad)+len(BAD)-int(candidate_supports_c_joins),'proof':False}
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-mutable-c',action='store_true');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_mutable_c);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-mutable-c',action='store_true');p.add_argument('--candidate-supports-c-joins',action='store_true');p.add_argument('--reference-supports-c-joins',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_mutable_c,x.candidate_supports_c_joins,x.reference_supports_c_joins);x.report.write_text(json.dumps(res,indent=2)+'\n')

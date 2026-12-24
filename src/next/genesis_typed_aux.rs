@@ -1,6 +1,6 @@
 //! Recover editable canonical DUR source from the admitted Genesis typed profile. Typed Shield bounds included.
 //! This is not arbitrary binary decompilation or original source reconstruction.
-use super::genesis_typed::{lower, Module, Op, ScalarType};
+use super::genesis_typed::{Module, Op, ScalarType, lower};
 use std::collections::BTreeSet;
 
 fn ty_name(ty: ScalarType) -> &'static str {
@@ -213,6 +213,10 @@ pub struct Plan {
     /// Maximum number of immutable local slots in a single reachable frame.
     /// Argument slots excluded. Not a byte/native-stack measurement.
     pub max_frame_locals: usize,
+    /// Conservative total simultaneously live logical scalar slots across active VM
+    /// frames (arguments, initialized locals and operand values). Not bytes, Vec
+    /// capacity, allocator/call-stack overhead, native code, or trace storage.
+    pub max_live_scalar_slots: usize,
 }
 
 /// The verified instruction domain contains no IO/effect/capability operations.
@@ -230,6 +234,7 @@ fn function_plan(module: &Module, index: usize, memo: &mut [Option<Plan>]) -> Re
         max_call_depth: 1,
         max_frame_stack: 0,
         max_frame_locals: 0,
+        max_live_scalar_slots: f.params.len(),
     };
     let mut stack = 0usize;
     let mut locals = 0usize;
@@ -276,7 +281,20 @@ fn function_plan(module: &Module, index: usize, memo: &mut [Option<Plan>]) -> Re
                 );
                 plan.max_frame_stack = plan.max_frame_stack.max(child.max_frame_stack);
                 plan.max_frame_locals = plan.max_frame_locals.max(child.max_frame_locals);
-                (module.functions[*callee].params.len(), 1)
+                let count = module.functions[*callee].params.len();
+                // The caller's argument slice and locals remain; operands passed
+                // to the callee are moved out of its operand stack and are counted
+                // once in the child's bound. All active ancestor slots persist.
+                let residual = stack.checked_sub(count).ok_or("Shield operand underflow")?;
+                let live = f
+                    .params
+                    .len()
+                    .checked_add(locals)
+                    .and_then(|n| n.checked_add(residual))
+                    .and_then(|n| n.checked_add(child.max_live_scalar_slots))
+                    .ok_or("Shield live slot overflow")?;
+                plan.max_live_scalar_slots = plan.max_live_scalar_slots.max(live);
+                (count, 1)
             }
         };
         stack = stack
@@ -286,6 +304,13 @@ fn function_plan(module: &Module, index: usize, memo: &mut [Option<Plan>]) -> Re
             .ok_or("Shield operand overflow")?;
         plan.max_frame_stack = plan.max_frame_stack.max(stack);
         plan.max_frame_locals = plan.max_frame_locals.max(locals);
+        let live = f
+            .params
+            .len()
+            .checked_add(locals)
+            .and_then(|n| n.checked_add(stack))
+            .ok_or("Shield live slot overflow")?;
+        plan.max_live_scalar_slots = plan.max_live_scalar_slots.max(live);
     }
     memo[index] = Some(plan);
     Ok(plan)
@@ -304,6 +329,17 @@ pub fn plan(module: &Module, function: &str) -> Result<Plan, String> {
 }
 
 impl Plan {
+    pub fn require_slot_budget(&self, budget: usize) -> Result<(), String> {
+        if self.max_live_scalar_slots > budget {
+            Err(format!(
+                "Shield: static live scalar slot bound {} exceeds budget {budget}",
+                self.max_live_scalar_slots
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
     /// A refusal means the static upper bound exceeds the requested fuel;
     /// actual lazy execution might fit, but the conservative guarantee would not.
     pub fn require_budget(&self, budget: u64) -> Result<(), String> {

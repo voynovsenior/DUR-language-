@@ -1,0 +1,57 @@
+module sorted_table_demo scoped;
+import sorted_table;
+pure string show(IntVec keys,IntVec values) {
+    mut string out=text_concat("OK ",int_to_decimal_text(vec_len(keys)));
+    for (int i in 0..vec_len(keys)) {
+        out=text_concat(text_concat(out," "),int_to_decimal_text(vec_get(keys,i)));
+        out=text_concat(text_concat(out," "),int_to_decimal_text(vec_get(values,i)));
+    }
+    return out;
+}
+pure Result<string,int> calculate(Bytes data) {
+    if (bytes_len(data) < 22 || bytes_len(data) > 1062) { return Result<string,int>::Err(53); }
+    if (!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("444d5031"))) { return Result<string,int>::Err(53); }
+    int mode=bytes_get(data,4);
+    int count=bytes_get(data,5);
+    if (count > 65 || bytes_len(data) != 22 + 16 * count) { return Result<string,int>::Err(53); }
+    int key=i64_from_le(bytes_slice(data,6,14));
+    int value=i64_from_le(bytes_slice(data,14,22));
+    if ((mode == 1 || mode == 3) && value != 0) { return Result<string,int>::Err(53); }
+    mut IntVec keys=vec_new();
+    mut IntVec values=vec_new();
+    for (int i in 0..count) {
+        int at=22+i*16;
+        keys=vec_push(keys,i64_from_le(bytes_slice(data,at,at+8)));
+        values=vec_push(values,i64_from_le(bytes_slice(data,at+8,at+16)));
+    }
+    if (mode == 1) {
+        Option<int> found=sorted_table.lookup(keys,values,key)?;
+        match (found) {
+            Option::None => { return Result<string,int>::Ok("MISSING"); },
+            Option::Some(item) => { return Result<string,int>::Ok(text_concat("FOUND ",int_to_decimal_text(item))); }
+        }
+    }
+    if (mode == 2) {
+        sorted_table.Table updated=sorted_table.upsert(keys,values,key,value)?;
+        return Result<string,int>::Ok(show(updated.keys,updated.values));
+    }
+    if (mode == 3) {
+        sorted_table.Table updated=sorted_table.remove(keys,values,key)?;
+        return Result<string,int>::Ok(show(updated.keys,updated.values));
+    }
+    return Result<string,int>::Err(53);
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"table.dmp");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

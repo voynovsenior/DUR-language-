@@ -72,6 +72,16 @@ pub struct RunReport {
     pub trace_truncated: bool,
 }
 
+/// Opt-in logical scalar-slot bounded execution report. Trace copies, host
+/// allocator capacity, metadata, native stack bytes, and Rust temporaries are
+/// outside this logical count. A refusal is an admission/invariant error.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlotRunReport {
+    pub report: RunReport,
+    pub static_bound: usize,
+    pub peak_slots: usize,
+}
+
 // The module validator is the admission boundary. Defensive runtime checks
 // still turn any invariant violation into Err rather than panicking or
 // synthesizing a semantic trap.
@@ -94,6 +104,8 @@ struct Run<'a> {
     trace: Vec<TraceEvent>,
     cells: usize,
     truncated: bool,
+    slot_limit: Option<usize>,
+    peak_slots: usize,
 }
 
 struct Frame<'a> {
@@ -220,7 +232,22 @@ impl Run<'_> {
         });
     }
 
-    fn call(&mut self, idx: usize, args: &[Value], depth: usize) -> Exec<Value> {
+    fn measure(&mut self, frame: &Frame<'_>, ancestors: usize) -> Exec<usize> {
+        let live = ancestors
+            .checked_add(frame.args.len())
+            .and_then(|n| n.checked_add(frame.locals.len()))
+            .and_then(|n| n.checked_add(frame.stack.len()))
+            .ok_or_else(|| invariant("logical scalar slot count overflow"))?;
+        if let Some(cap) = self.slot_limit {
+            if live > cap {
+                return Err(invariant("logical scalar slot budget exceeded"));
+            }
+            self.peak_slots = self.peak_slots.max(live);
+        }
+        Ok(live)
+    }
+
+    fn call(&mut self, idx: usize, args: &[Value], depth: usize, ancestors: usize) -> Exec<Value> {
         if depth > MAX_CALL_DEPTH {
             return Err(invariant("call-depth bound exceeded"));
         }
@@ -241,6 +268,9 @@ impl Run<'_> {
             locals: Vec::new(),
         };
         while let Some(&op) = frame.function.ops.get(frame.pc) {
+            if self.slot_limit.is_some() {
+                self.measure(&frame, ancestors)?;
+            }
             // Trace the next instruction even when the remaining budget is
             // zero. It has no matching After event if it cannot complete.
             self.record(&frame, op, Phase::Before);
@@ -315,7 +345,12 @@ impl Run<'_> {
                         call_args.push(frame.pop()?);
                     }
                     call_args.reverse();
-                    let value = self.call(callee, &call_args, depth + 1)?;
+                    let parent_live = if self.slot_limit.is_some() {
+                        self.measure(&frame, ancestors)?
+                    } else {
+                        0
+                    };
+                    let value = self.call(callee, &call_args, depth + 1, parent_live)?;
                     frame.stack.push(value);
                 }
                 Op::Eq | Op::Ne => {
@@ -360,6 +395,9 @@ impl Run<'_> {
                     returned = Some(value);
                 }
             }
+            if self.slot_limit.is_some() {
+                self.measure(&frame, ancestors)?;
+            }
             self.record(&frame, op, Phase::After);
             if let Some(value) = returned {
                 return Ok(value);
@@ -381,6 +419,36 @@ pub fn execute(
     fuel: u64,
     trace_limit: usize,
 ) -> Result<RunReport, String> {
+    execute_impl(module, function, args, fuel, trace_limit, None).map(|(report, _)| report)
+}
+
+/// The conservative static slot budget gates execution before instructions run;
+/// the VM additionally measures the live logical values across recursive frames.
+/// Trace snapshots are excluded from the logical budget; disable them in this mode.
+pub fn execute_with_slot_budget(
+    module: &Module,
+    function: &str,
+    args: &[Value],
+    fuel: u64,
+    budget: usize,
+) -> Result<SlotRunReport, String> {
+    let plan = super::genesis_typed_aux::plan(module, function)?;
+    plan.require_slot_budget(budget)?;
+    let (report, peak_slots) = execute_impl(module, function, args, fuel, 0, Some(budget))?;
+    Ok(SlotRunReport {
+        report,
+        static_bound: plan.max_live_scalar_slots,
+        peak_slots,
+    })
+}
+fn execute_impl(
+    module: &Module,
+    function: &str,
+    args: &[Value],
+    fuel: u64,
+    trace_limit: usize,
+    slot_limit: Option<usize>,
+) -> Result<(RunReport, usize), String> {
     if fuel > MAX_FUEL {
         return Err("Genesis typed VM fuel limit exceeds 1000000".into());
     }
@@ -408,18 +476,38 @@ pub fn execute(
         trace: Vec::new(),
         cells: 0,
         truncated: false,
+        slot_limit,
+        peak_slots: 0,
     };
-    let outcome = match run.call(index, args, 1) {
+    let outcome = match run.call(index, args, 1, 0) {
         Ok(value) => Outcome::Value(value),
         Err(ExecutionError::Trap(trap)) => Outcome::Trap(trap),
         Err(ExecutionError::Invariant(message)) => {
             return Err(format!("Genesis typed VM invariant violation: {message}"));
         }
     };
-    Ok(RunReport {
-        outcome,
-        fuel_used: run.fuel_used,
-        trace: run.trace,
-        trace_truncated: run.truncated,
-    })
+    Ok((
+        RunReport {
+            outcome,
+            fuel_used: run.fuel_used,
+            trace: run.trace,
+            trace_truncated: run.truncated,
+        },
+        run.peak_slots,
+    ))
+}
+
+#[cfg(test)]
+mod slot_budget_tests {
+    use super::*;
+    #[test]
+    fn runtime_counter_refuses_without_static_admission() {
+        let m = super::super::genesis_typed::lower("int leaf(int a,int b){int c=a+b;return c*2;} int f(int a){int saved=a+1;return saved+leaf(saved,2);} int main(){return f(12);}").unwrap();
+        // Bypass only the admission pass inside this unit test, proving the
+        // actual VM runtime guard also rejects a too-small logical budget.
+        let err = execute_impl(&m, "main", &[], 100, 0, Some(7)).unwrap_err();
+        assert!(err.contains("logical scalar slot budget exceeded"));
+        let (_, peak) = execute_impl(&m, "main", &[], 100, 0, Some(8)).unwrap();
+        assert_eq!(peak, 8);
+    }
 }

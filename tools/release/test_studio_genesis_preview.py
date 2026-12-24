@@ -55,6 +55,7 @@ class PreviewPackaging(unittest.TestCase):
                 self.assertEqual((folder/"example/ir6.dur").read_text(encoding="utf-8"),p.IR6)
                 self.assertEqual((folder/"example/ir7.dur").read_text(encoding="utf-8"),p.IR7)
                 self.assertEqual((folder/"example/logical.dur").read_text(encoding="utf-8"),p.LOGICAL)
+                self.assertEqual((folder/"example/bool.dur").read_text(encoding="utf-8"),p.BOOL)
         self.assertNotIn("Alpha",p.name_for("macOS-arm64"))
 
     def test_header_refuses_wrong_arch_dll_invalid_offset(self):
@@ -79,8 +80,8 @@ class PreviewPackaging(unittest.TestCase):
             with self.assertRaises(ValueError): p.header(native,"macOS-arm64")
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
-        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",1,False),
-                                 ("ok:genesis-logical",0,True)):
+        for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",1,False),
+                                 ("ok:genesis-bool",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):

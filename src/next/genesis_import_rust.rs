@@ -294,7 +294,9 @@ impl<'a> Parser<'a> {
                         return boolean;
                     }
                 }
-                "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => boolean = true,
+                "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" | "true" | "false" => {
+                    boolean = true
+                }
                 "" => break,
                 _ => {}
             }
@@ -335,8 +337,12 @@ impl<'a> Parser<'a> {
         while self.tokens.get(group_at).map(|t| t.text) == Some("!") {
             group_at += 1;
         }
-        if group_at != self.at && self.boolean_group(group_at) {
-            // Rust ! applied to a bool group is logical; !x on an i64 is
+        let bool_literal = matches!(
+            self.tokens.get(group_at).map(|t| t.text),
+            Some("true" | "false")
+        );
+        if group_at != self.at && (bool_literal || self.boolean_group(group_at)) {
+            // Rust ! applied to a bool literal/group is logical; !x on an i64 is
             // still ordinary bitwise not in the existing integer parser.
             self.at += 1;
             let child = self.condition_atom(depth + 1)?;
@@ -344,6 +350,11 @@ impl<'a> Parser<'a> {
                 return Err(self.error("translated condition exceeds limit"));
             }
             return Ok(format!("!({child})"));
+        }
+        if matches!(self.peek(), "true" | "false") {
+            let value = self.peek().to_owned();
+            self.at += 1;
+            return Ok(value);
         }
         if self.boolean_group(self.at) {
             self.need("(")?;

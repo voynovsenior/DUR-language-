@@ -185,8 +185,6 @@ fn rejects_truthiness_chains_and_boolean_values() {
             vec![
                 "1i64 || 2i64 == 2i64",
                 "1i64 == 1i64 && 2i64",
-                "!true",
-                "true || false",
                 "1i64 < 2i64 < 3i64",
                 "(1i64 < 2i64) == (3i64 < 4i64)",
                 "(1i64 < 2i64) & (3i64 < 4i64)",
@@ -199,7 +197,6 @@ fn rejects_truthiness_chains_and_boolean_values() {
                 "1 or 2 == 2",
                 "1 == 1 and 2",
                 "not 1",
-                "True or False",
                 "1 < 2 < 3",
                 "(1 < 2) == (3 < 4)",
                 "(1 < 2) & (3 < 4)",

@@ -295,3 +295,36 @@ trap kinds. The LLVM ABI checks no output store on failure. Use
 tools; the report marks that path absent. This is finite differential coverage
 on trusted generated fixtures, not a proof of arbitrary programs or machine
 certification.
+
+## Boolean literals in terminal conditions (no new IR)
+
+    python3 tools/genesis/test_trinity_bool_literals.py
+    python3 tools/genesis/trinity_bool_literals.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --report bool-literals.json
+    python3 tools/genesis/trinity_bool_literals.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --negative-control --report bool-literals-mutant.json
+
+The independent condition oracle admits true/false only as condition leaves,
+including combinations of signed comparisons, short-circuit and/or and
+not. Each literal contributes four charges for the specified canonical
+zero-equality comparison and branch. No ordinary integer expression receives
+a Bool value. Fourteen two-argument functions over eleven signed edge inputs
+provide 1,694 function/input vectors: 1,524 values, 77 invalid shifts,
+54 zero-divisor and 39 overflow traps. Skipped calls/branches, eager root
+locals, nested literal conditions, and arithmetic on taken paths are included.
+
+Eight default routes compare VM, actual C/Rust/Python exports, linked LLVM
+host object, and VM after recovery/canonical C/Rust imports. All four VM
+routes independently compare full fuel totals. Ten targeted probes check
+exact fuel/trace, one-short budget and bounded trace prefix; they include the
+mutated literal itself. Three hand-expanded canonical examples compare true,
+false and composed literals against equivalent signed comparisons and assert
+IR3/IR4 headers; mixed arithmetic remains IR7. Ten negative inputs attempt
+Bool-as-value, Bool parameters/results/locals/arithmetic, Bool comparisons
+and integer truthiness, and must fail without output. The mutant flips one
+false literal to true, affecting truth/trap selection and the caller at
+220 exact vectors per route; every result must match the independent
+altered oracle. Prior short-circuit fixture regression is a separate suite.
+
+Pass `--without-llvm` only for an explicitly limited run on a host without
+LLVM tools. No source-only foreign Bool API is claimed by this witness
+corpus. The results are finite differential tests on controlled fixtures,
+not a formal proof or machine certification.

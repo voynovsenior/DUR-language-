@@ -13,6 +13,7 @@ from pathlib import Path
 PROFILE = "dur3-leaf-checked-macho-arm64-v5"
 PROFILE_IR6 = "dur3-leaf-checked-macho-arm64-v6"
 PROFILE_IR6_COMPOSE = "dur3-leaf-bitwise-truthtable-macho-arm64-v1"
+PROFILE_IR7 = "dur3-leaf-checked-shift-macho-arm64-v1"
 MASK = 2**64 - 1
 MAX_OBJECT = 16 * 1024 * 1024
 MAX_IR = 262144
@@ -103,6 +104,8 @@ def target(ir, name):
     lines = ir[:-1].decode("ascii").split("\n")
     if lines[0]=="DURIR 3 i64-checked":
         return target_ir3(lines,name)
+    if lines[0]=="DURIR 7 i64-checked":
+        return target_ir7(lines,name)
     if lines[0]=="DURIR 6 i64-checked":
         try:
             return target_ir6(lines,name)
@@ -329,6 +332,52 @@ def target_ir6(lines,name):
     return result
 
 
+def target_ir7(lines,name):
+    """IR7 direct two-argument shift and plain leaves only.
+
+    The selected leaf must be a shift. Even if another function is plain,
+    it is not certified by this profile. Compound programs are refused.
+    """
+    i,prev,count,result,has_main,has_shift=1,"",0,None,False,False
+    while i<len(lines):
+        h=lines[i].split(" "); i+=1
+        require(4<=len(h)<=20 and h[0]=="fn","invalid IR7 function header")
+        params=h[4:]
+        count+=1
+        require(count<=128 and h[1]>prev and len(params)==len(set(params))
+                and ir5_name_ok(h[1],True) and all(ir5_name_ok(x,False) for x in params),
+                "invalid IR7 function or parameter names")
+        prev=h[1]
+        if h[1]=="main":
+            has_main=True
+            require(not params,"main has parameters")
+        require(all(re.fullmatch(r"0|[1-9][0-9]{0,4}",n) for n in h[2:4]),
+                "invalid IR7 source span")
+        span=list(map(int,h[2:4]))
+        require(span[0]<span[1]<=MAX_SOURCE,"invalid IR7 source span")
+        body=[]
+        while i<len(lines) and lines[i]!="end":
+            body.append(lines[i]); i+=1
+            require(len(body)<=3,"IR profile: IR7 body outside direct shift leaf subset")
+        require(i<len(lines),"unterminated IR7 function")
+        i+=1
+        expr=None
+        if len(params)==2 and len(body)==3 and body[:2]==["arg 0","arg 1"] and body[2] in ("shl","shr"):
+            expr=(body[2],0,1)
+            has_shift=True
+        else:
+            m=re.fullmatch(r"(arg|const) (0|-?[1-9][0-9]{0,18})",body[0]) if len(body)==1 else None
+            require(m and len(params)<=7,"IR profile: IR7 body outside direct shift leaf subset")
+            n=int(m[2])
+            require(0<=n<len(params) if m[1]=="arg" else -(1<<63)<=n<(1<<63),
+                    "invalid IR7 plain leaf operand")
+        if h[1]==name:
+            require(expr is not None,"IR profile: selected IR7 function is not direct shift")
+            result=len(params),expr,span
+    require(has_main and has_shift and result,"missing main or selected direct IR7 shift function")
+    return result
+
+
 def bit_table(count,index):
     # Table bit n corresponds to input tuple whose kth value is (n>>k)&1.
     return sum(1<<n for n in range(1<<count) if (n>>index)&1)
@@ -502,6 +551,37 @@ def verify_divrem(code,count,expected):
     return 4*len(pattern)
 
 
+def verify_shift(code,count,expected):
+    require(count==2 and expected in (("shl",0,1),("shr",0,1)),
+            "unsupported IR7 checked shift")
+    if expected[0]=="shl":
+        # CMP X1,#63; B.HI +20 -> failure at +24. Unsigned count
+        # comparison rejects negative signed counts as well as >=64.
+        # LSLV computes low 64 bits, ASRV inverts on the signed domain.
+        # CMP X9,X0; B.EQ +12 -> success at +32 only if result
+        # round-trips. This is equivalent to signed multiplication
+        # representability (see proof-shifts.md). Failure returns W0=1
+        # without touching [X2]; success returns W0=0 and stores once.
+        pattern=(0xf100fc3f,0x540000a8,0x9ac12008,0x9ac12909,
+                 0xeb00013f,0x54000060,0x52800020,0xd65f03c0,
+                 0x2a1f03e0,0xf9000048,0xd65f03c0)
+    else:
+        # CMP X1,#64; B.LO +12 -> success at +16. Same unsigned
+        # bound; invalid count returns 1 without a store. MOV X8,X0
+        # preserves argument, MOV W0,WZR sets success status; ASRV
+        # performs arithmetic right shift, then STR X8,[X2] and RET.
+        pattern=(0xf101003f,0x54000063,0x52800020,0xd65f03c0,
+                 0xaa0003e8,0x2a1f03e0,0x9ac12908,0xf9000048,
+                 0xd65f03c0)
+    require(len(code)==4*len(pattern),"IR7 symbol size differs from complete template")
+    for i,word in enumerate(pattern):
+        offset=4*i
+        actual,=unpack("I",code,offset)
+        require(actual==word,
+                "IR7 template mismatch: expected 0x%08x, got 0x%08x"%(word,actual),offset)
+    return 4*len(pattern)
+
+
 def verify_select(code,count,expected):
     require(count==2,"conditional requires two direct i64 arguments")
     # CMP X0,X1 = SUBS XZR,X0,X1, whose N/V/Z determine the signed
@@ -571,6 +651,8 @@ def verify(code, count, expected):
         return verify_bitwise(code,count,expected)
     if expected[0] in ("div","rem"):
         return verify_divrem(code,count,expected)
+    if expected[0] in ("shl","shr"):
+        return verify_shift(code,count,expected)
     if expected[0] in ("select-args","select-bool"):
         return verify_select(code,count,expected)
     if expected[0] in ("add","sub","neg","mul"):
@@ -640,7 +722,9 @@ def check(ir, obj, name, source=None):
         r.update(ir_sha256=digest(ir),object_sha256=digest(obj))
         if source is not None:
             r["source_sha256"]=digest(source)
-        if ir.startswith(b"DURIR 6 i64-checked\n"):
+        if ir.startswith(b"DURIR 7 i64-checked\n"):
+            r["profile"]=PROFILE_IR7
+        elif ir.startswith(b"DURIR 6 i64-checked\n"):
             r["profile"]=PROFILE_IR6
         count, expected, span = target(ir,name)
         if expected[0]=="bit-table":
@@ -652,7 +736,7 @@ def check(ir, obj, name, source=None):
         size=verify(code,count,expected)
         r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size,
                  proof_kind=("-".join(expected) if expected[0] in ("select-args","select-bool")
-                             else "checked-"+expected[0] if expected[0] in ("add","sub","neg","mul","div","rem")
+                             else "checked-"+expected[0] if expected[0] in ("add","sub","neg","mul","div","rem","shl","shr")
                              else "total-"+expected[0] if expected[0] in ("bitand","bitor","bitxor","bitnot")
                              else "bitwise-truth-table" if expected[0]=="bit-table"
                              else "copy-or-constant"))

@@ -44,6 +44,15 @@ test('real Genesis short-circuit conditions render all three targets',{skip:!gen
     assert.ok(result.stdout.includes(marker));
   }
 });
+test('real Genesis Boolean literal guards render all three targets',{skip:!genesis},async()=>{
+  const text='int boolgate(int x){if(false && 1/x>0){return 1;}else{if(true || 1/x>0){return 42;}else{return 0;}}} int main(){return boolgate(0);}';
+  for(const [lang,marker] of [['c','int64_t'],['rust','fn '],['python','def ']]){
+    const result=await core.morphPreview(genesis,lang,text);
+    assert.equal(result.ok,true,result.stderr);
+    assert.ok(result.stdout.includes('boolgate'));
+    assert.ok(result.stdout.includes(marker));
+  }
+});
 function schedulerFixture(){
   let serial=0,pending=0;const timers=new Map(),requests=[],shown=[];
   const scheduler=createMorphScheduler({

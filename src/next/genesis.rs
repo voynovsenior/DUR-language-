@@ -493,6 +493,21 @@ impl TerminalLowerer<'_> {
         }
     }
 
+    fn branch(
+        &mut self,
+        cmp: Op,
+        yes: &Terminal<'_>,
+        no: &Terminal<'_>,
+        depth: usize,
+    ) -> Result<(), String> {
+        self.push(cmp)?;
+        let branch_pc = self.ops.len();
+        self.push(Op::BranchFalse(0))?;
+        self.emit(yes, depth + 1)?;
+        self.ops[branch_pc] = Op::BranchFalse(self.ops.len());
+        self.emit(no, depth + 1)
+    }
+
     fn condition<'src>(
         &mut self,
         expr: &'src Expr,
@@ -508,6 +523,15 @@ impl TerminalLowerer<'_> {
             return Err("Genesis logical-condition syntax depth limit exceeded".into());
         }
         match expr {
+            Expr::Bool(value)=>{
+                // Boolean literals exist only as terminal-condition leaves.
+                // A fixed comparison makes the branch (including both arms)
+                // subject to normal IR admission, depth and fuel; no dead
+                // source is discarded or arbitrary Boolean value admitted.
+                self.push(Op::Const(0))?;
+                self.push(Op::Const(if *value {0} else {1}))?;
+                self.branch(Op::Eq,yes,no,depth)
+            }
             Expr::Unary(Unary::Not, inner) => {
                 self.condition(inner, no, yes, depth, syntax_depth + 1)
             }
@@ -540,21 +564,16 @@ impl TerminalLowerer<'_> {
                     Binary::Ge => Op::Ge,
                     _ => {
                         return Err(
-                            "Genesis expected signed comparison leaves in terminal condition"
+                            "Genesis expected signed comparison or Boolean literal leaves in terminal condition"
                                 .into(),
                         )
                     }
                 };
                 lower_expr(left, self.params, self.locals, self.functions, self.ops)?;
                 lower_expr(right, self.params, self.locals, self.functions, self.ops)?;
-                self.push(cmp)?;
-                let branch_pc = self.ops.len();
-                self.push(Op::BranchFalse(0))?;
-                self.emit(yes, depth + 1)?;
-                self.ops[branch_pc] = Op::BranchFalse(self.ops.len());
-                self.emit(no, depth + 1)
+                self.branch(cmp,yes,no,depth)
             }
-            _ => Err("Genesis expected signed comparison leaves in terminal condition".into()),
+            _ => Err("Genesis expected signed comparison or Boolean literal leaves in terminal condition".into()),
         }
     }
 }

@@ -29,6 +29,7 @@ PLATFORMS = ("macOS-arm64","Windows-x64")
 IR6 = "int combine(int a,int b){return (a & b) | (a ^ b);} int main(){return combine(5,3);}\n"
 IR7 = "int shiftleft(int a,int b){return a << b;} int shiftright(int a,int b){return a >> b;} int main(){return shiftleft(3,3)+shiftright(-16,3);}\n"
 LOGICAL = (ROOT/"examples/genesis/logical_demo.dur").read_text(encoding="utf-8")
+BOOL = (ROOT/"examples/genesis/bool_demo.dur").read_text(encoding="utf-8")
 EXPECTED_TARGETS = {"c":"int64_t", "rust":"fn ", "python":"def "}
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -105,6 +106,7 @@ def docs(folder,win):
     (folder/"example/ir6.dur").write_text(IR6,encoding="utf-8")
     (folder/"example/ir7.dur").write_text(IR7,encoding="utf-8")
     (folder/"example/logical.dur").write_text(LOGICAL,encoding="utf-8")
+    (folder/"example/bool.dur").write_text(BOOL,encoding="utf-8")
     app=DISPLAY+(".exe" if win else ".app")
     (folder/"START-HERE.txt").write_text(
         f"{DISPLAY} {VERSION}\n\n"
@@ -113,7 +115,7 @@ def docs(folder,win):
         "Встроены два локальных компилятора: исторический dur (Run/Check) "
         "и экспериментальный dur-genesis (Live Morph).\n"
         "Откройте example/hello.dur и нажмите Run: 42.\n"
-        "Откройте example/ir6.dur, example/ir7.dur или example/logical.dur, нажмите Live Morph и выберите C11, Rust или Python 3. "
+        "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust или Python 3. "
         "Правая панель только для чтения; не запускает сгенерированный код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
         "Это экспериментальный preview, не стабильный Genesis/DUROS. "
@@ -186,6 +188,18 @@ def compiler_smoke(legacy,genesis,work):
     print("Bundled Genesis: logical example + VM 42 + C/Rust/Python export",flush=True)
 
 
+    boolean=work/"boolean preview.dur"
+    boolean.write_text(BOOL,encoding="utf-8")
+    wire=run([genesis,"ir",boolean],capture_output=True).stdout
+    require(wire.startswith(b"DURIR 5 i64-checked\n"),"Boolean example canonical wire missing")
+    result=json.loads(run([genesis,"run",boolean],capture_output=True).stdout)
+    require(result.get("outcome")=="returned" and result.get("value")=="42","Boolean short circuit VM mismatch")
+    for language,needle in EXPECTED_TARGETS.items():
+        out=run([genesis,"convert",boolean,"--to",language],capture_output=True).stdout
+        require(b"choose" in out and needle.encode() in out,"Boolean conversion missing expected output")
+    print("Bundled Genesis: Boolean example + VM 42 + C/Rust/Python export",flush=True)
+
+
 def ui_smoke(executable,folder,work):
     marker=work/"ui.result"
     logfile=work/"electron.log"
@@ -202,10 +216,10 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-logical":
+    if failure or observed!="ok:genesis-bool":
         print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
-    print("Extracted desktop app: Run 42; real IR6+IR7+logical Live Morph C/Rust/Python; bad buffer rejected.",flush=True)
+    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python; bad buffer rejected.",flush=True)
 
 
 def smoke_zip(artifact,variant,expected):
@@ -220,7 +234,7 @@ def smoke_zip(artifact,variant,expected):
         exe,resources=paths(folder,win)
         compilers=compiler_paths(resources,win)
         require(exe.is_file(),"missing packaged application")
-        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL,
+        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL and (folder/"example/bool.dur").read_text(encoding="utf-8")==BOOL,
                 "missing preview quick start/example")
         require(json.loads((resources/"app/package.json").read_text(encoding="utf-8"))["productName"]==DISPLAY,
                 "incorrect preview identity")
@@ -280,7 +294,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","ui-live-morph-logical"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

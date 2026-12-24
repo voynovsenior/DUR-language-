@@ -228,10 +228,10 @@ fn phase3_terminal_if_real_frontend_and_lazy_arms() {
 #[test]
 fn phase3_rejects_bad_sources_and_terminal_shape() {
     for s in [
-        "int main(){if(true){return 1;}else{return 2;}}",
+        "int main(){if(1){return 1;}else{return 2;}}",
         "int main(){if(1<2){return 1;}return 2;}",
         "int main(){if(1<2){int a=1;return a;}else{return 2;}}",
-        "int main(){if(true&&3<4){return 1;}else{return 2;}}",
+        "int main(){if(true&&3){return 1;}else{return 2;}}",
     ] {
         assert!(lower(s).is_err(), "{s}");
     }

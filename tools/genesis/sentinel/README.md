@@ -207,3 +207,29 @@ optimizations may be accepted; unfamiliar encodings are rejected.
 See [proof-bitwise-compose.md](proof-bitwise-compose.md) for precise
 assumptions, independent table argument, limitations and mutation evidence.
 Whole-module verification remains IR1-only; no general IR6 or x86 proof.
+
+## IR7 — direct checked signed shift leaves (ARM64)
+
+The separate profile `dur3-leaf-checked-shift-macho-arm64-v1` recognizes only
+canonical direct two-i64-argument leaves `arg 0; arg 1; shl` or `shr`;
+other declarations in the same module must be direct shifts or plain leaves
+(single argument or constant). Only the requested shift symbol is certified.
+The selected complete Mach-O symbol interval must match one of two exact
+instruction templates (44 or 36 bytes) from the pinned LLVM 19 fixture.
+No machine instruction from the object is executed by Sentinel.
+
+The proof is conditional on the checked scalar ABI's valid writable output
+pointer and normal machine semantics. Both templates reject counts outside
+signed 0..63; left also rejects mathematical signed overflow. Failure returns
+status 1 without a store; success status 0 writes the result once. This ABI
+does not distinguish invalid_shift from overflow in status 1. See
+[proof-shifts.md](proof-shifts.md) for all-input derivation and scope.
+
+The pinned object SHA-256 is
+`31b5f413bec4533ccef98c259f57a3f38fcc2f9a6b7f664441e28cb7520ecb13`.
+`test_ir7_shifts.py` rejects all 640 individual bit mutations across both
+complete symbol bodies, all 1,504 object-prefix truncations, all 80
+symbol-prefix truncations, swapped operands/operators, noncanonical wire
+headers and compound declarations. Source replay uses an exact trusted
+compiler snapshot; agreement is necessary but does not independently prove
+the compiler frontend. IR7 aggregate verification is still refused.

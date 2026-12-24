@@ -61,7 +61,6 @@ fn unsupported_rust_does_not_get_silently_translated() {
         "fn main()->i64 { let mut x = 7i64; x }",
         "fn main()->i64 { let x = 7i64; let x = 8i64; x }",
         "fn main()->i64 { let f = 7i64; f } fn f()->i64 { 6i64 }",
-        "fn main()->i64 { if true { 1i64 } else { 2i64 } }",
         "fn main()->i64 { println!(\"hi\"); 7i64 }",
         "use std::io; fn main()->i64 { 7i64 }",
         "unsafe fn main()->i64 { 7i64 }",

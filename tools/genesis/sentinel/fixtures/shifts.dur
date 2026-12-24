@@ -1,0 +1,3 @@
+int left_shift(int value, int count) { return value << count; }
+int right_shift(int value, int count) { return value >> count; }
+int main() { return 0; }

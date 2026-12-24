@@ -47,8 +47,8 @@ def main():
         "int main(){if(1<2){int x=3; return x;}else{return 4;}}",
         "int main(){if(1<2){return 3;}else{int x=4;return x;}}",
         "int main(){if(1<2){if(2<3){return 3;}else{return 4;}}}",
-        "int main(){if(true){return 3;}else{return 4;}}",
-        "int main(){if(true && 2<3){return 3;}else{return 4;}}",
+        "int main(){if(1){return 3;}else{return 4;}}",
+        "int main(){if(1 && 2<3){return 3;}else{return 4;}}",
         "int main(){if(1<2){return 3;}else{return 4;}return 5;}",
     ]
     with tempfile.TemporaryDirectory() as td:

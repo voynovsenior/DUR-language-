@@ -27,6 +27,7 @@ EXAMPLES = (
     ('bitwise_demo.dur', 6, 11),
     ('shift_demo.dur', 7, 22),
     ('logical_demo.dur', 5, 42),
+    ('bool_demo.dur', 5, 42),
 )
 MIN = -(1 << 63)
 MAX = (1 << 63) - 1
@@ -187,6 +188,8 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         for fn,x,want in [('guard',0,21),('guard',2,21),('guard',3,0),
                           ('andguard',0,0),('andguard',2,21),('andguard',3,0)]:
             record(f'logical:{fn}:{x}',value(vm('logical_demo.durir',fn,(x,)),want))
+        for x in (0,1,-1):
+            record(f'bool literal short circuit:{x}',value(vm('bool_demo.durir','choose',(x,)),42))
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))

@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parents[2]
 BIN = "bin/dur-genesis"
 EXAMPLES = {
     "morph_demo": (1,42), "calls_demo": (2,49), "branch_demo": (3,42),
-    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11), "shift_demo": (7,22), "logical_demo": (5,42),
+    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11), "shift_demo": (7,22), "logical_demo": (5,42), "bool_demo": (5,42),
 }
 BASE = "examples/genesis/"
 SENTINEL = "tools/genesis/sentinel/"
@@ -33,6 +33,8 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/divrem.durir", SENTINEL+"fixtures/divrem.macho.b64",
     SENTINEL+"proof-bitwise.md", SENTINEL+"fixtures/bitwise.dur",
     SENTINEL+"fixtures/bitwise.durir", SENTINEL+"fixtures/bitwise.macho.b64",
+    SENTINEL+"proof-shifts.md", SENTINEL+"fixtures/shifts.dur",
+    SENTINEL+"fixtures/shifts.durir", SENTINEL+"fixtures/shifts.macho.b64",
     SENTINEL+"proof-bitwise-compose.md", SENTINEL+"fixtures/bitwise-compose.dur",
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
@@ -268,6 +270,17 @@ def smoke(data,target):
             changed=bytearray(object_bytes);changed[offset+size-4]^=1;obj.write_bytes(changed)  # corrupt final RET
             refused=json.loads(run(*args,exe=sys.executable,code=2))
             check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused and "checked_bytes" not in refused,f"Sentinel rejects modified IR6 composition {fn}")
+        object_bytes=base64.b64decode((fixture/"shifts.macho.b64").read_bytes())
+        check(sha(object_bytes)=="31b5f413bec4533ccef98c259f57a3f38fcc2f9a6b7f664441e28cb7520ecb13","pinned IR7 direct shift object hash")
+        obj=root/"shifts.o"
+        for fn,offset,size,kind in [("left_shift",392,44,"checked-shl"),("right_shift",452,36,"checked-shr")]:
+            obj.write_bytes(object_bytes)
+            args=[checker,"--dur",cli,fixture/"shifts.dur",fixture/"shifts.durir",obj,fn]
+            proof=json.loads(run(*args,exe=sys.executable))
+            check(proof["status"]=="VERIFIED_LEAF" and proof["source_ir_match"] is True and proof["profile"]=="dur3-leaf-checked-shift-macho-arm64-v1" and proof["checked_bytes"]==size and proof["object_offset"]==offset and proof["proof_kind"]==kind and proof["compiler_sha256"]==sha(data[BIN]) and proof["object_sha256"]==sha(object_bytes),f"source-bound IR7 {fn}")
+            changed=bytearray(object_bytes);changed[offset]^=1;obj.write_bytes(changed)
+            refused=json.loads(run(*args,exe=sys.executable,code=2))
+            check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused and "checked_bytes" not in refused,f"Sentinel rejects modified IR7 {fn}")
         shield=json.loads(run("shield",source))
         check(shield["max_fuel"]>=json.loads(run("run",source))["fuel_used"],"Shield static bound")
     return n

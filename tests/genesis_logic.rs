@@ -133,9 +133,9 @@ fn bounded_expansion_and_boolean_values_stay_unsupported() {
     let big=format!("int f(int x){{if({cond}){{return {heavy};}}else{{return {heavy};}}}} int main(){{return f(0);}}");
     assert!(lower(&big).unwrap_err().contains("instruction limit"));
     for s in [
-        "int main(){if(true&&false){return 1;}else{return 0;}}",
-        "int main(){if(!(true)){return 1;}else{return 0;}}",
-        "int main(){if(true||1<2){return 1;}else{return 0;}}",
+        "int main(){if(true&&1){return 1;}else{return 0;}}",
+        "int main(){if(!(1)){return 1;}else{return 0;}}",
+        "int main(){if(true||1){return 1;}else{return 0;}}",
         "int main(){if(1&&2){return 1;}else{return 0;}}",
         "int main(){return 1<2&&2<3;}",
         "int main(){bool a=1<2; if(a){return 1;}else{return 0;}}",

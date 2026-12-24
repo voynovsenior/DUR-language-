@@ -212,7 +212,9 @@ impl<'a, 'b> Expr<'a, 'b> {
                         return boolean;
                     }
                 }
-                "==" | "!=" | "<" | "<=" | ">" | ">=" | "and" | "or" | "not" => boolean = true,
+                "==" | "!=" | "<" | "<=" | ">" | ">=" | "and" | "or" | "not" | "True" | "False" => {
+                    boolean = true
+                }
                 _ => {}
             }
         }
@@ -254,6 +256,15 @@ impl<'a, 'b> Expr<'a, 'b> {
                 return Err(self.error("translated condition exceeds limit"));
             }
             return Ok(format!("!({child})"));
+        }
+        // Python bool is distinct from the admitted exact-int domain.
+        // Its literals are accepted in conditions only; never in bitwise
+        // expressions, comparisons, values or call arguments.
+        if self.eat("True") {
+            return Ok("true".into());
+        }
+        if self.eat("False") {
+            return Ok("false".into());
         }
         if self.boolean_group() {
             self.need("(")?;

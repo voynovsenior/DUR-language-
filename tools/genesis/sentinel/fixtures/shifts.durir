@@ -1,0 +1,14 @@
+DURIR 7 i64-checked
+fn left_shift 46 60 value count
+arg 0
+arg 1
+shl
+end
+fn main 149 150
+const 0
+end
+fn right_shift 111 125 value count
+arg 0
+arg 1
+shr
+end

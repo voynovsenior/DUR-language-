@@ -34,6 +34,7 @@ PAYLOAD = (
     "examples/genesis/bitwise_demo.dur",
     "examples/genesis/shift_demo.dur",
     "examples/genesis/logical_demo.dur",
+    "examples/genesis/bool_demo.dur",
     "examples/genesis/branch_demo.dur",
     "examples/genesis/calls_demo.dur",
     "examples/genesis/divrem_demo.dur",

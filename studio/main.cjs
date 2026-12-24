@@ -219,6 +219,13 @@ app.whenReady().then(async()=>{
           await expect('lazycheck','def ');
           target.value='c';target.dispatchEvent(new Event('change',{bubbles:true}));
           await expect('lazycheck','int64_t');
+          editor.value='int boolgate(int x){if(false && 1/x>0){return 1;}else{if(true || 1/x>0){return 42;}else{return 0;}}} int main(){return boolgate(0);}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));
+          await expect('boolgate','int64_t');
+          target.value='rust';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('boolgate','fn ');
+          target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('boolgate','def ');
           editor.value='int main(){return unknown;}';
           editor.dispatchEvent(new Event('input',{bubbles:true}));
           for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
@@ -228,7 +235,7 @@ app.whenReady().then(async()=>{
         })()`);
       }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-logical' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-bool' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

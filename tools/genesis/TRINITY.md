@@ -82,3 +82,20 @@ import or machine code decompilation. The Python runner executes only
 fresh outputs generated from its fixed fixture corpus. No DVM results
 are claimed for IR2/3. Negative controls mutate source while keeping the
 reference unchanged, so the resulting report should fail.
+
+## Genesis reference VM
+
+```sh
+python3 tools/genesis/test_trinity_vm.py
+python3 tools/genesis/trinity_vm.py --dur target/debug/dur-genesis --report trinity-vm.json
+python3 tools/genesis/trinity_vm.py --dur target/debug/dur-genesis --negative-control --report trinity-vm-mutant.json
+```
+
+The same frozen independent 4,891-vector source oracles now compare the actual
+Genesis VM operating on canonical IR1/2/3. Each vector invokes the CLI with
+explicit exact i64 arguments; decimal results and typed traps are checked.
+Additional probes assert exact fuel boundaries, determinism of traces, bounded
+prefix truncation, avoiding an unselected overflowing helper, and a selected
+helper's trap location. The existing DUR2 VM remains a separate profile.
+The new VM is not a formal verifier, consensus engine, or native machine
+interpreter, and its finite trace prefix does not imply full reversible state.

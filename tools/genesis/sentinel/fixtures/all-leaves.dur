@@ -1,0 +1,6 @@
+int add(int a,int b){return a+b;}
+int identity(int a){return a;}
+int negate(int a){return -a;}
+int product(int a,int b){return a*b;}
+int sub(int a,int b){return a-b;}
+int main(){return 42;}

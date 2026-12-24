@@ -1,0 +1,26 @@
+DURIR 1 i64-checked
+fn add 28 31 a b
+arg 0
+arg 1
+add
+end
+fn identity 61 62 a
+arg 0
+end
+fn main 185 187
+const 42
+end
+fn negate 90 92 a
+arg 0
+neg
+end
+fn product 127 130 a b
+arg 0
+arg 1
+mul
+end
+fn sub 161 164 a b
+arg 0
+arg 1
+sub
+end

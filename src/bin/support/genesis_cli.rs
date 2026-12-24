@@ -1,13 +1,14 @@
 //! The opt-in Genesis CLI is deliberately separate from established DUR VM and native profiles.
 use durc::next::{
     genesis, genesis_llvm, genesis_morph, genesis_morph_import, genesis_python, genesis_recover,
+    genesis_shield, genesis_vm,
 };
 use std::{
     fs,
     io::{self, Read, Write},
 };
 
-pub const USAGE: &str = "usage: dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
+pub const USAGE: &str = "usage: dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
 
 fn load(input: &str) -> Result<genesis::Module, String> {
     let path = std::path::Path::new(input);
@@ -71,6 +72,130 @@ fn output(text: &str, path: Option<&str>) -> Result<(), String> {
     }
 }
 
+fn quote(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '\"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c <= '\u{001f}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('\"');
+    out
+}
+fn numeric_list(values: &[i64]) -> String {
+    values
+        .iter()
+        .map(|n| quote(&n.to_string()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+fn value_json(v: &genesis_vm::Value) -> String {
+    match v {
+        genesis_vm::Value::Int(n) => format!(r#"{{"int":{}}}"#, quote(&n.to_string())),
+        genesis_vm::Value::Bool(b) => format!(r#"{{"bool":{b}}}"#),
+    }
+}
+fn span_json(span: (u32, u32)) -> String {
+    format!("[{},{}]", span.0, span.1)
+}
+fn report_json(report: &genesis_vm::RunReport) -> String {
+    use genesis_vm::{Outcome, Phase, TrapKind};
+    let outcome = match &report.outcome {
+        Outcome::Value(n) => format!(r#""outcome":"returned","value":{}"#, quote(&n.to_string())),
+        Outcome::Trap(t) => format!(
+            r#""outcome":"trapped","trap":{{"kind":{},"function":{},"pc":{},"span":{}}}"#,
+            quote(match t.kind {
+                TrapKind::Overflow => "overflow",
+                TrapKind::FuelExhausted => "fuel_exhausted",
+            }),
+            quote(&t.function),
+            t.pc,
+            span_json(t.span)
+        ),
+    };
+    let events=report.trace.iter().map(|e|format!(r#"{{"function":{},"pc":{},"span":{},"op":{},"phase":{},"depth":{},"fuel_used":{},"stack":[{}],"locals":[{}]}}"#,
+        quote(&e.function),e.pc,span_json(e.span),quote(&format!("{:?}",e.op)),quote(match e.phase {Phase::Before=>"before",Phase::After=>"after"}),e.depth,e.fuel_used,e.stack.iter().map(value_json).collect::<Vec<_>>().join(","),numeric_list(&e.locals))).collect::<Vec<_>>().join(",");
+    format!(
+        r#"{{"profile":"genesis-vm-v1",{outcome},"fuel_used":{},"trace_truncated":{},"trace":[{events}]}}"#,
+        report.fuel_used, report.trace_truncated
+    ) + "\n"
+}
+fn unsigned(value: &str, label: &str) -> Result<u64, String> {
+    if value.is_empty() || !value.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(format!("Genesis: {label} must be unsigned decimal"));
+    }
+    value
+        .parse()
+        .map_err(|_| format!("Genesis: invalid {label}"))
+}
+fn vm_command(input: &str, flags: &[&str]) -> Result<String, String> {
+    let mut function = None;
+    let mut vals = Vec::new();
+    let mut fuel = None;
+    let mut trace = None;
+    let (pairs, remainder) = flags.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(USAGE.to_owned());
+    }
+    for entry in pairs {
+        match entry {
+            ["--function", v] if function.is_none() => function = Some(*v),
+            ["--arg", v] if vals.len() < 16 => vals.push(
+                v.parse::<i64>()
+                    .map_err(|_| "Genesis: arg must fit signed i64")?,
+            ),
+            ["--fuel", v] if fuel.is_none() => fuel = Some(unsigned(v, "fuel")?),
+            ["--trace", v] if trace.is_none() => {
+                trace = Some(
+                    usize::try_from(unsigned(v, "trace")?)
+                        .map_err(|_| "Genesis: invalid trace limit")?,
+                )
+            }
+            _ => return Err(USAGE.to_owned()),
+        }
+    }
+    let report = genesis_vm::execute(
+        &load(input)?,
+        function.unwrap_or("main"),
+        &vals,
+        fuel.unwrap_or(65_536),
+        trace.unwrap_or(0),
+    )?;
+    Ok(report_json(&report))
+}
+fn shield_command(input: &str, flags: &[&str]) -> Result<String, String> {
+    let mut function = None;
+    let mut budget = None;
+    let (pairs, remainder) = flags.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(USAGE.to_owned());
+    }
+    for entry in pairs {
+        match entry {
+            ["--function", v] if function.is_none() => function = Some(*v),
+            ["--budget", v] if budget.is_none() => budget = Some(unsigned(v, "budget")?),
+            _ => return Err(USAGE.to_owned()),
+        }
+    }
+    let f = function.unwrap_or("main");
+    let plan = genesis_shield::plan(&load(input)?, f)?;
+    if let Some(b) = budget {
+        plan.require_budget(b)?;
+    }
+    Ok(format!(
+        r#"{{"profile":"genesis-shield-v1","scope":"admitted pure scalar IR; not OS isolation","function":{},"effects":[],"capabilities":[],"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"budget":{}}}"#,
+        quote(f),
+        plan.max_fuel,
+        plan.max_call_depth,
+        plan.max_frame_stack,
+        plan.max_frame_locals,
+        budget.map_or("null".to_owned(), |v| v.to_string())
+    ) + "\n")
+}
+
 // Always admit the exact source or canonical wire before emitting anything. No external program is executed here.
 pub fn run(args: &[String]) -> Result<(), String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -86,7 +211,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let encoded = module.encode();
             format!("OK {} ({} functions; no machine certification)\n", encoded.lines().next().ok_or("missing IR profile")?, module.functions.len())
         }
-        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg; signed comparison and one terminal lazy conditional","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","metadata_recovery":true,"canonical_c_rust_import":true,"universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
+        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg; signed comparison and one terminal lazy conditional","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","reference_executor":"genesis-vm-v1","trace":"bounded before/after snapshots","shield":"pure scalar static resource envelope; not OS isolation","metadata_recovery":true,"canonical_c_rust_import":true,"universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
+        ["run", input, flags @ ..] => vm_command(input, flags)?,
+        ["shield", input, flags @ ..] => shield_command(input, flags)?,
         ["ir", input] => load(input)?.encode(),
         ["convert", input, "--to", target @ ("c" | "rust")] => {
             genesis_morph::emit(&load(input)?, target)?

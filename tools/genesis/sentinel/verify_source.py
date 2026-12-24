@@ -72,8 +72,8 @@ def lower_snapshot(binary, source):
                     proc.wait()
 
 
-def replay(dur,source_path,ir_path,object_path,name):
-    report=sentinel.result_base(name)
+def replay_inputs(dur,source_path,ir_path,object_path,report):
+    """Populate provenance once; return immutable snapshots on exact match."""
     report.update(provenance_profile=PROVENANCE_PROFILE,source_ir_match=False,
                   provenance_scope="canonical lowering replay by supplied compiler snapshot; not independent frontend or linked-code proof")
     try:
@@ -94,12 +94,21 @@ def replay(dur,source_path,ir_path,object_path,name):
         report["reproduced_ir_sha256"]=digest(reproduced)
         if reproduced!=ir:
             report.update(status="SOURCE_IR_MISMATCH",reason="compiler-emitted canonical IR differs from supplied IR")
-            return report
-        report.update(sentinel.check(ir,obj,name,source),source_ir_match=True)
+            return None
+        report["source_ir_match"]=True
+        return source,ir,obj
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         report["reason"]=str(e)
-    return report
+        return None
 
+
+def replay(dur,source_path,ir_path,object_path,name):
+    report=sentinel.result_base(name)
+    snapshots=replay_inputs(dur,source_path,ir_path,object_path,report)
+    if snapshots is not None:
+        source,ir,obj=snapshots
+        report.update(sentinel.check(ir,obj,name,source))
+    return report
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)

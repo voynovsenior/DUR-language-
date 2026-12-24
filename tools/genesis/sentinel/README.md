@@ -63,3 +63,14 @@ To exercise the genuine source replay test in addition to the synthetic process/
 ```sh
 GENESIS_SENTINEL_DUR=/absolute/path/to/dur-genesis python3 -m unittest discover -s tools/genesis/sentinel -p 'test_*.py'
 ```
+
+## All declared leaves (Phase 5)
+
+```sh
+python3 tools/genesis/sentinel/verify_module.py --dur /absolute/path/to/dur-genesis \
+  source.dur module.durir module.o
+```
+
+Source replay executes once against the same immutable snapshots. On equality, the wrapper enumerates at most 128 admitted DURIR 1 function entries, verifies each against the same object with the existing checker, and reports total, verified, unverified, plus per-function proof kind or failure reason. `ALL_LEAVES_VERIFIED` (exit 0) requires all these declared entries to meet the existing bounded proof profile; a single unproved entry returns UNVERIFIED (exit 2). A source/IR mismatch exits 3 before machine checking. IR2 and later report UNVERIFIED with counts zero (not enumerated), even after successful source replay. A nonzero exit is not necessarily a compilation or safety error.
+
+The aggregate result is **not** a general module/executable certificate and is not a `--certified` build mode. Additional object symbols, relocation/linking outside the inspected functions, runtime, caller, and correctness of the source frontend remain outside scope. The pinned `all-leaves` source/IR/object fixture contains all six proof forms (copy, constant, checked ADD/SUB/NEG/MUL), generated with the prior Genesis DURIR 1 compiler and LLVM 19.1.7 optimized arm64-macos build. Object SHA-256 `bb89a1aa8a0ace7d58ecc23b4a1e54e7ceec1eb8fcad4f5b0d74b9db44a18bd6`. The real mixed fixture demonstrates 2/3 proofs and a negative aggregate; a one-bit machine mutation demonstrates 5/6. A true compiler replay test also checks changed source and the all-leaf positive fixture.

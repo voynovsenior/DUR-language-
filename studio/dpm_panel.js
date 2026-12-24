@@ -1,8 +1,10 @@
 'use strict';
 // Selected-project DPM panel; no renderer-controlled filesystem path or command.
 (function (root) {
-  function createDpmPanel({api, panel, toggle, pick, run, selectedLabel, status, results, document}) {
-    let visible=false, selected=null, busy=null, dirty=false, revision=0;
+  function createDpmPanel({api, panel, toggle, pick, run, profileSelect, selectedLabel, status, results, document}) {
+    let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
+    const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
+    const reportProfiles=Object.freeze({legacy:"genesis-project-test-v1",typed:"genesis-typed-project-test-v1"});
     const clipped=value=>String(value??'').slice(0,4096);
     const setStatus=(message,kind='')=>{
       status.className=kind;
@@ -17,6 +19,8 @@
     }
     function sync(){
       selectedLabel.textContent=selected||'Проект не выбран';selectedLabel.title=selected||'';
+      profileSelect.value=profile;profileSelect.disabled=!visible;
+      profileSelect.setAttribute('data-profile',profile);
       pick.disabled=!!busy||!visible;
       run.disabled=!!busy||!visible||!selected||dirty;
       panel.setAttribute('aria-busy',String(!!busy));
@@ -38,14 +42,23 @@
       if(visible)idleStatus();
       sync();
     }
+    function changeProfile(){
+      const next=profileSelect.value;
+      if(!visible){sync();return;}
+      if(next!=='legacy'&&next!=='typed'){sync();return;}
+      if(next===profile)return;
+      profile=next;selected=null;revision++;clear();idleStatus();sync();
+    }
     async function choose(){
       if(!visible||busy)return;
-      busy='pick';selected=null;const request=++revision;clear();
+      busy='pick';selected=null;const request=++revision, requestedProfile=profile;clear();
       setStatus('Выбор папки…');sync();
       try{
-        const result=await api.pickTestProject();
+        const result=await api.pickTestProject(requestedProfile);
         if(visible&&request===revision){
-          if(result?.selected===true&&typeof result.name==='string'&&result.name.length){
+          if(result?.profile!==requestedProfile){
+            setStatus('Профиль выбранного проекта не совпадает.','error');
+          }else if(result?.selected===true&&typeof result.name==='string'&&result.name.length){
             selected=clipped(result.name);setStatus(dirty?'Есть несохранённые файлы. Сохрани их перед запуском.':'Проект выбран · Запусти тесты');
           }else if(result?.selected===false){
             setStatus('Выбор отменён · Проект не выбран.');
@@ -65,9 +78,9 @@
       if(text!==undefined)element.textContent=text;
       return element;
     };
-    function renderReport(result){
+    function renderReport(result, requestedProfile){
       const report=result?.report;
-      if(!report||report.profile!=='genesis-project-test-v1'||
+      if(result?.profile!==requestedProfile||!report||report.profile!==reportProfiles[requestedProfile]||
           !['passed','failed'].includes(result.status)||result.ok!==(result.status==='passed')||report.status!==result.status||
           !Array.isArray(report.tests)||report.tests.length<1||report.tests.length>32||
           report.total!==report.tests.length||
@@ -88,7 +101,7 @@
       const passed=result.status==='passed';
       setStatus((passed?'Тесты пройдены: ':'Есть ошибки: ')+report.passed+'/'+report.total+
         ' · не пройдено '+report.failed+' · fuel '+report.fuel_used,passed?'ok':'error');
-      const heading=make('div','dpm-report-heading',clipped(report.project)+' · '+clipped(report.version));
+      const heading=make('div','dpm-report-heading',profiles[requestedProfile]+' · '+clipped(report.project)+' · '+clipped(report.version));
       heading.setAttribute('role','presentation');
       results.append(heading);
       for(const test of report.tests){
@@ -106,11 +119,11 @@
     }
     async function execute(){
       if(!visible||busy||dirty||!selected)return;
-      busy='run';const request=++revision;clear();
+      busy='run';const request=++revision, requestedProfile=profile;clear();
       setStatus('Выполняются тесты проекта…');sync();
       try{
-        const result=await api.testProject();
-        if(visible&&request===revision)renderReport(result);
+        const result=await api.testProject(requestedProfile);
+        if(visible&&request===revision)renderReport(result,requestedProfile);
       }catch(error){
         if(visible&&request===revision)setStatus('Тесты не выполнены: '+clipped(error?.message||error),'error');
       }finally{
@@ -119,7 +132,7 @@
         sync();
       }
     }
-    pick.onclick=choose;run.onclick=execute;sync();
+    pick.onclick=choose;run.onclick=execute;profileSelect.onchange=changeProfile;sync();
     return Object.freeze({open,close,setDirty});
   }
   if(typeof module==='object'&&module.exports)module.exports={createDpmPanel};

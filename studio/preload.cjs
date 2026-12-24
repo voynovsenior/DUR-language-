@@ -12,7 +12,8 @@ api.execute = (...args) => {
 // DPM's project path and fixed command are main-process state only.
 for (const name of ['pickTestProject','testProject'])
   api[name] = (...args) => {
-    if (args.length !== 0) throw Error('Эта команда не принимает аргументы.');
-    return ipcRenderer.invoke('dur:' + name);
+    if (args.length>1 || (args.length===1 && !['legacy','typed'].includes(args[0])))
+      throw Error('Недопустимый профиль проекта.');
+    return ipcRenderer.invoke('dur:' + name,...args);
   };
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

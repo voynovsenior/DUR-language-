@@ -176,3 +176,30 @@ local IR8 runtime bridge, pinned caller-trusted compiler and IR digests,
 explicit nullary main/empty inputs, budget, issuer/audience/version/expiry,
 sequence floor; actual Ed25519 verification, 77/77 host test groups.
 No native OS isolation, one-time replay guarantee, device or APK changes.
+
+## Phase25 — actual typed Morph imports and Studio typed DPM
+
+Phase24 [frontend](https://github.com/voynovsenior/DUR-language-/actions/runs/51592803399)
+738 tests passed, zero failures, three separately executed SDK gates;
+[dedicated qualification](https://github.com/voynovsenior/DUR-language-/actions/runs/51592803652)
+passed. Both development refs promoted. Native Mac and Windows Studio exact
+phase24 [actual extracted app](https://github.com/voynovsenior/DUR-language-/actions/runs/51592803844)
+passed. No user's Mac install or stable claim.
+
+Phase25 six Astra6.2 agents: Rust and C source importers, DPM backend and
+UI/audit, independent typed source differential, DUROS package inventory.
+Root integrated metadata-assisted import, CLI, packaging and qualification.
+Exact local SHA ae18beccd8b3e04f0b96d44b731e2de7997119a8209fb4c8ca511927de912905.
+158 focused Rust +4 external gates separately actual passed +2 lib tests,
+strict Clippy. 1940 finite positive observations across four routes; mutant
+144 intended deviations, no unexpected, 77 refusals,165 group assertions;
+independent 67/67, prior acceptance20 2410/2410, acceptance21 411/411,
+Sentinel96/96. Local portable182, extracted156, Windows harness213 on Linux,
+package26, Node62/62, actual sandboxed Electron45.8.2 Linux GUI marker
+ok:genesis-typed-dpm; both real bundled demo projects 2/2. [Evidence](docs/GENESIS-PHASE25-EVIDENCE.md).
+No general source-only conversion or new machine proof; no native stage25
+yet. DUROS 0.1.11 now verifies signed exact local package-set lock
+inventory, independent trust/publisher policy and payloads, 83/83 host
+tests, no real device or install. User added a future own local DUR AI
+model goal; prioritize verified local inference/tensor functionality first,
+not training a large neural network before the language foundations.

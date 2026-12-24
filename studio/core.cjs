@@ -110,7 +110,9 @@ function malformed() {
 // CLI emits a compact canonical JSON object followed by LF. Requiring a
 // round trip rejects duplicate members, trailing values, and noncanonical
 // encodings; CRLF at the final line is tolerated on Windows.
-function validateProjectTestReport(raw) {
+function validateProjectTestReport(raw, profile = 'legacy') {
+  const expected = profile==='legacy'?'genesis-project-test-v1':profile==='typed'?'genesis-typed-project-test-v1':null;
+  if (!expected) malformed();
   if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') > TEST_REPORT_LIMIT)
     malformed();
   let r;
@@ -118,7 +120,7 @@ function validateProjectTestReport(raw) {
   if (raw !== JSON.stringify(r) + '\n' && raw !== JSON.stringify(r) + '\r\n') malformed();
   if (!exactFields(r, ['profile','project','version','status','total','passed','failed','max_tests',
     'fuel_per_test','fuel_used','tests']) ||
-    r.profile !== 'genesis-project-test-v1' || !projectName(r.project) || !versionName(r.version) ||
+    r.profile !== expected || !projectName(r.project) || !versionName(r.version) ||
     !['passed','failed'].includes(r.status) || r.max_tests !== TEST_COUNT_LIMIT ||
     r.fuel_per_test !== TEST_FUEL || !inRange(r.total,1,TEST_COUNT_LIMIT) ||
     !inRange(r.passed,0,r.total) || !inRange(r.failed,0,r.total) ||
@@ -236,14 +238,15 @@ async function executeTyped(binary, mode, text) {
   } finally {await fs.rm(dir,{recursive:true,force:true});}
 }
 
-function classifyProjectTestResult(exitCode, stdout, stderr) {
+function classifyProjectTestResult(exitCode, stdout, stderr, profile='legacy') {
   const err = typeof stderr === 'string' ? stderr.slice(0,4096) : '';
   try {
-    const report = validateProjectTestReport(stdout);
+    const report = validateProjectTestReport(stdout,profile);
     if (report.status === 'passed' && exitCode === 0 && stderr === '')
       return { ok:true, status:'passed', report, stderr:'' };
+    const failure=profile==='typed'?'DUR Genesis: DPM: typed project tests failed':'DUR Genesis: DPM: project tests failed';
     if (report.status === 'failed' && exitCode === 1 &&
-      ['DUR Genesis: DPM: project tests failed\n','DUR Genesis: DPM: project tests failed\r\n'].includes(stderr))
+      [failure+'\n',failure+'\r\n'].includes(stderr))
       return { ok:false, status:'failed', report, stderr:err };
   } catch { /* Do not expose malformed or partial child output. */ }
   return { ok:false, status:'error', report:null, stderr:err || 'DUR Genesis не вернул корректный отчёт тестов.' };
@@ -258,8 +261,9 @@ function testError(message, started) {
 // Renderer never supplies executable, args, or filesystem path. Use the
 // trusted compiler directory as cwd, not the possibly untrusted project.
 // This is a fixed bounded read-only DPM command, not shell/native execution.
-async function runProjectTests(binary, selectedRoot) {
+async function runProjectTests(binary, selectedRoot, profile='legacy') {
   const started = Date.now();
+  if (!['legacy','typed'].includes(profile)) return testError('Неизвестный профиль проекта.',started);
   if (typeof binary !== 'string' || !binary || typeof selectedRoot !== 'string' ||
       !path.isAbsolute(selectedRoot))
     return testError('Сначала выбери папку проекта и установи DUR Genesis.',started);
@@ -283,7 +287,8 @@ async function runProjectTests(binary, selectedRoot) {
   } catch {
     return testError('DUR Genesis или выбранная папка недоступны.',started);
   }
-  return new Promise(resolve => execFile(executable,['project','test',root], {
+  const args=profile==='typed'?['typed','project','test',root]:['project','test',root];
+  return new Promise(resolve => execFile(executable,args, {
     cwd:path.dirname(executable),timeout:10000,maxBuffer:TEST_REPORT_LIMIT,
     windowsHide:true,encoding:'buffer',shell:false
   },(error,stdout,stderr)=>{
@@ -299,7 +304,7 @@ async function runProjectTests(binary, selectedRoot) {
       out = decode.decode(stdout);
       err = decode.decode(stderr);
     } catch { return resolve(testError('Некорректная кодировка отчёта тестов.',started)); }
-    resolve({...classifyProjectTestResult(error ? 1 : 0,out,err),elapsed:Date.now()-started});
+    resolve({...classifyProjectTestResult(error ? 1 : 0,out,err,profile),elapsed:Date.now()-started});
   }));
 }
 

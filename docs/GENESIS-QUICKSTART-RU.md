@@ -376,3 +376,28 @@ IR; не подтверждает авторство. Отдельная нас�
 выбирает обычный DUR или Genesis IR8 Bool; ошибки не переключают профиль.
 Панель тестов проекта Studio пока использует legacy DPM; typed DPM через CLI.
 [Спецификация](adr/0250-genesis-typed-project-profile.md).
+
+### Typed Morph: импорт исходника и точное восстановление
+
+```sh
+dur-genesis typed import-source examples/genesis/import/typed_bool.c --from c --out sample-c.dur
+dur-genesis typed import-source examples/genesis/import/typed_bool.rs --from rust --out sample-rust.dur
+dur-genesis typed run sample-c.dur --function flip --arg false
+dur-genesis typed ir examples/genesis/typed_demo.dur --out sample.durir
+dur-genesis typed convert sample.durir --to go --out sample.go
+dur-genesis typed import sample.go --from go --ir sample.durir --out restored.dur
+```
+
+Первая команда принимает только ограниченную безопасную C11 Bool-грамматику:
+Bool-аргументы, результат, чистые предыдущие функции, const locals,
+терминальные условия, логическое отрицание, равенство/неравенство;
+`int main(void)` возвращает неотрицательный переносимый int-литерал
+0..32767. Обычная C-арифметика, неявное преобразование целого в Bool,
+макросы и побочные действия не допускаются.
+Rust-фрагмент принимает Bool/i64, явные типы, pure вызовы,
+неизменяемые локальные, терминальные if/else, Bool ! и однотипное ==/!=;
+i64 литералам требуется суффикс. `fn main()->i64` здесь именно фрагмент,
+а не стандартная точка входа исполняемого Rust-приложения.
+Точное восстановление работает для неизменённого C/Rust/Python/Go экспорта
+и его IR8-файла, а не для произвольных чужих проектов или бинарников.
+Произвольные правки и неподдержанные конструкции отклоняются. См. ADR 0251.

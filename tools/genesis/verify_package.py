@@ -39,7 +39,7 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py",
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs",
            *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -229,6 +229,19 @@ def smoke(data,target):
             dest=root/f"literal-shift-{lang}.dur"
             run("import-source",root/BASE/"import"/f"literal_shift.{suffix}","--from",lang,"--out",dest)
             check(run("ir",dest).startswith(b"DURIR 7 i64-checked") and json.loads(run("run",dest))["value"]=="42",f"safe foreign literal shift {lang}")
+        for lang,suffix in [("c","c"),("rust","rs"),("python","py"),("go","go")]:
+            target=root/f"metadata.{suffix}"
+            run("typed","convert",typed_wire,"--to",lang,"--out",target)
+            dest=root/f"metadata-recovered-{lang}.dur"
+            run("typed","import",target,"--from",lang,"--ir",typed_wire,"--out",dest)
+            check(json.loads(run("typed","run",dest))["value"]=={"int":"42"},f"typed metadata import {lang}")
+            target.write_bytes(target.read_bytes()+b"\n")
+            run("typed","import",target,"--from",lang,"--ir",typed_wire,code=1)
+            check(True,f"typed metadata edit refusal {lang}")
+        for lang,suffix in [("c","c"),("rust","rs")]:
+            dest=root/f"typed-source-{lang}.dur"
+            run("typed","import-source",root/BASE/"import"/f"typed_bool.{suffix}","--from",lang,"--out",dest)
+            check(json.loads(run("typed","run",dest,"--function","flip","--arg","false"))["value"]=={"bool":True},f"typed source-only {lang}")
         typed_project=root/"typed-dpm-smoke"
         run("typed","new",typed_project)
         starter=typed_project/"main.dur"

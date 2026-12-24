@@ -7,7 +7,7 @@
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
   let active, project, counter=1, morphOpen=false, dpmOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
-    pick:$('#dpmPick'),run:$('#dpmRun'),selectedLabel:$('#dpmSelected'),
+    pick:$('#dpmPick'),run:$('#dpmRun'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults')});
   const morphPanel=$('#morphPanel'), morphTarget=$('#morphTarget'), morphProfile=$('#morphProfile'), morphStatus=$('#morphStatus'),
     morphCode=$('#morphCode');

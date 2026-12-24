@@ -1,0 +1,149 @@
+'use strict';
+// Independent headless qualification of the actual main/preload source.
+// Fake Electron replaces only the OS window/dialog. Filesystem and IPC
+// handler bodies are real. No renderer-selected command is ever executed.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const sync=require('node:fs');
+const path=require('node:path');
+const os=require('node:os');
+const vm=require('node:vm');
+const {createRequire}=require('node:module');
+const {pathToFileURL}=require('node:url');
+const {execFileSync}=require('node:child_process');
+const studio=path.resolve(__dirname,'..');
+const genesis=process.env.DUR_GENESIS_PATH && path.resolve(process.env.DUR_GENESIS_PATH);
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+
+function deferred(){
+  let resolve,reject; const promise=new Promise((a,b)=>{resolve=a;reject=b;});
+  return {promise,resolve,reject};
+}
+function loadModule(filename,override){
+  const filenameAbs=path.join(studio,filename);
+  const local=createRequire(filenameAbs);
+  const module={exports:{}};
+  const context={module,exports:module.exports,require:name=>Object.hasOwn(override,name)?override[name]:local(name),
+    __dirname:studio,__filename:filenameAbs,process,console,Buffer,TextDecoder,Date,
+    setTimeout,clearTimeout,URL};
+  vm.runInNewContext(sync.readFileSync(filenameAbs,'utf8'),context,{filename:filenameAbs});
+  return module.exports;
+}
+async function harness(t){
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'studio-ipc-audit-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const chosen=path.join(root,'project A'); const second=path.join(root,'project B');
+  await fs.mkdir(chosen);await fs.mkdir(second);
+  // Only test project metadata; the mocked core is not allowed to launch.
+  await fs.writeFile(path.join(chosen,'main.dur'),'int main(){return 42;}');
+  await fs.writeFile(path.join(second,'main.dur'),'int main(){return 0;}');
+  const handlers=new Map(),calls=[],dialogs=[],openQueue=[];
+  const ready=deferred(); let window;
+  class FakeWindow {
+    constructor(){
+      const frame={url:''};
+      this.webContents={mainFrame:frame,setWindowOpenHandler(){},on(){}};
+      window=this;
+    }
+    on(){}
+    async loadFile(file){ this.webContents.mainFrame.url=pathToFileURL(file).href; }
+    show(){ready.resolve();}
+  }
+  const fakeElectron={
+    app:{isPackaged:true,whenReady:()=>Promise.resolve(),on(){},quit(){},exit(code){ready.reject(new Error('startup exit '+code));},
+      getPath:()=>root},
+    BrowserWindow:FakeWindow,
+    dialog:{showOpenDialog:async(_w,opts)=>{
+      dialogs.push(opts); assert.ok(openQueue.length,'unexpected picker');
+      return await openQueue.shift();
+    },showMessageBoxSync:()=>0},
+    ipcMain:{handle:(channel,fn)=>{assert.ok(!handlers.has(channel));handlers.set(channel,fn);}},
+    session:{defaultSession:{setPermissionRequestHandler(){},webRequest:{onBeforeRequest(){}}}},
+    Menu:{setApplicationMenu(){},buildFromTemplate:()=>[]}
+  };
+  let runner=async (binary,selected)=>({ok:true,status:'passed',report:{project:path.basename(selected)},stderr:'',elapsed:0});
+  const realCore=require(path.join(studio,'core.cjs'));
+  const core={...realCore,runProjectTests:(binary,selected,...extra)=>{
+    calls.push({binary,selected,extra}); return runner(binary,selected,...extra);
+  }};
+  // Actual packaged path; malicious development override must be ignored.
+  const fakeProcess={argv:[],platform:process.platform,resourcesPath:path.join(root,'resources'),
+    env:{DUR_GENESIS_PATH:path.join(root,'untrusted-compiler')},cwd:()=>root};
+  await fs.mkdir(path.join(fakeProcess.resourcesPath,'compiler'),{recursive:true});
+  const pinned=path.join(fakeProcess.resourcesPath,'compiler',process.platform==='win32'?'dur-genesis.exe':'dur-genesis');
+  await fs.writeFile(pinned,'fixture only');
+  const filename=path.join(studio,'main.cjs'),local=createRequire(filename);
+  vm.runInNewContext(sync.readFileSync(filename,'utf8'),{
+    require:name=>name==='electron'?fakeElectron:name==='./core.cjs'?core:local(name),
+    __dirname:studio,__filename:filename,process:fakeProcess,console,Buffer,TextDecoder,URL,
+    setTimeout,clearTimeout,Date,
+  },{filename});
+  await ready.promise;
+  const event={sender:window.webContents,senderFrame:window.webContents.mainFrame};
+  const invoke=(name,...args)=>handlers.get('dur:'+name)(event,...args);
+  const choose=(folder)=>openQueue.push({canceled:false,filePaths:[folder]});
+  const cancel=()=>openQueue.push({canceled:true,filePaths:[]});
+  return {root,chosen,second,pinned,calls,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f};
+}
+async function safeFailure(action){
+  try{
+    const result=await action();
+    assert.ok(result===null||result===false||(result&&(
+      result.ok===false||result.selected===false||result.status==='error'||result.error)), 'expected safe refusal');
+  }catch(error){
+    if(error && error.code==='ERR_ASSERTION') throw error;
+  }
+}
+
+test('explicit typed IPC binds picker profile; wrong enum/path or mismatched selection cannot launch',async t=>{
+  const h=await harness(t);
+  await safeFailure(()=>h.invoke('pickTestProject','unknown'));
+  await safeFailure(()=>h.invoke('pickTestProject',h.second));
+  await safeFailure(()=>h.invoke('pickTestProject','typed',h.second));
+  await safeFailure(()=>h.invoke('testProject','typed'));
+  assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);
+  h.choose(h.chosen);const picked=await h.invoke('pickTestProject','typed');
+  assert.equal(picked.profile,'typed');assert.equal(picked.selected,true);
+  assert.equal(picked.name,path.basename(h.chosen));assert.equal(h.calls.length,0);
+  assert.ok(!JSON.stringify(picked).includes(h.root));
+  await safeFailure(()=>h.invoke('testProject','legacy'));
+  await safeFailure(()=>h.invoke('testProject','typed')); // mismatch invalidates choice
+  assert.equal(h.calls.length,0);
+  h.choose(h.second);await h.invoke('pickTestProject','typed');
+  h.setRunner(async()=>({ok:true,status:'passed',report:{profile:'genesis-typed-project-test-v1'},stderr:'',elapsed:0}));
+  const result=await h.invoke('testProject','typed');
+  assert.equal(result.profile,'typed');assert.equal(result.ok,true);assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].selected,await fs.realpath(h.second));
+  assert.equal(h.calls[0].binary,h.pinned);assert.deepEqual(h.calls[0].extra,['typed']);
+  h.cancel();const canceled=await h.invoke('pickTestProject','typed');
+  assert.equal(canceled.profile,'typed');assert.equal(canceled.selected,false);
+  await safeFailure(()=>h.invoke('testProject','typed'));assert.equal(h.calls.length,1);
+});
+test('explicit legacy uses only legacy and preserves single-flight and dirty invalidation across profiles',async t=>{
+  const h=await harness(t);
+  h.choose(h.chosen);await h.invoke('pickTestProject','legacy');
+  h.setRunner(async()=>({ok:true,status:'passed',report:{profile:'genesis-project-test-v1'},stderr:'',elapsed:0}));
+  const result=await h.invoke('testProject','legacy');assert.equal(result.profile,'legacy');assert.equal(result.status,'passed');
+  assert.equal(h.calls.length,1);
+  const gate=deferred();h.setRunner(()=>gate.promise);const pending=h.invoke('testProject','legacy');
+  for(let i=0;i<100&&h.calls.length<2;i++)await new Promise(r=>setTimeout(r,2));
+  assert.equal(h.calls.length,2);
+  await safeFailure(()=>h.invoke('pickTestProject','typed'));
+  await safeFailure(()=>h.invoke('testProject','typed'));
+  assert.equal(h.dialogs.length,1);assert.equal(h.calls.length,2);
+  await h.invoke('dirty',true);await h.invoke('dirty',false);
+  gate.resolve({ok:true,status:'passed',report:{profile:'genesis-project-test-v1'},stderr:'',elapsed:0});
+  const stale=await pending;assert.equal(stale.status,'error');assert.equal(stale.report,null);assert.equal(stale.profile,'legacy');
+});
+test('actual preload allows only profile enum arguments, no path or extra arguments',async()=>{
+  let publicApi;const calls=[];
+  loadModule('preload.cjs',{electron:{contextBridge:{exposeInMainWorld:(name,api)=>{assert.equal(name,'studio');publicApi=api;}},
+    ipcRenderer:{invoke:(...args)=>{calls.push(args);return Promise.resolve(null);}}}});
+  await publicApi.pickTestProject('typed');await publicApi.testProject('typed');
+  await publicApi.pickTestProject('legacy');await publicApi.testProject('legacy');
+  assert.deepEqual(calls,[['dur:pickTestProject','typed'],['dur:testProject','typed'],['dur:pickTestProject','legacy'],['dur:testProject','legacy']]);
+  await safeFailure(()=>publicApi.pickTestProject('/private/path'));
+  await safeFailure(()=>publicApi.testProject('typed','--out'));
+  assert.equal(calls.length,4);
+});

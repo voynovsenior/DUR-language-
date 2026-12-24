@@ -298,11 +298,11 @@ function uiFixture(){
     append(...children){this.children.push(...children);}
     set innerHTML(_){throw Error('HTML injection sink');}
   }
-  const elements=Object.fromEntries(['panel','toggle','pick','run','selectedLabel','status','results'].map(k=>[k,new Element()]));
+  const elements=Object.fromEntries(['panel','toggle','pick','run','profileSelect','selectedLabel','status','results'].map(k=>[k,new Element()]));
   const requests=[];
   const api={
-    pickTestProject:(...args)=>{assert.deepEqual(args,[]);const task=deferred();requests.push({type:'pick',...task});return task.promise;},
-    testProject:(...args)=>{assert.deepEqual(args,[]);const task=deferred();requests.push({type:'run',...task});return task.promise;},
+    pickTestProject:(...args)=>{assert.deepEqual(args,['legacy']);const task=deferred();requests.push({type:'pick',...task});return task.promise;},
+    testProject:(...args)=>{assert.deepEqual(args,['legacy']);const task=deferred();requests.push({type:'run',...task});return task.promise;},
   };
   const {createDpmPanel}=require(path.join(studio,'dpm_panel.js'));
   const panel=createDpmPanel({api,...elements,document:{createElement:()=>new Element()}});
@@ -312,29 +312,29 @@ test('actual renderer DPM panel explicitly picks and tests; cancel/failure clear
   const f=uiFixture();f.controller.open();
   assert.equal(f.requests.length,0);assert.equal(f.run.disabled,true);
   const picked=f.pick.onclick();assert.equal(f.requests.length,1);assert.equal(f.pick.disabled,true);assert.equal(f.run.disabled,true);
-  f.requests[0].resolve({selected:true,name:'project <img>'});await picked;
+  f.requests[0].resolve({profile:'legacy',selected:true,name:'project <img>'});await picked;
   assert.equal(f.selectedLabel.textContent,'project <img>');assert.equal(f.requests.length,1);assert.equal(f.run.disabled,false);
   const running=f.run.onclick();await f.run.onclick();await f.pick.onclick();assert.equal(f.requests.length,2);
-  f.requests[1].resolve({ok:true,status:'passed',report:report(),stderr:'',elapsed:0});await running;
+  f.requests[1].resolve({profile:'legacy',ok:true,status:'passed',report:report(),stderr:'',elapsed:0});await running;
   assert.equal(f.status.className,'ok');assert.equal(f.results.children.length,2);
   const chooseAgain=f.pick.onclick();assert.equal(f.results.children.length,0);
-  f.requests[2].resolve({selected:false});await chooseAgain;
+  f.requests[2].resolve({profile:'legacy',selected:false});await chooseAgain;
   assert.equal(f.run.disabled,true);assert.equal(f.results.children.length,0);
-  const select=f.pick.onclick();f.requests[3].resolve({selected:true,name:'fresh'});await select;
-  const failed=f.run.onclick();f.requests[4].resolve({ok:false,status:'error',report:null,stderr:'lock mismatch'});await failed;
+  const select=f.pick.onclick();f.requests[3].resolve({profile:'legacy',selected:true,name:'fresh'});await select;
+  const failed=f.run.onclick();f.requests[4].resolve({profile:'legacy',ok:false,status:'error',report:null,stderr:'lock mismatch'});await failed;
   assert.equal(f.status.className,'error');assert.equal(f.results.children.length,0);
 });
 test('actual renderer invalidates closed/dirty pending results and never auto-reexecutes',async()=>{
   const f=uiFixture();f.controller.open(); const p=f.pick.onclick();
-  f.requests[0].resolve({selected:true,name:'old'});await p;
+  f.requests[0].resolve({profile:'legacy',selected:true,name:'old'});await p;
   const old=f.run.onclick();
   f.controller.close();f.controller.open();
   assert.equal(f.run.disabled,true);assert.equal(f.pick.disabled,true);assert.equal(f.results.children.length,0);
-  f.requests[1].resolve({ok:true,status:'passed',report:report(),stderr:'',elapsed:0});await old;
+  f.requests[1].resolve({profile:'legacy',ok:true,status:'passed',report:report(),stderr:'',elapsed:0});await old;
   assert.equal(f.results.children.length,0);assert.equal(f.run.disabled,true);assert.equal(f.requests.length,2);
-  const selected=f.pick.onclick();f.requests[2].resolve({selected:true,name:'new'});await selected;
+  const selected=f.pick.onclick();f.requests[2].resolve({profile:'legacy',selected:true,name:'new'});await selected;
   const active=f.run.onclick();f.controller.setDirty(true);
-  f.requests[3].resolve({ok:true,status:'passed',report:report(),stderr:'',elapsed:0});await active;
+  f.requests[3].resolve({profile:'legacy',ok:true,status:'passed',report:report(),stderr:'',elapsed:0});await active;
   assert.equal(f.results.children.length,0);assert.equal(f.run.disabled,true);
   f.controller.setDirty(false);
   assert.equal(f.requests.length,4,'no automatic test');

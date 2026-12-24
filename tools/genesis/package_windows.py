@@ -47,6 +47,8 @@ PAYLOAD = (
     "examples/genesis/import/mask.py",
     "examples/genesis/import/literal_shift.rs",
     "examples/genesis/import/literal_shift.py",
+    "examples/genesis/import/typed_bool.c",
+    "examples/genesis/import/typed_bool.rs",
     "tools/genesis/time_machine.py",
 )
 MAX_BINARY = 128 * 1024 * 1024

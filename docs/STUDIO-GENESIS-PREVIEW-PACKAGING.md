@@ -136,3 +136,14 @@ back to legacy. The selected profile is visible in the transcript. The
 older DPM UI still tests legacy projects; typed project commands are CLI
 only. Native packager requires the real extracted-app marker
 `ok:genesis-ir8-run`; Linux GUI testing is not macOS/Windows qualification.
+
+### Phase25 typed DPM panel
+
+The project-test panel now explicitly selects Legacy IR1–7 or Typed IR8
+before selecting a directory. Changing profile invalidates the selection;
+the main process binds the selected canonical directory to that profile and
+invokes only the corresponding fixed CLI test command. No fallback or
+project writes; stale results, cancellation and cross-profile lock mismatch
+are rejected. Preview includes two genuinely locked 2/2 demos with
+appropriate profile selectors. Native package requires marker
+`ok:genesis-typed-dpm`. Typed source import is currently CLI only.

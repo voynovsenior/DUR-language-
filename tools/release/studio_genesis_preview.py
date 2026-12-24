@@ -33,6 +33,8 @@ BOOL = (ROOT/"examples/genesis/bool_demo.dur").read_text(encoding="utf-8")
 TYPED = (ROOT/"examples/genesis/typed_demo.dur").read_text(encoding="utf-8")
 DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
 DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
+TYPED_DPM_EXAMPLE = b"bool flip(bool v){return !v;} int test_bool(){if(flip(false)){return 0;}else{return 1;}} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
+TYPED_DPM_MANIFEST = b"DURPROJECT 2\nname studio-typed-demo\nversion 0.1.0\nprofile typed\nentry main.dur\n"
 EXPECTED_TARGETS = {"c":"int64_t", "rust":"fn ", "python":"def ", "go":"package main"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -115,6 +117,10 @@ def docs(folder,win):
     project.mkdir()
     (project/"dur.project").write_bytes(DPM_MANIFEST)
     (project/"main.dur").write_bytes(DPM_EXAMPLE)
+    typed_project=folder/"example/studio-typed-demo"
+    typed_project.mkdir()
+    (typed_project/"dur.project").write_bytes(TYPED_DPM_MANIFEST)
+    (typed_project/"main.dur").write_bytes(TYPED_DPM_EXAMPLE)
     app=DISPLAY+(".exe" if win else ".app")
     (folder/"START-HERE.txt").write_text(
         f"{DISPLAY} {VERSION}\n\n"
@@ -128,7 +134,7 @@ def docs(folder,win):
         "Правая панель только для чтения; не запускает сгенерированный код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
         "Для реального запуска DPM-тестов выберите папку example/studio-dpm-demo в панели тестов и нажмите запуск. "
-        "Проект уже имеет действующий dur.lock; тесты читают сохранённый код, не изменяя его. Ожидается 2/2.\n"
+        "Выберите Legacy IR1–7 для studio-dpm-demo, или Typed IR8 и папку example/studio-typed-demo. Оба проекта имеют действующий dur.lock; тесты только читают сохранённый код. Ожидается 2/2.\n"
         "Это экспериментальный preview, не стабильный Genesis/DUROS. "
         "Нет Developer ID/нотаризации Apple или собственной подписи издателя Windows. "
         "Не отключайте защитные механизмы ОС.\n",
@@ -170,6 +176,14 @@ def verify_project_example(genesis,folder):
     require(result.get("profile")=="genesis-project-test-v1" and result.get("status")=="passed" and result.get("passed")==2 and result.get("failed")==0 and [r["name"] for r in result["tests"]]==["test_arithmetic","test_lazy"],"DPM demo actual test mismatch")
     require(prior=={p.name:p.read_bytes() for p in project.iterdir()},"DPM demo changed during test")
     print("Bundled DPM project: 2/2 actual tests passed, no file mutation.",flush=True)
+    project=folder/"example/studio-typed-demo"
+    require(project.is_dir() and sorted(p.name for p in project.iterdir())==["dur.lock","dur.project","main.dur"],"missing or extra typed demo files")
+    prior={p.name:p.read_bytes() for p in project.iterdir()}
+    require(prior["dur.project"]==TYPED_DPM_MANIFEST and prior["main.dur"]==TYPED_DPM_EXAMPLE and prior["dur.lock"].startswith(b"DURLOCK 2\nprofile typed\n"),"typed DPM demo mismatch")
+    result=json.loads(run([genesis,"typed","project","test",project],capture_output=True).stdout)
+    require(result.get("profile")=="genesis-typed-project-test-v1" and result.get("status")=="passed" and result.get("passed")==2 and result.get("failed")==0 and [r["name"] for r in result["tests"]]==["test_bool","test_lazy"],"typed DPM demo actual test mismatch")
+    require(prior=={p.name:p.read_bytes() for p in project.iterdir()},"typed DPM demo changed during test")
+    print("Bundled typed DPM project: 2/2 actual tests passed, no file mutation.",flush=True)
 
 
 def compiler_smoke(legacy,genesis,work):
@@ -264,10 +278,10 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-ir8-run":
+    if failure or observed!="ok:genesis-typed-dpm":
         print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
-    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real DPM project tests.",flush=True)
+    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests.",flush=True)
 
 
 def smoke_zip(artifact,variant,expected):
@@ -331,6 +345,7 @@ def build(variant,legacy,genesis,commit,out):
         if not win:
             mac_sign(bundle,embedded)
         run([embedded[1],"project","lock",stage/"example/studio-dpm-demo"],capture_output=True)
+        run([embedded[1],"typed","project","lock",stage/"example/studio-typed-demo"],capture_output=True)
         verify_project_example(embedded[1],stage)
         # Compare actual post-signing staged bytes (ad-hoc signing can change
         # Mach-O binaries) to those extracted from the ZIP.
@@ -345,7 +360,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

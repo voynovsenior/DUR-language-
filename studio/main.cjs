@@ -133,17 +133,27 @@ async function selectionStillCurrent(selected) {
 function testError(message) {
   return {ok:false,status:'error',report:null,stderr:message,elapsed:0};
 }
+// The original zero-argument legacy bridge remains compatible; explicit
+// callers get their selected profile echoed. No source/manifest inference.
+function projectProfile(args) {
+  if (args.length===0) return 'legacy';
+  if (args.length!==1 || !['legacy','typed'].includes(args[0]))
+    throw Error('Недопустимый профиль проекта.');
+  return args[0];
+}
 function projectDiagnostic(stderr) {
   // Compiler diagnostics can contain absolute file paths. Do not send raw
   // stderr (including paths) to the renderer. Report only known categories.
   const text = typeof stderr === 'string' ? stderr : '';
+  if (text.includes('expected version 2 typed project manifest') || text.includes('expected version 1') || text.includes('noncanonical manifest')) return 'Формат проекта не соответствует выбранному профилю; проверь dur.project.';
   if (text.includes('lock mismatch')) return 'Данные проекта не совпадают с dur.lock. Проверь файлы и обнови lock отдельно.';
   if (text.includes('test_ function') || text.includes('test_ functions')) return 'Проверь функции test_ в проекте.';
   if (text.includes('admission failed')) return 'Исходный код проекта не прошёл проверку Genesis.';
   return 'Не удалось протестировать проект. Проверь dur.project, dur.lock и исходный файл.';
 }
 handle('pickTestProject', async (...args) => {
-  if (args.length !== 0) throw Error('Выбор проекта не принимает аргументы.');
+  const profile=projectProfile(args);
+  const tagged=result=>args.length?{...result,profile}:result;
   if (testBusy || testPicking) throw Error('Дождись завершения текущего действия.');
   testPicking = true;
   testSelection = null; // cancellation, error and prior selection cannot leak stale state
@@ -151,54 +161,57 @@ handle('pickTestProject', async (...args) => {
     const picked = smokeSelections !== null
       ? (smokeSelections.shift() || {canceled:true,filePaths:[]})
       : await dialog.showOpenDialog(win,{properties:['openDirectory']});
-    if (picked.canceled) return {selected:false};
+    if (picked.canceled) return tagged({selected:false});
     if (!Array.isArray(picked.filePaths) || picked.filePaths.length!==1 ||
         typeof picked.filePaths[0]!=='string' || !path.isAbsolute(picked.filePaths[0]))
       throw Error('Некорректный выбор папки.');
     const selected = await directoryIdentity(picked.filePaths[0]);
-    testSelection = selected;
-    return {selected:true,name:(path.basename(selected.root)||'Проект').slice(0,128)};
+    testSelection = {...selected,profile};
+    return tagged({selected:true,name:(path.basename(selected.root)||'Проект').slice(0,128)});
   } catch {
     testSelection=null;
     throw Error('Не удалось выбрать папку проекта.');
   } finally { testPicking=false; }
 });
 handle('testProject', async (...args) => {
-  if (args.length !== 0) throw Error('Тест проекта не принимает аргументы.');
+  const profile=projectProfile(args);
+  const tagged=result=>args.length?{...result,profile}:result;
+  const failed=msg=>tagged(testError(msg));
   if (testPicking || testBusy || busy || morphBusy)
-    return testError('Компилятор или выбор папки уже работает.');
-  if (dirty) return testError('Сначала сохрани или закрой изменённый буфер; тесты читают файлы с диска.');
+    return failed('Компилятор или выбор папки уже работает.');
+  if (dirty) return failed('Сначала сохрани или закрой изменённый буфер; тесты читают файлы с диска.');
   const selected = testSelection;
-  if (!selected) return testError('Сначала выбери папку проекта.');
+  if (!selected) return failed('Сначала выбери папку проекта.');
+  if (selected.profile!==profile) { testSelection=null; return failed('Профиль проекта изменился. Выбери папку заново.'); }
   const version = dirtyVersion;
   testBusy = true;
   try {
     if (!await selectionStillCurrent(selected)) {
       if (testSelection===selected) testSelection=null;
-      return testError('Выбранная папка изменилась. Выбери проект заново.');
+      return failed('Выбранная папка изменилась. Выбери проект заново.');
     }
     if (dirty || dirtyVersion!==version)
-      return testError('Буфер изменился. Сохрани изменения и запусти тесты снова.');
+      return failed('Буфер изменился. Сохрани изменения и запусти тесты снова.');
     if (!(await fs.stat(genesisBin).catch(() => null))?.isFile())
-      return testError('DUR Genesis не установлен в этой сборке Studio.');
+      return failed('DUR Genesis не установлен в этой сборке Studio.');
     if (!await selectionStillCurrent(selected)) {
       if (testSelection===selected) testSelection=null;
-      return testError('Выбранная папка изменилась. Выбери проект заново.');
+      return failed('Выбранная папка изменилась. Выбери проект заново.');
     }
     if (dirty || dirtyVersion!==version)
-      return testError('Буфер изменился. Сохрани изменения и запусти тесты снова.');
-    const r = await runProjectTests(genesisBin, selected.root);
+      return failed('Буфер изменился. Сохрани изменения и запусти тесты снова.');
+    const r = profile==='typed' ? await runProjectTests(genesisBin,selected.root,'typed') : await runProjectTests(genesisBin,selected.root);
     if (!await selectionStillCurrent(selected)) {
       if (testSelection===selected) testSelection=null;
-      return testError('Выбранная папка изменилась. Выбери проект заново.');
+      return failed('Выбранная папка изменилась. Выбери проект заново.');
     }
     if (dirty || dirtyVersion!==version)
-      return testError('Буфер изменился во время теста. Запусти тесты для сохранённых файлов снова.');
-    if (r.status==='error') return {...testError(projectDiagnostic(r.stderr)),elapsed:r.elapsed};
+      return failed('Буфер изменился во время теста. Запусти тесты для сохранённых файлов снова.');
+    if (r.status==='error') return tagged({...testError(projectDiagnostic(r.stderr)),elapsed:r.elapsed});
     // Core verifies the full bounded report schema. Successful or failing
     // test reports contain only data, not paths; raw child stderr never leaves main.
-    return {ok:r.ok,status:r.status,report:r.report,stderr:'',elapsed:r.elapsed};
-  } catch { return testError('Не удалось выполнить тесты проекта.'); }
+    return tagged({ok:r.ok,status:r.status,report:r.report,stderr:'',elapsed:r.elapsed});
+  } catch { return failed('Не удалось выполнить тесты проекта.'); }
   finally { testBusy=false; }
 });
 handle('execute', async (...args) => {
@@ -249,12 +262,16 @@ async function smokeDpm() {
   const passIr='DURIR 1 i64-checked\nfn main 20 22\nconst 42\nend\nfn test_alpha 52 53\nconst 0\nend\nfn test_beta 82 83\nconst 0\nend\n';
   const failSource='int main() { return 42; }\nint test_alpha() { return 0; }\nint test_failure() { return 7; }\nint test_trap() { return 1/0; }\n';
   const failIr='DURIR 5 i64-checked\nfn main 20 22\nconst 42\nend\nfn test_alpha 52 53\nconst 0\nend\nfn test_failure 85 86\nconst 7\nend\nfn test_trap 115 118\nconst 1\nconst 0\ndiv\nend\n';
+  const typedPassSource="bool gate(bool b) { return !b; }\nint main() { return 42; }\nint test_alpha() { if (gate(false)) { return 0; } else { return 7; } }\nint test_beta() { return 0; }\n";
+  const typedPassIr="DURIR 8 i64-bool-checked\nfn gate 27 29 bool b:bool\narg 0\nnot\nret\nend\nfn main 53 55 i64\nconst 42\nret\nend\nfn test_alpha 82 124 i64\nbool false\ncall 0\nbrfalse 5\nconst 0\nret\nconst 7\nret\nend\nfn test_beta 155 156 i64\nconst 0\nret\nend\n";
+  const typedFailSource="bool gate(bool b) { return !b; }\nint main() { return 42; }\nint test_alpha() { if (gate(false)) { return 0; } else { return 7; } }\nint test_failure() { return 7; }\nint test_trap() { return 1/0; }\n";
+  const typedFailIr="DURIR 8 i64-bool-checked\nfn gate 27 29 bool b:bool\narg 0\nnot\nret\nend\nfn main 53 55 i64\nconst 42\nret\nend\nfn test_alpha 82 124 i64\nbool false\ncall 0\nbrfalse 5\nconst 0\nret\nconst 7\nret\nend\nfn test_failure 158 159 i64\nconst 7\nret\nend\nfn test_trap 188 191 i64\nconst 1\nconst 0\ndiv\nret\nend\n";
   const original=[];
-  async function makeFixture(name,source,ir) {
+  async function makeFixture(name,source,ir,typed=false) {
     const folder=path.join(temp,name);
     await fs.mkdir(folder,{mode:0o700});
-    const manifest='DURPROJECT 1\nname '+name+'\nversion 0.1.0\nentry main.dur\n';
-    const lock='DURLOCK 1\nmanifest '+sha(manifest)+'\nsource '+sha(source)+'\nir '+sha(ir)+'\n';
+    const manifest=(typed?'DURPROJECT 2':'DURPROJECT 1')+'\nname '+name+'\nversion 0.1.0\n'+(typed?'profile typed\n':'')+'entry main.dur\n';
+    const lock=(typed?'DURLOCK 2\nprofile typed\n':'DURLOCK 1\n')+'manifest '+sha(manifest)+'\nsource '+sha(source)+'\nir '+sha(ir)+'\n';
     for (const [file,text] of [['dur.project',manifest],['main.dur',source],['dur.lock',lock]]) {
       const target=path.join(folder,file);
       await fs.writeFile(target,text,{flag:'wx',mode:0o600});
@@ -265,9 +282,16 @@ async function smokeDpm() {
   try {
     const pass=await makeFixture('smoke-pass',passSource,passIr);
     const fail=await makeFixture('smoke-fail',failSource,failIr);
+    const typedPass=await makeFixture('smoke-typed-pass',typedPassSource,typedPassIr,true);
+    const typedFail=await makeFixture('smoke-typed-fail',typedFailSource,typedFailIr,true);
     smokeSelections=[
       {canceled:false,filePaths:[pass]},
       {canceled:false,filePaths:[fail]},
+      {canceled:true,filePaths:[]},
+      {canceled:false,filePaths:[typedPass]},
+      {canceled:false,filePaths:[typedFail]},
+      {canceled:false,filePaths:[pass]},
+      {canceled:false,filePaths:[typedPass]},
       {canceled:true,filePaths:[]}
     ];
     await win.webContents.executeJavaScript(`(async()=>{
@@ -278,8 +302,8 @@ async function smokeDpm() {
       const toggle=document.querySelector('#dpmToggle'), panel=document.querySelector('#dpmPanel');
       const pick=document.querySelector('#dpmPick'), run=document.querySelector('#dpmRun');
       const selected=document.querySelector('#dpmSelected'), status=document.querySelector('#dpmStatus');
-      const results=document.querySelector('#dpmResults');
-      if(!toggle||!panel||!pick||!run||!selected||!status||!results)throw Error('DPM panel unavailable');
+      const results=document.querySelector('#dpmResults'),profile=document.querySelector('#dpmProfile');
+      if(!toggle||!panel||!pick||!run||!selected||!status||!results||!profile||profile.value!=='legacy')throw Error('DPM panel unavailable');
       const wait=async(test,label)=>{
         for(let i=0;i<200;i++){
           if(test())return;
@@ -308,13 +332,41 @@ async function smokeDpm() {
       pick.click();
       await wait(()=>!pick.disabled&&run.disabled&&selected.textContent==='Проект не выбран','DPM cancel selection');
       if(rows().length!==0)throw Error('DPM cancelled selection retained results');
+      const choose=value=>{profile.value=value;profile.dispatchEvent(new Event('change',{bubbles:true}));};
+      choose('typed');
+      pick.click();
+      await wait(()=>!pick.disabled&&!run.disabled&&selected.textContent==='smoke-typed-pass','typed DPM picker pass');
+      if(rows().length!==0)throw Error('typed picker ran tests unintentionally');
+      run.click();
+      await wait(()=>!run.disabled&&rows().length===2&&status.className==='ok','typed DPM passing suite');
+      if(!status.textContent.includes('2/2'))throw Error('typed DPM pass mismatch');
+      pick.click();
+      await wait(()=>!pick.disabled&&!run.disabled&&selected.textContent==='smoke-typed-fail','typed DPM picker fail');
+      run.click();
+      await wait(()=>!run.disabled&&rows().length===3&&status.className==='error','typed DPM failing suite');
+      if(!status.textContent.includes('1/3')||!results.textContent.includes('division_by_zero'))throw Error('typed DPM failure mismatch');
+      // Cross-profile run attempts must refuse without displaying a report.
+      pick.click();
+      await wait(()=>!pick.disabled&&!run.disabled&&selected.textContent==='smoke-pass','legacy fixture in typed mode');
+      run.click();
+      await wait(()=>!pick.disabled&&status.className==='error','typed profile rejects legacy manifest');
+      if(rows().length!==0)throw Error('typed silently fell back to legacy');
+      choose('legacy');
+      if(!run.disabled||rows().length!==0)throw Error('profile switch retained selection/results');
+      pick.click();
+      await wait(()=>!pick.disabled&&!run.disabled&&selected.textContent==='smoke-typed-pass','typed fixture in legacy mode');
+      run.click();
+      await wait(()=>!pick.disabled&&status.className==='error','legacy rejects typed manifest');
+      if(rows().length!==0)throw Error('legacy silently fell back to typed');
+      pick.click();
+      await wait(()=>!pick.disabled&&run.disabled&&selected.textContent==='Проект не выбран','cross-profile cancel');
       toggle.click();
       if(!panel.hidden)throw Error('DPM panel did not close');
     })()`);
     if (smokeSelections.length!==0) throw Error('DPM smoke picker sequence incomplete');
     for(const [file,text] of original)
       if(await fs.readFile(file,'utf8')!==text)throw Error('DPM smoke modified a project input');
-    for(const folder of [pass,fail])
+    for(const folder of [pass,fail,typedPass,typedFail])
       if((await fs.readdir(folder)).sort().join(',')!=='dur.lock,dur.project,main.dur')
         throw Error('DPM smoke unexpectedly created project files');
   } finally {
@@ -485,7 +537,7 @@ app.whenReady().then(async()=>{
         await smokeDpm();
       }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-run' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-dpm' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

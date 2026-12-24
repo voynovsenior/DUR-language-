@@ -1,0 +1,175 @@
+#![forbid(unsafe_code)]
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
+use durc::next::{
+    genesis_typed::{decode, lower, Op},
+    genesis_typed_import_c::import_c,
+};
+use std::{fs, process::Command};
+
+const HEADER: &str = "#include <stdbool.h>\n";
+fn fixtures() -> Vec<(String, i64)> {
+    let mut cases = Vec::new();
+    for (a, b) in [
+        ("true", "true"),
+        ("true", "false"),
+        ("false", "true"),
+        ("false", "false"),
+    ] {
+        let va = a == "true";
+        let vb = b == "true";
+        cases.push((format!("{HEADER}bool flip(bool x){{return !x;}} bool equal(bool a,bool b){{return a==b;}} int main(void){{const bool y=flip({a}); const bool z=equal(y,{b}); if(z){{return 42;}}else{{return 7;}}}}"),if !va==vb{42}else{7}));
+        cases.push((format!("{HEADER}_Bool unequal(_Bool x,_Bool y){{return x!=y;}} int main(void){{if(unequal({a},{b})){{return 17;}}else{{return 0;}}}}"),if va!=vb{17}else{0}));
+    }
+    cases.extend([
+        ("_Bool invert(_Bool x){return !x;} int main(void){return 32767;}".to_owned(),32767),
+        (format!("{HEADER}bool zero(void){{return false;}} bool pair(bool x){{if(x){{return true;}}else{{return !zero();}}}} int main(void){{if(pair(false)){{return 42;}}else{{return 0;}}}}"),42),
+        (format!("{HEADER}bool compare(bool x,bool y,bool z){{return (x!=y)==z;}} int main(void){{if(compare(true,false,true)){{return 31;}}else{{return 2;}}}}"),31),
+        (format!("{HEADER}bool recursefree(bool x){{return !!x;}} int main(void){{if(recursefree(false)){{return 1;}}else{{if(!false){{return 9;}}else{{return 2;}}}}}}"),9),
+        (format!("{HEADER}bool left(bool x){{return x;}} bool right(bool y){{return left(y);}} int main(void){{if(right(!true)==false){{return 99;}}else{{return 0;}}}}"),99),
+        (format!("{HEADER}int main(void){{const bool flag=true; if(flag){{return 0;}}else{{return 1;}}}}"),0),
+    ]);
+    cases
+}
+#[test]
+fn typed_c_roundtrip_canonical_and_real_boolean_ir() {
+    for (source, want) in fixtures() {
+        let dur = import_c(&source).unwrap_or_else(|e| panic!("{source}: {e}"));
+        let ir = lower(&dur).unwrap();
+        assert!(ir.encode().starts_with("DURIR 8 i64-bool-checked\n"));
+        assert_eq!(decode(&ir.encode()).unwrap(), ir);
+        use durc::next::genesis_typed_vm::{execute, Outcome, Value};
+        assert_eq!(
+            execute(&ir, "main", &[], 65536, 0).unwrap().outcome,
+            Outcome::Value(Value::Int(want))
+        );
+    }
+    let source=format!("{HEADER}bool flip(bool x){{return !x;}} int main(void){{if(flip(false)){{return 42;}}else{{return 0;}}}}");
+    let ir = lower(&import_c(&source).unwrap()).unwrap();
+    assert!(ir.functions.iter().any(|f| f.ops.contains(&Op::Not)));
+    assert!(ir
+        .functions
+        .iter()
+        .any(|f| f.ops.contains(&Op::Bool(false))));
+    assert!(durc::next::genesis_import_c::import_c(&source).is_err());
+}
+#[test]
+fn typed_c_fail_closed_unsafe_or_ambiguous() {
+    for fragment in [
+        "bool f(bool x){return x;} int main(void){return 0;}",
+        "_Bool f(_Bool x){return 1;} int main(void){return 0;}",
+        "_Bool f(_Bool x){return true;} int main(void){return 0;}",
+        "int main(void){if(1){return 1;}else{return 0;}}",
+        "int main(void){return 01;}",
+        "int main(void){return 32768;}",
+        "int main(void){return -1;}",
+        "int main(){return 0;}",
+        "int main(int x){return 0;}",
+        "int f(void){return 0;}int main(void){return 0;}",
+        "int main(void){return 1+2;}",
+        "int main(void){return (_Bool)1;}",
+        "int main(void){return 0;} int main(void){return 1;}",
+        "_Bool f(_Bool x){return x;}",
+        "#include <stdint.h>\nint main(void){return 0;}",
+        "#define A 1\nint main(void){return 0;}",
+        "??=include <stdbool.h>\nint main(void){return 0;}",
+        "int ma\\\nin(void){return 0;}",
+        "%:include <stdbool.h>\nint main(void){return 0;}",
+        "int main(void){/*x*/return 0;}",
+        "int main(void){return 0;}\0",
+        "_Bool printf(_Bool x){return x;} int main(void){return 0;}",
+        "_Bool __reserved(_Bool x){return x;} int main(void){return 0;}",
+        "_Bool malloc(_Bool x){return x;} int main(void){return 0;}",
+        "_Bool sqrtf(_Bool x){return x;} int main(void){return 0;}",
+    ] {
+        assert!(import_c(fragment).is_err(), "admitted {fragment}");
+    }
+    for fragment in [
+        "bool f(bool x){return x==1;}int main(void){return 0;}",
+        "bool f(bool x){return x==true==false;}int main(void){return 0;}",
+        "bool f(bool x){return x<true;}int main(void){return 0;}",
+        "bool f(bool x){return x&&true;}int main(void){return 0;}",
+        "bool f(bool x){return x|true;}int main(void){return 0;}",
+        "bool f(bool x){return x++;}int main(void){return 0;}",
+        "bool f(bool x){return (bool)1;}int main(void){return 0;}",
+        "bool f(bool *x){return *x;}int main(void){return 0;}",
+        "bool f(bool x){return f(x);}int main(void){return 0;}",
+        "bool f(bool x){return g(x);}bool g(bool x){return x;}int main(void){return 0;}",
+        "bool f(bool x){return x;}int main(void){if(f(1)){return 1;}else{return 0;}}",
+        "bool f(bool x){return x;}int main(void){if(f()){return 1;}else{return 0;}}",
+        "bool f(bool x){return x;}int main(void){if(f(true,false)){return 1;}else{return 0;}}",
+        "bool f(bool x){bool y=x;return y;}int main(void){return 0;}",
+        "bool f(bool x){const bool y=y;return y;}int main(void){return 0;}",
+        "bool f(bool x){const bool x=false;return x;}int main(void){return 0;}",
+        "bool f(bool x){return x;}bool g(bool f){return f;}int main(void){return 0;}",
+        "int main(void){return true;}","int main(void){return false==false;}",
+        "bool f(bool x){if(x){return true;}}int main(void){return 0;}",
+        "bool f(bool x){if(x){return true;}else{return false;}return false;}int main(void){return 0;}",
+        "#define F true\nint main(void){return 0;}",
+    ] {let source=format!("{HEADER}{fragment}");assert!(import_c(&source).is_err(),"admitted {source}");}
+    let depth = format!(
+        "{HEADER}bool f(bool x){{return {}x;}}int main(void){{return 0;}}",
+        "!".repeat(100)
+    );
+    assert!(import_c(&depth).is_err());
+    assert!(import_c(&" ".repeat(65_537)).is_err());
+}
+#[test]
+#[ignore = "requires native C11 compiler with UBSan; explicit execution gate"]
+fn typed_c_native_differential() {
+    let dir = temp_dir::reserve("typed-c-import");
+    for (i, (source, want)) in fixtures().into_iter().enumerate() {
+        let dur = import_c(&source).unwrap();
+        let ir = lower(&dur).unwrap();
+        // Compare function return rather than OS truncation of C process
+        // exit status; the wrapping code is a trusted test-only harness.
+        let wrapped=format!("#define main foreign_main\n{source}\n#undef main\n#include <stdio.h>\nint main(void){{printf(\"%d\\n\",foreign_main());return 0;}}\n");
+        let input = dir.join(format!("case{i}.c"));
+        let native = dir.join(format!("case{i}{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&input, wrapped).unwrap();
+        let build = Command::new("cc")
+            .args([
+                "-std=c11",
+                "-pedantic-errors",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-fsanitize=undefined",
+            ])
+            .arg(&input)
+            .arg("-o")
+            .arg(&native)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{source}: {build:?}");
+        let out = Command::new(&native).output().unwrap();
+        assert!(out.status.success());
+        assert!(out.stderr.is_empty());
+        assert_eq!(out.stdout, format!("{want}\n").as_bytes());
+        let generated = durc::next::genesis_typed_morph::emit(&ir, "c").unwrap();
+        let exported = dir.join(format!("export{i}.c"));
+        let executable = dir.join(format!("export{i}{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&exported, generated).unwrap();
+        let build = Command::new("cc")
+            .args([
+                "-std=c11",
+                "-pedantic-errors",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-error=unused-function",
+                "-fsanitize=undefined",
+            ])
+            .arg(&exported)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(build.status.success(), "{dur}: {build:?}");
+        let result = Command::new(&executable).output().unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, out.stdout);
+        assert!(result.stderr.is_empty());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -60,6 +60,8 @@ class PreviewPackaging(unittest.TestCase):
                 self.assertEqual((folder/"example/typed.dur").read_text(encoding="utf-8"),p.TYPED)
                 self.assertEqual((folder/"example/studio-dpm-demo/main.dur").read_bytes(),p.DPM_EXAMPLE)
                 self.assertEqual((folder/"example/studio-dpm-demo/dur.project").read_bytes(),p.DPM_MANIFEST)
+                self.assertEqual((folder/"example/studio-typed-demo/main.dur").read_bytes(),p.TYPED_DPM_EXAMPLE)
+                self.assertEqual((folder/"example/studio-typed-demo/dur.project").read_bytes(),p.TYPED_DPM_MANIFEST)
         self.assertNotIn("Alpha",p.name_for("macOS-arm64"))
 
     def test_header_refuses_wrong_arch_dll_invalid_offset(self):
@@ -85,7 +87,7 @@ class PreviewPackaging(unittest.TestCase):
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
         for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",0,False),("ok:genesis-go",0,False),("ok:genesis-ir8",1,False),
-                                 ("ok:genesis-ir8",0,False),("ok:genesis-ir8-run",1,False),("ok:genesis-ir8-run",0,True)):
+                                 ("ok:genesis-ir8",0,False),("ok:genesis-ir8-run",1,False),("ok:genesis-ir8-run",0,False),("ok:genesis-typed-dpm",1,False),("ok:genesis-typed-dpm",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):

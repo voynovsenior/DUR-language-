@@ -62,7 +62,7 @@ def qualify(binary,reference=None,alias=None,baseline_only=False):
             check(not missing.exists(),"baseline","typed project creation absent")
             return counts
         caps=json.loads(typed("capabilities"))
-        check(caps["format"]=="DURIR 8 i64-bool-checked" and caps["source_import"] is False and
+        check(caps["format"]=="DURIR 8 i64-bool-checked" and caps["source_import"] is True and
               caps["machine_certification"] is False and caps["project_manager"] is True,
               "boundary","typed project capability and explicit limits")
         # Default starter and exact deterministic lock; no automatic lock or

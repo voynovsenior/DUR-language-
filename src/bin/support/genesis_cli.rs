@@ -4,13 +4,14 @@ use durc::next::{
     genesis_llvm, genesis_morph, genesis_morph_import, genesis_project, genesis_python,
     genesis_recover, genesis_shield, genesis_vm,
     genesis_typed, genesis_typed_vm, genesis_typed_aux, genesis_typed_morph, genesis_typed_llvm,
+    genesis_typed_morph_import, genesis_typed_import_c, genesis_typed_import_rust,
 };
 use std::{
     fs,
     io::{self, Read, Write},
 };
 
-const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] | typed new DIR | typed project lock|check|build|run|test DIR | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
+const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed import TARGET --from c|rust|python|go --ir INPUT.durir | typed import-source TARGET --from c|rust | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] | typed new DIR | typed project lock|check|build|run|test DIR | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
 
 pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run|test DIR | dur-genesis test DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python|go [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version | dur-genesis typed --help";
 
@@ -286,13 +287,25 @@ fn typed_shield(input: &str, flags: &[&str]) -> Result<String,String> {
 fn typed_command(args:&[&str],out:Option<&str>)->Result<String,String>{
     match args {
         ["--help"|"-h"] if out.is_none()=>Ok(format!("{TYPED_USAGE}\n")),
-        ["capabilities"] if out.is_none()=>Ok(concat!(r#"{"stage":"experimental","format":"DURIR 8 i64-bool-checked","types":["i64","bool"],"source":"typed signatures, immutable root bindings, direct bounded calls and terminal branches; no implicit conversions; short-circuit conditions only","export":["c","rust","python","go"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"reference_executor":"genesis-typed-vm-v1","shield":"pure typed scalar envelope; not OS isolation","legacy_compatibility":"separate explicit command; IR1-7 bytes unchanged","source_import":false,"project_manager":true,"project_profile":"DURPROJECT 2; typed scalar; single-entry locked; no dependency execution","machine_certification":false}"#,"\n").into()),
+        ["capabilities"] if out.is_none()=>Ok(concat!(r#"{"stage":"experimental","format":"DURIR 8 i64-bool-checked","types":["i64","bool"],"source":"typed signatures, immutable root bindings, direct bounded calls and terminal branches; no implicit conversions; short-circuit conditions only","export":["c","rust","python","go"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"reference_executor":"genesis-typed-vm-v1","shield":"pure typed scalar envelope; not OS isolation","legacy_compatibility":"separate explicit command; IR1-7 bytes unchanged","source_import":true,"source_import_languages":["c","rust"],"metadata_import":["c","rust","python","go"],"project_manager":true,"project_profile":"DURPROJECT 2; typed scalar; single-entry locked; no dependency execution","machine_certification":false}"#,"\n").into()),
         ["check",input] if out.is_none()=>{let m=load_typed(input)?;Ok(format!("OK DURIR 8 i64-bool-checked ({} functions; no machine certification)\n",m.functions.len()))},
         ["ir",input]=>Ok(load_typed(input)?.encode()),
         ["run",input,flags @ ..]=>typed_run(input,flags),
         ["shield",input,flags @ ..]=>typed_shield(input,flags),
         ["convert",input,"--to",target @ ("c"|"rust"|"python"|"go")]=>genesis_typed_morph::emit(&load_typed(input)?,target),
         ["recover",input]=>genesis_typed_aux::recover(&genesis_typed::decode(&ir_text(input)?)?),
+        ["import",input,"--from",target @ ("c"|"rust"|"python"|"go"),"--ir",ir]=>{
+            let ext=std::path::Path::new(input).extension().and_then(|v|v.to_str());
+            let expected=match *target {"c"=>"c","rust"=>"rs","python"=>"py","go"=>"go",_=>unreachable!()};
+            if ext!=Some(expected){return Err("Typed Morph metadata import: unexpected target extension".into());}
+            genesis_typed_morph_import::import_verified(&read_text(input,32*1024*1024)?,&ir_text(ir)?,target)
+        },
+        ["import-source",input,"--from",target @ ("c"|"rust")]=>{
+            let ext=std::path::Path::new(input).extension().and_then(|v|v.to_str());
+            if ext!=Some(if *target=="c" {"c"} else {"rs"}){return Err("Typed Morph source import: unexpected target extension".into());}
+            let source=read_text(input,65_536)?;
+            if *target=="c" {genesis_typed_import_c::import_c(&source)} else {genesis_typed_import_rust::import_rust(&source)}
+        },
         ["llvm",input,"--target",target @ ("arm64-macos"|"arm64-linux"|"x86_64-linux")]=>genesis_typed_llvm::emit(&load_typed(input)?,target),
         _=>Err(TYPED_USAGE.into()),
     }

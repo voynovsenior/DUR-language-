@@ -128,6 +128,17 @@ def qualify(binary, examples, cc, rustc):
         record('typed Shield',json.loads(dur('typed','shield',typed_wire))['profile']=='genesis-typed-shield-v1')
         for lang,marker in [('c','int64_t'),('rust','fn '),('python','def '),('go','package main')]:
             record(f'typed export:{lang}',marker.encode() in dur('typed','convert',typed_wire,'--to',lang))
+        for lang,suffix in [('c','c'),('rust','rs'),('python','py'),('go','go')]:
+            target_file=wd/('typed-metadata.'+suffix)
+            dur('typed','convert',typed_wire,'--to',lang,'--out',target_file)
+            recovered=wd/('typed-metadata-'+lang+'.dur')
+            dur('typed','import',target_file,'--from',lang,'--ir',typed_wire,'--out',recovered)
+            record(f'typed metadata import:{lang}',structural_ir(dur('typed','ir',recovered))==structural_ir(typed_wire.read_bytes()))
+        for lang,suffix in [('c','c'),('rust','rs')]:
+            source=examples/'import'/('typed_bool.'+suffix)
+            recovered=wd/('typed-source-'+lang+'.dur')
+            dur('typed','import-source',source,'--from',lang,'--out',recovered)
+            record(f'typed source import:{lang}',json.loads(dur('typed','run',recovered,'--function','flip','--arg','false'))['value']=={'bool':True} and json.loads(dur('typed','run',recovered))['value']=={'int':'0'})
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'

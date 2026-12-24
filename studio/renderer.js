@@ -8,7 +8,7 @@
   let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
     pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
-    status:$('#dpmStatus'),results:$('#dpmResults')});
+    status:$('#dpmStatus'),results:$('#dpmResults'),getEditorSnapshot:()=>active?{name:active.name,text:source.value}:null});
   const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
     mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),
     output:$('#importCode'),hint:$('#importHint')});
@@ -103,7 +103,7 @@
   }
   function select(d){
     if(active){active.cursor=source.selectionStart;active.top=source.scrollTop;active.left=source.scrollLeft;}
-    active=d;inspector.invalidate();source.value=d.text;source.setSelectionRange(d.cursor,d.cursor);paint();
+    active=d;dpm.invalidateComparison();inspector.invalidate();source.value=d.text;source.setSelectionRange(d.cursor,d.cursor);paint();
     source.scrollTop=d.top;source.scrollLeft=d.left;syncScroll();tabs();tree();syncDirty();source.focus();refreshMorph();
   }
   function current(doc){if(!doc)return;let d=docs.find(x=>x.id===doc.id);if(!d){d=draft(doc.name,doc.content,doc.content,doc.id);docs.push(d);} select(d);}
@@ -121,7 +121,7 @@
     if(!project.files.length) panel.append(el('div','treehint','В этой папке пока нет файлов .dur.'));
     if(project.truncated)panel.append(el('div','treehint','Показана часть проекта. Остальные файлы можно открыть отдельно.'));
   }
-  async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;inspector.invalidate();if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);}
+  async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;dpm.invalidateComparison();inspector.invalidate();if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);}
   function add(){const d=draft('untitled-'+(counter++)+'.dur');docs.push(d);select(d);}
   const execution=window.createExecutionPanel({api,profile:$('#executionProfile'),check:$('#check'),run:$('#run'),
     task:$('#task'),state,log,report,getActive:()=>active});
@@ -130,7 +130,7 @@
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
   $('#clear').onclick=()=>consoleBox.replaceChildren();
-  source.addEventListener('input',()=>{active.text=source.value;inspector.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();});
+  source.addEventListener('input',()=>{active.text=source.value;dpm.invalidateComparison();inspector.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();});
   source.addEventListener('scroll',syncScroll);document.addEventListener('selectionchange',position);
   source.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();document.execCommand('insertText',false,'    ');}});
   document.addEventListener('keydown',guard(async e=>{

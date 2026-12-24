@@ -331,3 +331,11 @@ checked add/sub/neg; not Bool, arbitrary IR8, other machine layouts,
 runtime or linked code. Source replay is optional and only binds exact
 canonical lowering by the explicitly trusted supplied compiler.
 [Proof scope and machine template argument](proof-l5-ir8-typed-i64.md).
+
+## Phase33: independent typed i64 x86-64 System V ELF L5
+
+`sentinel_typed_i64_elf.py program.durir program.o function --source program.dur --dur /trusted/compiler`
+admits the same narrow typed signed i64 leaf IR but independently checks
+exact x86-64 machine templates and ELF section/symbol/relocation ranges.
+Not linked code, Windows ABI, all IR8 or whole-program certification.
+[Proof scope](proof-l5-ir8-typed-i64-elf.md).

@@ -394,3 +394,22 @@ two refusal cases), no Android-base, no A51 port or physical flashing.
 New phase CI pending.
 [ADR](docs/adr/0258-genesis-nested-tuples-local-witnesses-machine-leaves.md)
 · [Evidence](docs/GENESIS-PHASE32-EVIDENCE.md).
+
+## Phase33 — local records, C witnesses, x64 machine leaves, verified-source diff
+
+Phase32 staged exact and Windows Studio native preview passed; dedicated
+and full CI pending. Phase33 exact Genesis
+`3a0e69937222d75bff6686f0dd9c2c28dab47e5a8d28a2b0b81529ec1e3bb2dd`.
+Local root scalar records with written-order literal evaluation;
+conservative immutable C i64 witness arithmetic; selected typed i64
+System V x86 ELF machine leaves; read-only bounded exact Studio diff.
+215 focused +2 lib +5 external tests, strict Clippy, 5,960 independently
+matching positive observations and 1,136 intended differences, no
+unexpected. Three prior regression suites18,656 positive; Sentinel135
+actual no skip,11 selected x86 leaves,952 bit mutations rejected,
+317 actual native x86 ABI controls; Studio103 Node +5 packages and real
+sandboxed GUI, Linux211, Windows harness242 on Linux. DUROS0.1.21 real
+source-built ARM64 generic virt QEMU boot, 9 distinct total boot gates,
+not A51 physical port. New stage CI pending.
+[ADR](docs/adr/0259-genesis-local-records-c-witnesses-elf-diff.md)
+· [Evidence](docs/GENESIS-PHASE33-EVIDENCE.md).

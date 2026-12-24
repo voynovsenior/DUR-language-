@@ -1,9 +1,33 @@
 'use strict';
 // Selected-project DPM panel; no renderer-controlled filesystem path or command.
 (function (root) {
-  function createDpmPanel({api, panel, toggle, pick, run, inventory, profileSelect, selectedLabel, status, results, document}) {
+  // Exact line tokens retain terminators (including final EOF). Bounded LCS
+  // determines a shortest insertion/deletion script; no whitespace folding.
+  function sourceDiff(locked,editor){
+    const tokenize=text=>{
+      if(typeof text!=='string'||text.length>65536)return null;
+      if(new TextEncoder().encode(text).length>65536)return null;
+      const lines=text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g)||[];
+      return lines.length<=512?lines:null;
+    };
+    const a=tokenize(locked),b=tokenize(editor);
+    if(!a||!b)return null;
+    const stride=b.length+1, table=new Uint16Array((a.length+1)*stride);
+    for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--)
+      table[i*stride+j]=a[i]===b[j]?1+table[(i+1)*stride+j+1]:
+        Math.max(table[(i+1)*stride+j],table[i*stride+j+1]);
+    let i=0,j=0,removed=0,added=0;const rows=[];
+    while(i<a.length||j<b.length){
+      if(i<a.length&&j<b.length&&a[i]===b[j]){rows.push({kind:'same',old:i+1,next:j+1,text:a[i]});i++;j++;}
+      else if(i<a.length&&(j===b.length||table[(i+1)*stride+j]>=table[i*stride+j+1])){
+        rows.push({kind:'removed',old:i+1,next:null,text:a[i++]});removed++;
+      }else{rows.push({kind:'added',old:null,next:j+1,text:b[j++]});added++;}
+    }
+    return {equal:locked===editor,removed,added,rows};
+  }
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
-    let receipt=null,previewButtons=[],previewBox=null;
+    let receipt=null,previewButtons=[],previewBox=null,diffBox=null;
     const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
     const reportProfiles=Object.freeze({legacy:"genesis-project-test-v1",typed:"genesis-typed-project-test-v1"});
     const clipped=value=>String(value??'').slice(0,4096);
@@ -13,7 +37,7 @@
     };
     const clear=()=>{
       const revoke=receipt!==null||busy==='inventory'||busy==='preview';
-      receipt=null;previewButtons=[];previewBox=null;results.replaceChildren();
+      receipt=null;previewButtons=[];previewBox=null;diffBox=null;results.replaceChildren();
       if(revoke)Promise.resolve(api.invalidateInventory?.()).catch(()=>{});
     };
     function idleStatus(){
@@ -156,11 +180,39 @@
         results.append(row);
       });
     }
+    function invalidateComparison(){
+      if(diffBox){diffBox.hidden=true;diffBox.replaceChildren();}
+    }
+    function compareSnapshot(verified,entry,token){
+      if(!visible||busy||dirty||token!==receipt||!diffBox)return;
+      invalidateComparison();
+      const snapshot=getEditorSnapshot?.();
+      if(!snapshot||typeof snapshot.name!=='string'||typeof snapshot.text!=='string')return;
+      diffBox.hidden=false;
+      diffBox.append(make('strong','dpm-diff-title','Сравнение снимков · '+entry.file+' ↔ '+clipped(snapshot.name)),
+        make('p','dpm-diff-note','Слева: проверенный при просмотре SHA-256 '+entry.sha256+'. Справа: текст редактора. Без повторной проверки диска.'));
+      const diff=sourceDiff(verified,snapshot.text);
+      if(!diff){diffBox.append(make('p','dpm-diff-summary error','Лимит сравнения: 512 строк и 64 КиБ на снимок.'));return;}
+      diffBox.append(make('p','dpm-diff-summary',diff.equal?'Точное совпадение текста':'Удалено: '+diff.removed+' · Добавлено: '+diff.added));
+      if(diff.equal)return;
+      const lines=make('div','dpm-diff-lines');
+      for(const row of diff.rows){
+        const ending=row.text.endsWith('\r\n')?'CRLF':row.text.endsWith('\n')?'LF':row.text.endsWith('\r')?'CR':'EOF';
+        const content=row.text.replace(/(?:\r\n|\r|\n)$/,'');
+        const line=make('div','dpm-diff-row '+row.kind);
+        line.append(make('span','dpm-diff-number',String(row.old??'—')+' '+String(row.next??'—')),
+          make('span','dpm-diff-sign',row.kind==='added'?'+':row.kind==='removed'?'-':' '),
+          make('code','dpm-diff-content',content),make('span','dpm-diff-ending',ending));
+        lines.append(line);
+      }
+      diffBox.append(lines);
+      diffBox.scrollIntoView?.({block:'nearest'});
+    }
     async function previewSource(index,entry){
       if(!visible||busy||dirty||!selected||profile!=='typed'||receipt===null)return;
       const token=receipt,request=++revision;
       busy='preview';
-      if(previewBox){previewBox.hidden=true;previewBox.replaceChildren();}
+      if(previewBox){previewBox.hidden=true;previewBox.replaceChildren();diffBox=null;}
       setStatus('Проверяется исходник и lock…');sync();
       try{
         const r=await api.previewInventorySource(token,index);
@@ -175,6 +227,12 @@
         previewBox.hidden=false;
         previewBox.append(make('strong','dpm-source-preview-title',entry.file+' · SHA-256 совпадает · только чтение'),
           make('pre','dpm-source-preview-text',r.text));
+        if(typeof getEditorSnapshot==='function'){
+          const compare=make('button','dpm-compare-button','Сравнить с редактором');
+          diffBox=make('section','dpm-diff');diffBox.hidden=true;
+          const ownBox=diffBox;compare.onclick=()=>{if(diffBox===ownBox)compareSnapshot(r.text,entry,token);};
+          previewBox.append(compare,diffBox);
+        }
         setStatus('Исходник подтверждён · '+entry.file,'ok');
         previewBox.scrollIntoView?.({block:'nearest'});
       }catch{if(visible&&request===revision){clear();setStatus('Не удалось проверить исходник.','error');}}
@@ -206,8 +264,8 @@
       }
     }
     pick.onclick=choose;run.onclick=execute;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
-    return Object.freeze({open,close,setDirty});
+    return Object.freeze({open,close,setDirty,invalidateComparison});
   }
-  if(typeof module==='object'&&module.exports)module.exports={createDpmPanel};
+  if(typeof module==='object'&&module.exports)module.exports={createDpmPanel,sourceDiff};
   else root.createDpmPanel=createDpmPanel;
 })(typeof globalThis==='object'?globalThis:this);

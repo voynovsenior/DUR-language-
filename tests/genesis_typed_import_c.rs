@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #[path = "support/temp_dir.rs"]
 mod temp_dir;
+use durc::next::{genesis_typed as ir, genesis_typed_vm as vm};
 use durc::next::{
     genesis_typed::{Op, decode, lower},
     genesis_typed_import_c::import_c,
@@ -339,7 +340,7 @@ fn typed_c_refuses_unsafe_promotions_and_signed_ub() {
         "int64_t f(int64_t x){return -x;} int64_t main(void){return INT64_C(0);}",
         "int64_t f(int64_t x){return +x;} int64_t main(void){return INT64_C(0);}",
         "int64_t f(void){return INT64_C(1);} int64_t main(void){return f()+INT64_C(1);}",
-        "int64_t main(void){const int64_t v=INT64_C(1);return v+INT64_C(1);}",
+        "int64_t main(void){const int64_t v=INT64_MAX;return v+INT64_C(1);}",
         "int64_t main(void){return INT64_MAX+INT64_C(1);}",
         "int64_t main(void){return (INT64_MAX+INT64_C(1))-INT64_C(1);}",
         "int64_t main(void){return INT64_MIN-INT64_C(1);}",
@@ -354,10 +355,10 @@ fn typed_c_refuses_unsafe_promotions_and_signed_ub() {
         "int64_t main(void){return (int64_t)42;}",
         "int64_t main(void){return INT64_C(1)--INT64_C(2);}",
         "int64_t main(void){return INT64_C(1)++INT64_C(2);}",
-        "int64_t main(void){return INT64_C(1)<<INT64_C(1);}",
-        "int64_t main(void){return INT64_C(4)>>INT64_C(1);}",
-        "int64_t main(void){return INT64_C(4)/INT64_C(2);}",
-        "int64_t main(void){return INT64_C(4)%INT64_C(2);}",
+        "int64_t main(void){return INT64_C(1)<<INT64_C(63);}",
+        "int64_t main(void){return -INT64_C(4)>>INT64_C(1);}",
+        "int64_t main(void){return INT64_C(4)/INT64_C(0);}",
+        "int64_t main(void){return INT64_MIN%(-INT64_C(1));}",
         "int64_t f(int64_t a){return a&true;} int64_t main(void){return INT64_C(0);}",
         "int64_t f(int64_t a,int64_t b){return a & b == INT64_C(0);} int64_t main(void){return INT64_C(0);}",
         "bool f(int64_t a){return a==true;} int64_t main(void){return INT64_C(0);}",
@@ -388,5 +389,106 @@ int64_t main(void){return INT64_C(0);}",
 int64_t main(void){return INT64_C(0);}",
     ] {
         assert!(import_c(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn typed_c_local_witnesses_keep_arithmetic_and_precise_precedence() {
+    let source = "#include <stdint.h>\nint64_t main(void){const int64_t a=INT64_C(20)+INT64_C(1);const int64_t b=a*INT64_C(2);const int64_t c=b/a;const int64_t d=b%a;const int64_t shift=c-INT64_C(1);const int64_t shifted=a<<shift;const int64_t restored=shifted>>shift;return -(-restored)+(b-a)+d;}";
+    let text = import_c(source).unwrap();
+    let m = ir::lower(&text).unwrap();
+    let f = &m.functions[0];
+    assert_eq!(
+        f.ops
+            .iter()
+            .filter(|o| matches!(o, ir::Op::Bind(_)))
+            .count(),
+        7
+    );
+    for op in [
+        ir::Op::Add,
+        ir::Op::Sub,
+        ir::Op::Mul,
+        ir::Op::Div,
+        ir::Op::Rem,
+        ir::Op::Shl,
+        ir::Op::Shr,
+        ir::Op::Neg,
+        ir::Op::Local(0),
+    ] {
+        assert!(f.ops.contains(&op), "lost {op:?}");
+    }
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+    assert_eq!(text, import_c(source).unwrap());
+    for (expr, value) in [
+        ("INT64_C(3)+INT64_C(2)<<INT64_C(1)", 10),
+        ("INT64_C(16)>>INT64_C(1)+INT64_C(1)", 4),
+        ("INT64_C(21)/INT64_C(3)*INT64_C(6)", 42),
+        ("INT64_C(18)%INT64_C(7)+INT64_C(2)", 6),
+        ("INT64_C(7)<<INT64_C(1)&INT64_C(6)", 6),
+        ("INT64_C(16)>>INT64_C(1)>>INT64_C(1)", 4),
+    ] {
+        let source = format!("#include <stdint.h>\nint64_t main(void){{return {expr};}}");
+        let m = ir::lower(&import_c(&source).unwrap()).unwrap();
+        assert_eq!(
+            vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+            vm::Outcome::Value(vm::Value::Int(value)),
+            "{expr}"
+        );
+    }
+}
+#[test]
+fn typed_c_signed_local_boundaries_and_negative_shift_refusals() {
+    for (expr, value) in [
+        ("-INT64_C(7)/INT64_C(3)", -2),
+        ("-INT64_C(7)%INT64_C(3)", -1),
+        ("INT64_C(7)/-INT64_C(3)", -2),
+        ("INT64_C(7)%-INT64_C(3)", 1),
+        ("INT64_MIN/INT64_C(1)", i64::MIN),
+        ("INT64_MIN%INT64_C(1)", 0),
+        ("INT64_C(0)<<INT64_C(63)", 0),
+        ("INT64_MAX>>INT64_C(63)", 0),
+        ("INT64_MAX<<INT64_C(0)", i64::MAX),
+        ("INT64_C(1)<<INT64_C(62)", 1i64 << 62),
+    ] {
+        let source = format!("#include <stdint.h>\nint64_t main(void){{return {expr};}}");
+        let m = ir::lower(&import_c(&source).unwrap()).unwrap();
+        assert_eq!(
+            vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+            vm::Outcome::Value(vm::Value::Int(value))
+        );
+    }
+    for body in [
+        "return -INT64_C(1)<<INT64_C(0);",
+        "return -INT64_C(1)>>INT64_C(0);",
+        "return INT64_C(1)<<INT64_C(63);",
+        "return INT64_C(0)<<INT64_C(64);",
+        "return INT64_C(1)>>-INT64_C(1);",
+        "return INT64_MIN/-INT64_C(1);",
+        "return INT64_MIN%-INT64_C(1);",
+        "return INT64_C(1)/INT64_C(0);",
+        "const int64_t a=INT64_MIN;return a%-INT64_C(1);",
+        "const int64_t a=-INT64_C(1);return a>>INT64_C(1);",
+        "const int64_t a=INT64_MAX;return a<<INT64_C(1);",
+        "const int64_t a=INT64_C(0);return INT64_C(10)/a;",
+        "const int64_t a=INT64_C(1);a=INT64_C(2);return a;",
+        "return INT64_C(42)/*comment*/;",
+        "return INT64_C(42)//comment\n;",
+        "return INT64_C(1)%>INT64_C(2);",
+        "return INT64_C(1)<%INT64_C(2);",
+    ] {
+        let source = format!("#include <stdint.h>\nint64_t main(void){{{body}}}");
+        assert!(import_c(&source).is_err(), "admitted {body}");
+    }
+    for source in [
+        "#include <stdint.h>\nint64_t f(int64_t x){const int64_t v=x;return v+INT64_C(1);} int64_t main(void){return INT64_C(0);}",
+        "#include <stdint.h>\nint64_t f(int64_t x){return x/INT64_C(1);} int64_t main(void){return INT64_C(0);}",
+        "#include <stdint.h>\nint64_t f(void){return INT64_C(1);} int64_t main(void){const int64_t v=f();return v+INT64_C(1);}",
+        "#include <stdint.h>\nint64_t main(void){const int64_t a=INT64_C(1);const int64_t a=INT64_C(2);return a;}",
+    ] {
+        assert!(import_c(source).is_err(), "admitted {source}");
     }
 }

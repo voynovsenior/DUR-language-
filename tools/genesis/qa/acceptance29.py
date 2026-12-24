@@ -218,7 +218,7 @@ def l4_qualify(binary,root,check):
             check(value(vm(binary,path,row)) is want,'l4-bool-vm',(args,path.name,want))
 
 
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,skip_l4=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,skip_l4=False,reference_supports_nested=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,category,detail):
@@ -232,7 +232,11 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,ski
         old.write_text(prev.TUPLE,encoding='ascii')
         for args in [('ir',old),('run',old),*[('convert',old,'--to',x) for x in ('c','rust','python','go')]]:
             check(typed(*args)==typed(*args,exe=reference),'old-flat-bytes',args[0])
-        old.write_text(NESTED,encoding='ascii');typed('ir',old,exe=reference,reject=True);check(True,'baseline','prior nested tuple refusal')
+        old.write_text(NESTED,encoding='ascii')
+        if reference_supports_nested:
+            for args in [('ir',old),('run',old),*[('convert',old,'--to',x) for x in ('c','rust','python','go')]]:
+                check(typed(*args)==typed(*args,exe=reference),'prior-nested-bytes',args[0])
+        else:typed('ir',old,exe=reference,reject=True);check(True,'baseline','prior nested tuple refusal')
         def compare(route,name,vals,selected,mutation,collapsed=False):
             def collapse(x):return 'arithmetic_trap' if collapsed and type(x) is str else x
             orig=[collapse(r.result) for r in selected];expect=[collapse(oracle(r.name,r.args,mutation)) for r in selected]
@@ -285,8 +289,8 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,ski
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--skip-l4',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.skip_l4);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--skip-l4',action='store_true');p.add_argument('--reference-supports-nested',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.skip_l4,args.reference_supports_nested);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

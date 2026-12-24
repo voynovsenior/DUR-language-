@@ -133,7 +133,7 @@ def ir_functions(raw):
     return funcs
 
 
-def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
+def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_known_locals=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     import acceptance22 as rqa, acceptance24 as gqa
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import trinity_ir8 as tr
@@ -160,7 +160,12 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
         def typed(*args,exe=binary,reject=False):return a.invoke([exe,'typed',*args],root,reject=reject)
         for lang,text in [('go',GO_CHAIN),('rust',RUST_CHAIN)]:
             p=root/('chain.go' if lang=='go' else 'chain.rs');p.write_text(text,encoding='ascii')
-            typed('import-source',p,'--from',lang,exe=reference,reject=True);check(True,'baseline','prior known-local refusal '+lang)
+            if reference_supports_known_locals:
+                imported=typed('import-source',p,'--from',lang)
+                check(imported==typed('import-source',p,'--from',lang,exe=reference),'prior-local-source-bytes',lang)
+                prior=root/('prior-'+lang+'.dur');prior.write_bytes(imported)
+                check(typed('ir',prior)==typed('ir',prior,exe=reference),'prior-local-ir-bytes',lang)
+            else:typed('import-source',p,'--from',lang,exe=reference,reject=True);check(True,'baseline','prior known-local refusal '+lang)
             wd=root/('chain-'+lang);wd.mkdir();d=wd/'source.dur';d.write_bytes(typed('import-source',p,'--from',lang));ir=wd/'source.durir';ir.write_bytes(typed('ir',d));rest=wd/'restored.dur';typed('recover',ir,'--out',rest)
             check(a.structural(typed('ir',rest))==a.structural(ir.read_bytes()),'chain-recovery',lang)
             nrows=[(r.name,(),r.result) for r in CHAIN_ROWS]
@@ -199,8 +204,8 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False):
             'vectors_per_language':len(rows),'reexport_vectors_per_language':len(subset),'observations':observations,'proof':False}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-known-locals',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_known_locals);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

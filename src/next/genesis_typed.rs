@@ -628,6 +628,12 @@ fn terminal_span(stmt: &Stmt, depth: usize) -> Result<(u32, u32), String> {
 
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
+    if !ast.structs.is_empty() {
+        if super::genesis_typed_tuple::has_explicit_root(&ast) {
+            return Err("IR8 record and tuple root bindings cannot be combined".into());
+        }
+        super::genesis_typed_record::flatten(&mut ast)?;
+    }
     if super::genesis_typed_tuple::has_explicit_root(&ast) {
         super::genesis_typed_tuple::flatten(&mut ast)?;
     }

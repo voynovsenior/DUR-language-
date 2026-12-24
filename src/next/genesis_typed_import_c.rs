@@ -3,6 +3,9 @@
 //! Int operands use that type or exact signed INT64_C/MIN/MAX constants.
 //! Dynamic signed arithmetic is refused; each admitted arithmetic
 //! intermediate is statically known and representable, so no C signed UB.
+//! Immutable explicitly typed locals can carry known i64 witnesses; all
+//! original bound operations remain in the translated program. Signed shifts
+//! require nonnegative operands on the left and exact representability.
 //! C Bool promotions in !/==/!=/&&/|| remain within {0,1}; mixed Bool/Int
 //! arithmetic, bitwise operations and implicit integer truthiness are refused.
 //! The existing int main(void) keeps its portable literal-return contract;
@@ -81,18 +84,18 @@ fn lex(mut s: &str) -> R<(bool, bool, Vec<Tok<'_>>)> {
                 i += 1;
             }
             Tok::Num(&s[start..i])
-        } else if ["++", "--", "<<", ">>"]
+        } else if ["++", "--", "//", "/*", "<%", "%>", "<:", ":>", "%:"]
             .iter()
             .any(|op| s[i..].starts_with(op))
         {
-            return Err("typed C import increment/decrement/shift unsupported".into());
-        } else if ["==", "!=", "&&", "||", "<=", ">="]
+            return Err("typed C import increment/decrement/comment/digraph unsupported".into());
+        } else if ["==", "!=", "&&", "||", "<=", ">=", "<<", ">>"]
             .iter()
             .any(|op| s[i..].starts_with(op))
         {
             i += 2;
             Tok::Sym(&s[start..i])
-        } else if b"(){};,=!~+-*&^|<>".contains(&b) {
+        } else if b"(){};,=!~+-*/%&^|<>".contains(&b) {
             i += 1;
             Tok::Sym(&s[start..i])
         } else {
@@ -205,6 +208,7 @@ struct Parser<'a> {
     stdint: bool,
     functions: BTreeMap<&'a str, Signature>,
     vars: BTreeMap<&'a str, ScalarType>,
+    known_locals: BTreeMap<&'a str, i64>,
     out: String,
     main: bool,
 }
@@ -387,7 +391,11 @@ impl<'a> Parser<'a> {
             .vars
             .get(n)
             .ok_or("typed C import unbound scalar identifier")?;
-        Ok(ValueExpr::simple(n, ty))
+        let mut value = ValueExpr::simple(n, ty);
+        if ty == ScalarType::Int {
+            value.known = self.known_locals.get(n).copied();
+        }
+        Ok(value)
     }
     fn binary_int(lhs: ValueExpr, op: &str, rhs: ValueExpr) -> R<ValueExpr> {
         Self::expect_type(&lhs, ScalarType::Int)?;
@@ -409,6 +417,35 @@ impl<'a> Parser<'a> {
                     .ok_or("typed C literal arithmetic exceeds i64")?,
                 )
             }
+            "/" | "%" => {
+                let a = lhs
+                    .known
+                    .ok_or("typed C dynamic signed division/remainder refused")?;
+                let b = rhs
+                    .known
+                    .ok_or("typed C dynamic signed division/remainder refused")?;
+                let value = if op == "/" {
+                    a.checked_div(b)
+                } else {
+                    a.checked_rem(b)
+                };
+                Some(value.ok_or("typed C division/remainder by zero or signed MIN/-1 refused")?)
+            }
+            "<<" | ">>" => {
+                let a = lhs.known.ok_or("typed C dynamic signed shift refused")?;
+                let b = rhs.known.ok_or("typed C dynamic signed shift refused")?;
+                // C11 signed negative left shift is UB; a negative right
+                // shift is implementation-defined. Neither is portable IR8.
+                if a < 0 || !(0..64).contains(&b) {
+                    return Err("typed C shift requires nonnegative left and count 0..63".into());
+                }
+                Some(if op == "<<" {
+                    i64::try_from(i128::from(a) << (b as u32))
+                        .map_err(|_| "typed C signed left shift exceeds i64")?
+                } else {
+                    a >> (b as u32)
+                })
+            }
             "&" => lhs.known.zip(rhs.known).map(|(a, b)| a & b),
             "^" => lhs.known.zip(rhs.known).map(|(a, b)| a ^ b),
             "|" => lhs.known.zip(rhs.known).map(|(a, b)| a | b),
@@ -425,10 +462,11 @@ impl<'a> Parser<'a> {
         Self::bounded(depth)?;
         let mut lhs = self.atom(depth, allow_lazy)?;
         let mut count = 0;
-        while self.accept(Tok::Sym("*")) {
+        while let Tok::Sym(op @ ("*" | "/" | "%")) = self.peek() {
+            self.i += 1;
             count += 1;
             Self::bounded(depth + count)?;
-            lhs = Self::binary_int(lhs, "*", self.atom(depth + count, allow_lazy)?)?;
+            lhs = Self::binary_int(lhs, op, self.atom(depth + count, allow_lazy)?)?;
         }
         Ok(lhs)
     }
@@ -443,11 +481,22 @@ impl<'a> Parser<'a> {
         }
         Ok(lhs)
     }
+    fn shift(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        let mut lhs = self.additive(depth, allow_lazy)?;
+        let mut count = 0;
+        while let Tok::Sym(op @ ("<<" | ">>")) = self.peek() {
+            self.i += 1;
+            count += 1;
+            Self::bounded(depth + count)?;
+            lhs = Self::binary_int(lhs, op, self.additive(depth + count, allow_lazy)?)?;
+        }
+        Ok(lhs)
+    }
     fn relational(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
-        let lhs = self.additive(depth, allow_lazy)?;
+        let lhs = self.shift(depth, allow_lazy)?;
         if let Tok::Sym(op @ ("<" | "<=" | ">" | ">=")) = self.peek() {
             self.i += 1;
-            let rhs = self.additive(depth + 1, allow_lazy)?;
+            let rhs = self.shift(depth + 1, allow_lazy)?;
             if matches!(self.peek(), Tok::Sym("<" | "<=" | ">" | ">=")) {
                 return Err(
                     "typed C import requires parentheses around chained comparisons".into(),
@@ -608,6 +657,7 @@ impl<'a> Parser<'a> {
     }
     fn function(&mut self) -> R<()> {
         self.vars.clear();
+        self.known_locals.clear();
         let portable = self.accept(Tok::Name("int"));
         let ret = if portable {
             ReturnMode::PortableMain
@@ -679,6 +729,11 @@ impl<'a> Parser<'a> {
             Self::expect_type(&value, ty)?;
             self.need(Tok::Sym(";"))?;
             self.vars.insert(v, ty);
+            if ty == ScalarType::Int {
+                if let Some(witness) = value.known {
+                    self.known_locals.insert(v, witness);
+                }
+            }
             writeln!(self.out, "    {} {v} = {};", type_name(ty), value.text).unwrap();
         }
         self.terminal(ret, 0)?;
@@ -709,6 +764,7 @@ pub fn import_c(source: &str) -> R<String> {
         stdint,
         functions: BTreeMap::new(),
         vars: BTreeMap::new(),
+        known_locals: BTreeMap::new(),
         out: String::new(),
         main: false,
     };

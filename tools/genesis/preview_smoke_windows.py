@@ -259,7 +259,8 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
             record('typed '+lang+' static shift',json.loads(dur('typed','run',static_ops))['value']=={'int':'42'})
         nested_tuple=examples/'typed_nested_tuple_demo.dur'
         record('typed nested immutable tuple',json.loads(dur('typed','run',nested_tuple))['value']=={'int':'42'})
-        for lang,suffix in [('go','go'),('rust','rs')]:
+        record('typed immutable record',json.loads(dur('typed','run',examples/'typed_record_demo.dur'))['value']=={'int':'42'})
+        for lang,suffix in [('go','go'),('rust','rs'),('c','c')]:
             local_witness=wd/('typed-local-'+lang+'.dur')
             dur('typed','import-source',examples/'import'/('typed_local_witness.'+suffix),'--from',lang,'--out',local_witness)
             wire=dur('typed','ir',local_witness)

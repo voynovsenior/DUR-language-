@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase32 verified source preview
+name: DUR Studio Genesis phase33 read-only verified source diff
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase32]
+    branches: [dev/dur-3.0-genesis-phase33]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase32'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase33'
     strategy:
       fail-fast: false
       matrix:

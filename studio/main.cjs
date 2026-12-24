@@ -723,6 +723,19 @@ async function smokeProjectInventory(){
             throw Error('Read-only source preview mismatch');
           if(editor.value!==editorSnapshot||document.querySelector('#tabs').textContent!==tabs)
             throw Error('Source preview changed editor');
+          const compare=results.querySelector('.dpm-compare-button');
+          if(!compare)throw Error('Verified comparison missing');
+          compare.click();
+          const diff=results.querySelector('.dpm-diff');
+          const removed=Array.from(diff.querySelectorAll('.dpm-diff-row.removed .dpm-diff-content')).map(n=>n.textContent);
+          const added=Array.from(diff.querySelectorAll('.dpm-diff-row.added .dpm-diff-content')).map(n=>n.textContent);
+          if(diff.hidden||!diff.querySelector('.dpm-diff-note').textContent.includes(expected[i].sources[j].sha256)||
+             !removed.includes(expected[i].texts[j].trimEnd())||!added.includes('// Первый проект на DUR')||
+             editor.value!==editorSnapshot||document.querySelector('#tabs').textContent!==tabs)
+            throw Error('Actual selected-source comparison mismatch');
+          document.querySelector('#tabs .tabwrap.on > button').click();
+          if(!diff.hidden||diff.textContent)throw Error('Editor tab change retained comparison');
+
         }
       }
       pick.click();await wait(()=>!inventory.disabled&&selected.textContent==='inventory-stale','Stale chooser');
@@ -1003,7 +1016,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-preview' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-diff' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

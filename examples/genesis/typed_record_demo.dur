@@ -1,0 +1,9 @@
+struct Pair {
+    int answer;
+    bool ready;
+}
+int main() {
+    Pair value = Pair { ready: true, answer: 42 };
+    if (value.ready) { return value.answer; }
+    else { return 0; }
+}

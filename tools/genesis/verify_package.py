@@ -30,6 +30,7 @@ SENTINEL = "tools/genesis/sentinel/"
 SENTINEL_PAYLOAD = {
     SENTINEL+"sentinel.py", SENTINEL+"verify_source.py", SENTINEL+"verify_inventory.py", SENTINEL+"verify_ir_equivalence.py", SENTINEL+"proof-l4-neutral-identities.md", SENTINEL+"proof-l4-checked-constants.md", SENTINEL+"verify_typed_boolean_equivalence.py", SENTINEL+"proof-l4-ir8-bool.md", SENTINEL+"README.md",
     SENTINEL+"sentinel_typed_i64.py", SENTINEL+"proof-l5-ir8-typed-i64.md",
+    SENTINEL+"sentinel_typed_i64_elf.py", SENTINEL+"proof-l5-ir8-typed-i64-elf.md", SENTINEL+"fixtures/typed-i64-leaves.elf.b64",
     SENTINEL+"fixtures/typed-i64-leaves.dur", SENTINEL+"fixtures/typed-i64-leaves.durir",
     SENTINEL+"fixtures/typed-i64-leaves.macho.b64",
     SENTINEL+"proof-divrem.md", SENTINEL+"fixtures/divrem.dur",
@@ -42,8 +43,8 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go",
-           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", *SENTINEL_PAYLOAD}
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs", BASE+"import/typed_local_witness.rs", BASE+"import/typed_local_witness.go", BASE+"import/typed_local_witness.c",
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", BASE+"typed_nested_tuple_demo.dur", BASE+"typed_record_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -277,7 +278,8 @@ def smoke(data,target):
             check(json.loads(run("typed","run",static_ops))["value"]=={"int":"42"},f"typed {lang} static shift")
         nested_tuple=root/BASE/"typed_nested_tuple_demo.dur"
         check(json.loads(run("typed","run",nested_tuple))["value"]=={"int":"42"},"typed nested immutable tuple")
-        for lang,suffix in [("go","go"),("rust","rs")]:
+        check(json.loads(run("typed","run",root/BASE/"typed_record_demo.dur"))["value"]=={"int":"42"},"typed immutable record")
+        for lang,suffix in [("go","go"),("rust","rs"),("c","c")]:
             local_witness=root/f"typed-local-{lang}.dur"
             run("typed","import-source",root/BASE/"import"/f"typed_local_witness.{suffix}","--from",lang,"--out",local_witness)
             wire=run("typed","ir",local_witness)
@@ -443,6 +445,18 @@ def smoke(data,target):
             mutant=bytearray(machine_bytes);mutant[offset]^=1;machine.write_bytes(mutant)
             refused=json.loads(run(*args,exe=sys.executable,code=2))
             check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused,f"typed IR8 changed machine leaf {symbol} refused")
+        typed_elf=root/SENTINEL/"sentinel_typed_i64_elf.py"
+        elf_bytes=base64.b64decode((fixture/"typed-i64-leaves.elf.b64").read_bytes())
+        check(sha(elf_bytes)=="03c756b17050c464d678ceabf562216ea010f2115f29b9e8ef606714edb62416","pinned typed IR8 ELF object digest")
+        elf=root/"typed-leaves-elf.o"
+        for symbol,offset,sz in [("add",64,17),("andbits",96,9),("arg0",112,6),("arg1",128,6),("constant",144,10),("main",160,10),("neg",176,17),("notbits",208,9),("orbits",224,9),("sub",240,17),("xorbits",272,9)]:
+            elf.write_bytes(elf_bytes)
+            args=[typed_elf,fixture/"typed-i64-leaves.durir",elf,symbol,"--source",fixture/"typed-i64-leaves.dur","--dur",cli]
+            proof=json.loads(run(*args,exe=sys.executable))
+            check(proof["status"]=="VERIFIED_LEAF" and proof["source_ir_match"] is True and proof["symbol"]=="dur8_"+symbol and proof["object_offset"]==offset and proof["checked_bytes"]==sz and proof["object_sha256"]==sha(elf_bytes) and proof["compiler_sha256"]==sha(data[BIN]),f"typed IR8 i64 ELF leaf {symbol}")
+            mutant=bytearray(elf_bytes);mutant[offset]^=1;elf.write_bytes(mutant)
+            refused=json.loads(run(*args,exe=sys.executable,code=2))
+            check(refused["status"]=="UNVERIFIED" and refused["source_ir_match"] is True and "proof_kind" not in refused,f"typed IR8 changed ELF leaf {symbol} refused")
         bool_checker=root/SENTINEL/"verify_typed_boolean_equivalence.py"
         before.write_bytes(b"bool proof(bool a,bool b){return !(a==b);} int main(){return 0;}\n")
         after.write_bytes(b"bool proof(bool a,bool b){return a!=b;} int main(){return 0;}\n")

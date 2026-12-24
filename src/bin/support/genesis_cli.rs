@@ -1,14 +1,14 @@
 //! The opt-in Genesis CLI is deliberately separate from established DUR VM and native profiles.
 use durc::next::{
-    genesis, genesis_llvm, genesis_morph, genesis_morph_import, genesis_python, genesis_recover,
-    genesis_shield, genesis_vm,
+    genesis, genesis_import_c, genesis_import_rust, genesis_llvm, genesis_morph,
+    genesis_morph_import, genesis_python, genesis_recover, genesis_shield, genesis_vm,
 };
 use std::{
     fs,
     io::{self, Read, Write},
 };
 
-pub const USAGE: &str = "usage: dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
+pub const USAGE: &str = "usage: dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs --from c|rust [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version";
 
 fn load(input: &str) -> Result<genesis::Module, String> {
     let path = std::path::Path::new(input);
@@ -211,7 +211,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let encoded = module.encode();
             format!("OK {} ({} functions; no machine certification)\n", encoded.lines().next().ok_or("missing IR profile")?, module.functions.len())
         }
-        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg; signed comparison and one terminal lazy conditional","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","reference_executor":"genesis-vm-v1","trace":"bounded before/after snapshots","shield":"pure scalar static resource envelope; not OS isolation","metadata_recovery":true,"canonical_c_rust_import":true,"universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
+        ["capabilities"] if out.is_none() => concat!(r#"{"stage":"experimental","formats":["DURIR 1 i64-checked","DURIR 2 i64-checked","DURIR 3 i64-checked"],"source":"signed int64; immutable locals; nonrecursive calls; checked add/sub/mul/neg; signed comparison and one terminal lazy conditional","export":["c","rust","python"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"machine_certification":"not provided by this CLI; separate limited Sentinel checker","reference_executor":"genesis-vm-v1","trace":"bounded before/after snapshots","shield":"pure scalar static resource envelope; not OS isolation","metadata_recovery":true,"canonical_c_rust_import":true,"bounded_source_import":["c","rust"],"universal_import":false,"native_m5_verified":false}"#, "\n").to_owned(),
         ["run", input, flags @ ..] => vm_command(input, flags)?,
         ["shield", input, flags @ ..] => shield_command(input, flags)?,
         ["ir", input] => load(input)?.encode(),
@@ -224,6 +224,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let ext = std::path::Path::new(input).extension().and_then(|v|v.to_str());
             if ext != Some(if *target=="c" {"c"} else {"rs"}) {return Err("Morph: unexpected target source extension".into());}
             genesis_morph_import::import_verified(&read_text(input, 32 * 1024 * 1024)?, &ir_text(ir)?, target)?
+        }
+        ["import-source", input, "--from", target @ ("c" | "rust")] => {
+            let ext = std::path::Path::new(input).extension().and_then(|v| v.to_str());
+            if ext != Some(if *target == "c" { "c" } else { "rs" }) {
+                return Err("Morph: unexpected target source extension".into());
+            }
+            let source = read_text(input, 65_536)?;
+            if *target == "c" {
+                genesis_import_c::import_c(&source)?
+            } else {
+                genesis_import_rust::import_rust(&source)?
+            }
         }
         ["llvm", input, "--target", target @ ("arm64-macos" | "arm64-linux" | "x86_64-linux")] => {
             genesis_llvm::emit(&load(input)?, target)?

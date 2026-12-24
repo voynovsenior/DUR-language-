@@ -1,0 +1,44 @@
+DURIR 3 i64-checked
+fn equal 201 230 a b
+arg 0
+arg 1
+eq
+brfalse 6
+const 1
+ret
+const 0
+ret
+end
+fn less 143 171 a b
+arg 0
+arg 1
+lt
+brfalse 6
+const 1
+ret
+const 0
+ret
+end
+fn main 252 253
+const 0
+end
+fn maxval 86 114 a b
+arg 0
+arg 1
+gt
+brfalse 6
+arg 0
+ret
+arg 1
+ret
+end
+fn minval 27 55 a b
+arg 0
+arg 1
+lt
+brfalse 6
+arg 0
+ret
+arg 1
+ret
+end

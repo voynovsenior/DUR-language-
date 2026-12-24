@@ -74,3 +74,15 @@ class Replay(unittest.TestCase):
 def sys_executable():
     import sys
     return sys.executable
+
+class ConditionalReplay(unittest.TestCase):
+    def test_selected_ir3_actual_compiler(self):
+        value=os.environ.get('GENESIS_SENTINEL_DUR')
+        if not value:
+            self.skipTest("set GENESIS_SENTINEL_DUR to native dur-genesis executable path with IR3")
+        with tempfile.TemporaryDirectory() as d:
+            obj=Path(d)/'select.o'
+            obj.write_bytes(base64.b64decode((FIXTURE/'select.macho.b64').read_bytes()))
+            for name in ('equal','less','minval','maxval'):
+                r=s.replay(Path(value),FIXTURE/'select.dur',FIXTURE/'select.durir',obj,name)
+                self.assertEqual((r["source_ir_match"],r["status"]),(True,"VERIFIED_LEAF"),r)

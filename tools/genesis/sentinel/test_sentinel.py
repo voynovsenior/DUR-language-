@@ -183,3 +183,44 @@ class Sentinel(unittest.TestCase):
             for n in range(size):
                 with self.assertRaises(s.Unknown):
                     s.verify(code[:n],count,expr)
+    def test_select_real_llvm(self):
+        d=Path(__file__).parent/'fixtures'
+        ir=(d/'select.durir').read_bytes()
+        src=(d/'select.dur').read_bytes()
+        obj=base64.b64decode((d/'select.macho.b64').read_bytes())
+        for name,kind in (('minval','select-args-lt'),('maxval','select-args-gt'),
+                          ('less','select-bool-lt'),('equal','select-bool-eq')):
+            r=s.check(ir,obj,name,src)
+            self.assertEqual((r["status"],r.get("proof_kind"),r.get("checked_bytes")),
+                             ("VERIFIED_LEAF",kind,20))
+            self.assertEqual(r["object_sha256"],"94d7d6f8334162951886a27feec417857309ceaa172dc381648bae2ca1488f48")
+        self.assertEqual(s.check(ir,obj,'main')['status'],'UNVERIFIED')
+    def test_select_every_instruction_bit(self):
+        d=Path(__file__).parent/'fixtures'
+        ir=(d/'select.durir').read_bytes()
+        obj=base64.b64decode((d/'select.macho.b64').read_bytes())
+        for name in ('equal','less','minval','maxval'):
+            _,off=s.function_bytes(obj,name)
+            for bit in range(20*8):
+                bad=bytearray(obj)
+                bad[off+bit//8]^=1<<(bit%8)
+                r=s.check(ir,bad,name)
+                self.assertEqual((r["status"],r.get("instruction_offset")),
+                                 ("UNVERIFIED",bit//32*4))
+    def test_select_unsupported_ir_and_truncated_body(self):
+        d=Path(__file__).parent/'fixtures'
+        ir=(d/'select.durir').read_bytes()
+        obj=base64.b64decode((d/'select.macho.b64').read_bytes())
+        for bad in (ir.replace(b'brfalse 6',b'brfalse 5'),
+                    ir.replace(b'\nlt\n',b'\nle\n'),
+                    ir.replace(b'arg 0\narg 1\n',b'arg 1\narg 0\n'),
+                    ir.replace(b'arg 0\nret\narg 1\nret',b'arg 1\nret\narg 0\nret'),
+                    ir.replace(b'\neq\n',b'\nne\n'),
+                    ir.replace(b'DURIR 3',b'DURIR 4')):
+            self.assertEqual(s.check(bad,obj,'minval')["status"],"UNVERIFIED")
+        for name in ('equal','less','minval','maxval'):
+            code,_=s.function_bytes(obj,name)
+            n,expr,_=s.target(ir,name)
+            for k in range(20):
+                with self.assertRaises(s.Unknown):
+                    s.verify(code[:k],n,expr)

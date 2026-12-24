@@ -1,0 +1,5 @@
+int minval(int a,int b){if(a<b){return a;}else{return b;}}
+int maxval(int a,int b){if(a>b){return a;}else{return b;}}
+int less(int a,int b){if(a<b){return 1;}else{return 0;}}
+int equal(int a,int b){if(a==b){return 1;}else{return 0;}}
+int main(){return 0;}

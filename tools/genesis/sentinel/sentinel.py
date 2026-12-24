@@ -10,7 +10,7 @@ import struct
 import sys
 from pathlib import Path
 
-PROFILE = "dur3-leaf-checked-macho-arm64-v3"
+PROFILE = "dur3-leaf-checked-macho-arm64-v4"
 MASK = 2**64 - 1
 MAX_OBJECT = 16 * 1024 * 1024
 MAX_IR = 262144
@@ -99,6 +99,8 @@ def function_bytes(b, name):
 def target(ir, name):
     require(0 < len(ir) <= MAX_IR and ir.endswith(b"\n"), "invalid IR size or terminator")
     lines = ir[:-1].decode("ascii").split("\n")
+    if lines[0]=="DURIR 3 i64-checked":
+        return target_ir3(lines,name)
     require(lines[0] == "DURIR 1 i64-checked", "unknown IR profile")
     i, fn_count, prev, found, has_main = 1, 0, "", None, False
     while i < len(lines):
@@ -145,6 +147,75 @@ def target(ir, name):
     return found
 
 
+def target_ir3(lines,name):
+    """Recognize only a small admitted function-body language for IR3."""
+    i, prev, count, result, has_main=1,"",0,None,False
+    while i<len(lines):
+        h=lines[i].split(" "); i+=1
+        require(4<=len(h)<=20 and h[0]=="fn","invalid IR3 function header")
+        params=h[4:]
+        count+=1
+        require(count<=128 and h[1]>prev and len(params)==len(set(params))
+                and all(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,127}",x) for x in [h[1],*params]),
+                "invalid IR3 function or parameter names")
+        prev=h[1]
+        if h[1]=="main":
+            has_main=True
+            require(not params,"main has parameters")
+        require(all(re.fullmatch(r"0|[1-9][0-9]{0,4}",n) for n in h[2:4]),"invalid IR3 source span")
+        span=list(map(int,h[2:4]))
+        require(span[0]<span[1]<=65536,"invalid IR3 source span")
+        body=[]
+        while i<len(lines) and lines[i]!="end":
+            body.append(lines[i]); i+=1
+            require(len(body)<=8,"IR3 body outside narrow conditional module profile")
+        require(i<len(lines),"unterminated IR3 function")
+        i+=1
+        expr=None
+        if len(params)==2 and len(body)==8 and body[:2]==["arg 0","arg 1"] and body[3]=="brfalse 6":
+            predicate=body[2]
+            if predicate in ("lt","gt") and body[4:]==["arg 0","ret","arg 1","ret"]:
+                expr=("select-args",predicate)
+            elif predicate in ("lt","eq") and body[4:]==["const 1","ret","const 0","ret"]:
+                expr=("select-bool",predicate)
+        if expr is None:
+            # Other declarations may only be plain leaves. Do not claim IR3
+            # machine proof for those leaves or admit arbitrary unverified CFG.
+            m=re.fullmatch(r"(arg|const) (0|-?[1-9][0-9]{0,18})",body[0]) if len(body)==1 else None
+            require(m,"IR3 body outside narrow conditional module profile")
+            n=int(m[2])
+            require(0<=n<len(params) if m[1]=="arg" else -(1<<63)<=n<(1<<63),"invalid IR3 leaf operand")
+        if h[1]==name:
+            require(expr is not None,"IR3 selected function is not a supported conditional")
+            result=len(params),expr,span
+    require(has_main and result,"missing main or selected conditional")
+    return result
+
+
+def verify_select(code,count,expected):
+    require(count==2,"conditional requires two direct i64 arguments")
+    # CMP X0,X1 = SUBS XZR,X0,X1, whose N/V/Z determine the signed
+    # relation for every 64-bit input pair, including subtraction wraparound.
+    # CSEL X8,X0,X1 preserves full selected 64-bit operand. CSET W8
+    # writes 0/1 and architecturally zero-extends to X8. MOV W0,WZR
+    # does not disturb flags; only X0/X8/NZCV and output memory may change.
+    patterns={
+        ("select-args","lt"):(0xeb01001f,0x9a81b008,0x2a1f03e0,0xf9000048,0xd65f03c0),
+        ("select-args","gt"):(0xeb01001f,0x9a81c008,0x2a1f03e0,0xf9000048,0xd65f03c0),
+        ("select-bool","eq"):(0xeb01001f,0x2a1f03e0,0x1a9f17e8,0xf9000048,0xd65f03c0),
+        ("select-bool","lt"):(0xeb01001f,0x2a1f03e0,0x1a9fa7e8,0xf9000048,0xd65f03c0),
+    }
+    pattern=patterns.get(expected)
+    require(pattern is not None,"unsupported conditional template")
+    for i,word in enumerate(pattern):
+        offset=4*i
+        require(offset+4<=len(code),"conditional path truncated",offset)
+        actual,=unpack("I",code,offset)
+        require(actual==word,
+                "conditional template mismatch: expected 0x%08x, got 0x%08x"%(word,actual),offset)
+    return 4*len(pattern)
+
+
 def verify_checked_binary(code, count, expected):
     # This is intentionally a complete, exact control-flow template, not
     # a search for selected instruction bytes in a potentially unsafe body.
@@ -184,6 +255,8 @@ def verify_checked_binary(code, count, expected):
 
 
 def verify(code, count, expected):
+    if expected[0] in ("select-args","select-bool"):
+        return verify_select(code,count,expected)
     if expected[0] in ("add","sub","neg","mul"):
         return verify_checked_binary(code,count,expected)
     regs = {i:("arg",i) for i in range(count)}
@@ -258,7 +331,9 @@ def check(ir, obj, name, source=None):
         code,base=function_bytes(obj,name)
         size=verify(code,count,expected)
         r.update(status="VERIFIED_LEAF", object_offset=base, checked_bytes=size,
-                 proof_kind="checked-"+expected[0] if expected[0] in ("add","sub","neg","mul") else "copy-or-constant")
+                 proof_kind=("-".join(expected) if expected[0] in ("select-args","select-bool")
+                             else "checked-"+expected[0] if expected[0] in ("add","sub","neg","mul")
+                             else "copy-or-constant"))
     except (Unknown,UnicodeError) as e:
         r["reason"]=str(e)
         if getattr(e,'offset',None) is not None:

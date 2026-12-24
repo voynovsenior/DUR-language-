@@ -99,3 +99,25 @@ prefix truncation, avoiding an unselected overflowing helper, and a selected
 helper's trap location. The existing DUR2 VM remains a separate profile.
 The new VM is not a formal verifier, consensus engine, or native machine
 interpreter, and its finite trace prefix does not imply full reversible state.
+
+## Source-only Morph import
+
+```sh
+python3 tools/genesis/test_trinity_import.py
+python3 tools/genesis/trinity_import.py --dur target/debug/dur-genesis --report trinity-import.json
+python3 tools/genesis/trinity_import.py --dur target/debug/dur-genesis --negative-control --report trinity-import-mutant.json
+```
+
+Manually authored bounded C and checked Rust fixture modules contain no DUR
+metadata. Independent source expression trees cover arithmetic, locals,
+acyclic calls, signed conditions and lazy branches. Each module is imported
+into editable DUR and lowered to IR; Genesis VM executes every input.
+The same imported IR is compiled and executed through Morph C/Rust/Python
+exports as separate observations. Source mutants are intentionally legal
+edits, so admission succeeds but the original reference identifies behavioral
+differences. Unsupported constructs are rejected without output.
+
+C signed overflow is undefined in original C; DUR deliberately provides a
+checked interpretation here, rather than asserting native C equivalence for
+overflowing inputs. This suite is finite testing of the admitted source-only
+subset, not universal import.

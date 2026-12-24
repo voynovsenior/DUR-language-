@@ -54,7 +54,7 @@ BAD=[
  'enum E{A(int,int,int,int),B(int,int,int,int),C(int)} int main(){mut E e=E::A(1,2,3,4);if(true){e=E::B(1,2,3,4);}else{e=E::C(2);}match(e){_=>{return 42;}}}',
  'enum E{A(int),B} int main(){mut E e=E::A(42);if(true && false){e=E::A(1);}else{e=E::B;}match(e){_=>{return 42;}}}',
 ]
-def qualify(binary,reference,cc,rustc,go):
+def qualify(binary,reference,cc,rustc,go,reference_supports_dynamic_payload=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True);stats={};counts={}
     def count(k):counts[k]=counts.get(k,0)+1
     def compare(key,values,original,expected):
@@ -82,7 +82,9 @@ def qualify(binary,reference,cc,rustc,go):
         for i,layout in enumerate(layouts):
             for mut in (False,True):
                 folder=root/f'module-{i}-{mut}';folder.mkdir()
-                s=folder/'source.dur';s.write_text(source(layout,i%2,'A' if i==1 else 'I',mut));typed('ir',s,exe=reference,reject=True);count('prior-dynamic-refusal')
+                s=folder/'source.dur';s.write_text(source(layout,i%2,'A' if i==1 else 'I',mut))
+                if reference_supports_dynamic_payload:assert typed('ir',s)==typed('ir',s,exe=reference);count('prior-dynamic-wire')
+                else:typed('ir',s,exe=reference,reject=True);count('prior-dynamic-refusal')
                 ir=folder/'source.durir';ir.write_bytes(typed('ir',s));assert typed('ir',ir)==ir.read_bytes()
                 out=folder/'recovered.dur';typed('recover',ir,'--out',out);assert a.structural(typed('ir',out))==a.structural(ir.read_bytes());count('recovery')
                 selected=rows if i==0 else [r for r in rows if r.args[1] in (0,a.MAX) and r.args[2] in (0,1) and r.args[3] in (a.MIN,0,1,a.MAX)]
@@ -119,5 +121,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.cc,x.rustc,x.go);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-dynamic-payload',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.cc,x.rustc,x.go,x.reference_supports_dynamic_payload);x.report.write_text(json.dumps(res,indent=2)+'\n')

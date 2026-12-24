@@ -1,0 +1,57 @@
+module return_bytecode;
+
+// Bounded self-host constant IR wire: CIB1, count u8, opcodes u8,
+// PUSH_I64 followed by an 8-byte little-endian i64. No executable host code.
+pure Bytes u8(int value) { return bytes_slice(i64_to_le(value),0,1); }
+pub pure Result<Bytes,string> encode(IntVec ir) {
+    int length = vec_len(ir);
+    if (length < 2 || length > 128 || length % 2 != 0) { return Result<Bytes,string>::Err("ERR IR length"); }
+    mut Bytes out = bytes_concat(bytes_from_utf8("CIB1"),u8(length/2));
+    mut int depth = 0;
+    for (int i in 0..length/2) {
+        int op = vec_get(ir,i*2);
+        int val = vec_get(ir,i*2+1);
+        if (op == 1) {
+            if (val < 0 || val > 999999999) { return Result<Bytes,string>::Err("ERR IR literal"); }
+            out = bytes_concat(bytes_concat(out,u8(op)),i64_to_le(val));
+            depth += 1;
+        } else {
+            if (op < 2 || op > 4 || val != 0 || depth < 2) { return Result<Bytes,string>::Err("ERR IR instruction"); }
+            out = bytes_concat(out,u8(op));
+            depth -= 1;
+        }
+    }
+    if (depth != 1) { return Result<Bytes,string>::Err("ERR IR stack"); }
+    return Result<Bytes,string>::Ok(out);
+}
+pub pure Result<IntVec,string> decode(Bytes wire) {
+    int size = bytes_len(wire);
+    if (size < 5 || size > 581) { return Result<IntVec,string>::Err("ERR wire length"); }
+    if (!bytes_eq(bytes_slice(wire,0,4),bytes_from_utf8("CIB1"))) { return Result<IntVec,string>::Err("ERR wire magic"); }
+    int count = bytes_get(wire,4);
+    if (count < 1 || count > 64) { return Result<IntVec,string>::Err("ERR wire count"); }
+    mut int pos = 5;
+    mut int depth = 0;
+    mut IntVec ir = vec_new();
+    for (int i in 0..count) {
+        if (pos >= size) { return Result<IntVec,string>::Err("ERR wire truncated"); }
+        int op = bytes_get(wire,pos);
+        pos += 1;
+        if (op == 1) {
+            if (size-pos < 8) { return Result<IntVec,string>::Err("ERR wire truncated"); }
+            int value = i64_from_le(bytes_slice(wire,pos,pos+8));
+            if (value < 0 || value > 999999999) { return Result<IntVec,string>::Err("ERR wire literal"); }
+            ir = vec_push(vec_push(ir,op),value);
+            pos += 8;
+            depth += 1;
+        } else {
+            if (op < 2 || op > 4) { return Result<IntVec,string>::Err("ERR wire opcode"); }
+            if (depth < 2) { return Result<IntVec,string>::Err("ERR wire stack"); }
+            ir = vec_push(vec_push(ir,op),0);
+            depth -= 1;
+        }
+    }
+    if (pos != size) { return Result<IntVec,string>::Err("ERR wire trailing"); }
+    if (depth != 1) { return Result<IntVec,string>::Err("ERR wire stack"); }
+    return Result<IntVec,string>::Ok(ir);
+}

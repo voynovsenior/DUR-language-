@@ -1,0 +1,26 @@
+DURIR 8 i64-bool-checked
+fn eqv 34 40 bool a:bool b:bool
+arg 0
+arg 1
+eq
+ret
+end
+fn identity 75 76 bool a:bool
+arg 0
+ret
+end
+fn main 100 101 i64
+const 0
+ret
+end
+fn nev 139 145 bool a:bool b:bool
+arg 0
+arg 1
+ne
+ret
+end
+fn notv 176 178 bool a:bool
+arg 0
+not
+ret
+end

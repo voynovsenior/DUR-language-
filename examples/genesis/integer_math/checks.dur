@@ -1,0 +1,34 @@
+module integer_math_checks scoped;
+import integer_math;
+
+int main() {
+    int min = -9223372036854775807 - 1;
+    match (integer_math.checked_abs(min)) {
+        Result::Ok(value) => { return 1; },
+        Result::Err(code) => { if (code != 30) { return 2; } }
+    }
+    match (integer_math.gcd(min,-1)) {
+        Result::Ok(value) => { if (value != 1) { return 3; } },
+        Result::Err(code) => { return code; }
+    }
+    match (integer_math.gcd(min,min)) {
+        Result::Ok(value) => { return 4; },
+        Result::Err(code) => { if (code != 30) { return 5; } }
+    }
+    match (integer_math.gcd(-42,56)) {
+        Result::Ok(value) => { if (value != 14) { return 6; } },
+        Result::Err(code) => { return code; }
+    }
+    match (integer_math.lcm(min,0)) {
+        Result::Ok(value) => { if (value != 0) { return 7; } },
+        Result::Err(code) => { return code; }
+    }
+    match (integer_math.lcm(9223372036854775807,2)) {
+        Result::Ok(value) => { return 8; },
+        Result::Err(code) => { if (code != 30) { return 9; } }
+    }
+    match (integer_math.lcm(-21,6)) {
+        Result::Ok(value) => { return value; },
+        Result::Err(code) => { return code; }
+    }
+}

@@ -4,7 +4,9 @@
 //! Dynamic signed arithmetic is refused; each admitted arithmetic
 //! intermediate is statically known and representable, so no C signed UB.
 //! Immutable explicitly typed locals can carry known i64 witnesses; all
-//! original bound operations remain in the translated program. Signed shifts
+//! original bound operations remain in the translated program. Initialized
+//! non-const scalar roots with at least one linear assignment are admitted;
+//! known witnesses are updated or removed. Signed shifts
 //! require nonnegative operands on the left and exact representability.
 //! C Bool promotions in !/==/!=/&&/|| remain within {0,1}; mixed Bool/Int
 //! arithmetic, bitwise operations and implicit integer truthiness are refused.
@@ -12,8 +14,8 @@
 //! int64_t main(void) is a fragment entry, not a conforming C entrypoint.
 //! No preprocessing or input execution; target ABI is the supported standard
 //! C11 environment (int64_t is not promoted to a wider incompatible type).
-use super::genesis_typed::{ScalarType, lower};
-use std::collections::BTreeMap;
+use super::genesis_typed::{lower, ScalarType};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 const MAX_SOURCE: usize = 65_536;
@@ -89,9 +91,15 @@ fn lex(mut s: &str) -> R<(bool, bool, Vec<Tok<'_>>)> {
             .any(|op| s[i..].starts_with(op))
         {
             return Err("typed C import increment/decrement/comment/digraph unsupported".into());
-        } else if ["==", "!=", "&&", "||", "<=", ">=", "<<", ">>"]
-            .iter()
-            .any(|op| s[i..].starts_with(op))
+        } else if ["<<=", ">>="].iter().any(|op| s[i..].starts_with(op)) {
+            i += 3;
+            Tok::Sym(&s[start..i])
+        } else if [
+            "==", "!=", "&&", "||", "<=", ">=", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=",
+            "|=", "^=",
+        ]
+        .iter()
+        .any(|op| s[i..].starts_with(op))
         {
             i += 2;
             Tok::Sym(&s[start..i])
@@ -718,7 +726,75 @@ impl<'a> Parser<'a> {
             params.join(", ")
         )
         .unwrap();
-        while self.accept(Tok::Name("const")) {
+        let mut mutable_roots = BTreeSet::new();
+        let mut assigned = BTreeSet::new();
+        loop {
+            let immutable = self.accept(Tok::Name("const"));
+            if !immutable && !matches!(self.peek(), Tok::Name("_Bool" | "bool" | "int64_t")) {
+                if !matches!(self.peek(), Tok::Name(_))
+                    || !self.tokens.get(self.i + 1).is_some_and(|t| {
+                        matches!(
+                            t,
+                            Tok::Sym(
+                                "=" | "+="
+                                    | "-="
+                                    | "*="
+                                    | "/="
+                                    | "%="
+                                    | "&="
+                                    | "|="
+                                    | "^="
+                                    | "<<="
+                                    | ">>="
+                            )
+                        )
+                    })
+                {
+                    break;
+                }
+                let v = self.name()?;
+                if !mutable_roots.contains(v) {
+                    return Err(
+                        "typed C assignment requires an initialized non-const scalar root local"
+                            .into(),
+                    );
+                }
+                let ty = *self.vars.get(v).ok_or("typed C unknown scalar root")?;
+                let Tok::Sym(op) = self.peek() else {
+                    return Err("typed C assignment operator expected".into());
+                };
+                self.i += 1;
+                let rhs = self.bit_or(0, false)?;
+                Self::expect_type(&rhs, ty)?;
+                self.need(Tok::Sym(";"))?;
+                let rendered = rhs.text.clone();
+                let known = if op == "=" {
+                    rhs.known
+                } else {
+                    // Only direct scalar locations and pure RHS expressions
+                    // are admitted; no unsequenced writes, references, or
+                    // implicit integer conversions. Reuse the checked C
+                    // arithmetic gate, including portable signed shifts.
+                    let old = ValueExpr {
+                        text: v.to_owned(),
+                        ty,
+                        lazy: false,
+                        known: self.known_locals.get(v).copied(),
+                    };
+                    Self::binary_int(old, &op[..op.len() - 1], rhs)?.known
+                };
+                if let Some(value) = known {
+                    self.known_locals.insert(v, value);
+                } else {
+                    self.known_locals.remove(v);
+                }
+                assigned.insert(v);
+                writeln!(self.out, "    {v} {op} {rendered};").unwrap();
+                if self.out.len() > MAX_SOURCE {
+                    return Err("typed C import output limit".into());
+                }
+                continue;
+            }
             let ty = self.ty()?;
             let v = self.name()?;
             if v == n || self.vars.contains_key(v) || self.functions.contains_key(v) {
@@ -734,7 +810,30 @@ impl<'a> Parser<'a> {
                     self.known_locals.insert(v, witness);
                 }
             }
-            writeln!(self.out, "    {} {v} = {};", type_name(ty), value.text).unwrap();
+            let qualifier = if immutable {
+                ""
+            } else {
+                mutable_roots.insert(v);
+                "mut "
+            };
+            writeln!(
+                self.out,
+                "    {qualifier}{} {v} = {};",
+                type_name(ty),
+                value.text
+            )
+            .unwrap();
+            if self.out.len() > MAX_SOURCE {
+                return Err("typed C import output limit".into());
+            }
+        }
+        // Keep the earlier read-only profile exact: use const declarations
+        // unless a scalar is actually written by the supported linear stores.
+        if mutable_roots != assigned {
+            return Err(
+                "typed C non-const scalar roots require a linear assignment; use const otherwise"
+                    .into(),
+            );
         }
         self.terminal(ret, 0)?;
         self.need(Tok::Sym("}"))?;

@@ -890,6 +890,26 @@ async function smokePinnedPackage(){
     for(const f of fixtures)if(await snap(f.root)!==f.before)throw Error('Package run modified fixture');
   }finally{smokePackageSelections=null;packageSelection=null;packageEpoch++;await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeBracketNav(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id),editor=by('source'),status=by('bracketStatus'),button=by('bracketNav');
+    const text=${JSON.stringify('// 🌌 [comment]\nint main(){ /* } */ if((x[2])){return 42;} }')};
+    const set=value=>{editor.value=value;editor.dispatchEvent(new Event('input',{bubbles:true}));};
+    const selected=(a,b)=>editor.selectionStart===a&&editor.selectionEnd===b;
+    set(text);const a=text.indexOf('{'),b=text.lastIndexOf('}');editor.setSelectionRange(a,a);
+    editor.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyM',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+    if(!selected(b,b+1)||status.textContent!=='Парная скобка выделена')throw Error('Outer bracket selection failed');
+    button.click();if(!selected(a,a+1)||editor.value!==text)throw Error('Reverse bracket selection failed');
+    const c=text.indexOf('[2]');editor.setSelectionRange(c,c);button.click();
+    if(!selected(c+2,c+3))throw Error('Inner bracket selection failed');
+    const comment=text.indexOf('[comment]');editor.setSelectionRange(comment,comment);button.click();
+    if(!selected(comment,comment)||!status.textContent.includes('не найдена'))throw Error('Comment bracket incorrectly navigated');
+    set('([)]');editor.setSelectionRange(0,0);button.click();
+    if(!selected(0,0)||!status.textContent.includes('не найдена'))throw Error('Mismatched bracket navigated');
+    set(${JSON.stringify(SAMPLE)});if(status.textContent)throw Error('Stale bracket status');
+    await window.studio.dirty(false);
+  })()`);
+}
 async function smokeEditorGoto(){
   await win.webContents.executeJavaScript(`(async()=>{
     const by=id=>document.getElementById(id),editor=by('source'),input=by('gotoInput'),bar=by('gotoBar'),status=by('gotoStatus');
@@ -1451,9 +1471,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-goto' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-bracket' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

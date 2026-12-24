@@ -50,7 +50,7 @@ BAD=[
  'def f() -> int:\n    x: int = 1\n    x = True\n    return x',
  'def f() -> int:\n    x: int = 1\n    if True:\n        x = 42\n    else:\n        x = 0\n    return x',
 ]
-def qualify(binary,reference,rustc,go,cc):
+def qualify(binary,reference,rustc,go,cc,reference_supports_mutable_python=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True);stats={}
     rows,bad=corpus()
     def compare(key,values,original,expected):
@@ -69,8 +69,9 @@ def qualify(binary,reference,rustc,go,cc):
         for mut in (False,True):
             for i,batch in enumerate([rows[j:j+100] for j in range(0,len(rows),100)]):
                 wd=root/f'batch-{mut}-{i}';wd.mkdir();p=wd/'original.py';text=source(batch,mut);p.write_text(text)
-                typed('import-source',p,'--from','python',exe=reference,reject=True)
+                if not reference_supports_mutable_python:typed('import-source',p,'--from','python',exe=reference,reject=True)
                 out=wd/'source.dur';out.write_bytes(typed('import-source',p,'--from','python'));ir=wd/'wire.durir';ir.write_bytes(typed('ir',out));assert typed('ir',ir)==ir.read_bytes()
+                if reference_supports_mutable_python:assert typed('import-source',p,'--from','python',exe=reference)==out.read_bytes() and typed('ir',out,exe=reference)==ir.read_bytes()
                 rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(ir.read_bytes())
                 orig=[r[4] for r in batch];expect=[r[6] if mut else r[4] for r in batch];cases=[a.Case(r[0],(),v) for r,v in zip(batch,expect)]
                 compare(f'{mut}-original',pyqa.native_observations(wd,text,'python',[(r.name,r.args,r.result) for r in cases],go),orig,expect)
@@ -91,6 +92,7 @@ def main() -> int:
     return f(0,0)
 '''
         wd=root/'chain';wd.mkdir();p=wd/'original.py';p.write_text(chain);out=wd/'source.dur';out.write_bytes(typed('import-source',p,'--from','python'));ir=wd/'wire.durir';ir.write_bytes(typed('ir',out));rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(ir.read_bytes())
+        if reference_supports_mutable_python:assert typed('import-source',p,'--from','python',exe=reference)==out.read_bytes() and typed('ir',out,exe=reference)==ir.read_bytes()
         cases=[a.Case('f',(x,y),42^(x^y)) for x,y in itertools.product(EDGES,repeat=2)]+[a.Case('main',(),42)]
         exp=[r.result for r in cases]
         compare('chain-original',pyqa.native_observations(wd,chain,'python',[(r.name,r.args,r.result) for r in cases],go),exp,exp)
@@ -105,5 +107,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-mutable-python',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_mutable_python);x.report.write_text(json.dumps(res,indent=2)+'\n')

@@ -536,3 +536,9 @@ Exact Phase39 parent `11f243f6540787f9b819b0f9f33d9df9d820585e`; integrated Gene
 ## Phase 41 — dynamic payload enums, Python Morph, sorted collections, static IR, ARM64 L5 and Studio navigation
 
 Exact original Phase40 compiler unchanged by CI-only correction; new parent `429ce0d958a33ad0702b7b0f34ccb6eda79af475`. Integrated Genesis SHA `f440bdab8ea205fc7e07aafbbde541734258c201933c1dff72ce5a01a27c3539`. 273 focused Rust +2 library +9 external, strict Clippy. Independent 8,717 positive/1,997 intended negative changes, zero unexpected; 3,708 enum call-order controls, 855+3 native collections, 1,727 native static IR/pipeline (including 10 direct), Sentinel185/185, Studio127+5 and actual bundled GUI. No Stable claim. [Evidence](docs/GENESIS-PHASE41-EVIDENCE.md).
+
+## Phase 42 — checked C root mutation, integer math, CIB1 and native Bool ABI
+
+Parent `5164a389bc9ee5b5a00cb2c36ae2f5486da9cc9e`. Cloud reset restored exact source archives, pinned toolchains and all evidence; exact rebuilt Genesis SHA `e5f7f1d1bc92c0873918d41089b290e8ec1a5e9b8222985b76b63a9b57280ac7`. Six agents + root. Fresh independent 8,567 positives, 2,506 intended mutant differences, no unexpected, prior canonical bytes exact. Additional C harness 330/256 vectors with actual C11 UBSan, 1,758 VM +1,172 native original +168 exports, no unexpected. Native DUR math 2,470+3 and constant bytecode 1,277. Sentinel191/191, 131,584 actual native Bool ABI calls on narrow x64 profile; Studio129/129+5 and actual bundled GUI. Linux preview226 and unit26. No Stable or general native-code certificate claim. [Evidence](docs/GENESIS-PHASE42-EVIDENCE.md).
+
+Fresh compiler suite: 274 focused Rust +2 library +10 external native checks, strict Clippy, no failures.

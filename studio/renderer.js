@@ -5,6 +5,7 @@
   const source=$('#source'), colour=$('#colour'), gutter=$('#gutter'), numbers=$('#numbers'), consoleBox=$('#console');
   const finder=window.bindEditorFind({source,bar:$('#findBar'),toggle:$('#findToggle'),input:$('#findInput'),count:$('#findCount'),next:$('#findNext'),previous:$('#findPrevious'),close:$('#findClose'),doc:document});
   const goto=window.bindEditorGoto({source,bar:$('#gotoBar'),toggle:$('#gotoToggle'),input:$('#gotoInput'),submit:$('#gotoSubmit'),status:$('#gotoStatus'),close:$('#gotoClose'),doc:document});
+  const bracketNav=window.bindBracketNav({source,button:$('#bracketNav'),status:$('#bracketStatus'),doc:document});
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
   let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false,timeOpen=false,diagnosticOpen=false;
@@ -132,7 +133,7 @@
   }
   function select(d){
     if(active){active.cursor=source.selectionStart;active.top=source.scrollTop;active.left=source.scrollLeft;}
-    active=d;goto.invalidate();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();source.value=d.text;finder.refresh();source.setSelectionRange(d.cursor,d.cursor);paint();
+    active=d;bracketNav.clear();goto.invalidate();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();source.value=d.text;finder.refresh();source.setSelectionRange(d.cursor,d.cursor);paint();
     source.scrollTop=d.top;source.scrollLeft=d.left;syncScroll();tabs();tree();syncDirty();source.focus();refreshMorph();diagnostic.refresh();
   }
   function current(doc){if(!doc)return;let d=docs.find(x=>x.id===doc.id);if(!d){d=draft(doc.name,doc.content,doc.content,doc.id);docs.push(d);} select(d);}
@@ -159,7 +160,7 @@
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
   $('#clear').onclick=()=>consoleBox.replaceChildren();
-  source.addEventListener('input',()=>{active.text=source.value;goto.invalidate();finder.refresh();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();diagnostic.refresh();});
+  source.addEventListener('input',()=>{active.text=source.value;bracketNav.clear();goto.invalidate();finder.refresh();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();diagnostic.refresh();});
   source.addEventListener('scroll',syncScroll);document.addEventListener('selectionchange',position);
   source.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();document.execCommand('insertText',false,'    ');}});
   document.addEventListener('keydown',guard(async e=>{

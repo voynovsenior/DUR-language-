@@ -164,3 +164,5 @@ DUR Next добавляет отдельную команду `dur-next`. Она
 Genesis Phase40 local preview: immutable scalar enum payloads; checked Go conditional updates; explicit pinned package VM execution; shared DUR lexical pipeline; narrow x86_64 machine comparison checking. [Reproducible scope and evidence](docs/GENESIS-PHASE40-EVIDENCE.md).
 
 Genesis Phase41 local preview: dynamic scalar enum selection, checked Python writes, sorted-collection library, DUR-written constant IR, ARM64 machine comparison and editor go-to. [Evidence](docs/GENESIS-PHASE41-EVIDENCE.md).
+
+Genesis Phase42 local preview: checked C mutation, signed integer math, DUR-written CIB1 bytecode, x86-64 Boolean ABI checks and bracket navigation. [Evidence](docs/GENESIS-PHASE42-EVIDENCE.md).

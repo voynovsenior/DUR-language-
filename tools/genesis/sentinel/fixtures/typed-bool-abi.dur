@@ -1,0 +1,5 @@
+bool eqv(bool a, bool b) { return a == b; }
+bool identity(bool a) { return a; }
+int main() { return 0; }
+bool nev(bool a, bool b) { return a != b; }
+bool notv(bool a) { return !a; }

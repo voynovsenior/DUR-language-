@@ -1,0 +1,35 @@
+module integer_math_demo scoped;
+import integer_math;
+
+pure Result<int,int> calculate(Bytes data) {
+    if (bytes_len(data) != 21) { return Result<int,int>::Err(31); }
+    if (bytes_get(data,0) != 68 || bytes_get(data,1) != 73 ||
+        bytes_get(data,2) != 77 || bytes_get(data,3) != 49) {
+        return Result<int,int>::Err(31);
+    }
+    int op = bytes_get(data,4);
+    int a = i64_from_le(bytes_slice(data,5,13));
+    int b = i64_from_le(bytes_slice(data,13,21));
+    if (op == 1) {
+        if (b != 0) { return Result<int,int>::Err(31); }
+        return integer_math.checked_abs(a);
+    }
+    if (op == 2) { return integer_math.gcd(a,b); }
+    if (op == 3) { return integer_math.lcm(a,b); }
+    return Result<int,int>::Err(31);
+}
+
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded = storage_read_with(cap,"integer.dim");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data = bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(text_concat("OK ",int_to_decimal_text(value))); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

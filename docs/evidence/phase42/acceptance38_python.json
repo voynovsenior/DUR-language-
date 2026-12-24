@@ -1,0 +1,128 @@
+{
+  "binary_sha256": "e5f7f1d1bc92c0873918d41089b290e8ec1a5e9b8222985b76b63a9b57280ac7",
+  "reference_sha256": "ad4afc590c7a1621b2de81b6282c5fc2fc9b7c01098a3cf834cb79fb8128db3e",
+  "observations": {
+    "False-original": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-source": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-wire": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-recovered": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-c": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-rust": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-go": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-python": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "True-original": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-source": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-wire": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-recovered": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-native-c": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "True-native-rust": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "True-native-go": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "True-native-python": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "chain-original": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "chain-source": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "chain-wire": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "chain-recovered": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    }
+  },
+  "refusals": 225,
+  "proof": false
+}

@@ -1,0 +1,14 @@
+{
+  "candidate_sha256": "e5f7f1d1bc92c0873918d41089b290e8ec1a5e9b8222985b76b63a9b57280ac7",
+  "baseline_sha256": "ad4afc590c7a1621b2de81b6282c5fc2fc9b7c01098a3cf834cb79fb8128db3e",
+  "positive_vectors": 330,
+  "mutant_vectors": 256,
+  "legacy_exact_source_and_wire": 3,
+  "new_negative_cases": 10,
+  "static_arithmetic_refusals": 16,
+  "runtime_observations": 1758,
+  "native_original_observations": 1172,
+  "native_reexport_observations": 168,
+  "structural_recovery_cases": 3,
+  "mutant_expected_changes": 256
+}

@@ -1,0 +1,36 @@
+module integer_math;
+
+// Error 30 = exact nonnegative mathematical result exceeds signed i64.
+pub pure Result<int,int> checked_abs(int value) {
+    if (value == -9223372036854775807 - 1) { return Result<int,int>::Err(30); }
+    if (value < 0) { return Result<int,int>::Ok(0 - value); }
+    return Result<int,int>::Ok(value);
+}
+
+// Negative-domain Euclidean algorithm: even MIN has an exact representation.
+// Remainder by -1 is always mathematically zero; avoid MIN % -1 entirely.
+pub pure Result<int,int> gcd(int a, int b) {
+    mut int x = a;
+    mut int y = b;
+    if (x > 0) { x = 0 - x; }
+    if (y > 0) { y = 0 - y; }
+    while (y != 0) {
+        if (y == -1) { return Result<int,int>::Ok(1); }
+        int r = x % y;
+        x = y;
+        y = r;
+    }
+    return checked_abs(x);
+}
+
+// LCM is nonnegative, and lcm(0,a) = 0 even for MIN.
+// For nonzero MIN input the mathematical LCM is at least 2^63.
+pub pure Result<int,int> lcm(int a, int b) {
+    if (a == 0 || b == 0) { return Result<int,int>::Ok(0); }
+    int x = checked_abs(a)?;
+    int y = checked_abs(b)?;
+    int divisor = gcd(x,y)?;
+    int reduced = x / divisor;
+    if (reduced > 9223372036854775807 / y) { return Result<int,int>::Err(30); }
+    return Result<int,int>::Ok(reduced * y);
+}

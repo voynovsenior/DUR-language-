@@ -58,3 +58,28 @@ with those slots as fixed readable values. Exhaustion therefore establishes
 result equivalence for all input tuples in this limited domain. No proof
 of general memory safety, native code, fuel equality or whole-program
 semantics is implied. Old v1 and v2 report profiles remain unchanged.
+
+## Phase29: bounded pure Bool direct calls (profile v4)
+
+When either selected module has additional transitively reachable Bool
+helpers, the comparison uses `dur3-l4-ir8-bool-calls-exhaustive-v4`.
+The independently parsed canonical function table is sorted by name and
+its positional call indexes are checked against the exact table. The
+module must have a nullary i64 zero `main` and at most 16 pure Bool
+functions including the selected function. Every other function must be
+reachable from the selected function. Calls to main, unknown or invalid
+targets, recursive cycles, integers, malformed/unused functions and stack
+underflow are refused. Each callee receives its ordered Bool arguments,
+with an independent stack and immutable root locals, and returns one Bool.
+Each function is separately admitted under the original terminal tree,
+8-input and 256-operation bounds. Sum each function's operation count plus
+the full expanded cost at every syntactic call, including calls on dead
+branches, refusing totals above 4096. This conservatively bounds all
+possible execution, including repeated calls. Acyclicity and terminal-tree
+induction establish that each callee returns one total Bool for every
+admitted argument tuple. Complete enumeration of the selected function's
+finite input domain establishes equality of returned Bool values only.
+This is not a proof of source lowering, fuel/trace equality, general memory
+safety, native machine code, or user application certification. Prior no-call
+valid v1/v2/v3 report schemas are retained. The bounded proof can compare
+a call-containing function to an inlined equivalent.

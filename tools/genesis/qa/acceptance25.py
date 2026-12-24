@@ -294,7 +294,7 @@ def bound_program(n):
     return templates+f'\nbool b(){{{bs} return v0;}}\nint i(){{{ints} return v0;}}\nint main(){{if(b()){{return i();}}else{{return 0;}}}}\n'
 
 
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,reference_supports_features=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={}
     def check(ok,category,detail):
@@ -304,12 +304,23 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
         root=Path(tmp)
         def run(*args,exe=binary,reject=False):return invoke([exe,*args],root,reject=reject)
         def typed(*args,exe=binary,reject=False):return run('typed',*args,exe=exe,reject=reject)
-        # Prior compiler rejects dual instantiation and mixed Python import;
-        # current compiler must preserve older single-instantiation wire bytes.
+        # Explicit baseline capability selection prevents a regression from
+        # silently becoming a "feature absent" pass. Phase28 used a predecessor
+        # without either feature; Phase29 and later use an admitted predecessor.
         baseline=root/'baseline.dur';baseline.write_text(GENERIC,encoding='ascii')
-        typed('ir',baseline,exe=reference,reject=True);check(True,'baseline','dual specialization refused previously')
         oldpy=root/'baseline.py';oldpy.write_text(PYTHON,encoding='ascii')
-        typed('import-source',oldpy,'--from','python',exe=reference,reject=True);check(True,'baseline','mixed Python refused previously')
+        if reference_supports_features:
+            for args in [('ir',baseline),('run',baseline),*[('convert',baseline,'--to',x) for x in ('c','rust','python','go')]]:
+                check(typed(*args)==typed(*args,exe=reference),'baseline','previous dual specialization exact '+args[0])
+            previous=typed('import-source',oldpy,'--from','python',exe=reference)
+            current=typed('import-source',oldpy,'--from','python')
+            check(previous==current,'baseline','previous mixed Python import exact')
+            previous_dur=root/'previous-mixed.dur';previous_dur.write_bytes(current)
+            for args in [('ir',previous_dur),('run',previous_dur),*[('convert',previous_dur,'--to',x) for x in ('c','rust','python','go')]]:
+                check(typed(*args)==typed(*args,exe=reference),'baseline','previous mixed Python exact '+args[0])
+        else:
+            typed('ir',baseline,exe=reference,reject=True);check(True,'baseline','dual specialization refused previously')
+            typed('import-source',oldpy,'--from','python',exe=reference,reject=True);check(True,'baseline','mixed Python refused previously')
         single='T keep<T>(T a){T x=a;return x;} int main(){return keep::<int>(42);}'
         baseline.write_text(single)
         for args in [('ir',baseline),('run',baseline),*[('convert',baseline,'--to',x) for x in ('c','rust','python','go')]]:
@@ -381,8 +392,19 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
             observations[wd.name]=route
         # Refuse illegal generic and unsupported Python source; no native execution.
         bad=root/'bad.dur';dest=root/'bad.out'
+        admitted_nested="T id<T>(T a){return a;} T wrap<T>(T a){int x=id::<int>(1);return a;} int main(){return wrap::<int>(42);}"
         for source in GENERIC_BAD:
-            bad.write_text(source,encoding='ascii');typed('ir',bad,'--out',dest,reject=True);check(not dest.exists(),'generic-refusal',source)
+            bad.write_text(source,encoding='ascii')
+            if reference_supports_features and source==admitted_nested:
+                # Phase29's explicit concrete template-to-template call is a
+                # deliberately widened rule; do not silently delete refusal.
+                typed('ir',bad,exe=reference,reject=True);check(True,'nested-concrete-baseline','previous refusal')
+                nested_wire=root/'nested-concrete.durir';nested_wire.write_bytes(typed('ir',bad))
+                check(vm(binary,bad,Case('main',(),42))==42 and vm(binary,nested_wire,Case('main',(),42))==42,'nested-concrete','new explicit concrete result')
+                nested_restored=root/'nested-concrete-restored.dur';typed('recover',nested_wire,'--out',nested_restored)
+                check(structural(typed('ir',nested_restored))==structural(nested_wire.read_bytes()) and vm(binary,nested_restored,Case('main',(),42))==42,'nested-concrete','new canonical recovery')
+            else:
+                typed('ir',bad,'--out',dest,reject=True);check(not dest.exists(),'generic-refusal',source)
         name='a'*120;bad.write_text(f'T {name}<T>(T a){{return a;}} int main(){{if({name}::<bool>(true)){{return {name}::<int>(42);}}else{{return 0;}}}}')
         typed('ir',bad,'--out',dest,reject=True);check(not dest.exists(),'generic-refusal','generated symbol name over 128')
         for n in (62,63):
@@ -402,8 +424,8 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native);output=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-features',action='store_true',help='reference admits dual instantiation and mixed Python; compare exact bytes instead of refusal');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_features);output=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(output)
     print(output,end='')

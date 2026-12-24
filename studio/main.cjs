@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -17,11 +17,12 @@ const bin = (!distributed && process.env.DUR_COMPILER_PATH) ||
 const genesisBin = (!distributed && process.env.DUR_GENESIS_PATH) ||
   path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur-genesis.exe' : 'dur-genesis');
 const docs = new Map(), projectFiles = new Map();
-let win, root = null, busy = false, morphBusy = false, importBusy = false, inspectBusy = false, dirty = false;
+let win, root = null, busy = false, morphBusy = false, importBusy = false, inspectBusy = false, inspectSaveBusy=false, dirty = false;
 let dirtyVersion = 0, testSelection = null, testPicking = false, testBusy = false;
 // Never populated in normal operation; smoke creates only its own pinned
 // temporary fixtures internally. No environment or renderer path override.
-let smokeSelections = null, smokeImportSelections = null;
+let smokeSelections = null, smokeImportSelections = null, smokeSaveSelections=null;
+let inspectionEpoch=0, inspectionExport=null;
 function remember(file, content) {
   for (const [id, value] of docs) if (value.file === file) { return {id,name:path.basename(file),content}; }
   const id = randomUUID();
@@ -154,7 +155,7 @@ function projectDiagnostic(stderr) {
 handle('pickTestProject', async (...args) => {
   const profile=projectProfile(args);
   const tagged=result=>args.length?{...result,profile}:result;
-  if (testBusy || testPicking || importBusy || inspectBusy) throw Error('Дождись завершения текущего действия.');
+  if (testBusy || testPicking || importBusy || inspectBusy || inspectSaveBusy) throw Error('Дождись завершения текущего действия.');
   testPicking = true;
   testSelection = null; // cancellation, error and prior selection cannot leak stale state
   try {
@@ -177,7 +178,7 @@ handle('testProject', async (...args) => {
   const profile=projectProfile(args);
   const tagged=result=>args.length?{...result,profile}:result;
   const failed=msg=>tagged(testError(msg));
-  if (testPicking || testBusy || busy || morphBusy || importBusy || inspectBusy)
+  if (testPicking || testBusy || busy || morphBusy || importBusy || inspectBusy || inspectSaveBusy)
     return failed('Компилятор или выбор папки уже работает.');
   if (dirty) return failed('Сначала сохрани или закрой изменённый буфер; тесты читают файлы с диска.');
   const selected = testSelection;
@@ -221,7 +222,7 @@ handle('execute', async (...args) => {
   if (!['check','run'].includes(mode)||!['legacy','typed'].includes(profile))
     throw Error('Неизвестная команда или профиль.');
   validateText(content);
-  if(busy || testBusy || importBusy || inspectBusy)throw Error('Компилятор уже запущен.');
+  if(busy || testBusy || importBusy || inspectBusy || inspectSaveBusy)throw Error('Компилятор уже запущен.');
   busy=true;
   try {
     if(profile==='typed') {
@@ -233,7 +234,7 @@ handle('execute', async (...args) => {
   } finally {busy=false;}
 });
 handle('morphPreview', async (target, content) => {
-  if (morphBusy || testBusy || importBusy || inspectBusy) throw Error('Компилятор уже работает.');
+  if (morphBusy || testBusy || importBusy || inspectBusy || inspectSaveBusy) throw Error('Компилятор уже работает.');
   morphBusy = true;
   try {
     // Older Studio packages contain only the historical bytecode CLI.
@@ -251,7 +252,7 @@ handle('importTypedFiles',async (...args)=>{
   const [mode,language]=args, choice=importChoice(mode,language);
   const started=Date.now();
   const result=(status,stderr='')=>({ok:false,status,mode,language,stdout:'',stderr,elapsed:Date.now()-started});
-  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy)return result('error','Компилятор или выбор файла уже работает.');
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return result('error','Компилятор или выбор файла уже работает.');
   importBusy=true;
   try {
     if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())
@@ -276,20 +277,59 @@ handle('importTypedFiles',async (...args)=>{
   }catch{return result('error','Не удалось прочитать или импортировать выбранный текстовый файл.');}
   finally{importBusy=false;}
 });
+function invalidateInspection(){
+  inspectionEpoch++;
+  inspectionExport=null;
+}
+handle('invalidateInspection',(...args)=>{
+  if(args.length!==0)throw Error('Недопустимый запрос инспекции.');
+  invalidateInspection();
+});
 handle('inspectTyped',async (...args)=>{
   if(args.length!==2||!['ir','arm64-macos','arm64-linux','x86_64-linux'].includes(args[0]))
     throw Error('Недопустимый вид инспекции.');
   const [mode,content]=args;
   validateText(content);
-  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy)
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)
     return {ok:false,mode,stdout:'',stderr:'Компилятор уже работает.',elapsed:0};
+  invalidateInspection();
+  const epoch=inspectionEpoch;
   inspectBusy=true;
   try{
     if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())
       return {ok:false,mode,stdout:'',stderr:'DUR Genesis не установлен в этой сборке Studio.',elapsed:0};
-    return await inspectTyped(genesisBin,mode,content);
+    const r=await inspectTyped(genesisBin,mode,content);
+    if(epoch!==inspectionEpoch)return {ok:false,mode,stdout:'',stderr:'Снимок устарел.',elapsed:r.elapsed};
+    if(r.ok){
+      validateInspectionOutput(mode,r.stdout);
+      const token=randomUUID();
+      inspectionExport={token,mode,output:r.stdout};
+      return {...r,receipt:token};
+    }
+    return r;
   }catch{return {ok:false,mode,stdout:'',stderr:'Не удалось получить IR8/LLVM.',elapsed:0};}
   finally{inspectBusy=false;}
+});
+handle('saveInspection',async (...args)=>{
+  if(args.length!==1||typeof args[0]!=='string'||!/^[a-f0-9-]{36}$/.test(args[0]))
+    throw Error('Недопустимый запрос сохранения.');
+  const refuse=message=>({ok:false,status:'error',message});
+  const selected=inspectionExport;
+  if(!selected||selected.token!==args[0])return refuse('Снимок устарел. Получи IR заново.');
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)
+    return refuse('Компилятор или выбор файла уже работает.');
+  inspectSaveBusy=true;
+  try{
+    const extension=inspectionExtension(selected.mode);
+    const picked=smokeSaveSelections!==null
+      ? (smokeSaveSelections.shift()||{canceled:true})
+      : await dialog.showSaveDialog(win,{defaultPath:'module'+extension,filters:[{name:'Промежуточный текст',extensions:[extension.slice(1)]}]});
+    if(picked.canceled)return {ok:false,status:'cancelled',message:''};
+    if(inspectionExport!==selected)return refuse('Снимок устарел.');
+    if(typeof picked.filePath!=='string'||!path.isAbsolute(picked.filePath))return refuse('Некорректный выбор файла.');
+    return await saveInspectionOutput(picked.filePath,selected.mode,selected.output,()=>inspectionExport===selected);
+  }catch{return refuse('Не удалось сохранить новый файл IR8/LLVM.');}
+  finally{inspectSaveBusy=false;}
 });
 async function writeSmokeResult(value) {
   const marker = process.env.DUR_STUDIO_SMOKE_RESULT;
@@ -500,6 +540,49 @@ async function smokeTypedImport() {
     if((await fs.readdir(temp)).length!==original.length)throw Error('Import added files');
   }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
+// Smoke only: save actual inspection output through the real renderer and
+// authenticated main IPC into a fresh private directory. No real user file
+// is selected by this synthetic Save As queue.
+async function smokeInspectionSave(){
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-inspect-save-'));
+  const irPath=path.join(temp,'module.durir'),llvmPath=path.join(temp,'module.ll');
+  try{
+    smokeSaveSelections=[{canceled:false,filePath:irPath},{canceled:false,filePath:irPath},
+      {canceled:true},{canceled:false,filePath:llvmPath}];
+    const expected=await win.webContents.executeJavaScript(`(async()=>{
+      const toggle=document.querySelector('#inspectToggle'),panel=document.querySelector('#inspectPanel');
+      const mode=document.querySelector('#inspectMode'),start=document.querySelector('#inspectStart'),save=document.querySelector('#inspectSave');
+      const status=document.querySelector('#inspectStatus'),code=document.querySelector('#inspectCode'),editor=document.querySelector('#source');
+      if(!toggle||!panel||!mode||!start||!save||!status||!code)throw Error('Inspection save panel missing');
+      const text='bool gate(bool b){return !b;} int main(){if(gate(false)){return 42;}else{return 0;}}';
+      editor.value=text;editor.dispatchEvent(new Event('input',{bubbles:true}));
+      const tabs=document.querySelector('#tabs').textContent;
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+      const choose=value=>{mode.value=value;mode.dispatchEvent(new Event('change',{bubbles:true}));};
+      async function generate(value){choose(value);if(!save.disabled)throw Error('Stale save enabled');start.click();await wait(()=>!save.disabled&&status.className==='ok','Generate for save');return code.textContent;}
+      async function saveAs(cls,fragment){save.click();await wait(()=>!save.disabled&&status.className===cls&&status.textContent.includes(fragment),'Save As');}
+      toggle.click();if(panel.hidden||!save.disabled)throw Error('Save panel initial state');
+      const ir=await generate('ir');
+      await saveAs('ok','Сохранено: module.durir');
+      await saveAs('error','Файл уже существует');
+      await saveAs('','отменено');
+      const llvm=await generate('arm64-linux');
+      await saveAs('ok','Сохранено: module.ll');
+      if(editor.value!==text||document.querySelector('#tabs').textContent!==tabs)throw Error('Save changed editor or tabs');
+      editor.value='int main(){return unknown;}';editor.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!save.disabled||code.textContent)throw Error('Stale inspection save enabled');
+      start.click();await wait(()=>!start.disabled&&status.className==='error','Invalid inspection');
+      if(!save.disabled||code.textContent)throw Error('Invalid inspection save enabled');
+      toggle.click();if(!panel.hidden||!save.disabled)throw Error('Save after close enabled');
+      return {ir,llvm};
+    })()`);
+    if(smokeSaveSelections.length!==0)throw Error('Save As fixture sequence incomplete');
+    if(await fs.readFile(irPath,'utf8')!==expected.ir||await fs.readFile(llvmPath,'utf8')!==expected.llvm)
+      throw Error('Saved bytes do not equal displayed compiler output');
+    if((await fs.readdir(temp)).sort().join(',')!=='module.durir,module.ll')
+      throw Error('Save As left unexpected files');
+  }finally{smokeSaveSelections=null;invalidateInspection();await fs.rm(temp,{recursive:true,force:true});}
+}
 let phase = 'ready';
 const notes = [];
 const note = msg => { if (smoke && notes.length < 20) notes.push(String(msg).slice(0, 1000)); };
@@ -700,8 +783,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||code.textContent)throw Error('Closing retained inspection');
         })()`);
       }
+      if(hasGenesis){phase='exercise explicit no-clobber IR8/LLVM Save As';await smokeInspectionSave();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-inspect' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-save' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

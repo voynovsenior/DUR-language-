@@ -13,7 +13,7 @@
     mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),
     output:$('#importCode'),hint:$('#importHint')});
   const inspector=window.createInspectPanel({api,panel:$('#inspectPanel'),toggle:$('#inspectToggle'),
-    mode:$('#inspectMode'),start:$('#inspectStart'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active});
+    mode:$('#inspectMode'),start:$('#inspectStart'),save:$('#inspectSave'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active});
   function closeInspect(){if(inspectOpen){inspectOpen=false;inspector.close();}}
   $('#inspectToggle').onclick=()=>{
     if(inspectOpen){closeInspect();return;}

@@ -113,8 +113,6 @@ fn go_refuses_unsupported_effects_shadowing_types_and_lazy_values() {
         "package other\nfunc main() int64{return 0}",
         "package main\nfunc main(){return}",
         "package main\nfunc main() bool{return true}",
-        "package main\nfunc f(x int64) bool{return true}\nfunc main() int64{return 0}",
-        "package main\nfunc f(x bool) int64{return 1}\nfunc main() int64{return 0}",
         "package main\nfunc f(a,b bool) bool{return a&&b}\nfunc main() int64{return 0}",
         "package main\nfunc f(a bool) bool{var x bool=true;return a}\nfunc main() int64{return 0}",
         "package main\nfunc f(a bool) bool{var x bool=x;return x}\nfunc main() int64{return 0}",
@@ -144,7 +142,6 @@ fn go_refuses_unsupported_effects_shadowing_types_and_lazy_values() {
         "package main\nfunc main() int64{return 0x42}",
         "package main\nfunc main() int64{return 4_2}",
         "package main\nfunc main() int64{return int64(42)}",
-        "package main\nfunc main() int64{return 1+2}",
         "package main\nfunc main() int64{return true}",
         "package main\nfunc main() int64{if 1{return 1}else{return 0}}",
         "package main\nfunc main() int64{return 0}\nfunc main() int64{return 1}",
@@ -159,4 +156,169 @@ fn go_refuses_unsupported_effects_shadowing_types_and_lazy_values() {
         assert!(import_go(&source).is_err());
     }
     assert!(import_go(&" ".repeat(65537)).is_err());
+}
+
+#[test]
+fn go_explicit_i64_bitwise_comparison_precedence_and_calls() {
+    let source = "package main
+func clearBits(a int64,b int64) int64 { return a &^ b }
+func mix(a int64,b int64,c int64) int64 {
+    var v int64 = a | b ^ c &^ a & b
+    return ^v
+}
+func compare(a int64,b int64) bool { return a <= b && clearBits(a,b) != 0 }
+func choose(flag bool,x int64) int64 {if flag{return x}else{return ^x}}
+func main() int64 {return choose(compare(-1,42),42)}
+";
+    let dur = import_go(source).unwrap();
+    let module = ir::lower(&dur).unwrap();
+    assert_eq!(ir::decode(&module.encode()).unwrap(), module);
+    assert_eq!(import_go(source).unwrap(), dur);
+    let grid = [i64::MIN, -42, -1, 0, 1, 42, i64::MAX];
+    for a in grid {
+        for b in grid {
+            let args = [vm::Value::Int(a), vm::Value::Int(b)];
+            let result = vm::execute(&module, "clearBits", &args, 65536, 0).unwrap();
+            assert_eq!(result.outcome, vm::Outcome::Value(vm::Value::Int(a & !b)));
+            let result = vm::execute(&module, "compare", &args, 65536, 256).unwrap();
+            assert_eq!(
+                result.outcome,
+                vm::Outcome::Value(vm::Value::Bool(a <= b && (a & !b) != 0))
+            );
+            assert_eq!(
+                result.trace.iter().any(|e| e.function == "clearBits"),
+                a <= b
+            );
+            for c in grid {
+                let args = [vm::Value::Int(a), vm::Value::Int(b), vm::Value::Int(c)];
+                let result = vm::execute(&module, "mix", &args, 65536, 0).unwrap();
+                // Go: & and &^ have multiplicative precedence; | and ^
+                // share additive precedence and associate left to right.
+                assert_eq!(
+                    result.outcome,
+                    vm::Outcome::Value(vm::Value::Int(!((a | b) ^ ((c & !a) & b))))
+                );
+            }
+        }
+    }
+    assert_eq!(
+        vm::execute(&module, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+}
+
+#[test]
+fn go_literal_only_arithmetic_and_signed_limits() {
+    for (expr, expected) in [
+        ("1+2*3", 7),
+        ("(-7+3)*(2^1)", -12),
+        ("2 + 3 & 1", 3),
+        ("7 &^ 2 * 3", 15),
+        ("^ -9223372036854775808", i64::MAX),
+        ("^9223372036854775807", i64::MIN),
+        ("-(1+2)", -3),
+        ("+(-42)", -42),
+        ("- -1", 1),
+        ("9223372036854775807-1", i64::MAX - 1),
+        ("-9223372036854775808+1", i64::MIN + 1),
+        ("(-9223372036854775808) &^ (-1)", 0),
+    ] {
+        let source = format!(
+            "package main
+func main() int64 {{return {expr}}}"
+        );
+        let m = ir::lower(&import_go(&source).unwrap()).unwrap();
+        assert_eq!(
+            vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+            vm::Outcome::Value(vm::Value::Int(expected)),
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn go_wrap_trap_and_type_mismatch_refusals() {
+    for s in [
+        "package main
+func f(x int64) int64{return x+1}
+func main() int64{return 0}",
+        "package main
+func f(x int64,y int64) int64{return x-y}
+func main() int64{return 0}",
+        "package main
+func f(x int64) int64{return x*0}
+func main() int64{return 0}",
+        "package main
+func f(x int64) int64{return -x}
+func main() int64{return 0}",
+        "package main
+func f(x int64) int64{return +x}
+func main() int64{return 0}",
+        "package main
+func f() int64{return 1}
+func main() int64{return f()+1}",
+        "package main
+func main() int64{var x int64=1;return x+1}",
+        "package main
+func main() int64{return 9223372036854775807+1}",
+        "package main
+func main() int64{return (9223372036854775807+1)-1}",
+        "package main
+func main() int64{return -9223372036854775808-1}",
+        "package main
+func main() int64{return -(-9223372036854775808)}",
+        "package main
+func main() int64{return (-9223372036854775808)*(-1)}",
+        "package main
+func main() int64{return -(9223372036854775808)}",
+        "package main
+func main() int64{return 1--2}",
+        "package main
+func main() int64{return 1++2}",
+        "package main
+func main() int64{return 1<<1}",
+        "package main
+func main() int64{return 4>>1}",
+        "package main
+func main() int64{return 4/2}",
+        "package main
+func main() int64{return 4%2}",
+        "package main
+func f(x int64) bool{return x}
+func main() int64{return 0}",
+        "package main
+func f(x int64) bool{return x==true}
+func main() int64{return 0}",
+        "package main
+func f(x bool) bool{return x>true}
+func main() int64{return 0}",
+        "package main
+func f(x bool) int64{return ^x}
+func main() int64{return 0}",
+        "package main
+func f(x int64) bool{return !x}
+func main() int64{return 0}",
+        "package main
+func f(x int64) int64{return x}
+func main() int64{return f(true)}",
+        "package main
+func f(x bool) bool{return x}
+func main() int64{if f(1){return 1}else{return 0}}",
+        "package main
+func main() int64{var x bool=1;if x{return 1}else{return 0}}",
+        "package main
+func main() int64{var x int64=true;return x}",
+        "package main
+func main() int64{var x int=1;return x}",
+        "package main
+func f(x uint64) uint64{return x}
+func main() int64{return 0}",
+        "package main
+func f(x int64) bool{return (x==1&&x<2)==true}
+func main() int64{return 0}",
+        "package main
+func main() int64{if 1||2{return 1}else{return 0}}",
+    ] {
+        assert!(import_go(s).is_err(), "accepted {s}");
+    }
 }

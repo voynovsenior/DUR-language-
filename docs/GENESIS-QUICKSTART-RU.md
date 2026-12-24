@@ -453,3 +453,20 @@ dur-genesis typed run sample-i64.dur
 Studio показывает канонический IR8 и LLVM-текст для трёх фиксированных
 архитектурных целей, не запускает код и не сертифицирует машинный код.
 [ADR 0254](adr/0254-genesis-multiple-scalar-instances-and-python-i64.md).
+
+### Phase29: вложенная явная специализация, Go int64, сохранение IR8/LLVM
+
+```sh
+dur-genesis typed run examples/genesis/typed_nested_generic_demo.dur
+dur-genesis typed import-source examples/genesis/import/typed_i64.go --from go --out sample-go-i64.dur
+dur-genesis typed run sample-go-i64.dur
+```
+
+Оба примера возвращают 42. Один generic-шаблон теперь может вызывать
+другой с явным конкретным Bool/i64, не с зависимым `<T>`. Для Go доступны
+явные `int64` и Bool, знаковые сравнения, побитовые операции и статически
+безопасная арифметика; динамический wrap, сдвиги, деление отклоняются.
+В Studio после успешного просмотра можно явно сохранить `.durir` или `.ll`
+в новый файл через Save As, существующий файл не заменяется. Sentinel L4
+проверяет все входы ограниченной чистой Bool-функции и её ацикличных
+Bool-вызовов. Это не сертификат машинного кода.

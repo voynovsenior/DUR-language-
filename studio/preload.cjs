@@ -26,4 +26,13 @@ api.inspectTyped=(...args)=>{
     throw Error('Недопустимый запрос инспекции.');
   return ipcRenderer.invoke('dur:inspectTyped',...args);
 };
+api.invalidateInspection=(...args)=>{
+  if(args.length!==0)throw Error('Недопустимый запрос инспекции.');
+  return ipcRenderer.invoke('dur:invalidateInspection');
+};
+api.saveInspection=(...args)=>{
+  if(args.length!==1||typeof args[0]!=='string'||!/^[a-f0-9-]{36}$/.test(args[0]))
+    throw Error('Недопустимый запрос сохранения.');
+  return ipcRenderer.invoke('dur:saveInspection',args[0]);
+};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

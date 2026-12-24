@@ -289,3 +289,28 @@ unexpected; Sentinel 106/106, Studio Node78/78, actual sandboxed Electron
 extracted test167. New native CI pending. DUROS 0.1.14 independent signed
 checkpoint successor and 102/102 host groups, no phone/images/flash.
 [Evidence](docs/GENESIS-PHASE28-EVIDENCE.md) · [ADR](docs/adr/0254-genesis-multiple-scalar-instances-and-python-i64.md).
+
+## Phase29 — Go i64, concrete nested templates, Bool calls and inspection Save As
+
+Phase28 exact dedicated/full CI passed (764 passed, zero failed; 5 external
+separately executed), both dev refs advanced to `d09d7b1bf06c4addbfef1e777716d5c3a9f14482`.
+Phase28 native Studio queued. Last verified native Studio Stage27 Mac+Win
+(21 extracted checks each; links above). No signed installer claim.
+
+Six Astra 6.2 agents including five DUR/DUROS while one performs separate Mac
+user work; root authored independent Sentinel L4 direct-call checker. Actual
+new typed Go `int64`/Bool source-only safe signed bitwise, comparisons,
+static bounded arithmetic, dynamic wrapping rejected; concrete nested
+Bool/i64 generic calls only, original/concrete checks and normal graph bounds.
+Sentinel L4 exhaustive finite pure Bool call graph proof v4 (no machine
+certification). Actual Studio Save As explicit native picker immutable output
+no-clobber, stale and cancel refusal. Exact integrated Genesis SHA
+`b9f334d12b2d2fd176063179da621d58e6e34230ce36be227d3776bcd12482c5`.
+182 focused Rust +5 external +2 lib tests, strict Clippy; independent
+13,580 positive Go/Morph observations, 440 intentional mutant differences,
+zero unexpected; Sentinel111/111, Studio83 Node, official sandboxed Electron marker
+`ok:genesis-ir8-save`; Linux197, Windows harness228 on Linux, extracted
+local test170. DUROS 0.1.15 ordered signed checkpoint ancestry 108/108 host
+groups, no phone/image/flash. New stage CI pending.
+[ADR](docs/adr/0255-genesis-concrete-nested-generics-go-i64-and-call-proof.md)
+· [Evidence](docs/GENESIS-PHASE29-EVIDENCE.md).

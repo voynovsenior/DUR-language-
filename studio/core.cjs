@@ -172,6 +172,60 @@ const INSPECT_MODES=new Map([
   ['ir',null],['arm64-macos','arm64-apple-macosx11.0.0'],
   ['arm64-linux','aarch64-unknown-linux-gnu'],['x86_64-linux','x86_64-unknown-linux-gnu']
 ]);
+function validateInspectionOutput(mode,output) {
+  if(!INSPECT_MODES.has(mode)||typeof output!=='string')throw Error('Неизвестный вид IR8/LLVM.');
+  const limit=mode==='ir'?262144:2*1024*1024;
+  const header=mode==='ir'?'DURIR 8 i64-bool-checked\n':
+    '; DUR Genesis Turbo IR8 typed v1\nsource_filename = "genesis_typed"\ntarget triple = "'+INSPECT_MODES.get(mode)+'"\n';
+  if(Buffer.byteLength(output,'utf8')>limit||!output.startsWith(header)||!output.endsWith('\n')||
+     /[^\x09\x0a\x20-\x7e]/.test(output))throw Error('Некорректный результат или архитектура IR8/LLVM.');
+}
+function inspectionExtension(mode) {
+  if(!INSPECT_MODES.has(mode))throw Error('Неизвестный вид IR8/LLVM.');
+  return mode==='ir'?'.durir':'.ll';
+}
+// Core receives only a trusted main-selected Save As filename and previously
+// compiled immutable output. A temporary file in the same directory is
+// flushed before an exclusive hardlink publishes it at the requested name.
+// Existing files (including links) are never replaced. A filesystem unable
+// to atomically create that link is refused, not handled by a weaker write.
+// The final stillCurrent check is immediately before issuing publication;
+// after this commit point a completed save remains saved.
+async function saveInspectionOutput(filename,mode,output,stillCurrent) {
+  validateInspectionOutput(mode,output);
+  const extension=inspectionExtension(mode);
+  if(typeof filename!=='string'||!path.isAbsolute(filename)||!filename||
+     typeof stillCurrent!=='function')throw Error('Недопустимый путь сохранения.');
+  if(!path.extname(filename))filename+=extension;
+  if(path.extname(filename).toLowerCase()!==extension)
+    return {ok:false,status:'error',message:'Выбери расширение '+extension+'.'};
+  if(!stillCurrent())return {ok:false,status:'error',message:'Снимок устарел.'};
+  let stagedDir,staged;
+  try{
+    const parent=await fs.realpath(path.dirname(filename));
+    const identity=await fs.lstat(parent,{bigint:true});
+    if(!identity.isDirectory())throw Error('Нужна обычная папка.');
+    const destination=path.join(parent,path.basename(filename));
+    stagedDir=await fs.mkdtemp(path.join(parent,'.dur-inspection-'));
+    staged=path.join(stagedDir,'output');
+    const handle=await fs.open(staged,'wx',0o600);
+    try{await handle.writeFile(output,'utf8');await handle.sync();}finally{await handle.close();}
+    const now=await fs.lstat(parent,{bigint:true});
+    if(!now.isDirectory()||now.dev!==identity.dev||now.ino!==identity.ino)
+      throw Error('Папка изменилась.');
+    if(!stillCurrent())return {ok:false,status:'error',message:'Снимок устарел.'};
+    await fs.link(staged,destination);
+    return {ok:true,status:'saved',name:path.basename(destination).slice(0,128),message:''};
+  }catch(e){
+    return {ok:false,status:'error',message:e.code==='EEXIST'?'Файл уже существует. Выбери новое имя.':
+      'Не удалось сохранить новый файл без перезаписи.'};
+  }finally{
+    // Do not recursively remove a user-controlled path. Only our private
+    // staging file and empty staging directory are eligible for cleanup.
+    if(staged)await fs.unlink(staged).catch(()=>{});
+    if(stagedDir)await fs.rmdir(stagedDir).catch(()=>{});
+  }
+}
 async function inspectTyped(binary,mode,text) {
   validateText(text);
   if(!INSPECT_MODES.has(mode))throw Error('Неизвестный вид IR8/LLVM.');
@@ -190,10 +244,7 @@ async function inspectTyped(binary,mode,text) {
       if(stderr.length!==0||stdout.length===0||stdout.length>limit)return resolve(fail('Некорректный результат IR8/LLVM.'));
       let output;
       try{output=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(stdout);}catch{return resolve(fail('Некорректная кодировка IR8/LLVM.'));}
-      const header=mode==='ir'?'DURIR 8 i64-bool-checked\n':
-        '; DUR Genesis Turbo IR8 typed v1\nsource_filename = "genesis_typed"\ntarget triple = "'+INSPECT_MODES.get(mode)+'"\n';
-      if(!output.startsWith(header)||!output.endsWith('\n')||/[^\x09\x0a\x20-\x7e]/.test(output))
-        return resolve(fail('Некорректный результат или архитектура IR8/LLVM.'));
+      try{validateInspectionOutput(mode,output);}catch{return resolve(fail('Некорректный результат или архитектура IR8/LLVM.'));}
       return resolve({ok:true,mode,stdout:output,stderr:'',elapsed:Date.now()-started});
     }));
   }finally{await fs.rm(dir,{recursive:true,force:true});}
@@ -451,4 +502,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput };

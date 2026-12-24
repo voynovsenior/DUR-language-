@@ -1,0 +1,9 @@
+T pick<T>(T a) { return a; }
+T wrap<T>(T a) {
+    bool ready = pick::<bool>(true);
+    int n = pick::<int>(42);
+    if (ready && n == 42) { return a; } else { return a; }
+}
+int main() {
+    if (wrap::<bool>(true)) { return wrap::<int>(42); } else { return 0; }
+}

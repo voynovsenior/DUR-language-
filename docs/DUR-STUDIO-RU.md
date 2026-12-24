@@ -81,3 +81,12 @@ arm64-macos, arm64-linux, x86_64-linux targets. The view is read-only,
 separate from the editor, and does not compile to native code or execute it.
 Invalid input or stale snapshots clear the result. Native package requires
 `ok:genesis-ir8-inspect`; earlier smoke gates remain mandatory.
+
+### Phase29: explicit Save As for inspected IR8 or LLVM
+
+After successful inspection, click Save As and select a new `.durir` or
+`.ll` file. The main process saves the actual retained immutable compiler
+output, not untrusted renderer text. Existing destinations are refused even
+if the chooser permits selecting them; stale, changed, invalid or cancelled
+results are not saved. No source editor modification or execution. Native
+package requires `ok:genesis-ir8-save` in addition to prior checks.

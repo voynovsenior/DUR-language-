@@ -397,15 +397,17 @@ def qualify(binary,reference,go):
         failures.append(('go','wrong_package','package other\nfunc main() int64 {return 0}\n'))
         failures.append(('go','missing_package','func main() int64 {return 0}\n'))
         admitted_python={'int_helper':('f',(42,),42),'int_equality':('f',(False,),True),'main_arithmetic':('main',(),2)}
+        admitted_go=dict(admitted_python)
         for lang,name,body in failures:
             foreign=root/('bad.py' if lang=='python' else 'bad.go');foreign.write_text(body,encoding='ascii');dest=root/'bad.dur'
-            if lang=='python' and name in admitted_python:
-                # Explicit Phase28 expansion: retain the old refusal as a
-                # reference regression, now require successful VM/native equivalence.
-                fn,args,want=admitted_python[name]
+            if name in (admitted_python if lang=='python' else admitted_go):
+                # Previously unsupported features now explicitly admitted.
+                # Verify old refusal or byte compatibility, and new VM/native equality.
+                fn,args,want=(admitted_python if lang=='python' else admitted_go)[name]
                 new_bytes=typed('import-source',foreign,'--from',lang)
-                if 'Bool and/or i64' in oldcaps.get('generic_specialization',''):
-                    check(new_bytes==typed('import-source',foreign,'--from',lang,exe=reference),'baseline','previous expanded Python bytes')
+                prior_admitted=('Bool and/or i64' in oldcaps.get('generic_specialization','')) if lang=='python' else bool(oldcaps.get('source_import_go'))
+                if prior_admitted:
+                    check(new_bytes==typed('import-source',foreign,'--from',lang,exe=reference),'baseline','previous expanded typed foreign bytes')
                 else:
                     typed('import-source',foreign,'--from',lang,exe=reference,reject=True)
                 imported=root/'newly-supported.dur';imported.write_bytes(new_bytes)

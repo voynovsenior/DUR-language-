@@ -1,6 +1,7 @@
 //! Bounded explicit scalar specialization for typed IR8.
 //! Each one-parameter template may be selected at Bool and/or i64 outside
-//! templates. Original generic checks precede all rewriting; the concrete
+//! or inside other templates, with concrete Bool/i64 tags only. Original generic
+//! checks precede all rewriting; the concrete
 //! program then passes the unchanged deterministic frontend.
 use super::ast::{Expr, Function, Program, Stmt, Type};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,21 +63,22 @@ fn expression(
     expr: &mut Expr,
     templates: &BTreeSet<String>,
     pass: &mut Pass<'_>,
-    within_template: bool,
+    template: Option<&str>,
 ) -> R<()> {
     match expr {
         Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
-        Expr::Unary(_, v) => expression(v, templates, pass, within_template),
+        Expr::Unary(_, v) => expression(v, templates, pass, template),
         Expr::Binary(_, l, r) => {
-            expression(l, templates, pass, within_template)?;
-            expression(r, templates, pass, within_template)
+            expression(l, templates, pass, template)?;
+            expression(r, templates, pass, template)
         }
         Expr::Call(name, args, _) => {
             if let Some((callee, sig)) = super::associated::explicit_call_parts(name) {
-                if within_template || !templates.contains(callee) {
-                    return Err(
-                        "IR8 generic calls require explicit selection outside templates".into(),
-                    );
+                if !templates.contains(callee) {
+                    return Err("IR8 generic call must select a known template".into());
+                }
+                if template == Some(callee) {
+                    return Err("IR8 recursive generic template call".into());
                 }
                 let choice = Scalar::explicit(sig)?;
                 match pass {
@@ -94,7 +96,7 @@ fn expression(
                 return Err("IR8 generic call requires an explicit scalar argument".into());
             }
             for arg in args {
-                expression(arg, templates, pass, within_template)?;
+                expression(arg, templates, pass, template)?;
             }
             Ok(())
         }
@@ -106,17 +108,17 @@ fn terminal(
     stmt: &mut Stmt,
     templates: &BTreeSet<String>,
     pass: &mut Pass<'_>,
-    within_template: bool,
+    template: Option<&str>,
 ) -> R<()> {
     match stmt {
-        Stmt::Return(v, _) => expression(v, templates, pass, within_template),
+        Stmt::Return(v, _) => expression(v, templates, pass, template),
         Stmt::If { cond, yes, no, .. } => {
             let ([a], [b]) = (yes.as_mut_slice(), no.as_mut_slice()) else {
                 return Err("IR8 generic specialization requires terminal if/else".into());
             };
-            expression(cond, templates, pass, within_template)?;
-            terminal(a, templates, pass, within_template)?;
-            terminal(b, templates, pass, within_template)
+            expression(cond, templates, pass, template)?;
+            terminal(a, templates, pass, template)?;
+            terminal(b, templates, pass, template)
         }
         _ => Err("IR8 generic specialization requires terminal return or condition".into()),
     }
@@ -126,7 +128,7 @@ fn walk_body(
     f: &mut Function,
     templates: &BTreeSet<String>,
     pass: &mut Pass<'_>,
-    generic: bool,
+    template: Option<&str>,
 ) -> R<()> {
     let Some((last, prefix)) = f.body.split_last_mut() else {
         return Err("IR8 generic profile needs terminal body".into());
@@ -137,11 +139,11 @@ fn walk_body(
                 mutable: false,
                 value,
                 ..
-            } => expression(value, templates, pass, generic)?,
+            } => expression(value, templates, pass, template)?,
             _ => return Err("IR8 generic profile permits immutable root bindings only".into()),
         }
     }
-    terminal(last, templates, pass, generic)
+    terminal(last, templates, pass, template)
 }
 
 fn concrete(f: &mut Function, choice: Scalar, name: String) -> R<()> {
@@ -191,7 +193,13 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
                 _ => return Err("IR8 generic specialization requires one unbounded direct scalar input parameter".into()),
             }
         }
-        walk_body(f, &templates, &mut Pass::Collect(&mut choices), generic)?;
+        let template_name = f.name.clone();
+        walk_body(
+            f,
+            &templates,
+            &mut Pass::Collect(&mut choices),
+            generic.then_some(template_name.as_str()),
+        )?;
     }
 
     // Compute a complete deterministic mapping before rewriting. Existing
@@ -240,6 +248,15 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
                 // Source locations are not synthesized: both concrete
                 // functions retain the verified original template locations.
                 let mut instance = f.clone();
+                // Rewrite explicit concrete calls using the prevalidated global
+                // inventory before names and types are changed. Dependent tags
+                // and inferred calls never enter the inventory.
+                walk_body(
+                    &mut instance,
+                    &templates,
+                    &mut Pass::Rewrite(&names),
+                    Some(f.name.as_str()),
+                )?;
                 concrete(
                     &mut instance,
                     choice,
@@ -249,7 +266,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
             }
         } else {
             let mut ordinary = f.clone();
-            walk_body(&mut ordinary, &templates, &mut Pass::Rewrite(&names), false)?;
+            walk_body(&mut ordinary, &templates, &mut Pass::Rewrite(&names), None)?;
             functions.push(ordinary);
         }
     }

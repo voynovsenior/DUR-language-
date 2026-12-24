@@ -241,6 +241,12 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         i64_recovered=wd/'typed-i64-source.dur'
         dur('typed','import-source',examples/'import'/'typed_i64.py','--from','python','--out',i64_recovered)
         record('typed Python i64 source',json.loads(dur('typed','run',i64_recovered))['value']=={'int':'42'})
+        nested_generic=examples/'typed_nested_generic_demo.dur'
+        record('typed nested generic main',json.loads(dur('typed','run',nested_generic))['value']=={'int':'42'})
+        record('typed nested generic Bool',json.loads(dur('typed','run',nested_generic,'--function','wrap__genesis_bool','--arg','false'))['value']=={'bool':False})
+        go_i64=wd/'typed-i64-go-source.dur'
+        dur('typed','import-source',examples/'import'/'typed_i64.go','--from','go','--out',go_i64)
+        record('typed Go i64 source',json.loads(dur('typed','run',go_i64))['value']=={'int':'42'})
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'

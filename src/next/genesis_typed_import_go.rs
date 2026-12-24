@@ -1,8 +1,10 @@
-//! Strict source-only Go Boolean fragment; a nullary int64 main is a
+//! Strict source-only Go Bool/signed-i64 fragment; a nullary int64 main is a
 //! fragment entry, not a valid native entry signature. No input is executed.
 //! The admitted lexer implements Go semicolon insertion for its token set;
 //! comments/directives and all other Go forms are intentionally excluded.
-use super::genesis_typed;
+//! Dynamic signed arithmetic is refused because Go wraps where IR8 traps.
+//! Each arithmetic intermediate must be statically known and representable.
+use super::genesis_typed::{self, ScalarType};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -163,10 +165,19 @@ fn lex(source: &str) -> R<Vec<Token<'_>>> {
                     at += 1;
                 }
             }
-            _ if matches!(bytes.get(at..at + 2), Some(b"==" | b"!=" | b"&&" | b"||")) => {
+            _ if matches!(bytes.get(at..at + 2), Some(b"++" | b"--" | b"<<" | b">>")) => {
+                return Err(format!(
+                    "Typed Go import at byte {start}: increment/decrement/shift unsupported"
+                ));
+            }
+            _ if matches!(
+                bytes.get(at..at + 2),
+                Some(b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=" | b"&^")
+            ) =>
+            {
                 at += 2;
             }
-            b if b"(){};,=!-".contains(&b) => {
+            b if b"(){};,=!-+*&|^<>".contains(&b) => {
                 at += 1;
             }
             _ => {
@@ -185,11 +196,47 @@ fn lex(source: &str) -> R<Vec<Token<'_>>> {
     Ok(tokens)
 }
 
+#[derive(Clone)]
+struct Signature {
+    params: Vec<ScalarType>,
+    ret: ScalarType,
+}
+struct ValueExpr {
+    text: String,
+    ty: ScalarType,
+    lazy: bool,
+    known: Option<i64>,
+}
+impl ValueExpr {
+    fn simple(text: impl Into<String>, ty: ScalarType) -> Self {
+        Self {
+            text: text.into(),
+            ty,
+            lazy: false,
+            known: None,
+        }
+    }
+    fn literal(n: i64) -> Self {
+        Self {
+            text: n.to_string(),
+            ty: ScalarType::Int,
+            lazy: false,
+            known: Some(n),
+        }
+    }
+}
+fn type_name(ty: ScalarType) -> &'static str {
+    match ty {
+        ScalarType::Bool => "bool",
+        ScalarType::Int => "int",
+    }
+}
+
 struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     at: usize,
-    funcs: BTreeMap<&'a str, usize>,
-    scope: BTreeSet<&'a str>,
+    funcs: BTreeMap<&'a str, Signature>,
+    scope: BTreeMap<&'a str, ScalarType>,
     local_names: BTreeSet<&'a str>,
     used: BTreeSet<&'a str>,
     all_names: BTreeSet<&'a str>,
@@ -236,11 +283,78 @@ impl<'a> Parser<'a> {
             Ok(())
         }
     }
-    fn has_lazy(expr: &str) -> bool {
-        expr.contains("&&") || expr.contains("||")
+    fn ty(&mut self) -> R<ScalarType> {
+        if self.eat("bool") {
+            Ok(ScalarType::Bool)
+        } else if self.eat("int64") {
+            Ok(ScalarType::Int)
+        } else {
+            Err(self.error("expected exact bool or int64"))
+        }
     }
-
-    fn expression(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+    fn expect_type(&self, value: &ValueExpr, ty: ScalarType) -> R<()> {
+        if value.ty == ty {
+            Ok(())
+        } else {
+            Err(self.error("explicit scalar type mismatch; no Go truthiness/coercion"))
+        }
+    }
+    fn decimal(&mut self, neg: bool) -> R<ValueExpr> {
+        let digits = self.peek();
+        if digits.is_empty()
+            || digits.len() > 19
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || (digits.len() > 1 && digits.starts_with('0'))
+        {
+            return Err(self.error("expected canonical signed decimal i64 literal"));
+        }
+        let value: i64 = format!("{}{digits}", if neg { "-" } else { "" })
+            .parse()
+            .map_err(|_| self.error("literal outside i64 range"))?;
+        self.at += 1;
+        Ok(ValueExpr::literal(value))
+    }
+    fn binary_int(&self, lhs: ValueExpr, op: &str, rhs: ValueExpr) -> R<ValueExpr> {
+        self.expect_type(&lhs, ScalarType::Int)?;
+        self.expect_type(&rhs, ScalarType::Int)?;
+        let known = match op {
+            "+" | "-" | "*" => {
+                let a = lhs
+                    .known
+                    .ok_or_else(|| self.error("dynamic Go signed arithmetic refused"))?;
+                let b = rhs
+                    .known
+                    .ok_or_else(|| self.error("dynamic Go signed arithmetic refused"))?;
+                Some(
+                    match op {
+                        "+" => a.checked_add(b),
+                        "-" => a.checked_sub(b),
+                        _ => a.checked_mul(b),
+                    }
+                    .ok_or_else(|| self.error("Go literal arithmetic exceeds i64"))?,
+                )
+            }
+            "&" => lhs.known.zip(rhs.known).map(|(a, b)| a & b),
+            "|" => lhs.known.zip(rhs.known).map(|(a, b)| a | b),
+            "^" => lhs.known.zip(rhs.known).map(|(a, b)| a ^ b),
+            "&^" => lhs.known.zip(rhs.known).map(|(a, b)| a & !b),
+            _ => return Err(self.error("unsupported integer operator")),
+        };
+        // Go &^ has multiplicative precedence and is bit-clear. Explicitly
+        // parenthesize its translation to the already admitted Int bitwise IR.
+        let text = if op == "&^" {
+            format!("({} & (~{}))", lhs.text, rhs.text)
+        } else {
+            format!("({} {op} {})", lhs.text, rhs.text)
+        };
+        Ok(ValueExpr {
+            text,
+            ty: ScalarType::Int,
+            lazy: false,
+            known,
+        })
+    }
+    fn expression(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         self.depth(depth)?;
         let mut lhs = self.and(depth, allow_lazy)?;
         let mut count = 0;
@@ -248,107 +362,205 @@ impl<'a> Parser<'a> {
             count += 1;
             self.depth(depth + count)?;
             let rhs = self.and(depth, allow_lazy)?;
-            lhs = format!("({lhs} || {rhs})");
+            self.expect_type(&lhs, ScalarType::Bool)?;
+            self.expect_type(&rhs, ScalarType::Bool)?;
+            lhs = ValueExpr {
+                text: format!("({} || {})", lhs.text, rhs.text),
+                ty: ScalarType::Bool,
+                lazy: true,
+                known: None,
+            };
         }
         Ok(lhs)
     }
-    fn and(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+    fn and(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         let mut lhs = self.comparison(depth, allow_lazy)?;
         let mut count = 0;
         while allow_lazy && self.eat("&&") {
             count += 1;
             self.depth(depth + count)?;
             let rhs = self.comparison(depth, allow_lazy)?;
-            lhs = format!("({lhs} && {rhs})");
+            self.expect_type(&lhs, ScalarType::Bool)?;
+            self.expect_type(&rhs, ScalarType::Bool)?;
+            lhs = ValueExpr {
+                text: format!("({} && {})", lhs.text, rhs.text),
+                ty: ScalarType::Bool,
+                lazy: true,
+                known: None,
+            };
         }
         Ok(lhs)
     }
-    fn comparison(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
-        let lhs = self.prefix(depth, allow_lazy)?;
-        if matches!(self.peek(), "==" | "!=") {
+    fn comparison(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        let lhs = self.additive(depth, allow_lazy)?;
+        const OPS: &[&str] = &["==", "!=", "<", "<=", ">", ">="];
+        if OPS.contains(&self.peek()) {
             let op = self.peek();
             self.at += 1;
-            let rhs = self.prefix(depth, allow_lazy)?;
-            if matches!(self.peek(), "==" | "!=") {
+            let rhs = self.additive(depth, allow_lazy)?;
+            if OPS.contains(&self.peek()) {
                 return Err(self.error("parenthesize chained comparisons"));
             }
-            if Self::has_lazy(&lhs) || Self::has_lazy(&rhs) {
+            if lhs.lazy || rhs.lazy {
                 return Err(self.error("lazy logical expression cannot be a comparison operand"));
             }
-            Ok(format!("({lhs} {op} {rhs})"))
+            if matches!(op, "==" | "!=") {
+                self.expect_type(&rhs, lhs.ty)?;
+            } else {
+                self.expect_type(&lhs, ScalarType::Int)?;
+                self.expect_type(&rhs, ScalarType::Int)?;
+            }
+            Ok(ValueExpr::simple(
+                format!("({} {op} {})", lhs.text, rhs.text),
+                ScalarType::Bool,
+            ))
         } else {
             Ok(lhs)
         }
     }
-    fn prefix(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+    // Go has bitwise OR/XOR at additive precedence, AND/AND-NOT at
+    // multiplicative precedence, unlike the usual C-derived grammar.
+    fn additive(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        let mut lhs = self.multiplicative(depth, allow_lazy)?;
+        let mut count = 0;
+        while matches!(self.peek(), "+" | "-" | "|" | "^") {
+            count += 1;
+            self.depth(depth + count)?;
+            let op = self.peek();
+            self.at += 1;
+            let rhs = self.multiplicative(depth, allow_lazy)?;
+            lhs = self.binary_int(lhs, op, rhs)?;
+        }
+        Ok(lhs)
+    }
+    fn multiplicative(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        let mut lhs = self.prefix(depth, allow_lazy)?;
+        let mut count = 0;
+        while matches!(self.peek(), "*" | "&" | "&^") {
+            count += 1;
+            self.depth(depth + count)?;
+            let op = self.peek();
+            self.at += 1;
+            let rhs = self.prefix(depth, allow_lazy)?;
+            lhs = self.binary_int(lhs, op, rhs)?;
+        }
+        Ok(lhs)
+    }
+    fn prefix(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         self.depth(depth)?;
         if self.eat("!") {
-            return Ok(format!("(!{})", self.prefix(depth + 1, allow_lazy)?));
+            let e = self.prefix(depth + 1, allow_lazy)?;
+            self.expect_type(&e, ScalarType::Bool)?;
+            return Ok(ValueExpr {
+                text: format!("(!{})", e.text),
+                ty: ScalarType::Bool,
+                lazy: e.lazy,
+                known: None,
+            });
+        }
+        if self.eat("^") {
+            let e = self.prefix(depth + 1, allow_lazy)?;
+            self.expect_type(&e, ScalarType::Int)?;
+            return Ok(ValueExpr {
+                text: format!("(~{})", e.text),
+                ty: ScalarType::Int,
+                lazy: false,
+                known: e.known.map(|v| !v),
+            });
+        }
+        if self.eat("-") {
+            if self
+                .peek()
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+            {
+                return self.decimal(true);
+            }
+            let e = self.prefix(depth + 1, allow_lazy)?;
+            self.expect_type(&e, ScalarType::Int)?;
+            let known = e
+                .known
+                .and_then(i64::checked_neg)
+                .ok_or_else(|| self.error("dynamic or overflowing Go signed negation refused"))?;
+            return Ok(ValueExpr {
+                text: format!("(-({}))", e.text),
+                ty: ScalarType::Int,
+                lazy: false,
+                known: Some(known),
+            });
+        }
+        if self.eat("+") {
+            let e = self.prefix(depth + 1, allow_lazy)?;
+            self.expect_type(&e, ScalarType::Int)?;
+            if e.known.is_none() {
+                return Err(self.error("dynamic Go unary arithmetic refused"));
+            }
+            // Unary positive is identity for a proved constant.
+            return Ok(e);
         }
         if self.eat("(") {
-            let expression = self.expression(depth + 1, allow_lazy)?;
+            let mut expression = self.expression(depth + 1, allow_lazy)?;
             self.need(")")?;
-            return Ok(format!("({expression})"));
+            expression.text = format!("({})", expression.text);
+            return Ok(expression);
         }
         if self.eat("true") {
-            return Ok("true".into());
+            return Ok(ValueExpr::simple("true", ScalarType::Bool));
         }
         if self.eat("false") {
-            return Ok("false".into());
+            return Ok(ValueExpr::simple("false", ScalarType::Bool));
+        }
+        if self
+            .peek()
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_digit)
+        {
+            return self.decimal(false);
         }
         let name = self.name()?;
         if self.eat("(") {
-            if self.scope.contains(name) {
+            if self.scope.contains_key(name) {
                 return Err(self.error("cannot call a scalar binding"));
             }
-            let arity = self
+            let sig = self
                 .funcs
                 .get(name)
-                .copied()
-                .ok_or_else(|| self.error("expected an earlier pure Bool function"))?;
+                .cloned()
+                .ok_or_else(|| self.error("expected an earlier pure scalar function"))?;
             let mut args = Vec::new();
             if !self.eat(")") {
                 loop {
-                    if args.len() == arity {
-                        return Err(self.error("call arity mismatch"));
-                    }
-                    args.push(self.expression(depth + 1, false)?);
+                    let ty = *sig
+                        .params
+                        .get(args.len())
+                        .ok_or_else(|| self.error("call arity mismatch"))?;
+                    let arg = self.expression(depth + 1, false)?;
+                    self.expect_type(&arg, ty)?;
+                    args.push(arg.text);
                     if self.eat(")") {
                         break;
                     }
                     self.need(",")?;
                     if self.eat(")") {
                         break;
-                    } // valid trailing comma
+                    }
                 }
             }
-            if args.len() != arity {
+            if args.len() != sig.params.len() {
                 return Err(self.error("call arity mismatch"));
             }
-            Ok(format!("{name}({})", args.join(", ")))
-        } else if self.scope.contains(name) {
+            Ok(ValueExpr::simple(
+                format!("{name}({})", args.join(", ")),
+                sig.ret,
+            ))
+        } else if let Some(&ty) = self.scope.get(name) {
             self.used.insert(name);
-            Ok(name.to_owned())
+            Ok(ValueExpr::simple(name, ty))
         } else {
-            Err(self.error("unbound Bool identifier"))
+            Err(self.error("unbound scalar identifier"))
         }
-    }
-
-    fn signed_literal(&mut self) -> R<String> {
-        let neg = self.eat("-");
-        let digits = self.peek();
-        if digits.is_empty()
-            || digits.len() > 19
-            || !digits.bytes().all(|b| b.is_ascii_digit())
-            || (digits.len() > 1 && digits.starts_with('0'))
-        {
-            return Err(self.error("main requires a signed decimal int64 literal"));
-        }
-        let value: i64 = format!("{}{digits}", if neg { "-" } else { "" })
-            .parse()
-            .map_err(|_| self.error("literal outside i64 range"))?;
-        self.at += 1;
-        Ok(value.to_string())
     }
 
     // Before '}', Go permits omitted statement semicolons on the same line.
@@ -361,33 +573,31 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn terminal(&mut self, out: &mut String, depth: usize, main: bool) -> R<()> {
+    fn terminal(&mut self, out: &mut String, depth: usize, ret: ScalarType) -> R<()> {
         let indent = "    ".repeat(depth + 1);
         if self.eat("if") {
             if depth >= 16 {
                 return Err(self.error("branch depth exceeds 16"));
             }
             let condition = self.expression(0, true)?;
+            self.expect_type(&condition, ScalarType::Bool)?;
             self.need("{")?;
-            writeln!(out, "{indent}if ({condition}) {{").unwrap();
-            self.terminal(out, depth + 1, main)?;
+            writeln!(out, "{indent}if ({}) {{", condition.text).unwrap();
+            self.terminal(out, depth + 1, ret)?;
             self.need("}")?;
             self.need("else")?;
             self.need("{")?;
             writeln!(out, "{indent}}} else {{").unwrap();
-            self.terminal(out, depth + 1, main)?;
+            self.terminal(out, depth + 1, ret)?;
             self.need("}")?;
             writeln!(out, "{indent}}}").unwrap();
             self.statement_end()?;
         } else {
             self.need("return")?;
-            let expr = if main {
-                self.signed_literal()?
-            } else {
-                self.expression(0, true)?
-            };
+            let expr = self.expression(0, ret == ScalarType::Bool)?;
+            self.expect_type(&expr, ret)?;
             self.statement_end()?;
-            writeln!(out, "{indent}return {expr};").unwrap();
+            writeln!(out, "{indent}return {};", expr.text).unwrap();
         }
         if out.len() > MAX_SOURCE {
             return Err(self.error("translated function exceeds limit"));
@@ -416,9 +626,11 @@ impl<'a> Parser<'a> {
         };
         self.need("(")?;
         let mut decl = Vec::new();
-        if main {
+        let mut params = Vec::new();
+        let ret = if main {
             self.need(")")?;
             self.need("int64")?;
+            ScalarType::Int
         } else {
             if !self.eat(")") {
                 loop {
@@ -426,13 +638,15 @@ impl<'a> Parser<'a> {
                     if decl.len() == 16
                         || p == name
                         || self.funcs.contains_key(p)
-                        || !self.scope.insert(p)
+                        || self.scope.contains_key(p)
                     {
                         return Err(self.error("shadowed/duplicate parameter or parameter limit"));
                     }
                     self.all_names.insert(p);
-                    self.need("bool")?;
-                    decl.push(format!("bool {p}"));
+                    let ty = self.ty()?;
+                    self.scope.insert(p, ty);
+                    params.push(ty);
+                    decl.push(format!("{} {p}", type_name(ty)));
                     if self.eat(")") {
                         break;
                     }
@@ -442,32 +656,29 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            self.need("bool")?;
-        }
+            self.ty()?
+        };
         self.need("{")?;
-        let mut out = format!(
-            "{} {name}({}) {{\n",
-            if main { "int" } else { "bool" },
-            decl.join(", ")
-        );
+        let mut out = format!("{} {name}({}) {{\n", type_name(ret), decl.join(", "));
         while self.eat("var") {
             let local = self.name()?;
-            if local == name || self.scope.contains(local) || self.funcs.contains_key(local) {
+            if local == name || self.scope.contains_key(local) || self.funcs.contains_key(local) {
                 return Err(self.error("shadowed or duplicate binding unsupported"));
             }
-            self.need("bool")?;
+            let ty = self.ty()?;
             self.need("=")?;
             let expr = self.expression(0, false)?;
+            self.expect_type(&expr, ty)?;
             self.need(";")?;
-            self.scope.insert(local);
+            self.scope.insert(local, ty);
             self.local_names.insert(local);
             self.all_names.insert(local);
-            writeln!(out, "    bool {local} = {expr};").unwrap();
+            writeln!(out, "    {} {local} = {};", type_name(ty), expr.text).unwrap();
             if out.len() > MAX_SOURCE {
                 return Err(self.error("translated function exceeds limit"));
             }
         }
-        self.terminal(&mut out, 0, main)?;
+        self.terminal(&mut out, 0, ret)?;
         if self
             .local_names
             .iter()
@@ -479,7 +690,7 @@ impl<'a> Parser<'a> {
         self.need(";")?;
         out.push_str("}\n");
         if !main {
-            self.funcs.insert(name, decl.len());
+            self.funcs.insert(name, Signature { params, ret });
         }
         Ok(out)
     }
@@ -490,7 +701,7 @@ pub fn import_go(source: &str) -> R<String> {
         tokens: lex(source)?,
         at: 0,
         funcs: BTreeMap::new(),
-        scope: BTreeSet::new(),
+        scope: BTreeMap::new(),
         local_names: BTreeSet::new(),
         used: BTreeSet::new(),
         all_names: BTreeSet::new(),

@@ -319,3 +319,9 @@ Python-функции со знаковыми i64, а Sentinel L4 исчерпы
 Studio показывает фактические IR8 и LLVM-тексты; это не подтверждение
 машинного кода. См. [ADR 0254](adr/0254-genesis-multiple-scalar-instances-and-python-i64.md)
 и [результаты](GENESIS-PHASE28-EVIDENCE.md).
+
+**Phase29:** явные конкретные nested generic calls, ограниченный Go int64
+source-import, L4 finite Bool call-graph проверка эквивалентности возвращаемого
+значения и явное сохранение реального IR8/LLVM в новый файл. Полная система
+типов, формальная верификация машинного кода и физический DUROS ещё не готовы.
+[ADR 0255](adr/0255-genesis-concrete-nested-generics-go-i64-and-call-proof.md).

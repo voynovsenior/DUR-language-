@@ -74,7 +74,7 @@ fn generic_recheck_refuses_nested_generic_and_non_parametric_bodies() {
         "T id<T>(T a){return 1;} int main(){return id::<int>(42);}",
         "T id<T>(T a){return a+1;} int main(){return id::<int>(42);}",
         "T id<T>(T a){return a;} T wrap<T>(T a){return id(a);} int main(){return wrap::<int>(42);}",
-        "T id<T>(T a){return a;} T wrap<T>(T a){int x=id::<int>(1);return a;} int main(){return wrap::<int>(42);}",
+        "T id<T>(T a){return a;} T wrap<T>(T a){return id::<T>(a);} int main(){return wrap::<int>(42);}",
         "T rec<T>(T a){return rec(a);} int main(){return rec::<int>(42);}",
         "T id<T>(T a){mut T x=a;return x;} int main(){return id::<int>(42);}",
         "T id<T>(T a){if(true){T x=a;return x;}else{return a;}} int main(){return id::<int>(42);}",
@@ -192,4 +192,74 @@ fn generated_collision_and_concrete_expansion_bounds_fail_closed() {
             .unwrap_err()
             .contains("128 concrete functions")
     );
+}
+
+#[test]
+fn concrete_specializations_inside_templates_match_monomorph() {
+    let source = "T id<T>(T a){return a;}\nT wrap<T>(T a){bool yes=id::<bool>(true);int n=id::<int>(42);if(yes && n==42){return a;}else{return a;}}\nint main(){if(wrap::<bool>(true)){return wrap::<int>(42);}else{return 0;}}";
+    let mono = "bool id__genesis_bool(bool a){return a;}\nint id__genesis_i64(int a){return a;}\nbool wrap__genesis_bool(bool a){bool yes=id__genesis_bool(true);int n=id__genesis_i64(42);if(yes && n==42){return a;}else{return a;}}\nint wrap__genesis_i64(int a){bool yes=id__genesis_bool(true);int n=id__genesis_i64(42);if(yes && n==42){return a;}else{return a;}}\nint main(){if(wrap__genesis_bool(true)){return wrap__genesis_i64(42);}else{return 0;}}";
+    assert!(durc::next::check(source).is_ok());
+    let m = ir::lower(source).unwrap();
+    let n = ir::lower(mono).unwrap();
+    assert_eq!(m.functions.len(), n.functions.len());
+    for (x, y) in m.functions.iter().zip(&n.functions) {
+        assert_eq!(
+            (&x.name, &x.params, x.ret, &x.ops),
+            (&y.name, &y.params, y.ret, &y.ops)
+        );
+    }
+    assert_eq!(m, ir::decode(&m.encode()).unwrap());
+    assert_eq!(m.encode(), ir::lower(source).unwrap().encode());
+    for x in [false, true] {
+        assert_eq!(
+            vm::execute(&m, "wrap__genesis_bool", &[vm::Value::Bool(x)], 65536, 0)
+                .unwrap()
+                .outcome,
+            vm::Outcome::Value(vm::Value::Bool(x))
+        );
+    }
+    for x in [i64::MIN, -1, 0, 42, i64::MAX] {
+        assert_eq!(
+            vm::execute(&m, "wrap__genesis_i64", &[vm::Value::Int(x)], 65536, 0)
+                .unwrap()
+                .outcome,
+            vm::Outcome::Value(vm::Value::Int(x))
+        );
+    }
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+}
+
+#[test]
+fn template_nested_calls_check_all_paths_and_graph_bounds() {
+    let ok = "T id<T>(T a){return a;} T mid<T>(T a){bool x=id::<bool>(true);return a;} T outer<T>(T a){int x=mid::<int>(1);return a;} int main(){return outer::<int>(42);}";
+    assert!(durc::next::check(ok).is_ok());
+    let m = ir::lower(ok).unwrap();
+    assert_eq!(
+        m.functions
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "main", "mid", "outer"]
+    );
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+    for s in [
+        "T id<T>(T a){return a;} T wrap<T>(T a){return id::<T>(a);} int main(){return wrap::<int>(42);}",
+        "T id<T>(T a){return a;} T wrap<T>(T a){int x=id(1);return a;} int main(){return wrap::<int>(42);}",
+        "T id<T>(T a){return a;} T wrap<T>(T a){int x=id::<int>(true);return a;} int main(){return wrap::<int>(42);}",
+        "T recur<T>(T a){int x=recur::<int>(1);return a;} int main(){return recur::<int>(42);}",
+        "T a<T>(T x){int y=b::<int>(0);return x;} T b<T>(T x){int y=a::<int>(0);return x;} int main(){return a::<int>(42);}",
+        "T a<T>(T x){int y=b::<int>(0);return x;} T b<T>(T x){return x;} T unused<T>(T x){return x;} int main(){return a::<int>(42);}",
+        "T id<T>(T a){return a;} T wrap<T>(T a){if(true){return a;}else{if(id(true)){return a;}else{return a;}}} int main(){return wrap::<int>(42);}",
+    ] {
+        assert!(
+            ir::lower(s).is_err(),
+            "admitted unsupported template call: {s}"
+        );
+    }
 }

@@ -890,6 +890,27 @@ async function smokePinnedPackage(){
     for(const f of fixtures)if(await snap(f.root)!==f.before)throw Error('Package run modified fixture');
   }finally{smokePackageSelections=null;packageSelection=null;packageEpoch++;await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeEditorGoto(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id),editor=by('source'),input=by('gotoInput'),bar=by('gotoBar'),status=by('gotoStatus');
+    const text='// 🌌 alpha\\nint main(){\\n    int answer=42;\\n    return answer;\\n}';
+    const set=value=>{editor.value=value;editor.dispatchEvent(new Event('input',{bubbles:true}));};
+    const key=(target,key,extra={})=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...extra}));
+    set(text);editor.setSelectionRange(0,0);key(editor,'g',{code:'KeyG',ctrlKey:true});
+    if(bar.hidden||document.activeElement!==input)throw Error('Goto did not open');
+    input.value='1:5';key(input,'Enter');
+    if(!bar.hidden||editor.selectionStart!==5||editor.selectionEnd!==5||editor.value!==text)throw Error('Goto Unicode coordinate incorrect');
+    by('gotoToggle').click();input.value='99:1';by('gotoSubmit').click();
+    if(bar.hidden||!status.textContent.includes('вне файла')||editor.selectionStart!==5)throw Error('Goto accepted invalid coordinate');
+    input.value='4:12';by('gotoSubmit').click();
+    const expected=text.indexOf('answer;');
+    if(!bar.hidden||editor.selectionStart!==expected||editor.value!==text)throw Error('Goto line and column incorrect');
+    await new Promise(r=>setTimeout(r,50));
+    if(by('position').textContent!=='Стр 4 : 12')throw Error('Goto footer coordinate incorrect');
+    by('gotoToggle').click();set('int main(){return 0;}');if(!bar.hidden)throw Error('Goto stale buffer retained');
+    set(${JSON.stringify(SAMPLE)});await window.studio.dirty(false);
+  })()`);
+}
 async function smokeEditorFind(){
   await win.webContents.executeJavaScript(`(async()=>{
     const by=id=>document.getElementById(id),editor=by('source'),input=by('findInput');
@@ -1430,9 +1451,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-pinned-package' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-goto' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

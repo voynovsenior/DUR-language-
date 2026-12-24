@@ -162,3 +162,5 @@ DUR Next добавляет отдельную команду `dur-next`. Она
 Готовность проверяется командой `python3 tools/release/stability.py --candidate 2.1.4 --require-stable`. Проход отдельных тестов или наличие ZIP-артефактов разработки не означает готовность стабильного языка.
 
 Genesis Phase40 local preview: immutable scalar enum payloads; checked Go conditional updates; explicit pinned package VM execution; shared DUR lexical pipeline; narrow x86_64 machine comparison checking. [Reproducible scope and evidence](docs/GENESIS-PHASE40-EVIDENCE.md).
+
+Genesis Phase41 local preview: dynamic scalar enum selection, checked Python writes, sorted-collection library, DUR-written constant IR, ARM64 machine comparison and editor go-to. [Evidence](docs/GENESIS-PHASE41-EVIDENCE.md).

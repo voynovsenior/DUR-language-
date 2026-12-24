@@ -127,7 +127,7 @@ def native_python(root,text,rows):
     if any(str(i)!=x or not a.MIN<=i<=a.MAX for i,x in zip(values,lines)):raise ValueError('invalid native scalar')
     return values
 
-def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_known_python=False):
+def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports_known_python=False,candidate_supports_mutable_python=False,reference_supports_mutable_python=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import trinity_ir8 as tr
     rows,bad=corpus();subset=l.representative(rows);counts=collections.Counter();observations={}
@@ -184,12 +184,22 @@ def qualify(binary,reference,cc,rustc,go,skip_reexports=False,reference_supports
         for x,y,op,kind in bad:
             row=l.LocalCase('f',x,y,op,0,op,0);text=source([row]);badfile.write_text(text);typed('import-source',badfile,'--from','python','--out',dest,reject=True);check(not dest.exists() and badfile.read_text()==text,'arithmetic-refusal',(x,y,op,kind))
         for body in BAD:
-            text=HEAD+body+'\n'+TAIL;badfile.write_text(text);typed('import-source',badfile,'--from','python','--out',dest,reject=True);check(not dest.exists() and badfile.read_text()==text,'unknown-refusal',body)
+            text=HEAD+body+'\n'+TAIL;badfile.write_text(text)
+            if candidate_supports_mutable_python and body=='def f() -> int:\n    x: int = 1\n    x = 2\n    return x':
+                wd=root/'mutable-admitted';wd.mkdir();current=typed('import-source',badfile,'--from','python');d=wd/'source.dur';d.write_bytes(current);ir=wd/'wire.durir';ir.write_bytes(typed('ir',d));rest=wd/'restored.dur';typed('recover',ir,'--out',rest)
+                check(typed('ir',ir)==ir.read_bytes() and a.structural(typed('ir',rest))==a.structural(ir.read_bytes()),'mutable-python-wire','canonical and recovered')
+                if reference_supports_mutable_python:
+                    check(typed('import-source',badfile,'--from','python',exe=reference)==current and typed('ir',d,exe=reference)==ir.read_bytes(),'mutable-python-prior','exact prior source/wire')
+                else:typed('import-source',badfile,'--from','python',exe=reference,reject=True);check(True,'mutable-python-prior','prior refusal')
+                row=a.Case('f',(),2)
+                check(native_python(wd,text,[row])==[2],'mutable-python-native','actual original Python')
+                for path in (d,ir,rest):check(a.value(a.vm(binary,path,row))==2,'mutable-python-vm',path.name)
+            else:typed('import-source',badfile,'--from','python','--out',dest,reject=True);check(not dest.exists() and badfile.read_text()==text,'unknown-refusal',body)
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'reexport_vectors':len(subset),'observations':observations,'proof':False}
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-known-python',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_known_python);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-known-python',action='store_true');p.add_argument('--candidate-supports-mutable-python',action='store_true');p.add_argument('--reference-supports-mutable-python',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_known_python,args.candidate_supports_mutable_python,args.reference_supports_mutable_python);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

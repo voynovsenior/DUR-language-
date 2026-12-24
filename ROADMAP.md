@@ -14,3 +14,5 @@
 Existing alpha interpreter is not the finished compiler.
 
 Phase40 local implementation evidence: [payloads, conditional Go, pinned packages, shared parser, machine comparisons](docs/GENESIS-PHASE40-EVIDENCE.md). Stage qualification remains separate from Stable acceptance.
+
+Phase41: [implemented and tested bounded enum, Python, collections, constant IR, ARM64 and Studio](docs/GENESIS-PHASE41-EVIDENCE.md). Full release gates remain pending.

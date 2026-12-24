@@ -2,9 +2,9 @@
 #[path = "support/temp_dir.rs"]
 mod temp_dir;
 use durc::next::{
-    genesis_typed::{Op, decode, lower},
+    genesis_typed::{decode, lower, Op},
     genesis_typed_import_python::import_python,
-    genesis_typed_vm::{Outcome, Value, execute},
+    genesis_typed_vm::{execute, Outcome, Value},
 };
 use std::{fs, process::Command};
 fn fixtures() -> Vec<(String, i64)> {
@@ -94,12 +94,10 @@ fn typed_python_canonical_and_vm() {
         lower(&import_python("def main() -> int:\n    return -9223372036854775808\n").unwrap())
             .unwrap();
     assert_eq!(min.functions[0].ops, vec![Op::Const(i64::MIN), Op::Ret]);
-    assert!(
-        durc::next::genesis_import_python::import_python(
-            "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n"
-        )
-        .is_err()
-    );
+    assert!(durc::next::genesis_import_python::import_python(
+        "def f(x: bool) -> bool:\n    return x\ndef main() -> int:\n    return 0\n"
+    )
+    .is_err());
 }
 #[test]
 fn lazy_trace_visits_only_needed_call() {
@@ -117,15 +115,14 @@ fn lazy_trace_visits_only_needed_call() {
         let report = execute(&ir, "gate", &[], 65536, 4096).unwrap();
         assert_eq!(report.outcome, Outcome::Value(Value::Bool(want)));
         assert_eq!(report.trace.iter().any(|e| e.function == "helper"), visits);
-        assert!(
-            ir.functions
-                .iter()
-                .find(|f| f.name == "gate")
-                .unwrap()
-                .ops
-                .iter()
-                .any(|op| matches!(op, Op::BranchFalse(_)))
-        );
+        assert!(ir
+            .functions
+            .iter()
+            .find(|f| f.name == "gate")
+            .unwrap()
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::BranchFalse(_))));
     }
 }
 #[test]
@@ -337,7 +334,7 @@ fn python_refuses_unknown_local_values_and_floor_discrepancies() {
         "def f(x: int) -> int:\n    a: int = x\n    return a >> 0\ndef main() -> int:\n    return f(0)\n",
         "def f() -> int:\n    return 2\ndef main() -> int:\n    a: int = f()\n    return a + 1\n",
         "def f() -> int:\n    return 2\ndef main() -> int:\n    a: int = f()\n    return 1 // a\n",
-        "def main() -> int:\n    a: int = 2\n    a = 1\n    return a // 2\n",
+        "def main() -> int:\n    a: int = 2\n    a = True\n    return a // 2\n",
         "def main() -> int:\n    a: int = 2\n    a: int = 1\n    return a // 2\n",
         "def main() -> int:\n    a: int = 9223372036854775807\n    b: int = a + 1\n    return b - 1\n",
         "def main() -> int:\n    a: int = -7\n    b: int = 3\n    return a % b\n",
@@ -381,11 +378,10 @@ fn python_tuple_native_cpython_vm_and_export() {
         assert!(dur.contains("Tuple<"));
         let ir = lower(&dur).unwrap();
         assert_eq!(decode(&ir.encode()).unwrap(), ir);
-        assert!(
-            ir.functions
-                .iter()
-                .any(|f| f.ops.iter().any(|op| matches!(op, Op::Bind(_))))
-        );
+        assert!(ir
+            .functions
+            .iter()
+            .any(|f| f.ops.iter().any(|op| matches!(op, Op::Bind(_)))));
         assert_eq!(
             execute(&ir, "main", &[], 65536, 0).unwrap().outcome,
             Outcome::Value(Value::Int(want))

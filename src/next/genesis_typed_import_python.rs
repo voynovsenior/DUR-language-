@@ -7,10 +7,14 @@
 //! their proof; parameters and call results remain unknown. Python floor
 //! division/remainder is admitted only where it agrees with IR8 truncation.
 //! Shift counts and signed left-shift representability are proved as well.
+//! Initialized annotated scalar roots may be reassigned linearly. Exact
+//! i64 witnesses are updated or forgotten, and only assigned roots are
+//! emitted mutable. Compound floor division/remainder requires semantic
+//! agreement with IR8, just as a binary expression does.
 //! Explicit immutable root tuple literals and scalar literal-index projections
 //! are admitted with the same bounded shape as Genesis tuple flattening.
-use super::genesis_typed::{ScalarType, lower};
-use std::collections::BTreeMap;
+use super::genesis_typed::{lower, ScalarType};
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 8192;
@@ -54,9 +58,27 @@ fn lines(source: &str) -> R<Vec<Line<'_>>> {
                 while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
                     at += 1;
                 }
+            } else if matches!(bytes.get(at..at + 3), Some(b"//=" | b"<<=" | b">>=")) {
+                at += 3;
             } else if matches!(
                 bytes.get(at..at + 2),
-                Some(b"->" | b"==" | b"!=" | b"<=" | b">=" | b"//" | b"<<" | b">>")
+                Some(
+                    b"->"
+                        | b"=="
+                        | b"!="
+                        | b"<="
+                        | b">="
+                        | b"//"
+                        | b"<<"
+                        | b">>"
+                        | b"+="
+                        | b"-="
+                        | b"*="
+                        | b"%="
+                        | b"&="
+                        | b"|="
+                        | b"^="
+                )
             ) {
                 at += 2;
             } else if b"()[],:=-+*~&^|<>%".contains(&bytes[at]) {
@@ -772,6 +794,9 @@ impl<'a> Parser<'a> {
             .join(", ");
         self.append(&format!("{} {n}({declaration}) {{\n", type_name(ret)))?;
         self.at += 1;
+        let mut scalar_roots = BTreeSet::new();
+        let mut assigned = BTreeSet::new();
+        let mut declarations = Vec::new();
         while self
             .lines
             .get(self.at)
@@ -779,6 +804,43 @@ impl<'a> Parser<'a> {
         {
             let mut local = Expr::new(self.line(4)?, &scope, &self.functions);
             let v = local.name()?;
+            if matches!(
+                local.peek(),
+                "=" | "+=" | "-=" | "*=" | "//=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
+            ) {
+                if !scalar_roots.contains(v) {
+                    return Err(
+                        local.error("assignment requires an initialized annotated scalar root")
+                    );
+                }
+                let Some(Binding::Scalar(old)) = scope.get(v) else {
+                    return Err(local.error("assignment to non-scalar binding"));
+                };
+                let old = *old;
+                let op = local.peek();
+                local.at += 1;
+                let rhs = local.logical_not(0, false)?;
+                local.expect_type(&rhs, old.ty)?;
+                local.end()?;
+                let rendered = rhs.text.clone();
+                let known = if op == "=" {
+                    rhs.known
+                } else {
+                    let lhs = ValueExpr {
+                        text: v.to_owned(),
+                        ty: old.ty,
+                        lazy: false,
+                        known: old.known,
+                    };
+                    local.binary_int(lhs, &op[..op.len() - 1], rhs)?.known
+                };
+                scope.insert(v, Binding::Scalar(ScalarBinding { ty: old.ty, known }));
+                assigned.insert(v);
+                let dur_op = if op == "//=" { "/=" } else { op };
+                self.append(&format!("    {v} {dur_op} {rendered};\n"))?;
+                self.at += 1;
+                continue;
+            }
             if v == n || scope.contains_key(v) || self.functions.contains_key(v) {
                 return Err(local.error("duplicate or shadowing local"));
             }
@@ -807,11 +869,25 @@ impl<'a> Parser<'a> {
                 )
             };
             local.end()?;
+            if matches!(binding, Binding::Scalar(_)) {
+                scalar_roots.insert(v);
+                declarations.push((self.out.len() + 4, v));
+            }
             scope.insert(v, binding);
             self.append(&declaration)?;
             self.at += 1;
         }
         self.terminal(4, 0, ret, &scope)?;
+        // Mark only actual stores. Reverse insertion preserves all offsets and
+        // old immutable source/IR bytes.
+        for (offset, local) in declarations.into_iter().rev() {
+            if assigned.contains(local) {
+                self.out.insert_str(offset, "mut ");
+            }
+        }
+        if self.out.len() > MAX_SOURCE {
+            return Err("typed Python import output limit".into());
+        }
         self.append("}\n")?;
         if is_main {
             self.main = true;

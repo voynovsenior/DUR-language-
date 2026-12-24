@@ -1,0 +1,28 @@
+module return_ir_checks scoped;
+import return_ir;
+
+int main() {
+    IntVec empty = vec_new();
+    if (!text_eq(return_ir.inspect(empty),"ERR IR length")) { return 1; }
+    IntVec odd = vec_push(empty,1);
+    if (!text_eq(return_ir.inspect(odd),"ERR IR length")) { return 2; }
+    IntVec invalid_literal = vec_push(odd,-1);
+    if (!text_eq(return_ir.inspect(invalid_literal),"ERR IR literal")) { return 3; }
+    IntVec too_long = vec_push(odd,1000000000);
+    if (!text_eq(return_ir.inspect(too_long),"ERR IR literal")) { return 4; }
+    IntVec underflow = vec_push(vec_push(empty,2),0);
+    if (!text_eq(return_ir.inspect(underflow),"ERR IR instruction")) { return 5; }
+    IntVec bad_op = vec_push(vec_push(empty,99),0);
+    if (!text_eq(return_ir.inspect(bad_op),"ERR IR instruction")) { return 6; }
+    IntVec one = vec_push(odd,1);
+    IntVec two = vec_push(vec_push(one,1),2);
+    if (!text_eq(return_ir.inspect(two),"ERR IR stack")) { return 7; }
+    IntVec bad_reserved = vec_push(vec_push(two,2),1);
+    if (!text_eq(return_ir.inspect(bad_reserved),"ERR IR instruction")) { return 8; }
+    IntVec good = vec_push(vec_push(two,2),0);
+    if (!text_eq(return_ir.inspect(good),"CONST-IR-v1 i64\nPUSH_I64 1\nPUSH_I64 2\nADD_I64\nRESULT 3")) { return 9; }
+    mut IntVec large = vec_new();
+    for (int i in 0..129) { large = vec_push(large,0); }
+    if (!text_eq(return_ir.inspect(large),"ERR IR length")) { return 10; }
+    return 0;
+}

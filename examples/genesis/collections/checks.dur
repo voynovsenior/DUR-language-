@@ -1,0 +1,42 @@
+module sorted_checks scoped;
+import sorted_ints;
+
+int main() {
+    IntVec empty = vec_new();
+    IntVec duplicate = vec_push(vec_push(vec_push(empty,2),2),3);
+    IntVec bad = vec_push(vec_push(empty,5),4);
+    match (sorted_ints.lower_bound(empty,7)) {
+        Result::Ok(value) => { if (value != 0) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_ints.upper_bound(duplicate,2)) {
+        Result::Ok(value) => { if (value != 2) { return 2; } },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_ints.find_first(duplicate,4)) {
+        Result::Ok(value) => { if (value != -1) { return 3; } },
+        Result::Err(code) => { return code; }
+    }
+    match (sorted_ints.find_first(bad,5)) {
+        Result::Ok(value) => { return 4; },
+        Result::Err(code) => { if (code != 21) { return 5; } }
+    }
+    match (sorted_ints.upper_bound(bad,5)) {
+        Result::Ok(value) => { return 6; },
+        Result::Err(code) => { if (code != 21) { return 7; } }
+    }
+    mut IntVec massive = empty;
+    for (int i in 0..65) { massive = vec_push(massive,i); }
+    match (sorted_ints.find_first(massive,5)) {
+        Result::Ok(value) => { return 8; },
+        Result::Err(code) => { if (code != 20) { return 9; } }
+    }
+    match (sorted_ints.upper_bound(massive,5)) {
+        Result::Ok(value) => { return 10; },
+        Result::Err(code) => { if (code != 20) { return 11; } }
+    }
+    // Query does not modify input.
+    if (vec_len(duplicate) != 3 || vec_get(duplicate,0) != 2 ||
+        vec_get(duplicate,1) != 2 || vec_get(duplicate,2) != 3) { return 12; }
+    return 42;
+}

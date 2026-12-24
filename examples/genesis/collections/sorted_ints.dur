@@ -1,0 +1,46 @@
+module sorted_ints;
+
+// Bounded integer collection query. Error 20 = size limit; 21 = not sorted.
+pure Result<int,int> validate(IntVec values) {
+    int count = vec_len(values);
+    if (count < 0 || count > 64) { return Result<int,int>::Err(20); }
+    for (int i in 1..count) {
+        if (vec_get(values, i - 1) > vec_get(values, i)) {
+            return Result<int,int>::Err(21);
+        }
+    }
+    return Result<int,int>::Ok(count);
+}
+
+// All indexed accesses stay in [0,count); count <= 64.
+pure int boundary(IntVec values, int count, int key, bool upper) {
+    mut int lo = 0;
+    mut int hi = count;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        int cell = vec_get(values, mid);
+        if (cell < key || (upper && cell == key)) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+pub pure Result<int,int> lower_bound(IntVec values, int key) {
+    int count = validate(values)?;
+    return Result<int,int>::Ok(boundary(values,count,key,false));
+}
+pub pure Result<int,int> upper_bound(IntVec values, int key) {
+    int count = validate(values)?;
+    return Result<int,int>::Ok(boundary(values,count,key,true));
+}
+pub pure Result<int,int> find_first(IntVec values, int key) {
+    int count = validate(values)?;
+    int first = boundary(values,count,key,false);
+    if (first < count) {
+        if (vec_get(values,first) == key) { return Result<int,int>::Ok(first); }
+    }
+    return Result<int,int>::Ok(-1);
+}

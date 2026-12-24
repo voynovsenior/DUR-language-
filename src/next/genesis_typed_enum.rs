@@ -38,17 +38,20 @@ fn payload_root(
     variants: &[(String, Vec<Type>)],
     function_names: &BTreeSet<String>,
 ) -> R<()> {
-    let [Stmt::Let {
-        mutable: false,
-        name: root,
-        value: Expr::Variant(owner, selected, args),
-        initializer_range,
-        binding_range,
-        ..
-    }, Stmt::Match {
-        value: Expr::Name(scrutinee, _),
-        arms,
-    }] = &f.body[..]
+    let [
+        Stmt::Let {
+            mutable: false,
+            name: root,
+            value: Expr::Variant(owner, selected, args),
+            initializer_range,
+            binding_range,
+            ..
+        },
+        Stmt::Match {
+            value: Expr::Name(scrutinee, _),
+            arms,
+        },
+    ] = &f.body[..]
     else {
         return Err(
             "IR8 payload enum requires immutable constructor followed by terminal match".into(),
@@ -189,6 +192,253 @@ fn payload_root(
     f.body = body;
     Ok(())
 }
+// A single selecting if can replace an initialized mutable nominal root.
+// Typed private slots hold each variant's scalar payload; slots for inactive
+// variants are never observed. The ordinary scalar join pass preserves ordered
+// initializer/assignment evaluation, laziness, and the conservative call graph.
+fn dynamic_payload_root(
+    f: &mut Function,
+    kind: &str,
+    variants: &[(String, Vec<Type>)],
+    functions: &BTreeSet<String>,
+) -> R<()> {
+    let [
+        Stmt::Let {
+            mutable: true,
+            name: root,
+            value: initial,
+            initializer_range,
+            binding_range,
+            ..
+        },
+        Stmt::If {
+            cond,
+            cond_range,
+            yes,
+            no,
+        },
+        Stmt::Match {
+            value: Expr::Name(scrutinee, range),
+            arms,
+        },
+    ] = f.body.as_slice()
+    else {
+        return Err("IR8 dynamic payload enum requires mutable constructor, one selecting if, terminal match".into());
+    };
+    if scrutinee != root || variants.iter().map(|(_, t)| t.len()).sum::<usize>() > 8 {
+        return Err("IR8 dynamic payload enum root mismatch or slot limit (8)".into());
+    }
+    let params: BTreeSet<_> = f.params.iter().map(|(_, n)| n.clone()).collect();
+    let mut reserved = params.clone();
+    reserved.extend(functions.iter().cloned());
+    reserved.insert(root.clone());
+    reserved.extend(arms.iter().flat_map(|a| a.bindings.iter().cloned()));
+    fn expr(e: &Expr, visible: &BTreeSet<String>, functions: &BTreeSet<String>) -> bool {
+        match e {
+            Expr::Int(_) | Expr::Bool(_) => true,
+            Expr::Name(n, _) => visible.contains(n),
+            Expr::Call(n, a, _) => {
+                functions.contains(n) && a.iter().all(|e| expr(e, visible, functions))
+            }
+            Expr::Unary(_, v) => expr(v, visible, functions),
+            Expr::Binary(Binary::And | Binary::Or, _, _) => false,
+            Expr::Binary(_, x, y) => expr(x, visible, functions) && expr(y, visible, functions),
+            _ => false,
+        }
+    }
+    fn substitute(e: &mut Expr, slots: &BTreeMap<String, String>) {
+        match e {
+            Expr::Name(n, _) => {
+                if let Some(slot) = slots.get(n) {
+                    *n = slot.clone();
+                }
+            }
+            Expr::Call(_, args, _) => {
+                for a in args {
+                    substitute(a, slots);
+                }
+            }
+            Expr::Unary(_, v) => substitute(v, slots),
+            Expr::Binary(_, x, y) => {
+                substitute(x, slots);
+                substitute(y, slots);
+            }
+            _ => {}
+        }
+    }
+    let constructor = |e: &Expr| -> R<(usize, Vec<Expr>)> {
+        let Expr::Variant(owner, name, args) = e else {
+            return Err("IR8 dynamic payload requires explicit constructor".into());
+        };
+        let v = variants
+            .iter()
+            .position(|(n, _)| n == name)
+            .ok_or("IR8 dynamic payload unknown variant")?;
+        if owner != kind
+            || variants[v].1.len() != args.len()
+            || !args.iter().all(|a| expr(a, &params, functions))
+        {
+            return Err(
+                "IR8 dynamic payload constructor has unsupported type or expression".into(),
+            );
+        }
+        Ok((v, args.clone()))
+    };
+    if !expr(cond, &params, functions) {
+        return Err("IR8 dynamic payload condition must be scalar".into());
+    }
+    let (initial_tag, initial_args) = constructor(initial)?;
+    let mut body = Vec::new();
+    let mut names = Vec::new();
+    for (v, (_, types)) in variants.iter().enumerate() {
+        let mut slots = Vec::new();
+        for (i, ty) in types.iter().enumerate() {
+            let name = format!("genesis_enum_dynamic_{v}_{i}");
+            if !reserved.insert(name.clone())
+                || super::builtins::resolve(&name).is_some()
+                || super::check::name_ok(&name, false).is_err()
+            {
+                return Err("IR8 dynamic payload generated local collision".into());
+            }
+            let value = if v == initial_tag {
+                initial_args[i].clone()
+            } else if *ty == Type::Int {
+                Expr::Int(0)
+            } else {
+                Expr::Bool(false)
+            };
+            body.push(Stmt::Let {
+                mutable: true,
+                ty: ty.clone(),
+                name: name.clone(),
+                value,
+                initializer_range: *initializer_range,
+                binding_range: *binding_range,
+            });
+            slots.push(name);
+        }
+        names.push(slots);
+    }
+    body.push(Stmt::Let {
+        mutable: true,
+        ty: Type::Int,
+        name: root.clone(),
+        value: Expr::Int(initial_tag as i64),
+        initializer_range: *initializer_range,
+        binding_range: *binding_range,
+    });
+    let arm = |stmts: &[Stmt]| -> R<Vec<Stmt>> {
+        let [
+            Stmt::Assign {
+                name,
+                range,
+                op: AssignOp::Set,
+                value,
+            },
+        ] = stmts
+        else {
+            return Err(
+                "IR8 dynamic payload branch requires exactly one constructor assignment".into(),
+            );
+        };
+        if name != root {
+            return Err("IR8 dynamic payload assignment root mismatch".into());
+        }
+        let (tag, args) = constructor(value)?;
+        let mut out: Vec<_> = names[tag]
+            .iter()
+            .zip(args)
+            .map(|(name, value)| Stmt::Assign {
+                name: name.clone(),
+                range: *range,
+                op: AssignOp::Set,
+                value,
+            })
+            .collect();
+        out.push(Stmt::Assign {
+            name: root.clone(),
+            range: *range,
+            op: AssignOp::Set,
+            value: Expr::Int(tag as i64),
+        });
+        Ok(out)
+    };
+    body.push(Stmt::If {
+        cond: cond.clone(),
+        cond_range: *cond_range,
+        yes: arm(yes)?,
+        no: arm(no)?,
+    });
+    let mut used = BTreeSet::new();
+    let mut wildcard = false;
+    let mut terminal = Vec::new();
+    for (index, a) in arms.iter().enumerate() {
+        let tag = if a.wildcard() {
+            if index + 1 != arms.len() || !a.bindings.is_empty() {
+                return Err("IR8 dynamic payload wildcard must be final".into());
+            }
+            wildcard = true;
+            None
+        } else {
+            let tag = variants
+                .iter()
+                .position(|(n, _)| n == &a.variant)
+                .ok_or("IR8 dynamic payload unknown match variant")?;
+            if a.enum_name != kind || !used.insert(tag) || variants[tag].1.len() != a.bindings.len()
+            {
+                return Err("IR8 dynamic payload invalid match pattern".into());
+            }
+            Some(tag)
+        };
+        let mut visible = params.clone();
+        let mut slots = BTreeMap::new();
+        if let Some(tag) = tag {
+            for (i, n) in a.bindings.iter().enumerate() {
+                if n == "_" {
+                    continue;
+                }
+                if n == root || !visible.insert(n.clone()) {
+                    return Err("IR8 dynamic payload binding shadow".into());
+                }
+                slots.insert(n.clone(), names[tag][i].clone());
+            }
+        }
+        let [Stmt::Return(e, ret_range)] = a.body.as_slice() else {
+            return Err("IR8 dynamic payload match arms require one scalar return".into());
+        };
+        if !expr(e, &visible, functions) {
+            return Err("IR8 dynamic payload unsupported arm expression".into());
+        }
+        let mut e = e.clone();
+        substitute(&mut e, &slots);
+        terminal.push((tag, Stmt::Return(e, *ret_range)));
+    }
+    if !wildcard && used.len() != variants.len() {
+        return Err("IR8 dynamic payload match nonexhaustive".into());
+    }
+    let mut tail = None;
+    for (tag, ret) in terminal.into_iter().rev() {
+        tail = Some(match tail {
+            None => ret,
+            Some(other) => Stmt::If {
+                cond: Expr::Binary(
+                    Binary::Eq,
+                    Box::new(Expr::Name(root.clone(), *range)),
+                    Box::new(Expr::Int(
+                        tag.ok_or("IR8 dynamic payload wildcard order")? as i64
+                    )),
+                ),
+                cond_range: *range,
+                yes: vec![ret],
+                no: vec![other],
+            },
+        });
+    }
+    body.push(tail.ok_or("IR8 dynamic payload empty match")?);
+    f.body = body;
+    Ok(())
+}
+
 pub(super) fn flatten(p: &mut Program) -> R<()> {
     // Check an independent AST: inference and normalization of the original
     // must not widen admission for unrelated functions after tag lowering.
@@ -256,7 +506,13 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
         {
             if let Some(variants) = payloads.get(kind) {
                 let kind = kind.clone();
-                payload_root(f, &kind, variants, &functions)?;
+                if matches!(f.body.first(), Some(Stmt::Let { mutable: true, .. }))
+                    && f.body.len() == 3
+                {
+                    dynamic_payload_root(f, &kind, variants, &functions)?;
+                } else {
+                    payload_root(f, &kind, variants, &functions)?;
+                }
                 used.insert(kind);
                 continue;
             }
@@ -291,17 +547,19 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
             }
             for body in [yes, no] {
                 match &mut body[..] {
-                    [Stmt::Assign {
-                        name,
-                        op: AssignOp::Set,
-                        value,
-                        ..
-                    }] if name == root => *value = tag(value, &kind, variants)?,
+                    [
+                        Stmt::Assign {
+                            name,
+                            op: AssignOp::Set,
+                            value,
+                            ..
+                        },
+                    ] if name == root => *value = tag(value, &kind, variants)?,
                     _ => {
                         return Err(
                             "IR8 enum selection needs one explicit constructor assignment per arm"
                                 .into(),
-                        )
+                        );
                     }
                 }
             }

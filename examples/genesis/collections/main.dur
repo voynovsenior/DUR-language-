@@ -1,0 +1,47 @@
+module sorted_int_demo scoped;
+import sorted_ints;
+
+pure Result<IntVec,int> calculate(Bytes data) {
+    if (bytes_len(data) < 13 || bytes_len(data) > 533) { return Result<IntVec,int>::Err(20); }
+    if (bytes_get(data,0) != 68 || bytes_get(data,1) != 67 ||
+        bytes_get(data,2) != 83 || bytes_get(data,3) != 49) {
+        return Result<IntVec,int>::Err(20);
+    }
+    int count = bytes_get(data,4);
+    if (count > 65 || bytes_len(data) != 13 + 8 * count) { return Result<IntVec,int>::Err(20); }
+    int key = i64_from_le(bytes_slice(data,5,13));
+    mut IntVec values = vec_new();
+    for (int i in 0..count) {
+        int at = 13 + i * 8;
+        values = vec_push(values,i64_from_le(bytes_slice(data,at,at+8)));
+    }
+    int lower = sorted_ints.lower_bound(values,key)?;
+    int upper = sorted_ints.upper_bound(values,key)?;
+    int first = sorted_ints.find_first(values,key)?;
+    mut IntVec result = vec_new();
+    result = vec_push(result,lower);
+    result = vec_push(result,upper);
+    result = vec_push(result,first);
+    return Result<IntVec,int>::Ok(result);
+}
+pure string render(IntVec data) {
+    mut string out = "OK";
+    for (int i in 0..vec_len(data)) {
+        out = text_concat(text_concat(out," "),int_to_decimal_text(vec_get(data,i)));
+    }
+    return out;
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded = storage_read_with(cap,"sorted.dcs");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data = bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(values) => { return print_text(render(values)); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

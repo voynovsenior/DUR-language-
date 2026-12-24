@@ -1,0 +1,19 @@
+# Genesis Phase41 — dynamic scalar enums, Python Morph, typed constant IR, ARM64 machine comparisons and Studio navigation
+
+Parent `429ce0d958a33ad0702b7b0f34ccb6eda79af475`, CI-only merged correction to original Phase40 `e4f346e378650c822fe704972dbb927bfb752057`. It preserves exact compiler source and binaries. Phase39 CI uncovered a rustup proxy invoked by resolved target name rather than the `rustc` basename; actual proxy-path regression passed 2,560 native/VM observations plus old wire controls after repair. Corrected Phase39 `9b7553ec7c89bd7429b05e72ef409a07841f950a`; full/dedicated CI remains a release gate. No forced branch updates or Stable claim.
+
+## Exact integrated local qualification
+
+Linux x86_64 Rust 1.100.1, locked offline deps. Six parallel Astra 6.2 agents and root. SHA-256:
+- `dur-genesis` `f440bdab8ea205fc7e07aafbbde541734258c201933c1dff72ce5a01a27c3539`
+- `dur` `780f60cf57cdcc63cf28de4aec4c16fdec00312e92c8bf537c071cfbaeddc591`
+- `dur-next` `7c0e91f4a65fbf3125f96ac0da2b992c4537ca11af553970de96adce350bf5d0`
+
+273 focused Rust +2 library +9 explicitly executed external native tests, all pass; strict all-target Clippy. Six independent final differential gates: 8,717 positive observations and 1,997 intended negative-control changes, no unexpected discrepancies.
+
+- Actual dynamic enum root with explicit eager initial constructor, one selecting if/else, lazy selected assignments and terminal scalar match; at most 8 private scalar payload slots. 2,046 positive, 177 intended changes, 3,708 exact constructor/call-order checks, 36 old immutable and 6 fieldless byte comparisons, 6 recoveries, 12 trace/fuel controls, 13 refusals, 8-slot positive, 4 first-fault controls. Old immutable payload 1,584/138, old Go 248/112, old Rust 279/126. [Scope](adr/phase41-dynamic-scalar-enum.md).
+- Python source-only initialized scalar local writes (assignment and ten compounds), checked i64 and floor/truncation witness, dynamic total bitwise; no parameter, tuple, branch or unknown arithmetic mutation. New 2,912 positive including 328 dynamic chain; 1,020 expected mutant changes of 2,584 with 225 strict refusals; old Python1,648/424 plus promoted exact assigned fixture native+3 VM prior refusal. Separate authored acceptance on exact combined binary 333 positives+256 mutant vectors, 1,767 VM,589 CPython,168 native reexports, 256 expected changes, 4 exact old source/wire, 23 refusals, 3 recovery controls. [Morph](GENESIS-PYTHON-MUTATION-MORPH.md) · [independent acceptance](../tools/genesis/qa/ACCEPTANCE38.md).
+- Pure DUR Next `sorted_ints`: bounded signed integer collections, lower/upper bound and first index, duplicates and extreme values, explicit sortedness/length refusal. 855/855 +3 authority/pure checks; same native artifact hash as preflight. [Module](GENESIS-SORTED-INTS.md).
+- DUR-written checked constant IR (not `.durir`, not full compiler) validates entire bounded stack instruction shape, folds checked i64, produces first trap index. 877 dynamic checks, 10 direct IR checks, 840 previous pipeline regression, actual mutant detected. [IR](GENESIS-SELFHOST-CONST-IR.md).
+- Sentinel 185/185 actual pinned LLVM/Z3, zero skips/fails. New narrow ARM64 Mach-O six signed i64→Bool compare leaves, 486 actual original VM/instruction-model observations; all 960 selected bit mutants and 6,240 prefixes refused. No claim of native ARM64 execution for this new profile or general proof/certification. [Machine profile](../tools/genesis/sentinel/proof-l5-ir8-bool-cmp-macho.md).
+- Studio Ctrl/Cmd+G actual line:column selection, Unicode scalar coordinates → precise textarea offsets, tab and stale edit guards. 127/127 Node, 5/5 packaging, actual bundled sandboxed GUI smoke `ok:genesis-editor-goto` with exact embedded compilers; genuine 1600×1000 screenshot confirmed line4:12 offset54. No user Mac changes. Native preview from CI pending.

@@ -55,7 +55,7 @@ BAD=[
  'enum E{V(int),N} int f(int n){E e=E::V(n);match(e){E::V(x)=>{return f(x);},_=>{return 0;}}}int main(){return f(42);}',
  'enum E{V(int),N} int f(int n){E e=E::V(f(n));match(e){_=>{return 42;}}}int main(){return f(42);}',
 ]
-def qualify(binary,reference,cc,rustc,go):
+def qualify(binary,reference,cc,rustc,go,reference_supports_payload=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     stats={};counts={}
     def count(k):counts[k]=counts.get(k,0)+1
@@ -77,7 +77,9 @@ def qualify(binary,reference,cc,rustc,go):
         for i,layout in enumerate(itertools.permutations(('V(int,int,bool,int)','N','Flag(bool)'))):
             for mut in (False,True):
                 folder=root/f'module-{i}-{mut}';folder.mkdir()
-                s=folder/'source.dur';s.write_text(source(layout,i%2,mut));typed('ir',s,exe=reference,reject=True);count('prior-payload-refusal')
+                s=folder/'source.dur';s.write_text(source(layout,i%2,mut))
+                if reference_supports_payload:assert typed('ir',s)==typed('ir',s,exe=reference);count('prior-payload-wire')
+                else:typed('ir',s,exe=reference,reject=True);count('prior-payload-refusal')
                 ir=folder/'source.durir';ir.write_bytes(typed('ir',s));assert typed('ir',ir)==ir.read_bytes()
                 out=folder/'recovered.dur';typed('recover',ir,'--out',out);assert a.structural(typed('ir',out))==a.structural(ir.read_bytes());count('recovery')
                 original=[r.result for r in rows];expected=[oracle(r.name,r.args,mut)[0] for r in rows];traces=None
@@ -126,5 +128,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.cc,x.rustc,x.go);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-payload',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.cc,x.rustc,x.go,x.reference_supports_payload);x.report.write_text(json.dumps(res,indent=2)+'\n')

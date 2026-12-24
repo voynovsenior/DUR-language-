@@ -1,0 +1,4 @@
+enum E{A(int,bool),B(int),C}
+int id(int x){return x;}
+int f(bool choice,int x){mut E e=E::A(id(x),false);if(choice){e=E::B(id(x)+1);}else{e=E::A(id(x),true);}match(e){E::A(a,b)=>{return a+1;},E::B(b)=>{return b;},_=>{return 0;}}}
+int main(){return f(true,41);}

@@ -106,3 +106,5 @@
 .dpm-documentation{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--mono);color:var(--ink);padding:10px;border:1px solid var(--stroke);border-radius:5px;background:var(--editor)}
 
 #dpmPackageControls:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:5px;padding:8px 12px;border-top:1px solid var(--stroke);font:11px var(--mono)}#dpmPackageControls strong,#dpmPackageControls label[for="dpmPackagePin"],#dpmPackagePin{grid-column:1/-1}#dpmPackageControls input{min-width:0;background:var(--base);color:var(--ink);border:1px solid var(--stroke);border-radius:4px;padding:4px}#dpmPackageName{overflow-wrap:anywhere}#dpmPackageControls button{border:1px solid var(--stroke);background:var(--editor);border-radius:4px}#dpmPackageRun{grid-column:1/-1}
+
+#gotoBar:not([hidden]){display:inline-flex;align-items:center;gap:4px}#gotoInput{width:7em;background:var(--base);color:var(--ink);border:1px solid var(--stroke);border-radius:4px;padding:3px 6px}#gotoStatus{color:#f0aaaa;font-size:11px}#gotoBar button{padding:1px 5px}

@@ -251,6 +251,12 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
             foreign_i64=wd/('typed-i64-'+lang+'-source.dur')
             dur('typed','import-source',examples/'import'/('typed_i64.'+suffix),'--from',lang,'--out',foreign_i64)
             record('typed '+lang+' i64 source',json.loads(dur('typed','run',foreign_i64))['value']=={'int':'42'})
+        tuple_demo=examples/'typed_tuple_demo.dur'
+        record('typed immutable tuple main',json.loads(dur('typed','run',tuple_demo))['value']=={'int':'42'})
+        for lang,suffix in [('go','go'),('rust','rs')]:
+            static_ops=wd/('typed-static-'+lang+'.dur')
+            dur('typed','import-source',examples/'import'/('typed_static_ops.'+suffix),'--from',lang,'--out',static_ops)
+            record('typed '+lang+' static shift',json.loads(dur('typed','run',static_ops))['value']=={'int':'42'})
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'
@@ -272,6 +278,8 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
         dur('typed','project','check',dpm3);dur('typed','project','build',dpm3)
         record('typed project v3 cross-file run',json.loads(dur('typed','project','run',dpm3))['value']=={'int':'42'} and json.loads(dur('typed','run',dpm3/'project.durir'))['value']=={'int':'42'})
         record('typed project v3 cross-file suite',json.loads(dur('typed','project','test',dpm3))['passed']==1)
+        inventory=json.loads(dur('typed','project','inventory',dpm3))
+        record('typed project v3 exact inventory',inventory['lock_verified'] and inventory['manifest_format']==3 and [s['file'] for s in inventory['sources']]==['main.dur','lib.dur'])
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))

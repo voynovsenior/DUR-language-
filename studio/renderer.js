@@ -7,7 +7,7 @@
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
   let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
-    pick:$('#dpmPick'),run:$('#dpmRun'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
+    pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults')});
   const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
     mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),

@@ -511,6 +511,7 @@ fn typed_multi_snapshot(root: &Path, raw_manifest: &[u8]) -> R<TypedSnapshot> {
     let manifest = parse_multi_manifest(raw_manifest)?;
     let mut source = String::new();
     let mut sources = String::new();
+    let mut inventory = Vec::new();
     for (index, file) in manifest.files.iter().enumerate() {
         // Bound each read by the remaining *aggregate* source budget, including
         // the LF separating files, before allocating or parsing it.
@@ -549,7 +550,9 @@ fn typed_multi_snapshot(root: &Path, raw_manifest: &[u8]) -> R<TypedSnapshot> {
             );
         }
         source.push_str(unit);
-        sources.push_str(&format!("source {file} {}\n", digest(&bytes)));
+        let hash = digest(&bytes);
+        sources.push_str(&format!("source {file} {hash}\n"));
+        inventory.push((file.to_string(), hash));
     }
     let module =
         genesis_typed::lower(&source).map_err(|e| format!("DPM typed: admission failed: {e}"))?;
@@ -568,6 +571,9 @@ fn typed_multi_snapshot(root: &Path, raw_manifest: &[u8]) -> R<TypedSnapshot> {
         module,
         ir,
         lock,
+        manifest_format: 3,
+        manifest_sha256: digest(raw_manifest),
+        sources: inventory,
     })
 }
 
@@ -577,6 +583,9 @@ struct TypedSnapshot {
     module: genesis_typed::Module,
     ir: String,
     lock: String,
+    manifest_format: u8,
+    manifest_sha256: String,
+    sources: Vec<(String, String)>,
 }
 fn typed_snapshot(root: &Path) -> R<TypedSnapshot> {
     root_directory(root)?;
@@ -602,6 +611,9 @@ fn typed_snapshot(root: &Path) -> R<TypedSnapshot> {
         module,
         ir,
         lock,
+        manifest_format: 2,
+        manifest_sha256: digest(&raw_manifest),
+        sources: vec![(manifest.entry.into(), digest(&raw_source))],
     })
 }
 fn typed_locked(root: &Path) -> R<TypedSnapshot> {
@@ -617,6 +629,15 @@ fn typed_locked(root: &Path) -> R<TypedSnapshot> {
     }
     Ok(state)
 }
+/// Read-only inventory of exactly the admitted locked snapshot. Values are
+/// canonical portable basenames and versions already validated by the parser;
+/// no path outside the bounded snapshot or arbitrary serialized user text.
+fn typed_inventory(state: &TypedSnapshot) -> R<String> {
+    let rows = state.sources.iter().map(|(file,hash)| format!(r#"{{"file":"{file}","sha256":"{hash}"}}"#)).collect::<Vec<_>>();
+    Ok(format!(r#"{{"profile":"genesis-typed-project-inventory-v1","project":"{}","version":"{}","manifest_format":{},"lock_verified":true,"manifest_sha256":"{}","ir_sha256":"{}","lock_sha256":"{}","sources":[{}]}}"#,
+        state.name,state.version,state.manifest_format,state.manifest_sha256,digest(state.ir.as_bytes()),digest(state.lock.as_bytes()),rows.join(","))+"\n")
+}
+
 fn typed_initialize(root: &Path) -> R<String> {
     let name = root
         .file_name()
@@ -745,6 +766,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("OK typed project {} {} ({}; locked; no machine certification)\n",
                 state.name,state.version,state.ir.lines().next().ok_or("DPM typed: missing IR header")?))
         }
+        ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
             let root=&normalized_root(dir)?;
             let state=typed_locked(root)?;
@@ -752,7 +774,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/build/run/test DIR".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/build/run/test DIR".into()),
     }
 }
 
@@ -789,6 +811,9 @@ mod tests {
             ir: module.encode(),
             module,
             lock: String::new(),
+            manifest_format: 2,
+            manifest_sha256: String::new(),
+            sources: Vec::new(),
         };
         // Public fuel is 65536; its static expanded-op bound usually makes
         // exhaustion unreachable. This exercises the same reporter under

@@ -1,7 +1,7 @@
 'use strict';
 // Selected-project DPM panel; no renderer-controlled filesystem path or command.
 (function (root) {
-  function createDpmPanel({api, panel, toggle, pick, run, profileSelect, selectedLabel, status, results, document}) {
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, profileSelect, selectedLabel, status, results, document}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
     const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
     const reportProfiles=Object.freeze({legacy:"genesis-project-test-v1",typed:"genesis-typed-project-test-v1"});
@@ -23,6 +23,7 @@
       profileSelect.setAttribute('data-profile',profile);
       pick.disabled=!!busy||!visible;
       run.disabled=!!busy||!visible||!selected||dirty;
+      if(inventory)inventory.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       panel.setAttribute('aria-busy',String(!!busy));
       toggle.setAttribute('aria-expanded',String(visible));
     }
@@ -117,6 +118,41 @@
         results.append(row);
       }
     }
+    function renderInventory(result){
+      const report=result?.report;
+      const sha=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+      const file=s=>typeof s==='string'&&/^[a-z][a-z0-9_-]{0,63}\.dur$/.test(s);
+      if(result?.profile!=='typed'||result.ok!==true||result.status!=='locked'||!report||
+         report.profile!=='genesis-typed-project-inventory-v1'||report.lock_verified!==true||
+         ![2,3].includes(report.manifest_format)||typeof report.project!=='string'||typeof report.version!=='string'||
+         !sha(report.manifest_sha256)||!sha(report.ir_sha256)||!sha(report.lock_sha256)||!Array.isArray(report.sources)||
+         (report.manifest_format===2?report.sources.length!==1:report.sources.length<2||report.sources.length>8)||
+         report.sources.some((e,i)=>!e||!file(e.file)||!sha(e.sha256)||
+           report.sources.slice(0,i).some(p=>p?.file===e.file)||(i>1&&e.file<=report.sources[i-1].file))){
+        setStatus('Состав не подтверждён: '+clipped(result?.stderr||'Некорректный отчёт DPM'),'error');return;
+      }
+      setStatus('Lock проверен · DURPROJECT '+report.manifest_format+' · исходников: '+report.sources.length,'ok');
+      const heading=make('div','dpm-report-heading','Typed · IR8 · '+clipped(report.project)+' · '+clipped(report.version));
+      results.append(heading);
+      for(const [label,digest] of [['Manifest',report.manifest_sha256],['IR8',report.ir_sha256],['Lock',report.lock_sha256]]){
+        const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','',digest));results.append(row);
+      }
+      report.sources.forEach((entry,index)=>{
+        const row=make('div','dpm-inventory-source');row.setAttribute('role','listitem');
+        row.append(make('strong','dpm-inventory-file',(index===0?'Entry · ':'Module · ')+entry.file),make('code','dpm-inventory-hash',entry.sha256));
+        results.append(row);
+      });
+    }
+    async function inspectInventory(){
+      if(!visible||busy||dirty||!selected||profile!=='typed')return;
+      busy='inventory';const request=++revision;clear();
+      setStatus('Проверяется lock и состав проекта…');sync();
+      try{
+        const result=await api.inventoryProject('typed');
+        if(visible&&request===revision)renderInventory(result);
+      }catch{if(visible&&request===revision)setStatus('Не удалось проверить состав проекта.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
     async function execute(){
       if(!visible||busy||dirty||!selected)return;
       busy='run';const request=++revision, requestedProfile=profile;clear();
@@ -132,7 +168,7 @@
         sync();
       }
     }
-    pick.onclick=choose;run.onclick=execute;profileSelect.onchange=changeProfile;sync();
+    pick.onclick=choose;run.onclick=execute;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
     return Object.freeze({open,close,setDirty});
   }
   if(typeof module==='object'&&module.exports)module.exports={createDpmPanel};

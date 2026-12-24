@@ -38,7 +38,7 @@ async function harness(t){
   // Only test project metadata; the mocked core is not allowed to launch.
   await fs.writeFile(path.join(chosen,'main.dur'),'int main(){return 42;}');
   await fs.writeFile(path.join(second,'main.dur'),'int main(){return 0;}');
-  const handlers=new Map(),calls=[],dialogs=[],openQueue=[];
+  const handlers=new Map(),calls=[],inventoryCalls=[],dialogs=[],openQueue=[];
   const ready=deferred(); let window;
   class FakeWindow {
     constructor(){
@@ -63,10 +63,11 @@ async function harness(t){
     Menu:{setApplicationMenu(){},buildFromTemplate:()=>[]}
   };
   let runner=async (binary,selected)=>({ok:true,status:'passed',report:{project:path.basename(selected)},stderr:'',elapsed:0});
+  let inventoryRunner=async()=>({ok:true,status:'locked',report:{profile:'genesis-typed-project-inventory-v1'},stderr:'',elapsed:0});
   const realCore=require(path.join(studio,'core.cjs'));
   const core={...realCore,runProjectTests:(binary,selected,...extra)=>{
     calls.push({binary,selected,extra}); return runner(binary,selected,...extra);
-  }};
+  },runProjectInventory:(binary,selected,...extra)=>{inventoryCalls.push({binary,selected,extra});return inventoryRunner(binary,selected);}};
   // Actual packaged path; malicious development override must be ignored.
   const fakeProcess={argv:[],platform:process.platform,resourcesPath:path.join(root,'resources'),
     env:{DUR_GENESIS_PATH:path.join(root,'untrusted-compiler')},cwd:()=>root};
@@ -84,7 +85,7 @@ async function harness(t){
   const invoke=(name,...args)=>handlers.get('dur:'+name)(event,...args);
   const choose=(folder)=>openQueue.push({canceled:false,filePaths:[folder]});
   const cancel=()=>openQueue.push({canceled:true,filePaths:[]});
-  return {root,chosen,second,pinned,calls,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f};
+  return {root,chosen,second,pinned,calls,inventoryCalls,dialogs,openQueue,handlers,event,invoke,choose,cancel,setRunner:f=>runner=f,setInventoryRunner:f=>inventoryRunner=f};
 }
 async function safeFailure(action){
   try{
@@ -146,4 +147,32 @@ test('actual preload allows only profile enum arguments, no path or extra argume
   await safeFailure(()=>publicApi.pickTestProject('/private/path'));
   await safeFailure(()=>publicApi.testProject('typed','--out'));
   assert.equal(calls.length,4);
+});
+
+test('actual inventory IPC requires typed picker, selected canonical path, single flight and fresh disk snapshot',async t=>{
+  const h=await harness(t);
+  await safeFailure(()=>h.invoke('inventoryProject','typed'));
+  await safeFailure(()=>h.invoke('inventoryProject','legacy'));
+  await safeFailure(()=>h.invoke('inventoryProject','typed',h.second));
+  await safeFailure(()=>h.handlers.get('dur:inventoryProject')({sender:{},senderFrame:h.event.senderFrame},'typed'));
+  assert.equal(h.inventoryCalls.length,0);
+  h.choose(h.chosen);await h.invoke('pickTestProject','legacy');await safeFailure(()=>h.invoke('inventoryProject','typed'));
+  assert.equal(h.inventoryCalls.length,0);
+  h.choose(h.second);await h.invoke('pickTestProject','typed');
+  await h.invoke('dirty',true);await safeFailure(()=>h.invoke('inventoryProject','typed'));await h.invoke('dirty',false);
+  assert.equal(h.inventoryCalls.length,0);
+  const ok=await h.invoke('inventoryProject','typed');assert.equal(ok.status,'locked');assert.equal(ok.profile,'typed');
+  assert.equal(h.inventoryCalls.length,1);assert.equal(h.inventoryCalls[0].binary,h.pinned);
+  assert.equal(h.inventoryCalls[0].selected,await fs.realpath(h.second));assert.deepEqual(h.inventoryCalls[0].extra,[]);
+  assert.equal(h.calls.length,0);assert.ok(!JSON.stringify(ok).includes(h.root));
+  const gate=deferred();h.setInventoryRunner(()=>gate.promise);const pending=h.invoke('inventoryProject','typed');
+  for(let i=0;i<100&&h.inventoryCalls.length<2;i++)await new Promise(r=>setTimeout(r,2));
+  assert.equal(h.inventoryCalls.length,2);
+  await safeFailure(()=>h.invoke('testProject','typed'));
+  await safeFailure(()=>h.invoke('inventoryProject','typed'));
+  await safeFailure(()=>h.invoke('pickTestProject','typed'));
+  await h.invoke('dirty',true);await h.invoke('dirty',false);
+  gate.resolve({ok:true,status:'locked',report:{profile:'genesis-typed-project-inventory-v1'},stderr:'',elapsed:0});
+  const stale=await pending;assert.equal(stale.status,'error');assert.equal(stale.report,null);
+  assert.equal(h.calls.length,0);
 });

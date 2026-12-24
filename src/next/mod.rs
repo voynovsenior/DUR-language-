@@ -55,6 +55,7 @@ pub mod genesis_typed_import_rust;
 pub mod genesis_typed_import_python;
 pub mod genesis_typed_import_go;
 mod genesis_typed_specialize;
+mod genesis_typed_tuple;
 pub mod genesis_typed_llvm;
 
 use diagnostics::{Failure, Stage};

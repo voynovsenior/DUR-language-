@@ -35,4 +35,8 @@ api.saveInspection=(...args)=>{
     throw Error('Недопустимый запрос сохранения.');
   return ipcRenderer.invoke('dur:saveInspection',args[0]);
 };
+api.inventoryProject=(...args)=>{
+  if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль состава.');
+  return ipcRenderer.invoke('dur:inventoryProject','typed');
+};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

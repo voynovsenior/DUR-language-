@@ -100,3 +100,14 @@ non-ASCII, emoji and normalized newlines are handled. Stale/invalid or LLVM
 inspection has no selectable ranges. This does not resolve separate files
 in a multi-source project, change text, or execute code. Native package
 requires `ok:genesis-ir8-spans` plus previous gates.
+
+### Phase31: typed DPM inventory
+
+For an explicitly selected typed locked project, click the inventory action
+in the DPM panel. The UI displays a strictly validated bounded canonical
+compiler JSON report: exact v2/v3 manifest, IR8 and lock digests plus ordered
+source basenames and hashes. No read of unlisted files, execution or writes;
+stale/missing lock, dirty/profile-changed selections and malformed output
+are rejected. This is not a trusted signature, installer, or filesystem
+security sandbox. Native package requires `ok:genesis-dpm-inventory` plus
+all previous verification gates.

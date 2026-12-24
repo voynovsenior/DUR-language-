@@ -4,6 +4,8 @@
 //! comments/directives and all other Go forms are intentionally excluded.
 //! Dynamic signed arithmetic is refused because Go wraps where IR8 traps.
 //! Each arithmetic intermediate must be statically known and representable.
+//! Division/remainder must also match IR8 signed trap boundaries; shifts
+//! require a known count in 0..63 and exact representable left result.
 use super::genesis_typed::{self, ScalarType};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -165,19 +167,19 @@ fn lex(source: &str) -> R<Vec<Token<'_>>> {
                     at += 1;
                 }
             }
-            _ if matches!(bytes.get(at..at + 2), Some(b"++" | b"--" | b"<<" | b">>")) => {
+            _ if matches!(bytes.get(at..at + 2), Some(b"++" | b"--" | b"//" | b"/*")) => {
                 return Err(format!(
-                    "Typed Go import at byte {start}: increment/decrement/shift unsupported"
+                    "Typed Go import at byte {start}: increment/decrement/comments unsupported"
                 ));
             }
             _ if matches!(
                 bytes.get(at..at + 2),
-                Some(b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=" | b"&^")
+                Some(b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=" | b"&^" | b"<<" | b">>")
             ) =>
             {
                 at += 2;
             }
-            b if b"(){};,=!-+*&|^<>".contains(&b) => {
+            b if b"(){};,=!-+*&|^<>/%".contains(&b) => {
                 at += 1;
             }
             _ => {
@@ -334,6 +336,55 @@ impl<'a> Parser<'a> {
                     .ok_or_else(|| self.error("Go literal arithmetic exceeds i64"))?,
                 )
             }
+            "/" | "%" => {
+                let a = lhs
+                    .known
+                    .ok_or_else(|| self.error("dynamic Go signed division/remainder refused"))?;
+                let b = rhs
+                    .known
+                    .ok_or_else(|| self.error("dynamic Go signed division/remainder refused"))?;
+                if b == 0 {
+                    return Err(self.error("Go literal division/remainder by zero"));
+                }
+                // Go signed runtime MIN/-1 wraps (and remainder is zero),
+                // whereas typed IR8 traps for both operations. Do not assign
+                // IR8 semantics silently, even when the foreign expression
+                // would be a successfully evaluated untyped constant.
+                if a == i64::MIN && b == -1 {
+                    return Err(self.error("Go MIN/-1 division/remainder differs from checked i64"));
+                }
+                Some(
+                    if op == "/" {
+                        a.checked_div(b)
+                    } else {
+                        a.checked_rem(b)
+                    }
+                    .ok_or_else(|| self.error("Go literal division/remainder outside i64"))?,
+                )
+            }
+            "<<" | ">>" => {
+                let a = lhs
+                    .known
+                    .ok_or_else(|| self.error("dynamic Go signed shift refused"))?;
+                let b = rhs
+                    .known
+                    .ok_or_else(|| self.error("dynamic Go signed shift refused"))?;
+                if !(0..64).contains(&b) {
+                    return Err(self.error("Go literal shift count outside checked i64 0..63"));
+                }
+                let count = b as u32;
+                // Go permits larger counts and wraps typed left shifts; the
+                // admitted subset instead proves mathematical representability.
+                // For i64 a and count <=63, this exact signed i128 product
+                // cannot overflow i128. Right shift sign-extends in both Go
+                // and IR8, including negative values at count 63.
+                Some(if op == "<<" {
+                    i64::try_from(i128::from(a) << count)
+                        .map_err(|_| self.error("Go literal left shift exceeds checked i64"))?
+                } else {
+                    a >> count
+                })
+            }
             "&" => lhs.known.zip(rhs.known).map(|(a, b)| a & b),
             "|" => lhs.known.zip(rhs.known).map(|(a, b)| a | b),
             "^" => lhs.known.zip(rhs.known).map(|(a, b)| a ^ b),
@@ -436,7 +487,7 @@ impl<'a> Parser<'a> {
     fn multiplicative(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         let mut lhs = self.prefix(depth, allow_lazy)?;
         let mut count = 0;
-        while matches!(self.peek(), "*" | "&" | "&^") {
+        while matches!(self.peek(), "*" | "/" | "%" | "<<" | ">>" | "&" | "&^") {
             count += 1;
             self.depth(depth + count)?;
             let op = self.peek();

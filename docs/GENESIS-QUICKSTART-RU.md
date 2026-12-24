@@ -511,3 +511,21 @@ dur-genesis typed import-source examples/genesis/import/typed_i64.rs --from rust
 строго ограниченные signed i64 операции; динамическая потенциально опасная
 арифметика отклоняется. В Studio из IR8 можно выбрать функцию и перейти
 к её диапазону в текущем исходнике без изменений.
+
+### Phase31: неизменяемые кортежи, статические операции и состав проекта
+
+```sh
+dur-genesis typed run examples/genesis/typed_tuple_demo.dur
+dur-genesis typed import-source examples/genesis/import/typed_static_ops.go --from go --out static-go.dur
+dur-genesis typed import-source examples/genesis/import/typed_static_ops.rs --from rust --out static-rust.dur
+dur-genesis typed run static-go.dur
+dur-genesis typed run static-rust.dur
+dur-genesis typed project inventory .
+```
+
+Первые примеры возвращают 42. Локальный `Tuple<int,bool>` содержит две
+неизменяемые скалярные ячейки; `x.0` и `x.1` читают поля. Неиспользуемое
+поле всё равно вычисляется и может вызвать ловушку. Никаких кортежей в ABI,
+heap и общей системы владения пока не заявлено. Go/Rust статические `/`, `%`,
+`<<`, `>>` принимаются лишь с доказуемо допустимыми i64 операндами. Inventory
+показывает фактический состав и хеши уже заблокированного typed проекта.

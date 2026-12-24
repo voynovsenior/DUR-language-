@@ -342,3 +342,30 @@ C/Rust +544 deliberate mutant changes, no unexpected, prior Go13,352 positive
 DUROS0.1.16 signed rollback dry-run review 114/114 host, no actual install.
 [ADR](docs/adr/0256-genesis-typed-multi-source-and-i64-imports.md)
 · [Evidence](docs/GENESIS-PHASE30-EVIDENCE.md).
+
+## Phase31 — immutable local tuples, static signed operations, DPM inventory
+
+Phase29 accepted, 769 tests no failures; both dev refs advanced. Phase30
+exact full frontend778, first dedicated failure was historical nested generic
+fixture incorrectly requiring refusal from previous supporting compiler.
+Test-only successor `81d9c6997f43adcd4f8eb6149e29bf2e66a7dc71` preserves exact
+production tree, corrects gate to prior exact wire and VM parity, actual
+dedicated rerun pending. Last verified native Studio Windows Phase30 original
+production, Mac Phase27. No untested signed installers.
+
+All six Astra6.2 agents assigned real work; root integrated read-only DPM
+inventory CLI. Immutable root tuples1..8 flattened to scalar IR8 after
+original typing/ownership then ordinary concrete recheck, no heap/ABI.
+Go/Rust confirmed static `/ % << >>` safe signed operations only. DPM3
+inventory exact hashes/order, actual user-selected Studio typed project
+button, no writes. Exact Genesis SHA
+`8c09904f124c8d69580fb2b3b30ff2a7d169e5bc3bc7710978d2e8921b047cb9`.
+201 focused +5 external +2 lib tests, strict Clippy; independent7140
+positive/1632 intentional mutant changes no unexpected, prior regressions
+13,352 Go and11,096 C/Rust, 115 Sentinel, Studio94 Node and actual sandboxed
+GUI marker ok:genesis-dpm-inventory, Linux206, Windows harness237, extracted180.
+DUROS0.1.17 signed DURpkg→runtime permit→actual Shield/VM bridge120/120.
+User changed future DUROS architecture to native Linux-first own userspace
+and hashed integrity, APK support separate isolated layer; actual initial
+Linux boot prototype now assigned in parallel, no device flash or fake OS.
+[Evidence](docs/GENESIS-PHASE31-EVIDENCE.md) · [ADR](docs/adr/0257-genesis-immutable-tuples-static-operations-inventory.md).

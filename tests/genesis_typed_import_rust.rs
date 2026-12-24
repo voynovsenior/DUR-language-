@@ -311,10 +311,10 @@ fn rust_i64_refuses_dynamic_or_overflowing_arithmetic_and_other_syntax() {
         "fn f(x:i64)->i64{x*0i64} fn main()->i64{f(42i64)}",
         "fn f(x:i64)->i64{-x} fn main()->i64{f(42i64)}",
         "fn main()->i64{let x:i64=1i64;x+2i64}",
-        "fn main()->i64{1i64<<2i64}",
-        "fn main()->i64{1i64>>2i64}",
-        "fn main()->i64{1i64/2i64}",
-        "fn main()->i64{1i64%2i64}",
+        "fn f(x:i64)->i64{x<<2i64} fn main()->i64{f(1i64)}",
+        "fn f(x:i64)->i64{1i64>>x} fn main()->i64{f(2i64)}",
+        "fn f(x:i64)->i64{x/2i64} fn main()->i64{f(1i64)}",
+        "fn f(x:i64)->i64{1i64%x} fn main()->i64{f(2i64)}",
         "fn main()->i64{1i64 as i64}",
         "fn main()->i64{1u64}",
         "fn main()->i64{if true<false{1i64}else{0i64}}",
@@ -324,5 +324,145 @@ fn rust_i64_refuses_dynamic_or_overflowing_arithmetic_and_other_syntax() {
         "fn f(x:i64)->i64{ f(x) } fn main()->i64{0i64}",
     ] {
         assert!(import_rust(s).is_err(), "accepted {s}");
+    }
+}
+
+#[test]
+fn static_signed_division_remainder_and_shifts_native_differential() {
+    use std::{fs, process::Command};
+    let expressions = [
+        "-7i64 / 3i64",
+        "7i64 / -3i64",
+        "-7i64 / -3i64",
+        "7i64 / 3i64",
+        "-7i64 % 3i64",
+        "7i64 % -3i64",
+        "-7i64 % -3i64",
+        "7i64 % 3i64",
+        "-9223372036854775808i64 / 1i64",
+        "-9223372036854775808i64 % 3i64",
+        "9223372036854775807i64 / -1i64",
+        "9223372036854775807i64 % -1i64",
+        "-1i64 << 63i64",
+        "1i64 << 62i64",
+        "-9223372036854775808i64 >> 63i64",
+        "-7i64 >> 1i64",
+        "0i64 << 63i64",
+        "9223372036854775807i64 >> 63i64",
+        "-9223372036854775808i64 << 0i64",
+        "-9223372036854775808i64 >> 0i64",
+        "2i64 + 3i64 << 1i64 + 1i64",
+        "64i64 >> 2i64 >> 1i64",
+        "12i64 / 3i64 * 2i64 + 5i64 % 3i64",
+        "2i64 << 2i64 & 7i64 | 1i64",
+        "-8i64 >> 1i64 ^ 3i64",
+        "!0i64 << (3i64 / 3i64)",
+        "1i64 << (6i64 % 4i64)",
+        "(1i64 << 62i64) / (1i64 << 31i64)",
+        "-9i64 / 2i64 % 3i64",
+    ];
+    let mut source = String::new();
+    let mut driver = String::new();
+    for (i, e) in expressions.iter().enumerate() {
+        let fun = format!("fn f{i}()->i64{{{e}}}\n");
+        source.push_str(&fun);
+        driver.push_str(&fun);
+    }
+    source.push_str("fn main()->i64{0i64}\n");
+    driver.push_str("fn main(){\n");
+    let dur = import_rust(&source).unwrap();
+    let module = ir::lower(&dur).unwrap();
+    assert_eq!(ir::decode(&module.encode()).unwrap(), module);
+    let mut expected = String::new();
+    for (i, expression) in expressions.iter().enumerate() {
+        let name = format!("f{i}");
+        let r = vm::execute(&module, &name, &[], 65536, 0).unwrap();
+        let vm::Outcome::Value(vm::Value::Int(value)) = r.outcome else {
+            panic!("{expression}");
+        };
+        expected.push_str(&format!("{value}\n"));
+        driver.push_str(&format!("println!(\"{{}}\", {name}());\n"));
+    }
+    driver.push_str("}\n");
+    for op in [ir::Op::Div, ir::Op::Rem, ir::Op::Shl, ir::Op::Shr] {
+        assert!(
+            module.functions.iter().any(|f| f.ops.contains(&op)),
+            "missing {op:?}"
+        );
+    }
+    let path = std::env::temp_dir().join(format!("dur-typed-rust-phase31-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let file = path.join("driver.rs");
+    fs::write(&file, driver).unwrap();
+    for (name, flags) in [
+        ("debug", ["-C", "overflow-checks=yes"]),
+        ("release", ["-C", "overflow-checks=no"]),
+    ] {
+        let exe = path.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let build = Command::new("rustc")
+            .args(flags)
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let actual = Command::new(&exe).output().unwrap();
+        assert!(
+            actual.status.success(),
+            "{}",
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        assert_eq!(String::from_utf8(actual.stdout).unwrap(), expected);
+    }
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn rust_static_div_rem_shift_refuses_unsafe_or_dynamic_operands() {
+    for e in [
+        "1i64 / 0i64",
+        "1i64 % 0i64",
+        "-9223372036854775808i64 / -1i64",
+        "-9223372036854775808i64 % -1i64",
+        "1i64 << 63i64",
+        "2i64 << 62i64",
+        "-2i64 << 63i64",
+        "9223372036854775807i64 << 1i64",
+        "1i64 << -1i64",
+        "1i64 >> -1i64",
+        "0i64 << 64i64",
+        "0i64 >> 64i64",
+        "1i64 << 9223372036854775807i64",
+        "(1i64 << 63i64) >> 63i64",
+        "1i64 / (2i64 - 2i64)",
+        "1i64 << (9223372036854775807i64 + 1i64)",
+        "1i64 << true",
+        "1i64 >> 1u32",
+        "1i64 / 1",
+        "1i64 % false",
+        "1i64 /* block comment */ + 1i64",
+        "1i64 <<= 1i64",
+        "1i64 >>= 1i64",
+    ] {
+        let s = format!("fn main()->i64{{{e}}}");
+        assert!(import_rust(&s).is_err(), "accepted {s}");
+    }
+    for e in [
+        "x / 1i64",
+        "1i64 / x",
+        "x % 1i64",
+        "1i64 % x",
+        "x << 0i64",
+        "0i64 << x",
+        "x >> 0i64",
+        "0i64 >> x",
+    ] {
+        let s = format!("fn f(x:i64)->i64{{{e}}} fn main()->i64{{f(42i64)}}");
+        assert!(import_rust(&s).is_err(), "accepted {s}");
     }
 }

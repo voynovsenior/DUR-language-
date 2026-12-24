@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -214,6 +214,35 @@ handle('testProject', async (...args) => {
     return tagged({ok:r.ok,status:r.status,report:r.report,stderr:'',elapsed:r.elapsed});
   } catch { return failed('Не удалось выполнить тесты проекта.'); }
   finally { testBusy=false; }
+});
+// Explicit read-only typed inventory. The same canonical directory identity,
+// profile and dirty-version gates used for DPM tests apply. No path, command
+// or report can be supplied by the renderer.
+handle('inventoryProject',async (...args)=>{
+  if(args.length!==1||args[0]!=='typed')throw Error('Состав доступен только для выбранного Typed DPM.');
+  const failed=msg=>({...testError(msg),profile:'typed'});
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)
+    return failed('Компилятор или выбор папки уже работает.');
+  if(dirty)return failed('Сначала сохрани или закрой изменённый буфер; состав читается с диска.');
+  const selected=testSelection;
+  if(!selected)return failed('Сначала выбери папку проекта.');
+  if(selected.profile!=='typed'){testSelection=null;return failed('Выбери папку в профиле Typed DPM заново.');}
+  const version=dirtyVersion;
+  testBusy=true;
+  const stillCurrent=async()=>{
+    if(dirty||version!==dirtyVersion)return false;
+    const same=await selectionStillCurrent(selected);
+    return same&&!dirty&&version===dirtyVersion;
+  };
+  try{
+    if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
+    if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())return failed('DUR Genesis не установлен в этой сборке Studio.');
+    if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
+    const r=await runProjectInventory(genesisBin,selected.root);
+    if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
+    return {ok:r.ok,status:r.status,report:r.report,stderr:r.stderr,elapsed:r.elapsed,profile:'typed'};
+  }catch{return failed('Не удалось проверить состав проекта.');}
+  finally{testBusy=false;}
 });
 handle('execute', async (...args) => {
   if (args.length!==2 && args.length!==3) throw Error('Недопустимые аргументы запуска.');
@@ -587,6 +616,72 @@ async function smokeInspectionSave(){
       throw Error('Save As left unexpected files');
   }finally{smokeSaveSelections=null;invalidateInspection();await fs.rm(temp,{recursive:true,force:true});}
 }
+// Trusted smoke-only fixtures with pinned canonical IR. Inventory must
+// report exact lock/digests and ordered sources, without changing files.
+async function smokeProjectInventory(){
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-inventory-smoke-'));
+  const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
+  const original=[],folders=[];
+  async function makeFixture(name,version,files,ir,stale=false){
+    const folder=path.join(temp,name);await fs.mkdir(folder,{mode:0o700});
+    const manifest='DURPROJECT '+version+'\nname '+name+'\nversion 0.1.0\nprofile typed\nentry '+files[0][0]+'\n'+
+      (version===3?files.slice(1).map(([file])=>'module '+file+'\n').join(''):'');
+    const lock='DURLOCK '+version+'\nprofile typed\nmanifest '+sha(manifest)+'\n'+
+      files.map(([file,text])=>'source '+(version===3?file+' ':'')+sha(text)+'\n').join('')+'ir '+sha(ir)+'\n';
+    const contents=[['dur.project',manifest],['dur.lock',lock],...files.map(([file,text],i)=>[file,stale&&i===1?text.replace('42','41'):text])];
+    for(const [file,text] of contents){
+      const target=path.join(folder,file);await fs.writeFile(target,text,{flag:'wx',mode:0o600});original.push([target,text]);
+    }
+    folders.push([folder,contents.map(x=>x[0]).sort().join(',')]);
+    return {folder,expected:{version,sources:files.map(([file,text])=>({file,sha256:sha(text)})),digests:[sha(manifest),sha(ir),sha(lock)]}};
+  }
+  try{
+    const files=[['main.dur','int main(){return answer();}\n'],['alpha.dur','int answer(){return 42;}\n'],['beta.dur','int test_ok(){return 0;}\n']];
+    const ir='DURIR 8 i64-bool-checked\nfn answer 50 52 i64\nconst 42\nret\nend\nfn main 18 26 i64\ncall 0\nret\nend\nfn test_ok 77 78 i64\nconst 0\nret\nend\n';
+    const multi=await makeFixture('inventory-v3',3,files,ir);
+    const single=await makeFixture('inventory-v2',2,[['main.dur','int main(){return 42;}\n']],
+      'DURIR 8 i64-bool-checked\nfn main 18 20 i64\nconst 42\nret\nend\n');
+    const stale=await makeFixture('inventory-stale',3,files,ir,true);
+    smokeSelections=[...([multi,single,stale].map(item=>({canceled:false,filePaths:[item.folder]}))),{canceled:true,filePaths:[]}];
+    const expected=[multi.expected,single.expected];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const editor=document.querySelector('#source');
+      editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
+      const toggle=document.querySelector('#dpmToggle'),panel=document.querySelector('#dpmPanel'),profile=document.querySelector('#dpmProfile');
+      const pick=document.querySelector('#dpmPick'),inventory=document.querySelector('#dpmInventory'),status=document.querySelector('#dpmStatus');
+      const selected=document.querySelector('#dpmSelected'),results=document.querySelector('#dpmResults');
+      const expected=${JSON.stringify(expected)};
+      if(!toggle||!panel||!profile||!pick||!inventory||!status||!selected||!results)throw Error('DPM inventory UI missing');
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+      const choose=value=>{profile.value=value;profile.dispatchEvent(new Event('change',{bubbles:true}));};
+      const rows=()=>Array.from(results.querySelectorAll('.dpm-inventory-source'));
+      toggle.click();choose('legacy');if(!inventory.disabled)throw Error('Legacy inventory should be disabled');
+      choose('typed');
+      for(const [i,name] of ['inventory-v3','inventory-v2'].entries()){
+        pick.click();await wait(()=>!inventory.disabled&&selected.textContent===name,'Inventory picker');
+        if(rows().length)throw Error('Selection itself ran inventory');
+        inventory.click();await wait(()=>!inventory.disabled&&status.className==='ok','Lock inventory');
+        if(!status.textContent.includes('DURPROJECT '+expected[i].version)||rows().length!==expected[i].sources.length)
+          throw Error('Inventory format/count mismatch');
+        for(const [j,row] of rows().entries()){
+          if(!row.querySelector('.dpm-inventory-file').textContent.endsWith(expected[i].sources[j].file)||
+             row.querySelector('.dpm-inventory-hash').textContent!==expected[i].sources[j].sha256)throw Error('Source digest/order mismatch');
+        }
+        const digests=Array.from(results.querySelectorAll('.dpm-inventory-digest code')).map(el=>el.textContent);
+        if(JSON.stringify(digests)!==JSON.stringify(expected[i].digests))throw Error('Lock/manifest/IR digest mismatch');
+      }
+      pick.click();await wait(()=>!inventory.disabled&&selected.textContent==='inventory-stale','Stale chooser');
+      inventory.click();await wait(()=>!inventory.disabled&&status.className==='error','Stale lock refusal');
+      if(rows().length||results.textContent)throw Error('Stale lock exposed inventory');
+      choose('legacy');if(!inventory.disabled||results.textContent)throw Error('Profile switch retained inventory');
+      choose('typed');pick.click();await wait(()=>!pick.disabled&&inventory.disabled&&selected.textContent==='Проект не выбран','Cancel inventory');
+      toggle.click();if(!panel.hidden||!inventory.disabled)throw Error('Inventory close failed');
+    })()`);
+    if(smokeSelections.length)throw Error('Inventory chooser sequence incomplete');
+    for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Inventory wrote project input');
+    for(const [folder,names] of folders)if((await fs.readdir(folder)).sort().join(',')!==names)throw Error('Inventory created files');
+  }finally{smokeSelections=null;testSelection=null;await fs.rm(temp,{recursive:true,force:true});}
+}
 let phase = 'ready';
 const notes = [];
 const note = msg => { if (smoke && notes.length < 20) notes.push(String(msg).slice(0, 1000)); };
@@ -825,8 +920,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-spans' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dpm-inventory' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

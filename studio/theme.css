@@ -50,3 +50,7 @@
 .inspect-hint,#inspectStatus{margin:0;padding:7px 10px;font:11px/1.5 var(--mono);color:var(--soft);overflow-wrap:anywhere}
 #inspectStatus.ok{color:var(--green)}#inspectStatus.error{color:#ff8790}
 #inspectCode{min-height:0;flex:1;margin:0;padding:8px 12px;overflow:auto;white-space:pre;color:#d4dbea;font:13px/1.6 var(--mono);tab-size:4;user-select:text}
+
+.dpm-inventory-digest,.dpm-inventory-source{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-bottom:1px solid var(--stroke);font:11px/1.5 var(--mono)}
+.dpm-inventory-digest strong,.dpm-inventory-file{color:#d4dbea}
+.dpm-inventory-digest code,.dpm-inventory-hash{color:var(--soft);overflow-wrap:anywhere;user-select:text}

@@ -36,6 +36,8 @@ DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false &
 DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
 TYPED_DPM_EXAMPLE = b"bool flip(bool v){return !v;} int test_bool(){if(flip(false)){return 0;}else{return 1;}} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
 TYPED_DPM_MANIFEST = b"DURPROJECT 2\nname studio-typed-demo\nversion 0.1.0\nprofile typed\nentry main.dur\n"
+TYPED_V3_MANIFEST = b"DURPROJECT 3\nname studio-typed-v3-demo\nversion 0.1.0\nprofile typed\nentry main.dur\nmodule alpha.dur\nmodule beta.dur\n"
+TYPED_V3_FILES = {"main.dur": b"int main(){return answer();}\n", "alpha.dur": b"int answer(){return 42;}\n", "beta.dur": b"int test_ok(){return 0;}\n"}
 EXPECTED_TARGETS = {"c":"int64_t", "rust":"fn ", "python":"def ", "go":"package main"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -123,6 +125,11 @@ def docs(folder,win):
     typed_project.mkdir()
     (typed_project/"dur.project").write_bytes(TYPED_DPM_MANIFEST)
     (typed_project/"main.dur").write_bytes(TYPED_DPM_EXAMPLE)
+    typed_v3=folder/"example/studio-typed-v3-demo"
+    typed_v3.mkdir()
+    (typed_v3/"dur.project").write_bytes(TYPED_V3_MANIFEST)
+    for name,data in TYPED_V3_FILES.items():
+        (typed_v3/name).write_bytes(data)
     app=DISPLAY+(".exe" if win else ".app")
     (folder/"START-HERE.txt").write_text(
         f"{DISPLAY} {VERSION}\n\n"
@@ -138,7 +145,7 @@ def docs(folder,win):
         "Панель Typed Import принимает исходные C/Rust/Python/Go или точный экспорт с IR8 sidecar, показывает восстановленный DUR отдельно, не запускает и не перезаписывает код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
         "Для реального запуска DPM-тестов выберите папку example/studio-dpm-demo в панели тестов и нажмите запуск. "
-        "Выберите Legacy IR1–7 для studio-dpm-demo, или Typed IR8 и папку example/studio-typed-demo. Оба проекта имеют действующий dur.lock; тесты только читают сохранённый код. Ожидается 2/2.\n"
+        "Выберите Legacy IR1–7 для studio-dpm-demo, или Typed IR8 и папку example/studio-typed-demo. Оба проекта имеют действующий dur.lock; тесты только читают сохранённый код. Ожидается 2/2. Также в Typed IR8 откройте example/studio-typed-v3-demo: «Проверить lock / состав» покажет три исходника и SHA-256, тесты 1/1. Проверка не меняет файлы.\n"
         "Это экспериментальный preview, не стабильный Genesis/DUROS. "
         "Нет Developer ID/нотаризации Apple или собственной подписи издателя Windows. "
         "Не отключайте защитные механизмы ОС.\n",
@@ -188,6 +195,25 @@ def verify_project_example(genesis,folder):
     require(result.get("profile")=="genesis-typed-project-test-v1" and result.get("status")=="passed" and result.get("passed")==2 and result.get("failed")==0 and [r["name"] for r in result["tests"]]==["test_bool","test_lazy"],"typed DPM demo actual test mismatch")
     require(prior=={p.name:p.read_bytes() for p in project.iterdir()},"typed DPM demo changed during test")
     print("Bundled typed DPM project: 2/2 actual tests passed, no file mutation.",flush=True)
+    v3=folder/"example/studio-typed-v3-demo"
+    require(v3.is_dir() and sorted(p.name for p in v3.iterdir())==sorted(["dur.project","dur.lock",*TYPED_V3_FILES]),"missing or extra typed v3 demo")
+    prior={p.name:p.read_bytes() for p in v3.iterdir()}
+    require(prior["dur.project"]==TYPED_V3_MANIFEST and all(prior[name]==data for name,data in TYPED_V3_FILES.items())
+            and prior["dur.lock"].startswith(b"DURLOCK 3\nprofile typed\n"),"typed v3 demo mismatch")
+    inventory=json.loads(run([genesis,"typed","project","inventory",v3],capture_output=True).stdout)
+    digest=lambda value: hashlib.sha256(value).hexdigest()
+    require(inventory.get("profile")=="genesis-typed-project-inventory-v1" and inventory.get("manifest_format")==3
+            and inventory.get("lock_verified") is True
+            and inventory.get("sources")==[{"file":name,"sha256":digest(data)} for name,data in TYPED_V3_FILES.items()]
+            and inventory.get("manifest_sha256")==digest(prior["dur.project"])
+            and inventory.get("lock_sha256")==digest(prior["dur.lock"])
+            and inventory.get("ir_sha256")==prior["dur.lock"].decode("ascii").splitlines()[-1].removeprefix("ir "),
+            "typed v3 inventory mismatch")
+    report=json.loads(run([genesis,"typed","project","test",v3],capture_output=True).stdout)
+    require(report.get("passed")==1 and report.get("failed")==0,"typed v3 tests mismatch")
+    require(prior=={p.name:p.read_bytes() for p in v3.iterdir()},"typed v3 inventory/test mutated project")
+    print("Bundled typed v3 project: actual locked inventory three ordered sources, test 1/1, no mutation.",flush=True)
+
 
 
 def compiler_smoke(legacy,genesis,work):
@@ -291,10 +317,10 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-ir8-spans":
+    if failure or observed!="ok:genesis-dpm-inventory":
         print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
-    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator.",flush=True)
+    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator; actual read-only typed DPM v2/v3 inventory.",flush=True)
 
 
 def smoke_zip(artifact,variant,expected):
@@ -359,6 +385,7 @@ def build(variant,legacy,genesis,commit,out):
             mac_sign(bundle,embedded)
         run([embedded[1],"project","lock",stage/"example/studio-dpm-demo"],capture_output=True)
         run([embedded[1],"typed","project","lock",stage/"example/studio-typed-demo"],capture_output=True)
+        run([embedded[1],"typed","project","lock",stage/"example/studio-typed-v3-demo"],capture_output=True)
         verify_project_example(embedded[1],stage)
         # Compare actual post-signing staged bytes (ad-hoc signing can change
         # Mach-O binaries) to those extracted from the ZIP.
@@ -373,7 +400,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","locked-typed-v3-demo-inventory"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

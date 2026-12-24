@@ -628,6 +628,9 @@ fn terminal_span(stmt: &Stmt, depth: usize) -> Result<(u32, u32), String> {
 
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
+    if super::genesis_typed_tuple::has_explicit_root(&ast) {
+        super::genesis_typed_tuple::flatten(&mut ast)?;
+    }
     // Explicit, bounded concrete scalar specialization has a separate original
     // generic admission gate. All resulting programs use the ordinary frontend.
     if ast.functions.iter().any(|f| !f.type_params.is_empty()) {

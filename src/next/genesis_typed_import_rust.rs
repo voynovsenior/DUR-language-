@@ -50,10 +50,10 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
             continue;
         } else if matches!(
             bytes.get(at..at + 2),
-            Some(b"->" | b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=")
+            Some(b"->" | b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=" | b"<<" | b">>")
         ) {
             at += 2;
-        } else if b"(){}:,;=-!+*&|^<>".contains(&ch) {
+        } else if b"(){}:,;=-!+*/%&|^<>".contains(&ch) {
             at += 1;
         } else {
             return Err(format!(
@@ -230,7 +230,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    // Rust precedence: prefix !/-, multiplicative, additive, &, ^, |,
+    // Rust precedence: prefix !/-, multiplicative, additive, shifts, &, ^, |,
     // comparison, lazy &&, lazy ||. Only terminal conditions/returns can
     // opt in to a logical tree. No bool bitwise promotion/implicit casts.
     fn has_lazy(expression: &str) -> bool {
@@ -303,10 +303,10 @@ impl<'a> Parser<'a> {
         self.require_type(&l, "int")?;
         self.require_type(&r, "int")?;
         // Rust release wraps ordinary overflow-prone arithmetic, while IR8
-        // traps. Only statically representable +/-/* expressions coincide
+        // traps. Only statically representable arithmetic expressions coincide
         // across debug, release and DUR. Bitwise signed i64 is always total.
         let known = match op {
-            "+" | "-" | "*" => {
+            "+" | "-" | "*" | "/" | "%" | "<<" | ">>" => {
                 let a = l
                     .known
                     .ok_or_else(|| self.error("dynamic Rust arithmetic refused"))?;
@@ -317,9 +317,20 @@ impl<'a> Parser<'a> {
                     match op {
                         "+" => a.checked_add(b),
                         "-" => a.checked_sub(b),
-                        _ => a.checked_mul(b),
+                        "*" => a.checked_mul(b),
+                        "/" => a.checked_div(b),
+                        "%" => a.checked_rem(b),
+                        // Rust's left shift can discard high bits without an
+                        // overflow panic even with overflow checks enabled.
+                        // The i128 intermediate is exact for every i64 and
+                        // count 0..63: require representability in i64.
+                        "<<" if (0..64).contains(&b) => i64::try_from(i128::from(a) << b).ok(),
+                        ">>" if (0..64).contains(&b) => a.checked_shr(b as u32),
+                        _ => None,
                     }
-                    .ok_or_else(|| self.error("Rust literal arithmetic exceeds i64"))?,
+                    .ok_or_else(|| {
+                        self.error("Rust literal arithmetic would trap or discard bits")
+                    })?,
                 )
             }
             "&" | "^" | "|" => l.known.zip(r.known).map(|(a, b)| match op {
@@ -340,8 +351,9 @@ impl<'a> Parser<'a> {
             0 => &["|"],
             1 => &["^"],
             2 => &["&"],
-            3 => &["+", "-"],
-            4 => &["*"],
+            3 => &["<<", ">>"],
+            4 => &["+", "-"],
+            5 => &["*", "/", "%"],
             _ => return self.prefix(depth, allow_lazy),
         };
         let mut lhs = self.binary_level(depth, allow_lazy, level + 1)?;

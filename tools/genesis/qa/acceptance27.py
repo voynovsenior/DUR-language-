@@ -294,7 +294,7 @@ def snapshot(folder):
     return {p.relative_to(folder):p.read_bytes() for p in folder.rglob('*') if p.is_file()}
 
 
-def dpm_qualify(binary,reference,root,check):
+def dpm_qualify(binary,reference,root,check,reference_supports_features=False):
     def run(*args,exe=binary,reject=False,exit_code=None):return invoke([exe,'typed',*args],root,reject=reject,exit_code=exit_code)
     def create(name,entry='main.dur',modules=('lib.dur','util.dur'),files=None):
         p=root/name;p.mkdir();(p/'dur.project').write_bytes(project_manifest(name,entry,modules))
@@ -306,7 +306,15 @@ def dpm_qualify(binary,reference,root,check):
     def refuse(p,verb):
         before=snapshot(p);run('project',verb,p,reject=True);check(snapshot(p)==before,'dpm-refusal',(p.name,verb))
     p=create('multi')
-    run('project','lock',p,exe=reference,reject=True);check(not(p/'dur.lock').exists(),'dpm-baseline','old v3 refusal')
+    if reference_supports_features:
+        # Equal project name/content at unrelated scratch locations. The prior
+        # supported DPM3 lock, build, run and test bytes must stay exact.
+        previous_root=root/'reference-v3';previous_root.mkdir();previous=previous_root/'multi';previous.mkdir()
+        for path,data in snapshot(p).items():(previous/path).write_bytes(data)
+        run('project','lock',previous,exe=reference)
+        check((previous/'dur.lock').is_file() and not(p/'dur.lock').exists(),'dpm-baseline','prior v3 accepted separate scratch project')
+    else:
+        run('project','lock',p,exe=reference,reject=True);check(not(p/'dur.lock').exists(),'dpm-baseline','old v3 refusal')
     for verb in ('check','build','run','test'):refuse(p,verb)
     # Independent canonical preimage: entry first, then sorted modules, with
     # one explicit LF between unchanged source bytes, exact old typed lower.
@@ -323,6 +331,12 @@ def dpm_qualify(binary,reference,root,check):
     check(snapshot(p)==before,'dpm-readonly','run/test no writes')
     run('project','build',p);check((p/'project.durir').read_bytes()==ir,'dpm-build','same concatenated canonical IR')
     refuse(p,'build')
+    if reference_supports_features:
+        check((previous/'dur.lock').read_bytes()==(p/'dur.lock').read_bytes(),'dpm-baseline','prior v3 lock exact')
+        for verb in ('check','run','test'):
+            check(run('project',verb,previous,exe=reference)==run('project',verb,p),'dpm-baseline','prior v3 '+verb+' bytes')
+        run('project','build',previous,exe=reference)
+        check(snapshot(previous)==snapshot(p),'dpm-baseline','prior v3 build and entire inventory exact')
     # Stale auxiliary update must invalidate all required locked actions and
     # preserve the old artifact until explicit user re-lock (scratch only).
     (p/'util.dur').write_text('int util(int x){return x+1;}\nint test_aux(){return 0;}\n',encoding='ascii')
@@ -358,9 +372,10 @@ def dpm_qualify(binary,reference,root,check):
         else:refuse(bound,'lock')
 
 
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,reference_supports_features=False,candidate_supports_static_rust=False,reference_supports_static_rust=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     if not go and not skip_reexports:raise ValueError('Go compiler required for native reexport')
+    if reference_supports_static_rust and not candidate_supports_static_rust:raise ValueError('reference static Rust requires candidate static mode')
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,category,detail):
         if not ok:raise AssertionError(f'{category}: {detail}')
@@ -389,8 +404,15 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
                 wd=root/(lang+('-mutant' if mutation else '-positive'));wd.mkdir()
                 source=mutated(original,lang) if mutation else original
                 foreign=wd/('original.c' if lang=='c' else 'original.rs');foreign.write_text(source,encoding='ascii');before=foreign.read_bytes()
-                typed('import-source',foreign,'--from',lang,exe=reference,reject=True);check(True,'baseline','prior mixed signed source rejected')
+                if reference_supports_features:
+                    previous=typed('import-source',foreign,'--from',lang,exe=reference)
+                else:
+                    typed('import-source',foreign,'--from',lang,exe=reference,reject=True);check(True,'baseline','prior mixed signed source rejected')
                 imported=wd/'imported.dur';emitted=typed('import-source',foreign,'--from',lang);typed('import-source',foreign,'--from',lang,'--out',imported)
+                if reference_supports_features:
+                    check(previous==emitted,'baseline','previous signed '+lang+' source exact')
+                    for args in [('ir',imported),('run',imported),*[('convert',imported,'--to',x) for x in ('c','rust','python','go')]]:
+                        check(typed(*args)==typed(*args,exe=reference),'baseline','previous signed '+lang+' exact '+args[0])
                 check(imported.read_bytes()==emitted and foreign.read_bytes()==before,'import','same source/output bytes')
                 typed('import-source',foreign,'--from',lang,'--out',imported,reject=True);check(imported.read_bytes()==emitted,'import','no overwrite')
                 ir=wd/'source.durir';ir.write_bytes(typed('ir',imported));check(ir.read_bytes().startswith(b'DURIR 8 i64-bool-checked\n') and typed('ir',ir)==ir.read_bytes(),'wire','canonical typed wire')
@@ -415,8 +437,29 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
             for name,body in fixtures:
                 bad=root/('bad.c' if lang=='c' else 'bad.rs')
                 source='#include <stdint.h>\n#include <stdbool.h>\n'+body+'\nint64_t main(void){return INT64_C(0);}\n' if lang=='c' else body+'\nfn main()->i64{0i64}\n'
-                bad.write_text(source,encoding='ascii');typed('import-source',bad,'--from',lang,'--out',badout,reject=True)
-                check(not badout.exists() and bad.read_text()==source,'refusal',(lang,name))
+                bad.write_text(source,encoding='ascii')
+                newly_admitted={'literal_div':2,'literal_shift':4}
+                if candidate_supports_static_rust and lang=='rust' and name in newly_admitted:
+                    current=typed('import-source',bad,'--from','rust');wd=root/('new-static-rust-'+name);wd.mkdir();src=wd/'source.dur';src.write_bytes(current)
+                    if reference_supports_static_rust:
+                        check(current==typed('import-source',bad,'--from','rust',exe=reference),'static-baseline','previous static source exact '+name)
+                        for args in [('ir',src),('run',src),*[('convert',src,'--to',x) for x in ('c','rust','python','go')]]:
+                            check(typed(*args)==typed(*args,exe=reference),'static-baseline','previous static exact '+args[0])
+                    else:
+                        typed('import-source',bad,'--from','rust',exe=reference,reject=True);check(True,'static-baseline','prior refusal '+name)
+                    ir=wd/'source.durir';ir.write_bytes(typed('ir',src));restored=wd/'restored.dur';typed('recover',ir,'--out',restored)
+                    check(structural(typed('ir',restored))==structural(ir.read_bytes()),'static-admitted','canonical recovery '+name)
+                    row=Case('f',(7,),newly_admitted[name]);native_source=wd/'native.rs'
+                    # Original historical refusal fixture intentionally has an
+                    # unused parameter. Suppress only that lint in the trusted
+                    # native driver, not the imported source or overflow checks.
+                    native_source.write_text('#![allow(unused_variables)]\n'+oldqa.native_source(source,'rust',[(row.name,row.args,row.result),('main',(),0)]),encoding='ascii')
+                    native_exe=wd/'native-run';invoke([rustc,'-C','overflow-checks=yes',native_source,'-o',native_exe],wd)
+                    native_lines=invoke([native_exe],wd).decode('ascii').splitlines()
+                    check(native_lines==[str(row.result),'0'] and all(same(vm(binary,p,row),row.result) for p in (src,ir,restored)),'static-admitted','native and three VM routes '+name)
+                else:
+                    typed('import-source',bad,'--from',lang,'--out',badout,reject=True)
+                    check(not badout.exists() and bad.read_text()==source,'refusal',(lang,name))
         # Exact safe literal range: C's promoted/unsigned and Rust's signed
         # constant arithmetic cannot be silently reinterpreted as DUR.
         for lang in ('c','rust'):
@@ -432,15 +475,15 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
                     source='fn main()->i64{'+rendered+'}\n'
                 bad=root/('bad.c' if lang=='c' else 'bad.rs');bad.write_text(source,encoding='ascii');typed('import-source',bad,'--from',lang,'--out',badout,reject=True)
                 check(not badout.exists(),'intermediate-refusal',(lang,name))
-        dpmroot=root/'dpm';dpmroot.mkdir();dpm_qualify(binary,reference,dpmroot,check)
+        dpmroot=root/'dpm';dpmroot.mkdir();dpm_qualify(binary,reference,dpmroot,check,reference_supports_features)
     return {'binary_sha256':sha(binary.read_bytes()),'reference_sha256':sha(reference.read_bytes()),
             'counts':dict(counts),'vectors_per_language':len(rows),'reexport_vectors_per_language':len(subset),'observations':observations,'proof':False}
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-signed-and-dpm3',action='store_true',help='reference admits signed C/Rust and DPM v3; compare exact bytes rather than refusal');p.add_argument('--candidate-supports-static-rust',action='store_true',help='positive-test newly admitted static Rust div/shift');p.add_argument('--reference-supports-static-rust',action='store_true',help='reference also admits static Rust; compare exact bytes instead of refusal');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_signed_and_dpm3,args.candidate_supports_static_rust,args.reference_supports_static_rust);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

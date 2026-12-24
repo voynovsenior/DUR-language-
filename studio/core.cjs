@@ -536,6 +536,68 @@ async function runProjectTests(binary, selectedRoot, profile='legacy') {
   }));
 }
 
+// DPM inventory comes only from the actual compiler's verified locked
+// snapshot. It is not a renderer filesystem crawl or a lock repair.
+const INVENTORY_LIMIT=16384;
+function validateProjectInventory(raw) {
+  const fail=()=>{throw Error('Некорректный отчёт состава DPM.');};
+  if(typeof raw!=='string'||Buffer.byteLength(raw,'utf8')>INVENTORY_LIMIT)fail();
+  let r;try{r=JSON.parse(raw);}catch{fail();}
+  if(raw!==JSON.stringify(r)+'\n'&&raw!==JSON.stringify(r)+'\r\n')fail();
+  const sha=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+  if(!exactFields(r,['profile','project','version','manifest_format','lock_verified','manifest_sha256','ir_sha256','lock_sha256','sources'])||
+     r.profile!=='genesis-typed-project-inventory-v1'||!projectName(r.project)||!versionName(r.version)||
+     ![2,3].includes(r.manifest_format)||r.lock_verified!==true||
+     !sha(r.manifest_sha256)||!sha(r.ir_sha256)||!sha(r.lock_sha256)||!Array.isArray(r.sources)||
+     (r.manifest_format===2?r.sources.length!==1:!inRange(r.sources.length,2,8)))fail();
+  let previous='';const files=new Set();
+  for(let i=0;i<r.sources.length;i++){
+    const entry=r.sources[i];
+    if(!exactFields(entry,['file','sha256'])||typeof entry.file!=='string'||!entry.file.endsWith('.dur')||
+       !projectName(entry.file.slice(0,-4))||!sha(entry.sha256)||files.has(entry.file))fail();
+    // Entry first, auxiliaries strictly sorted; entry itself need not sort
+    // earlier than the auxiliary basenames.
+    if(i>1&&entry.file<=previous)fail();
+    if(i>0)previous=entry.file;
+    files.add(entry.file);
+  }
+  return r;
+}
+async function runProjectInventory(binary,selectedRoot) {
+  const started=Date.now();
+  const failure=stderr=>({ok:false,status:'error',report:null,stderr,elapsed:Date.now()-started});
+  if(typeof binary!=='string'||!binary||typeof selectedRoot!=='string'||!path.isAbsolute(selectedRoot))
+    return failure('Сначала выбери проект и установи DUR Genesis.');
+  let executable,root;
+  try{
+    const file=path.resolve(binary),folder=path.resolve(selectedRoot);
+    const fileBefore=await fs.lstat(file,{bigint:true}),rootBefore=await fs.lstat(folder,{bigint:true});
+    if(!fileBefore.isFile()||!rootBefore.isDirectory())return failure('Нужны обычный компилятор и папка проекта.');
+    executable=await fs.realpath(file);root=await fs.realpath(folder);
+    if(root!==folder)return failure('Путь выбранного проекта изменился.');
+    const fileAfter=await fs.lstat(executable,{bigint:true}),rootAfter=await fs.lstat(root,{bigint:true});
+    if(!fileAfter.isFile()||!rootAfter.isDirectory()||fileAfter.dev!==fileBefore.dev||fileAfter.ino!==fileBefore.ino||
+       rootAfter.dev!==rootBefore.dev||rootAfter.ino!==rootBefore.ino)return failure('Путь компилятора или проекта изменился.');
+  }catch{return failure('DUR Genesis или выбранная папка недоступны.');}
+  return new Promise(resolve=>execFile(executable,['typed','project','inventory',root],{
+    cwd:path.dirname(executable),timeout:10000,maxBuffer:INVENTORY_LIMIT,windowsHide:true,encoding:'buffer',shell:false
+  },(error,stdout,stderr)=>{
+    if(error&&(error.code!==1||error.killed||error.signal))return resolve(failure('Проверка состава прервана или недоступна.'));
+    try{
+      if(stdout.length>INVENTORY_LIMIT||stderr.length>INVENTORY_LIMIT)return resolve(failure('Отчёт состава слишком большой.'));
+      const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+      const out=decoder.decode(stdout),err=decoder.decode(stderr);
+      // CLI may report a filesystem error or private absolute path. Never
+      // return raw stderr or a partial report to renderer.
+      if(error)return resolve(failure(err.includes('lock mismatch')?'Данные проекта не совпадают с dur.lock.':
+        'Не удалось подтвердить dur.lock и состав Typed DPM.'));
+      if(err!=='')return resolve(failure('Некорректный результат состава.'));
+      const report=validateProjectInventory(out);
+      return resolve({ok:true,status:'locked',report,stderr:'',elapsed:Date.now()-started});
+    }catch{return resolve(failure('Некорректный отчёт состава DPM.'));}
+  }));
+}
+
 async function indexProject(root) {
   const entries = [], skip = new Set(['node_modules','target','vendor','dist','build']);
   let truncated = false, visited = 0;
@@ -554,4 +616,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory };

@@ -1,0 +1,4 @@
+int main() {
+    Tuple<int,bool> value = (42, true);
+    if (value.1) { return value.0; } else { return 0; }
+}

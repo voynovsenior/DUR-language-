@@ -39,8 +39,8 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs",
-           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", *SENTINEL_PAYLOAD}
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs", BASE+"import/typed_static_ops.go", BASE+"import/typed_static_ops.rs",
+           *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", BASE+"typed_tuple_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -266,6 +266,12 @@ def smoke(data,target):
             foreign_i64=root/f"typed-i64-{lang}-source.dur"
             run("typed","import-source",root/BASE/"import"/f"typed_i64.{suffix}","--from",lang,"--out",foreign_i64)
             check(json.loads(run("typed","run",foreign_i64))["value"]=={"int":"42"},f"typed {lang} i64 source")
+        tuple_demo=root/BASE/"typed_tuple_demo.dur"
+        check(json.loads(run("typed","run",tuple_demo))["value"]=={"int":"42"},"typed immutable tuple main")
+        for lang,suffix in [("go","go"),("rust","rs")]:
+            static_ops=root/f"typed-static-{lang}.dur"
+            run("typed","import-source",root/BASE/"import"/f"typed_static_ops.{suffix}","--from",lang,"--out",static_ops)
+            check(json.loads(run("typed","run",static_ops))["value"]=={"int":"42"},f"typed {lang} static shift")
         typed_project=root/"typed-dpm-smoke"
         run("typed","new",typed_project)
         starter=typed_project/"main.dur"
@@ -289,6 +295,8 @@ def smoke(data,target):
         run("typed","project","check",dpm3);run("typed","project","build",dpm3)
         check(json.loads(run("typed","project","run",dpm3))["value"]=={"int":"42"} and json.loads(run("typed","run",dpm3/"project.durir"))["value"]=={"int":"42"},"typed project v3 cross-file run")
         check(json.loads(run("typed","project","test",dpm3))["passed"]==1,"typed project v3 cross-file suite")
+        inventory=json.loads(run("typed","project","inventory",dpm3))
+        check(inventory["manifest_format"]==3 and inventory["lock_verified"] and inventory["lock_sha256"]==sha(lock3) and [x["file"] for x in inventory["sources"]]==["main.dur","lib.dur"],"typed project v3 exact inventory")
         (dpm3/"lib.dur").write_bytes((dpm3/"lib.dur").read_bytes()+b"\n")
         run("typed","project","check",dpm3,code=1)
         check((dpm3/"dur.lock").read_bytes()==lock3,"typed project v3 stale lock refusal")

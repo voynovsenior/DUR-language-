@@ -197,9 +197,10 @@ GO_BAD=[
 ]
 
 
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,reference_supports_mixed_go=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,reference_supports_mixed_go=False,candidate_supports_static_go=False,reference_supports_static_go=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     if not go:raise ValueError('Go compiler required for native original source')
+    if reference_supports_static_go and not candidate_supports_static_go:raise ValueError('reference static Go requires candidate static Go mode')
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,category,detail):
         if not ok:raise AssertionError(f'{category}: {detail}')
@@ -269,10 +270,26 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,
                 finally:tr.BOOL_FNS=original_fns
             observations[wd.name]=route
         bad=root/'bad.go';dest=root/'bad.dur'
+        newly_admitted={'literal_div':2,'literal_rem':0,'literal_shl':4,'literal_shr':1}
+        staticroot=root/'new-static-go';staticroot.mkdir()
         for name,body in GO_BAD:
             source='package main\n'+body+'\nfunc main() int64 { return 0 }\n';bad.write_text(source,encoding='ascii')
-            typed('import-source',bad,'--from','go','--out',dest,reject=True)
-            check(not dest.exists() and bad.read_text()==source,'refusal',name)
+            if candidate_supports_static_go and name in newly_admitted:
+                current=typed('import-source',bad,'--from','go')
+                src=staticroot/(name+'.dur');src.write_bytes(current)
+                if reference_supports_static_go:
+                    check(current==typed('import-source',bad,'--from','go',exe=reference),'static-baseline','previous static source exact '+name)
+                    for args in [('ir',src),('run',src),*[('convert',src,'--to',x) for x in ('c','rust','python','go')]]:
+                        check(typed(*args)==typed(*args,exe=reference),'static-baseline','previous static exact '+args[0])
+                else:
+                    typed('import-source',bad,'--from','go',exe=reference,reject=True);check(True,'static-baseline','previous refusal '+name)
+                ir=staticroot/(name+'.durir');ir.write_bytes(typed('ir',src));restored=staticroot/(name+'-restored.dur');typed('recover',ir,'--out',restored)
+                check(structural(typed('ir',restored))==structural(ir.read_bytes()),'static-admitted','canonical recovery '+name)
+                case=Case('f',(7,),newly_admitted[name]);native=oldqa.native_observations(staticroot,source,'go',[(case.name,case.args,case.result)],go)
+                check(all(same(v,case.result) for v in [native[0],*(vm(binary,p,case) for p in (src,ir,restored))]),'static-admitted','actual native and three VM routes '+name)
+            else:
+                typed('import-source',bad,'--from','go','--out',dest,reject=True)
+                check(not dest.exists() and bad.read_text()==source,'refusal',name)
         # Include explicit legal Go constant intermediate overflow patterns whose
         # eventual result would fit, but which are not sound checked DUR source.
         # Rejected samples are never compiled/executed.
@@ -287,8 +304,8 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-mixed-go',action='store_true',help='reference admits mixed Go; compare exact bytes rather than refusal');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_mixed_go);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-mixed-go',action='store_true',help='reference admits mixed Go; compare exact bytes rather than refusal');p.add_argument('--candidate-supports-static-go',action='store_true',help='positive-test four newly admitted static arithmetic fixtures');p.add_argument('--reference-supports-static-go',action='store_true',help='reference also admits static operations; compare exact bytes instead of refusal');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_mixed_go,args.candidate_supports_static_go,args.reference_supports_static_go);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

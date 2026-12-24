@@ -276,14 +276,6 @@ func main() int64{return 1--2}",
         "package main
 func main() int64{return 1++2}",
         "package main
-func main() int64{return 1<<1}",
-        "package main
-func main() int64{return 4>>1}",
-        "package main
-func main() int64{return 4/2}",
-        "package main
-func main() int64{return 4%2}",
-        "package main
 func f(x int64) bool{return x}
 func main() int64{return 0}",
         "package main
@@ -318,6 +310,170 @@ func f(x int64) bool{return (x==1&&x<2)==true}
 func main() int64{return 0}",
         "package main
 func main() int64{if 1||2{return 1}else{return 0}}",
+    ] {
+        assert!(import_go(s).is_err(), "accepted {s}");
+    }
+}
+
+#[test]
+fn go_static_div_rem_signed_shift_exact_semantics() {
+    use ir::Op;
+    for (expr, want, op) in [
+        ("7/3", 2, Op::Div),
+        ("-7/3", -2, Op::Div),
+        ("7/-3", -2, Op::Div),
+        ("-7/-3", 2, Op::Div),
+        ("7%3", 1, Op::Rem),
+        ("-7%3", -1, Op::Rem),
+        ("7%-3", 1, Op::Rem),
+        ("-7%-3", -1, Op::Rem),
+        ("-9223372036854775808/1", i64::MIN, Op::Div),
+        ("-9223372036854775808%1", 0, Op::Rem),
+        ("9223372036854775807%-1", 0, Op::Rem),
+        ("-7>>1", -4, Op::Shr),
+        ("-1>>63", -1, Op::Shr),
+        ("-9223372036854775808>>63", -1, Op::Shr),
+        ("9223372036854775807>>63", 0, Op::Shr),
+        ("-1<<63", i64::MIN, Op::Shl),
+        ("0<<63", 0, Op::Shl),
+        ("-9223372036854775808<<0", i64::MIN, Op::Shl),
+        ("1<<62", 1i64 << 62, Op::Shl),
+        ("1+8/3<<2", 9, Op::Shl),
+        ("8>>1*2", 8, Op::Shr),
+        ("1<<2|3", 7, Op::Shl),
+        ("8/3&1", 0, Op::Div),
+        ("7&^2<<1", 10, Op::Shl),
+    ] {
+        let source = format!(
+            "package main
+func main() int64{{return {expr}}}"
+        );
+        let dur = import_go(&source).unwrap_or_else(|e| panic!("{expr}: {e}"));
+        let module = ir::lower(&dur).unwrap();
+        assert_eq!(ir::decode(&module.encode()).unwrap(), module);
+        assert!(
+            module.functions[0].ops.contains(&op),
+            "missing checked op {expr}"
+        );
+        assert_eq!(
+            vm::execute(&module, "main", &[], 65536, 0).unwrap().outcome,
+            vm::Outcome::Value(vm::Value::Int(want)),
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn go_static_div_rem_shift_boundary_matrix() {
+    let grid = [i64::MIN, -42, -1, 0, 1, 42, i64::MAX];
+    let evaluate = |a: i64, op: &str, b: i64, expected: Option<i64>| {
+        let source = format!(
+            "package main
+func main() int64{{return ({a}) {op} ({b})}}"
+        );
+        if let Some(want) = expected {
+            let dur = import_go(&source).unwrap_or_else(|e| panic!("{a} {op} {b}: {e}"));
+            let module = ir::lower(&dur).unwrap();
+            assert_eq!(
+                vm::execute(&module, "main", &[], 65536, 0).unwrap().outcome,
+                vm::Outcome::Value(vm::Value::Int(want)),
+                "{source}"
+            );
+        } else {
+            assert!(import_go(&source).is_err(), "admitted discrepancy {source}");
+        }
+    };
+    for a in grid {
+        for b in grid {
+            evaluate(a, "/", b, a.checked_div(b));
+            evaluate(a, "%", b, a.checked_rem(b));
+        }
+        for b in [-1, 0, 1, 31, 32, 62, 63, 64, i64::MAX] {
+            let valid = (0..64).contains(&b);
+            evaluate(
+                a,
+                "<<",
+                b,
+                if valid {
+                    i64::try_from(i128::from(a) << (b as u32)).ok()
+                } else {
+                    None
+                },
+            );
+            evaluate(a, ">>", b, if valid { Some(a >> (b as u32)) } else { None });
+        }
+    }
+}
+
+#[test]
+fn go_static_div_rem_shift_refuses_dynamic_or_discrepant_operands() {
+    for s in [
+        "package main
+func f(a int64) int64{return a/1}
+func main() int64{return 0}",
+        "package main
+func f(a int64) int64{return 1/a}
+func main() int64{return 0}",
+        "package main
+func f(a int64) int64{return a%1}
+func main() int64{return 0}",
+        "package main
+func f(a int64) int64{return 1%a}
+func main() int64{return 0}",
+        "package main
+func f(a int64) int64{return a<<0}
+func main() int64{return 0}",
+        "package main
+func f(a int64) int64{return 0<<a}
+func main() int64{return 0}",
+        "package main
+func f(a int64) int64{return a>>1}
+func main() int64{return 0}",
+        "package main
+func f(a int64) int64{return 0>>a}
+func main() int64{return 0}",
+        "package main
+func main() int64{var a int64=2;return 8/a}",
+        "package main
+func main() int64{return -9223372036854775808/(-1)}",
+        "package main
+func main() int64{return -9223372036854775808%(-1)}",
+        "package main
+func main() int64{return 0/0}",
+        "package main
+func main() int64{return 0%0}",
+        "package main
+func main() int64{return 1<<63}",
+        "package main
+func main() int64{return (1<<63)-1}",
+        "package main
+func main() int64{return -2<<63}",
+        "package main
+func main() int64{return 0<<64}",
+        "package main
+func main() int64{return -1>>64}",
+        "package main
+func main() int64{return 1>>-1}",
+        "package main
+func main() int64{return 1<<-1}",
+        "package main
+func main() int64{return 1<<true}",
+        "package main
+func main() int64{return true/1}",
+        "package main
+func main() int64{return 1%false}",
+        "package main
+func main() int64{return 1//2
+}",
+        "package main
+func main() int64{return 1/*2*/}",
+        "package main
+func main() int64{if true{return 42}else{return 1/0}}",
+        "package main
+func f() int64{return 1}
+func main() int64{return f()<<1}",
+        "package main
+func main() int64{var a int64=1;a<<=2;return a}",
     ] {
         assert!(import_go(s).is_err(), "accepted {s}");
     }

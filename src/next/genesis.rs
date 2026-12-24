@@ -2,6 +2,7 @@
 use super::ast::{Binary, Expr, Stmt, Type, Unary};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 const HEADER: &str = "DURIR 1 i64-checked";
 const HEADER2: &str = "DURIR 2 i64-checked";
@@ -408,6 +409,156 @@ fn lower_expr(
     Ok(())
 }
 
+// A continuation shares existing source subtrees, not an already expanded IR
+// tree. Re-emission may duplicate code, but each push enforces MAX_OPS.
+// Only comparisons consume actual branch depth. Logical syntax recursion is
+// separately bounded by the frontend expression limit (and explicitly here).
+enum Terminal<'a> {
+    Statement(&'a Stmt),
+    Condition {
+        expr: &'a Expr,
+        yes: Rc<Terminal<'a>>,
+        no: Rc<Terminal<'a>>,
+    },
+}
+
+fn terminal_span(terminal: &Stmt, depth: usize) -> Result<(u32, u32), String> {
+    match terminal {
+        Stmt::Return(_, range) => Ok((range.start, range.end)),
+        Stmt::If {
+            cond_range,
+            yes,
+            no,
+            ..
+        } if depth < MAX_BRANCH_DEPTH => {
+            let ([_], [b]) = (yes.as_slice(), no.as_slice()) else {
+                return Err("IR3 expected one terminal in each arm".into());
+            };
+            // Source location must not change when a logical NOT swaps the
+            // actual emitted arm order. Keep the original source else end.
+            let (_, end) = terminal_span(b, depth + 1)?;
+            Ok((cond_range.start, end))
+        }
+        Stmt::If { .. } => Err("IR4 branch-depth limit exceeded".into()),
+        _ => Err("IR3 expected terminal return or if/else".into()),
+    }
+}
+
+struct TerminalLowerer<'a> {
+    name: &'a str,
+    params: &'a [String],
+    locals: &'a [String],
+    functions: &'a [&'a str],
+    ops: &'a mut Vec<Op>,
+}
+impl TerminalLowerer<'_> {
+    fn push(&mut self, op: Op) -> Result<(), String> {
+        if self.ops.len() >= MAX_OPS {
+            return Err("IR1 function instruction limit (expanded terminal tree)".into());
+        }
+        self.ops.push(op);
+        Ok(())
+    }
+
+    fn emit(&mut self, plan: &Terminal<'_>, depth: usize) -> Result<(), String> {
+        match plan {
+            Terminal::Statement(Stmt::Return(expr, range)) => {
+                lower_expr(expr, self.params, self.locals, self.functions, self.ops).map_err(
+                    |why| {
+                        format!(
+                            "{} at bytes {}..{}: {why}",
+                            self.name, range.start, range.end
+                        )
+                    },
+                )?;
+                if depth > 0 {
+                    self.push(Op::Ret)?;
+                }
+                Ok(())
+            }
+            Terminal::Statement(Stmt::If { cond, yes, no, .. }) => {
+                let ([a], [b]) = (yes.as_slice(), no.as_slice()) else {
+                    return Err("IR3 expected one terminal in each arm".into());
+                };
+                self.condition(
+                    cond,
+                    &Rc::new(Terminal::Statement(a)),
+                    &Rc::new(Terminal::Statement(b)),
+                    depth,
+                    0,
+                )
+            }
+            Terminal::Condition { expr, yes, no } => self.condition(expr, yes, no, depth, 0),
+            _ => Err("IR3 expected terminal return or if/else".into()),
+        }
+    }
+
+    fn condition<'src>(
+        &mut self,
+        expr: &'src Expr,
+        yes: &Rc<Terminal<'src>>,
+        no: &Rc<Terminal<'src>>,
+        depth: usize,
+        syntax_depth: usize,
+    ) -> Result<(), String> {
+        if depth >= MAX_BRANCH_DEPTH {
+            return Err("IR4 branch-depth limit exceeded".into());
+        }
+        if syntax_depth > 64 {
+            return Err("Genesis logical-condition syntax depth limit exceeded".into());
+        }
+        match expr {
+            Expr::Unary(Unary::Not, inner) => {
+                self.condition(inner, no, yes, depth, syntax_depth + 1)
+            }
+            Expr::Binary(Binary::And, left, right) => {
+                // Evaluate RHS only when LHS is true; false goes straight to
+                // the shared false continuation.
+                let rhs = Rc::new(Terminal::Condition {
+                    expr: right,
+                    yes: Rc::clone(yes),
+                    no: Rc::clone(no),
+                });
+                self.condition(left, &rhs, no, depth, syntax_depth + 1)
+            }
+            Expr::Binary(Binary::Or, left, right) => {
+                // Evaluate RHS only when LHS is false.
+                let rhs = Rc::new(Terminal::Condition {
+                    expr: right,
+                    yes: Rc::clone(yes),
+                    no: Rc::clone(no),
+                });
+                self.condition(left, yes, &rhs, depth, syntax_depth + 1)
+            }
+            Expr::Binary(bin, left, right) => {
+                let cmp = match bin {
+                    Binary::Eq => Op::Eq,
+                    Binary::Ne => Op::Ne,
+                    Binary::Lt => Op::Lt,
+                    Binary::Le => Op::Le,
+                    Binary::Gt => Op::Gt,
+                    Binary::Ge => Op::Ge,
+                    _ => {
+                        return Err(
+                            "Genesis expected signed comparison leaves in terminal condition"
+                                .into(),
+                        )
+                    }
+                };
+                lower_expr(left, self.params, self.locals, self.functions, self.ops)?;
+                lower_expr(right, self.params, self.locals, self.functions, self.ops)?;
+                self.push(cmp)?;
+                let branch_pc = self.ops.len();
+                self.push(Op::BranchFalse(0))?;
+                self.emit(yes, depth + 1)?;
+                self.ops[branch_pc] = Op::BranchFalse(self.ops.len());
+                self.emit(no, depth + 1)
+            }
+            _ => Err("Genesis expected signed comparison leaves in terminal condition".into()),
+        }
+    }
+}
+
 fn lower_terminal(
     terminal: &Stmt,
     name: &str,
@@ -417,52 +568,16 @@ fn lower_terminal(
     ops: &mut Vec<Op>,
     depth: usize,
 ) -> Result<(u32, u32), String> {
-    Ok(match terminal {
-        Stmt::Return(expr, range) => {
-            lower_expr(expr, params, locals, functions, ops)
-                .map_err(|why| format!("{name} at bytes {}..{}: {why}", range.start, range.end))?;
-            if depth > 0 {
-                ops.push(Op::Ret);
-            }
-            (range.start, range.end)
-        }
-        Stmt::If {
-            cond,
-            cond_range,
-            yes,
-            no,
-        } => {
-            if depth >= MAX_BRANCH_DEPTH {
-                return Err("IR4 branch-depth limit exceeded".into());
-            }
-            let Expr::Binary(bin, left, right) = cond else {
-                return Err("IR3 expected signed comparison".into());
-            };
-            let cmp = match bin {
-                Binary::Eq => Op::Eq,
-                Binary::Ne => Op::Ne,
-                Binary::Lt => Op::Lt,
-                Binary::Le => Op::Le,
-                Binary::Gt => Op::Gt,
-                Binary::Ge => Op::Ge,
-                _ => return Err("IR3 expected signed comparison".into()),
-            };
-            let ([a], [b]) = (yes.as_slice(), no.as_slice()) else {
-                return Err("IR3 expected one terminal in each arm".into());
-            };
-            lower_expr(left, params, locals, functions, ops)?;
-            lower_expr(right, params, locals, functions, ops)?;
-            ops.push(cmp);
-            let branch_pc = ops.len();
-            ops.push(Op::BranchFalse(0));
-            lower_terminal(a, name, params, locals, functions, ops, depth + 1)?;
-            let else_pc = ops.len();
-            ops[branch_pc] = Op::BranchFalse(else_pc);
-            let (_, end) = lower_terminal(b, name, params, locals, functions, ops, depth + 1)?;
-            (cond_range.start, end)
-        }
-        _ => return Err("IR3 expected terminal return or if/else".into()),
-    })
+    let span = terminal_span(terminal, depth)?;
+    TerminalLowerer {
+        name,
+        params,
+        locals,
+        functions,
+        ops,
+    }
+    .emit(&Terminal::Statement(terminal), depth)?;
+    Ok(span)
 }
 
 pub fn lower(source: &str) -> Result<Module, String> {

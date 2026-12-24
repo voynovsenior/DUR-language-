@@ -185,16 +185,16 @@ app.whenReady().then(async()=>{
       const requireGenesis = process.env.DUR_STUDIO_REQUIRE_GENESIS === '1';
       if (requireGenesis && !hasGenesis) throw Error('Required bundled Genesis compiler missing.');
       if (hasGenesis) {
-        phase = 'exercise IR6 and IR7 Live Morph preview';
+        phase = 'exercise IR6, IR7 and logical Live Morph preview';
         await win.webContents.executeJavaScript(`(async()=>{
           const editor=document.querySelector('#source'), toggle=document.querySelector('#morphToggle');
           const target=document.querySelector('#morphTarget'), code=document.querySelector('#morphCode');
           const status=document.querySelector('#morphStatus');
           editor.value='int combine(int a,int b){return (a & b) | (a ^ b);} int main(){return combine(5,3);}';
           editor.dispatchEvent(new Event('input',{bubbles:true}));toggle.click();
-          async function expect(fragment){
+          async function expect(...fragments){
             for(let i=0;i<160;i++){
-              if(status.className==='ok'&&code.textContent.includes(fragment))return;
+              if(status.className==='ok'&&fragments.every(fragment=>code.textContent.includes(fragment)))return;
               if(status.className==='error')throw Error(status.textContent);
               await new Promise(resolve=>setTimeout(resolve,100));
             }
@@ -212,6 +212,13 @@ app.whenReady().then(async()=>{
           await expect('int64_t');
           target.value='rust';target.dispatchEvent(new Event('change',{bubbles:true}));
           await expect('fn ');
+          editor.value='int lazycheck(int x){if(x==0 || (84/x==42 && !(x==1))){return 21;}else{return 0;}} int main(){return lazycheck(0);}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));
+          await expect('lazycheck','fn ');
+          target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('lazycheck','def ');
+          target.value='c';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('lazycheck','int64_t');
           editor.value='int main(){return unknown;}';
           editor.dispatchEvent(new Event('input',{bubbles:true}));
           for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
@@ -221,7 +228,7 @@ app.whenReady().then(async()=>{
         })()`);
       }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir7' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-logical' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

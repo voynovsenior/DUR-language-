@@ -26,6 +26,7 @@ EXAMPLES = (
     ('divrem_demo.dur', 5, -32),
     ('bitwise_demo.dur', 6, 11),
     ('shift_demo.dur', 7, 22),
+    ('logical_demo.dur', 5, 42),
 )
 MIN = -(1 << 63)
 MAX = (1 << 63) - 1
@@ -183,6 +184,9 @@ def qualify(binary, examples, cc, rustc, host_dev_test=False):
             record(f'IR{ir}:recovery_structure',structural_ir(dur('ir',recovered))==structural_ir(raw))
             record(f'IR{ir}:recovered_value',value(vm(recovered),want))
 
+        for fn,x,want in [('guard',0,21),('guard',2,21),('guard',3,0),
+                          ('andguard',0,0),('andguard',2,21),('andguard',3,0)]:
+            record(f'logical:{fn}:{x}',value(vm('logical_demo.durir',fn,(x,)),want))
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))

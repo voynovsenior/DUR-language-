@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parents[2]
 BIN = "bin/dur-genesis"
 EXAMPLES = {
     "morph_demo": (1,42), "calls_demo": (2,49), "branch_demo": (3,42),
-    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11), "shift_demo": (7,22),
+    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11), "shift_demo": (7,22), "logical_demo": (5,42),
 }
 BASE = "examples/genesis/"
 SENTINEL = "tools/genesis/sentinel/"
@@ -179,6 +179,11 @@ def smoke(data,target):
                 else:
                     result_text=run(dest,exe=sys.executable)
                 check(result_text==f"{result}\n".encode(),f"native {lang} {stage}")
+        logical=root/BASE/"logical_demo.dur"
+        for fn,x,want in [("guard",0,21),("guard",2,21),("guard",3,0),
+                          ("andguard",0,0),("andguard",2,21),("andguard",3,0)]:
+            observed=json.loads(run("run",logical,"--function",fn,"--arg",str(x)))
+            check(observed["outcome"]=="returned" and observed["value"]==str(want),f"short circuit {fn}({x})")
         for lang,suffix in [("c","c"),("rust","rs")]:
             dest=root/f"recovered-{lang}.dur"
             run("import-source",root/BASE/"import"/f"square.{suffix}","--from",lang,"--out",dest)

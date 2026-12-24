@@ -142,7 +142,6 @@ fn rejects_unsupported_operators_types_and_bounds() {
         "fn main()->i64 { let x: bool = true; !x }",
         "fn main()->i64 { let x: u64 = 1u64; !x }",
         "fn main()->i64 { let x=1i64; x |= 2i64; x }",
-        "fn main()->i64 { let x=1i64; if x == 0i64 || x == 1i64 { 0i64 } else { 1i64 } }",
     ] {
         assert!(import_rust(source).is_err(), "accepted {source}");
     }

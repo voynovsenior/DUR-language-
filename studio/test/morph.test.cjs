@@ -35,6 +35,15 @@ test('real Genesis IR6 renders all three documented targets and clears rejected 
   assert.equal(repaired.ok,true,repaired.stderr);
   assert.match(repaired.stdout,/checked_mul/);
 });
+test('real Genesis short-circuit conditions render all three targets',{skip:!genesis},async()=>{
+  const text='int lazycheck(int x){if(x==0 || (84/x==42 && !(x==1))){return 21;}else{return 0;}} int main(){return lazycheck(0);}';
+  for(const [lang,marker] of [['c','int64_t'],['rust','fn '],['python','def ']]){
+    const result=await core.morphPreview(genesis,lang,text);
+    assert.equal(result.ok,true,result.stderr);
+    assert.ok(result.stdout.includes('lazycheck'));
+    assert.ok(result.stdout.includes(marker));
+  }
+});
 function schedulerFixture(){
   let serial=0,pending=0;const timers=new Map(),requests=[],shown=[];
   const scheduler=createMorphScheduler({

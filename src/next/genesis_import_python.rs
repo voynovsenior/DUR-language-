@@ -197,6 +197,83 @@ impl<'a, 'b> Expr<'a, 'b> {
         }
         Ok(lhs)
     }
+    fn boolean_group(&self) -> bool {
+        if self.peek() != "(" {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut boolean = false;
+        for word in &self.words[self.at..] {
+            match *word {
+                "(" => depth += 1,
+                ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return boolean;
+                    }
+                }
+                "==" | "!=" | "<" | "<=" | ">" | ">=" | "and" | "or" | "not" => boolean = true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn condition(&mut self, depth: usize, minimum: u8) -> R<String> {
+        if depth >= MAX_DEPTH {
+            return Err(self.error("condition nesting limit exceeded"));
+        }
+        let mut left = self.condition_atom(depth)?;
+        loop {
+            let (priority, op) = match self.peek() {
+                "or" => (1, "||"),
+                "and" => (2, "&&"),
+                _ => break,
+            };
+            if priority < minimum {
+                break;
+            }
+            self.at += 1;
+            let right = self.condition(depth + 1, priority + 1)?;
+            if left.len() + right.len() + 8 > MAX_SOURCE {
+                return Err(self.error("translated condition exceeds limit"));
+            }
+            left = format!("({left}) {op} ({right})");
+        }
+        Ok(left)
+    }
+
+    fn condition_atom(&mut self, depth: usize) -> R<String> {
+        if depth >= MAX_DEPTH {
+            return Err(self.error("condition nesting limit exceeded"));
+        }
+        // Python not binds after comparisons but before and/or.
+        if self.eat("not") {
+            let child = self.condition_atom(depth + 1)?;
+            if child.len() + 3 > MAX_SOURCE {
+                return Err(self.error("translated condition exceeds limit"));
+            }
+            return Ok(format!("!({child})"));
+        }
+        if self.boolean_group() {
+            self.need("(")?;
+            let child = self.condition(depth + 1, 1)?;
+            self.need(")")?;
+            return Ok(format!("({child})"));
+        }
+        let left = self.bitwise(depth, 1)?;
+        let cmp = self.peek();
+        if !matches!(cmp, "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            return Err(self.error("condition requires one i64 comparison"));
+        }
+        self.at += 1;
+        let right = self.bitwise(depth, 1)?;
+        if left.len() + right.len() + 4 > MAX_SOURCE {
+            return Err(self.error("translated condition exceeds limit"));
+        }
+        Ok(format!("{left} {cmp} {right}"))
+    }
+
     fn prefix(&mut self, depth: usize) -> R<String> {
         if depth >= MAX_DEPTH {
             return Err(self.error("expression nesting limit exceeded"));
@@ -291,16 +368,10 @@ impl<'a> Parser<'a> {
             if depth >= 16 {
                 return Err(e.error("branch depth exceeds 16"));
             }
-            let left = e.bitwise(0, 1)?;
-            let cmp = e.peek();
-            if !matches!(cmp, "==" | "!=" | "<" | "<=" | ">" | ">=") {
-                return Err(e.error("if condition must be one i64 comparison"));
-            }
-            e.at += 1;
-            let right = e.bitwise(0, 1)?;
+            let condition = e.condition(0, 1)?;
             e.need(":")?;
             e.end()?;
-            append(&mut self.out, &format!("if ({left} {cmp} {right}) {{\n"))?;
+            append(&mut self.out, &format!("if ({condition}) {{\n"))?;
             self.at += 1;
             self.terminal(indent + 4, depth + 1, scope)?;
             let mut other = Expr::new(self.line(indent)?, scope, &self.functions);

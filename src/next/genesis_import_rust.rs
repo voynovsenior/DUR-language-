@@ -51,7 +51,7 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
             continue;
         } else if matches!(
             bytes.get(at..at + 2),
-            Some(b"->" | b"==" | b"!=" | b"<=" | b">=")
+            Some(b"->" | b"==" | b"!=" | b"<=" | b">=" | b"&&" | b"||")
         ) {
             at += 2;
         } else if b"(){}:,.;=<>-&|^!".contains(&ch) {
@@ -274,6 +274,96 @@ impl<'a> Parser<'a> {
         Ok(expr)
     }
 
+    // Distinguish an integer parenthesized expression from a boolean
+    // group without speculative parsing or accepting bool as an i64 value.
+    // Comparisons/logical tokens are never legal inside admitted integer
+    // arguments, so their presence in this matched group selects the
+    // conditional parser. Malformed/unbalanced groups still fail in parsing.
+    fn boolean_group(&self, at: usize) -> bool {
+        if self.tokens.get(at).map(|t| t.text) != Some("(") {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut boolean = false;
+        for token in &self.tokens[at..] {
+            match token.text {
+                "(" => depth += 1,
+                ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return boolean;
+                    }
+                }
+                "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => boolean = true,
+                "" => break,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn condition(&mut self, depth: usize, minimum: u8) -> R<String> {
+        if depth >= MAX_NESTING {
+            return Err(self.error("condition nesting limit exceeded"));
+        }
+        let mut left = self.condition_atom(depth)?;
+        loop {
+            let op = self.peek();
+            let priority = match op {
+                "||" => 1,
+                "&&" => 2,
+                _ => break,
+            };
+            if priority < minimum {
+                break;
+            }
+            self.at += 1;
+            let right = self.condition(depth + 1, priority + 1)?;
+            if left.len() + right.len() + 8 > MAX_SOURCE {
+                return Err(self.error("translated condition exceeds limit"));
+            }
+            left = format!("({left}) {op} ({right})");
+        }
+        Ok(left)
+    }
+
+    fn condition_atom(&mut self, depth: usize) -> R<String> {
+        if depth >= MAX_NESTING {
+            return Err(self.error("condition nesting limit exceeded"));
+        }
+        let mut group_at = self.at;
+        while self.tokens.get(group_at).map(|t| t.text) == Some("!") {
+            group_at += 1;
+        }
+        if group_at != self.at && self.boolean_group(group_at) {
+            // Rust ! applied to a bool group is logical; !x on an i64 is
+            // still ordinary bitwise not in the existing integer parser.
+            self.at += 1;
+            let child = self.condition_atom(depth + 1)?;
+            if child.len() + 3 > MAX_SOURCE {
+                return Err(self.error("translated condition exceeds limit"));
+            }
+            return Ok(format!("!({child})"));
+        }
+        if self.boolean_group(self.at) {
+            self.need("(")?;
+            let child = self.condition(depth + 1, 1)?;
+            self.need(")")?;
+            return Ok(format!("({child})"));
+        }
+        let left = self.bitwise(depth, 1)?;
+        let cmp = self.peek();
+        if !matches!(cmp, "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            return Err(self.error("condition requires an i64 comparison"));
+        }
+        self.at += 1;
+        let right = self.bitwise(depth, 1)?;
+        if left.len() + right.len() + 4 > MAX_SOURCE {
+            return Err(self.error("translated condition exceeds limit"));
+        }
+        Ok(format!("{left} {cmp} {right}"))
+    }
+
     fn result_expr(&mut self) -> R<String> {
         let explicit = self.eat("return");
         let value = self.expression(0)?;
@@ -289,15 +379,9 @@ impl<'a> Parser<'a> {
             if depth >= 16 {
                 return Err(self.error("branch depth exceeds 16"));
             }
-            let left = self.expression(0)?;
-            let cmp = self.peek();
-            if !matches!(cmp, "==" | "!=" | "<" | "<=" | ">" | ">=") {
-                return Err(self.error("if condition must be an i64 comparison"));
-            }
-            self.at += 1;
-            let right = self.expression(0)?;
+            let condition = self.condition(0, 1)?;
             self.need("{")?;
-            out.push_str(&format!("{indent}if ({left} {cmp} {right}) {{\n"));
+            out.push_str(&format!("{indent}if ({condition}) {{\n"));
             self.terminal(out, depth + 1)?;
             self.need("}")?;
             self.need("else")?;

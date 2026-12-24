@@ -259,3 +259,39 @@ When LLVM tools or a supported native host are absent, pass
 contains seven, not eight execution paths. Neither this limited test nor the
 default finite corpus is a formal proof or machine certification. IR1–6
 preservation is covered by the separate existing regression suites.
+
+## Terminal short-circuit conditions: existing IR4–7 wire
+
+    python3 tools/genesis/test_trinity_short_circuit.py
+    python3 tools/genesis/trinity_short_circuit.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --report short-circuit.json
+    python3 tools/genesis/trinity_short_circuit.py --dur target/debug/dur-genesis --llvm-bin /path/to/llvm/bin --negative-control --report short-circuit-mutant.json
+
+The independent source semantic oracle evaluates only selected comparisons:
+`&&`, `||` and `!` themselves have no fuel charge. Each evaluated comparison
+charges operand evaluation in order, one comparison and one terminal branch;
+the chosen return charges its expression and terminal return. A function
+without branches has the existing implicit return. Direct calls and immutable
+locals also count their existing operations. Fourteen two-argument functions
+over eleven signed edge inputs yield 1,694 function/input vectors. Expected
+results include 1,484 values, 82 invalid shift, 67 overflow and 61 zero-divisor
+traps. Short-circuit skips trap-prone calls, division and shifts; evaluated
+operands preserve their first-error order.
+
+Eight default paths are reference VM, actual C/Rust/Python exports, linked
+LLVM host object and VM after recovery/canonical C/Rust imports. All four VM
+routes independently compare full fuel totals. Nine targeted VM probes compare
+trace operation families and exact budget, one-short budget, and truncated
+trace prefix. Structural re-lowering compares three recovered/imported wires
+apart from spans. A separately handwritten ordinary terminal tree must match
+the pure logical source's canonical IR4 structure; mixed arithmetic fixtures
+remain IR7. No IR8 wire feature is assumed or required.
+
+The negative control changes one OR condition into AND; selected truth,
+returned values and division/overflow traps must match the independent altered
+oracle on every input, including exactly 84 deviating vectors per route.
+Native arithmetic failures collapse to a single status; VM retains distinct
+trap kinds. The LLVM ABI checks no output store on failure. Use
+`--without-llvm` only for an explicitly limited run on a host without the LLVM
+tools; the report marks that path absent. This is finite differential coverage
+on trusted generated fixtures, not a proof of arbitrary programs or machine
+certification.

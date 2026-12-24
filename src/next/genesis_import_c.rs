@@ -87,22 +87,19 @@ fn lex(mut source: &str) -> R<Vec<Token<'_>>> {
         } else {
             let tail = &source[i..];
             if [
-                "++", "--", "->", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=",
-                "^=",
+                "++", "--", "->", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
             ]
             .iter()
             .any(|op| tail.starts_with(op))
             {
-                return Err(
-                    "C importer rejects mutation, pointer, logical and shift syntax".into(),
-                );
+                return Err("C importer rejects mutation, pointer and shift syntax".into());
             }
-            if ["==", "!=", "<=", ">="]
+            if ["==", "!=", "<=", ">=", "&&", "||"]
                 .iter()
                 .any(|op| tail.starts_with(op))
             {
                 i += 2;
-            } else if b"(){};,+-*/%<>=&|^~".contains(&c) {
+            } else if b"(){};,+-*/%<>=&|^~!".contains(&c) {
                 i += 1;
             } else {
                 return Err(format!("unsupported C character at byte {start}"));
@@ -306,6 +303,13 @@ impl<'a> Parser<'a> {
                     Ok(Expr::leaf(s.into()))
                 }
             }
+            Token::Sym("!") => {
+                let inner = self.primary(nesting + 1)?;
+                if !inner.boolean {
+                    return Err("C import logical not requires a comparison condition".into());
+                }
+                Expr::bounded(format!("(!({}))", inner.text), true, inner.depth + 1)
+            }
             Token::Sym("~") => {
                 let inner = self.primary(nesting + 1)?.integer()?;
                 let mut result =
@@ -341,20 +345,31 @@ impl<'a> Parser<'a> {
         let mut left = self.primary(nesting)?;
         while let Token::Sym(op) = self.peek() {
             let prec = match op {
-                "|" => 1,
-                "^" => 2,
-                "&" => 3,
-                "==" | "!=" => 4,
-                "<" | "<=" | ">" | ">=" => 5,
-                "+" | "-" => 6,
-                "*" | "/" | "%" => 7,
+                "||" => 1,
+                "&&" => 2,
+                "|" => 3,
+                "^" => 4,
+                "&" => 5,
+                "==" | "!=" => 6,
+                "<" | "<=" | ">" | ">=" => 7,
+                "+" | "-" => 8,
+                "*" | "/" | "%" => 9,
                 _ => break,
             };
             if prec < min_prec {
                 break;
             }
             self.take();
-            let right = self.expr(prec + 1, nesting + 1)?.integer()?;
+            let right = self.expr(prec + 1, nesting + 1)?;
+            if matches!(op, "&&" | "||") {
+                if !left.boolean || !right.boolean {
+                    return Err("C import logical operators require comparison conditions".into());
+                }
+                let depth = left.depth.max(right.depth) + 1;
+                left = Expr::bounded(format!("({} {op} {})", left.text, right.text), true, depth)?;
+                continue;
+            }
+            let right = right.integer()?;
             left = left.integer()?;
             let depth = left.depth.max(right.depth) + 1;
             let small = match (left.small, right.small, op) {
@@ -407,7 +422,7 @@ impl<'a> Parser<'a> {
             self.expect(Token::Sym("("))?;
             let cond = self.expr(1, 0)?;
             if !cond.boolean {
-                return Err("C import if requires signed comparison".into());
+                return Err("C import if requires signed comparison condition".into());
             }
             self.expect(Token::Sym(")"))?;
             self.expect(Token::Sym("{"))?;

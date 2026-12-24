@@ -1,0 +1,35 @@
+module vector_wire_checks scoped;
+import vector_wire;
+
+int main() {
+    IntVec empty = vec_new();
+    IntVec values = vec_push(vec_push(empty,42),-1);
+    // Exact byte fixture independent of decode.
+    Bytes expected = bytes_from_hex("4456493102000000000000002a00000000000000ffffffffffffffff");
+    match (vector_wire.encode(values)) {
+        Result::Ok(encoded) => { if (!bytes_eq(encoded,expected)) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match (vector_wire.decode(expected)) {
+        Result::Ok(decoded) => {
+            if (vec_len(decoded) != 2 || vec_get(decoded,0) != 42 || vec_get(decoded,1) != -1) { return 2; }
+        },
+        Result::Err(code) => { return code; }
+    }
+    match (vector_wire.decode(bytes_concat(expected,bytes_from_hex("00")))) {
+        Result::Ok(decoded) => { return 3; },
+        Result::Err(code) => { if (code != 40) { return 4; } }
+    }
+    match (vector_wire.decode(bytes_from_hex("44564931ffffffffffffffff"))) {
+        Result::Ok(decoded) => { return 5; },
+        Result::Err(code) => { if (code != 40) { return 6; } }
+    }
+    mut IntVec oversized = empty;
+    for (int i in 0..65) { oversized = vec_push(oversized,i); }
+    match (vector_wire.encode(oversized)) {
+        Result::Ok(encoded) => { return 7; },
+        Result::Err(code) => { if (code != 40) { return 8; } }
+    }
+    if (vec_len(values) != 2 || vec_get(values,0) != 42 || vec_get(values,1) != -1) { return 9; }
+    return 42;
+}

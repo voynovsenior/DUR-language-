@@ -50,7 +50,7 @@ BAD=[
  'def f() -> int:\n    x: int = 1\n    x = True\n    return x',
  'def f() -> int:\n    x: int = 1\n    if True:\n        x = 42\n    else:\n        x = 0\n    return x',
 ]
-def qualify(binary,reference,rustc,go,cc,reference_supports_mutable_python=False):
+def qualify(binary,reference,rustc,go,cc,reference_supports_mutable_python=False,candidate_supports_python_joins=False,reference_supports_python_joins=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True);stats={}
     rows,bad=corpus()
     def compare(key,values,original,expected):
@@ -101,11 +101,20 @@ def main() -> int:
         for x,y,op in bad:
             text=source([('f',x,y,op,0,op,0)]);badfile.write_text(text);typed('import-source',badfile,'--from','python','--out',dest,reject=True);assert badfile.read_text()==text and not dest.exists()
         for text in BAD:
-            badfile.write_text(text+'\n\ndef main() -> int:\n    return 0\n');typed('import-source',badfile,'--from','python','--out',dest,reject=True);assert not dest.exists()
-    return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'observations':stats,'refusals':len(bad)+len(BAD),'proof':False}
+            full=text+'\n\ndef main() -> int:\n    return 0\n';badfile.write_text(full)
+            if candidate_supports_python_joins and text==BAD[-1]:
+                wd=root/'admitted-join';wd.mkdir();current=typed('import-source',badfile,'--from','python');out=wd/'source.dur';out.write_bytes(current);ir=wd/'wire.durir';ir.write_bytes(typed('ir',out));rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert typed('ir',ir)==ir.read_bytes() and a.structural(typed('ir',rec))==a.structural(ir.read_bytes())
+                if reference_supports_python_joins:assert typed('import-source',badfile,'--from','python',exe=reference)==current and typed('ir',out,exe=reference)==ir.read_bytes()
+                else:typed('import-source',badfile,'--from','python',exe=reference,reject=True)
+                row=a.Case('f',(),42)
+                compare('admitted-join-original',pyqa.native_observations(wd,full,'python',[('f',(),42)],go),[42],[42])
+                for label,file in [('source',out),('wire',ir),('recovered',rec)]:compare('admitted-join-'+label,[a.value(a.vm(binary,file,row))],[42],[42])
+                for target in ('c','rust','go','python'):compare('admitted-join-native-'+target,tr.native_results(binary,ir,[row],target,cc,rustc,go),[42],[42])
+            else:typed('import-source',badfile,'--from','python','--out',dest,reject=True);assert not dest.exists()
+    return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'observations':stats,'refusals':len(bad)+len(BAD)-int(candidate_supports_python_joins),'proof':False}
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-mutable-python',action='store_true');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_mutable_python);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-mutable-python',action='store_true');p.add_argument('--candidate-supports-python-joins',action='store_true');p.add_argument('--reference-supports-python-joins',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_mutable_python,x.candidate_supports_python_joins,x.reference_supports_python_joins);x.report.write_text(json.dumps(res,indent=2)+'\n')

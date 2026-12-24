@@ -890,6 +890,27 @@ async function smokePinnedPackage(){
     for(const f of fixtures)if(await snap(f.root)!==f.before)throw Error('Package run modified fixture');
   }finally{smokePackageSelections=null;packageSelection=null;packageEpoch++;await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeEditorIndent(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const editor=document.querySelector('#source');
+    const before=${JSON.stringify('int main(){\n// 🌌\nreturn 42;\n}')},after=${JSON.stringify('int main(){\n    // 🌌\n    return 42;\n}')};
+    editor.value=before;editor.dispatchEvent(new Event('input',{bubbles:true}));editor.focus();
+    const a=before.indexOf('//'),b=before.lastIndexOf('}');editor.setSelectionRange(a,b,'backward');
+    const key=shift=>editor.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:shift,bubbles:true,cancelable:true}));
+    key(false);
+    if(editor.value!==after||editor.selectionStart!==a||editor.selectionEnd!==b+8||editor.selectionDirection!=='backward')
+      throw Error('Indent multiline selection mismatch');
+    key(true);
+    if(editor.value!==before||editor.selectionStart!==a||editor.selectionEnd!==b||editor.selectionDirection!=='backward')
+      throw Error('Unindent multiline selection mismatch');
+    if(!document.execCommand('undo')||editor.value!==after)throw Error('Undo did not restore one indentation transaction');
+    if(!document.execCommand('undo')||editor.value!==before)throw Error('Undo did not restore original selection text');
+    editor.setSelectionRange(a,a);key(false);
+    if(editor.value!==before.slice(0,a)+'    '+before.slice(a)||editor.selectionStart!==a+4)throw Error('Single caret indent mismatch');
+    key(true);if(editor.value!==before||editor.selectionStart!==a)throw Error('Single caret unindent mismatch');
+    editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
+  })()`);
+}
 async function smokeBracketNav(){
   await win.webContents.executeJavaScript(`(async()=>{
     const by=id=>document.getElementById(id),editor=by('source'),status=by('bracketStatus'),button=by('bracketNav');
@@ -1471,9 +1492,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-bracket' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-indent' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

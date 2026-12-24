@@ -1,0 +1,44 @@
+module vector_wire_demo scoped;
+import vector_wire;
+
+// Independent adapter format: mode byte, then count byte + raw i64 for
+// encoder, or DVI1 bytes for decoder. No caller-supplied path.
+pure Result<string,int> calculate(Bytes data) {
+    if (bytes_len(data) < 1 || bytes_len(data) > 525) { return Result<string,int>::Err(40); }
+    int mode = bytes_get(data,0);
+    if (mode == 1) {
+        if (bytes_len(data) < 2) { return Result<string,int>::Err(40); }
+        int count = bytes_get(data,1);
+        if (count > 65 || bytes_len(data) != 2 + count * 8) { return Result<string,int>::Err(40); }
+        mut IntVec values = vec_new();
+        for (int i in 0..count) {
+            int at = 2 + i * 8;
+            values = vec_push(values,i64_from_le(bytes_slice(data,at,at+8)));
+        }
+        Bytes encoded = vector_wire.encode(values)?;
+        return Result<string,int>::Ok(text_concat("OK ",bytes_to_hex(encoded)));
+    }
+    if (mode == 2) {
+        IntVec values = vector_wire.decode(bytes_slice(data,1,bytes_len(data)))?;
+        mut string out = text_concat("OK ",int_to_decimal_text(vec_len(values)));
+        for (int i in 0..vec_len(values)) {
+            out = text_concat(text_concat(out," "),int_to_decimal_text(vec_get(values,i)));
+        }
+        return Result<string,int>::Ok(out);
+    }
+    return Result<string,int>::Err(42);
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded = storage_read_with(cap,"vector.dvi");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data = bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

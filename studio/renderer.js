@@ -162,7 +162,7 @@
   $('#clear').onclick=()=>consoleBox.replaceChildren();
   source.addEventListener('input',()=>{active.text=source.value;bracketNav.clear();goto.invalidate();finder.refresh();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();diagnostic.refresh();});
   source.addEventListener('scroll',syncScroll);document.addEventListener('selectionchange',position);
-  source.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();document.execCommand('insertText',false,'    ');}});
+  window.bindEditorIndent({source,doc:document});
   document.addEventListener('keydown',guard(async e=>{
     if(e.key==='F5'){e.preventDefault();await command('run');return;} if(!(e.ctrlKey||e.metaKey)||e.altKey)return;
     const k=e.code;if(k==='KeyS'){e.preventDefault();await save();}

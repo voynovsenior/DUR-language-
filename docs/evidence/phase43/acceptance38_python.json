@@ -1,0 +1,176 @@
+{
+  "binary_sha256": "98ebd9c267fe6275e6a0bab537df4658c5e7b9747204bf9335b2e9fc52fa3bc3",
+  "reference_sha256": "e5f7f1d1bc92c0873918d41089b290e8ec1a5e9b8222985b76b63a9b57280ac7",
+  "observations": {
+    "False-original": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-source": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-wire": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-recovered": {
+      "tested": 610,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-c": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-rust": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-go": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-python": {
+      "tested": 36,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "True-original": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-source": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-wire": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-recovered": {
+      "tested": 610,
+      "mismatches": 245,
+      "expected_mismatches": 245,
+      "unexpected": []
+    },
+    "True-native-c": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "True-native-rust": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "True-native-go": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "True-native-python": {
+      "tested": 36,
+      "mismatches": 10,
+      "expected_mismatches": 10,
+      "unexpected": []
+    },
+    "chain-original": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "chain-source": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "chain-wire": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "chain-recovered": {
+      "tested": 82,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-original": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-source": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-wire": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-recovered": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-native-c": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-native-rust": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-native-go": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "admitted-join-native-python": {
+      "tested": 1,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    }
+  },
+  "refusals": 224,
+  "proof": false
+}

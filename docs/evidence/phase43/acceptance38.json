@@ -1,0 +1,102 @@
+{
+  "binary_sha256": "98ebd9c267fe6275e6a0bab537df4658c5e7b9747204bf9335b2e9fc52fa3bc3",
+  "reference_sha256": "e5f7f1d1bc92c0873918d41089b290e8ec1a5e9b8222985b76b63a9b57280ac7",
+  "counts": {
+    "exact-prior-payload": 36,
+    "exact-prior-fieldless": 6,
+    "prior-dynamic-wire": 6,
+    "recovery": 6,
+    "calls-exact-order": 3708,
+    "trace": 12,
+    "refusal": 13,
+    "max-slot-positive": 1,
+    "first-fault": 4
+  },
+  "observations": {
+    "False-source": {
+      "tested": 618,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-wire": {
+      "tested": 618,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-recovered": {
+      "tested": 618,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-c": {
+      "tested": 48,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-rust": {
+      "tested": 48,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-go": {
+      "tested": 48,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-native-python": {
+      "tested": 48,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "True-source": {
+      "tested": 618,
+      "mismatches": 55,
+      "expected_mismatches": 55,
+      "unexpected": []
+    },
+    "True-wire": {
+      "tested": 618,
+      "mismatches": 55,
+      "expected_mismatches": 55,
+      "unexpected": []
+    },
+    "True-recovered": {
+      "tested": 618,
+      "mismatches": 55,
+      "expected_mismatches": 55,
+      "unexpected": []
+    },
+    "True-native-c": {
+      "tested": 48,
+      "mismatches": 3,
+      "expected_mismatches": 3,
+      "unexpected": []
+    },
+    "True-native-rust": {
+      "tested": 48,
+      "mismatches": 3,
+      "expected_mismatches": 3,
+      "unexpected": []
+    },
+    "True-native-go": {
+      "tested": 48,
+      "mismatches": 3,
+      "expected_mismatches": 3,
+      "unexpected": []
+    },
+    "True-native-python": {
+      "tested": 48,
+      "mismatches": 3,
+      "expected_mismatches": 3,
+      "unexpected": []
+    }
+  },
+  "proof": false
+}

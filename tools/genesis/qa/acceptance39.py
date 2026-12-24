@@ -64,7 +64,7 @@ def native(root,txt,rows,cc,opt):
     a.invoke([cc,'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fno-sanitize-recover=all',f'-{opt}',path,'-o',exe],root)
     lines=a.invoke([exe],root).decode('ascii').splitlines();assert len(lines)==len(rows)
     return [(v=='true') if type(r.result) is bool and v in ('true','false') else int(v) for r,v in zip(rows,lines)]
-def qualify(binary,reference,rustc,go,cc):
+def qualify(binary,reference,rustc,go,cc,reference_supports_mutable_c=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True);stats={};counts={}
     def count(k):counts[k]=counts.get(k,0)+1
     rows,bad=corpus()
@@ -88,8 +88,9 @@ def qualify(binary,reference,rustc,go,cc):
         for mut in (False,True):
             for i,batch in enumerate([rows[j:j+100] for j in range(0,len(rows),100)]):
                 wd=root/f'batch-{mut}-{i}';wd.mkdir();p=wd/'original.c';text=source(batch,mut);p.write_text(text)
-                typed('import-source',p,'--from','c',exe=reference,reject=True);count('prior-mutation-refusal')
+                if not reference_supports_mutable_c:typed('import-source',p,'--from','c',exe=reference,reject=True);count('prior-mutation-refusal')
                 out=wd/'source.dur';out.write_bytes(typed('import-source',p,'--from','c'));ir=wd/'wire.durir';ir.write_bytes(typed('ir',out));assert typed('ir',ir)==ir.read_bytes()
+                if reference_supports_mutable_c:assert typed('import-source',p,'--from','c',exe=reference)==out.read_bytes() and typed('ir',out,exe=reference)==ir.read_bytes();count('prior-mutable-source-wire')
                 rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(ir.read_bytes());count('recovery')
                 orig=[r[4] for r in batch];expect=[r[6] if mut else r[4] for r in batch];cases=[a.Case(r[0],(),v) for r,v in zip(batch,expect)]
                 for opt in ('O0','O2'):compare(f'{mut}-original-{opt}',native(wd,text,cases,cc,opt),orig,expect)
@@ -103,6 +104,7 @@ bool flip(bool a){bool x=a;x=!x;return x;}
 int64_t main(void){return f(INT64_C(0),INT64_C(0));}
 '''
         wd=root/'chain';wd.mkdir();p=wd/'original.c';p.write_text(chain);out=wd/'source.dur';out.write_bytes(typed('import-source',p,'--from','c'));ir=wd/'wire.durir';ir.write_bytes(typed('ir',out));rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(ir.read_bytes())
+        if reference_supports_mutable_c:assert typed('import-source',p,'--from','c',exe=reference)==out.read_bytes() and typed('ir',out,exe=reference)==ir.read_bytes();count('prior-mutable-chain-source-wire')
         cases=[a.Case('f',(x,y),42^(x^y)) for x,y in itertools.product(EDGES,repeat=2)]+[a.Case('flip',(False,),True),a.Case('flip',(True,),False),a.Case('main',(),42)]
         exp=[r.result for r in cases]
         for opt in ('O0','O2'):compare('chain-original-'+opt,native(wd,chain,cases,cc,opt),exp,exp)
@@ -117,5 +119,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');x=p.parse_args()
-    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc);x.report.write_text(json.dumps(res,indent=2)+'\n')
+    p.add_argument('--cc',default='cc');p.add_argument('--reference-supports-mutable-c',action='store_true');x=p.parse_args()
+    res=qualify(x.dur,x.reference,x.rustc,x.go,x.cc,x.reference_supports_mutable_c);x.report.write_text(json.dumps(res,indent=2)+'\n')

@@ -542,3 +542,9 @@ Exact original Phase40 compiler unchanged by CI-only correction; new parent `429
 Parent `5164a389bc9ee5b5a00cb2c36ae2f5486da9cc9e`. Cloud reset restored exact source archives, pinned toolchains and all evidence; exact rebuilt Genesis SHA `e5f7f1d1bc92c0873918d41089b290e8ec1a5e9b8222985b76b63a9b57280ac7`. Six agents + root. Fresh independent 8,567 positives, 2,506 intended mutant differences, no unexpected, prior canonical bytes exact. Additional C harness 330/256 vectors with actual C11 UBSan, 1,758 VM +1,172 native original +168 exports, no unexpected. Native DUR math 2,470+3 and constant bytecode 1,277. Sentinel191/191, 131,584 actual native Bool ABI calls on narrow x64 profile; Studio129/129+5 and actual bundled GUI. Linux preview226 and unit26. No Stable or general native-code certificate claim. [Evidence](docs/GENESIS-PHASE42-EVIDENCE.md).
 
 Fresh compiler suite: 274 focused Rust +2 library +10 external native checks, strict Clippy, no failures.
+
+## Phase 43 — conditional Python, unified Sentinel report, DVI1, bindings and Studio indent
+
+Exact parent `fe367e974bbfc394468fc05e35c8bf9e05b36035`, exact Genesis SHA `98ebd9c267fe6275e6a0bab537df4658c5e7b9747204bf9335b2e9fc52fa3bc3`. Six agents + root. Independent 9,647 positives/2,938 intended negative-control changes, no unexpected. Additional Python native/VM/reexport 2,240 actual observations, 128 expected mutated vectors. DVI1 868+3 native and prior math 2,470+3, native binding 918+10. Sentinel 199/199 real pinned solver/LLVM; scopes separated and no certificate. Studio132/132+5 actual bundled GUI. [Evidence](docs/GENESIS-PHASE43-EVIDENCE.md) and [measured checked i64 benchmark](docs/benchmarks/GENESIS-PHASE43-CHECKED-LINUX-X64.json). Experimental, release gates pending.
+
+Exact compiler tests: 275 focused Rust +2 library +11 external native, strict Clippy, no failures; preview226.

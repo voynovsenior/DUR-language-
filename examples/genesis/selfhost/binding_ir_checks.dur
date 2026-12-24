@@ -1,0 +1,19 @@
+module binding_ir_checks scoped;
+import binding_ir;
+pure IntVec pair(IntVec v,int op,int arg) { return vec_push(vec_push(v,op),arg); }
+int main() {
+    IntVec empty=vec_new();
+    IntVec push=pair(empty,1,1);
+    IntVec ret=pair(push,7,0);
+    if (!text_eq(binding_ir.inspect(empty),"ERR IR length")) { return 1; }
+    if (!text_eq(binding_ir.inspect(pair(pair(empty,1,-1),7,0)),"ERR IR literal")) { return 2; }
+    if (!text_eq(binding_ir.inspect(pair(pair(empty,5,0),7,0)),"ERR IR load")) { return 3; }
+    if (!text_eq(binding_ir.inspect(pair(pair(push,6,1),7,0)),"ERR IR bind")) { return 4; }
+    if (!text_eq(binding_ir.inspect(pair(pair(push,2,0),7,0)),"ERR IR arithmetic")) { return 5; }
+    if (!text_eq(binding_ir.inspect(pair(pair(push,1,2),7,0)),"ERR IR return")) { return 6; }
+    if (!text_eq(binding_ir.inspect(pair(ret,1,2)),"ERR IR return")) { return 7; }
+    if (!text_eq(binding_ir.inspect(pair(pair(empty,1,1),1,2)),"ERR IR return")) { return 8; }
+    if (!text_eq(binding_ir.inspect(pair(pair(empty,9,0),7,0)),"ERR IR opcode")) { return 9; }
+    if (!text_eq(binding_ir.inspect(ret),"BIND-IR-v1 i64\nPUSH_I64 1\nRETURN_I64\nRESULT 1")) { return 10; }
+    return 0;
+}

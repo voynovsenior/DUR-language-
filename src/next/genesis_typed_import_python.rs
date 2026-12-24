@@ -11,6 +11,8 @@
 //! i64 witnesses are updated or forgotten, and only assigned roots are
 //! emitted mutable. Compound floor division/remainder requires semantic
 //! agreement with IR8, just as a binary expression does.
+//! Bounded nonterminal root if/else writes use independent pre-branch
+//! witnesses and retain only equal known i64 facts in the continuation.
 //! Explicit immutable root tuple literals and scalar literal-index projections
 //! are admitted with the same bounded shape as Genesis tuple flattening.
 use super::genesis_typed::{lower, ScalarType};
@@ -161,6 +163,7 @@ struct ScalarBinding {
     ty: ScalarType,
     known: Option<i64>,
 }
+#[derive(Clone)]
 enum Binding {
     Scalar(ScalarBinding),
     Tuple(BTreeMap<Vec<usize>, ScalarBinding>),
@@ -742,6 +745,135 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
+    fn is_assignment(&self, at: usize, indent: usize) -> bool {
+        self.lines.get(at).is_some_and(|line| {
+            line.indent == indent
+                && line.words.first().is_some_and(|n| name_ok(n))
+                && line.words.get(1).is_some_and(|op| {
+                    matches!(
+                        *op,
+                        "=" | "+="
+                            | "-="
+                            | "*="
+                            | "//="
+                            | "%="
+                            | "&="
+                            | "|="
+                            | "^="
+                            | "<<="
+                            | ">>="
+                    )
+                })
+        })
+    }
+
+    fn assignment(
+        &mut self,
+        indent: usize,
+        scope: &mut BTreeMap<&'a str, Binding>,
+        scalar_roots: &BTreeSet<&'a str>,
+        assigned: &mut BTreeSet<&'a str>,
+    ) -> R<()> {
+        let pad = " ".repeat(indent);
+        let mut local = Expr::new(self.line(indent)?, scope, &self.functions);
+        let v = local.name()?;
+        if !scalar_roots.contains(v) {
+            return Err(local.error("assignment requires an initialized annotated scalar root"));
+        }
+        let Some(Binding::Scalar(old)) = scope.get(v) else {
+            return Err(local.error("assignment to non-scalar binding"));
+        };
+        let old = *old;
+        let op = local.peek();
+        local.at += 1;
+        let rhs = local.logical_not(0, false)?;
+        local.expect_type(&rhs, old.ty)?;
+        local.end()?;
+        let rendered = rhs.text.clone();
+        let known = if op == "=" {
+            rhs.known
+        } else {
+            let lhs = ValueExpr {
+                text: v.to_owned(),
+                ty: old.ty,
+                lazy: false,
+                known: old.known,
+            };
+            local.binary_int(lhs, &op[..op.len() - 1], rhs)?.known
+        };
+        scope.insert(v, Binding::Scalar(ScalarBinding { ty: old.ty, known }));
+        assigned.insert(v);
+        let dur_op = if op == "//=" { "/=" } else { op };
+        self.append(&format!("{pad}{v} {dur_op} {rendered};\n"))?;
+        self.at += 1;
+        Ok(())
+    }
+
+    // Existing terminal condition/return trees are dispatched unchanged.
+    // A nonterminal write join starts with an assignment at the first arm's
+    // exact indentation; both arms must be nonempty and assignment-only.
+    fn root_join(
+        &mut self,
+        scope: &mut BTreeMap<&'a str, Binding>,
+        scalar_roots: &BTreeSet<&'a str>,
+        assigned: &mut BTreeSet<&'a str>,
+    ) -> R<bool> {
+        if !self.is_assignment(self.at + 1, 8) {
+            return Ok(false);
+        }
+        let mut e = Expr::new(self.line(4)?, scope, &self.functions);
+        e.need("if")?;
+        let cond = e.logical_or(0)?;
+        e.expect_type(&cond, ScalarType::Bool)?;
+        e.need(":")?;
+        e.end()?;
+        let incoming = scope.clone();
+        self.append(&format!("    if ({}) {{\n", cond.text))?;
+        self.at += 1;
+        self.join_arm(scope, scalar_roots, assigned)?;
+        let then_scope = std::mem::replace(scope, incoming);
+        let mut other = Expr::new(self.line(4)?, scope, &self.functions);
+        other.need("else")?;
+        other.need(":")?;
+        other.end()?;
+        self.append("    } else {\n")?;
+        self.at += 1;
+        self.join_arm(scope, scalar_roots, assigned)?;
+        // Both arms had identical root declarations; their witness facts
+        // intersect, while syntactic mutability is the union of all writes.
+        // Tuple values and parameters cannot be assigned by either arm.
+        for (name, binding) in scope.iter_mut() {
+            if let Binding::Scalar(value) = binding {
+                let then = then_scope.get(name);
+                if !matches!(then, Some(Binding::Scalar(v)) if v.known == value.known) {
+                    value.known = None;
+                }
+            }
+        }
+        self.append("    }\n")?;
+        Ok(true)
+    }
+
+    fn join_arm(
+        &mut self,
+        scope: &mut BTreeMap<&'a str, Binding>,
+        scalar_roots: &BTreeSet<&'a str>,
+        assigned: &mut BTreeSet<&'a str>,
+    ) -> R<()> {
+        let mut statements = 0;
+        while self.is_assignment(self.at, 8) {
+            statements += 1;
+            if statements > 32 {
+                return Err("typed Python conditional arm exceeds 32 statements".into());
+            }
+            self.assignment(8, scope, scalar_roots, assigned)?;
+        }
+        if statements == 0 {
+            return Err("typed Python conditional arm must contain root assignments".into());
+        }
+        Ok(())
+    }
+
     fn function(&mut self) -> R<()> {
         let mut scope = BTreeMap::new();
         let mut e = Expr::new(self.line(0)?, &scope, &self.functions);
@@ -800,47 +932,20 @@ impl<'a> Parser<'a> {
         while self
             .lines
             .get(self.at)
-            .is_some_and(|l| l.indent == 4 && !matches!(l.words[0], "return" | "if"))
+            .is_some_and(|l| l.indent == 4 && l.words[0] != "return")
         {
-            let mut local = Expr::new(self.line(4)?, &scope, &self.functions);
-            let v = local.name()?;
-            if matches!(
-                local.peek(),
-                "=" | "+=" | "-=" | "*=" | "//=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>="
-            ) {
-                if !scalar_roots.contains(v) {
-                    return Err(
-                        local.error("assignment requires an initialized annotated scalar root")
-                    );
+            if self.lines[self.at].words[0] == "if" {
+                if self.root_join(&mut scope, &scalar_roots, &mut assigned)? {
+                    continue;
                 }
-                let Some(Binding::Scalar(old)) = scope.get(v) else {
-                    return Err(local.error("assignment to non-scalar binding"));
-                };
-                let old = *old;
-                let op = local.peek();
-                local.at += 1;
-                let rhs = local.logical_not(0, false)?;
-                local.expect_type(&rhs, old.ty)?;
-                local.end()?;
-                let rendered = rhs.text.clone();
-                let known = if op == "=" {
-                    rhs.known
-                } else {
-                    let lhs = ValueExpr {
-                        text: v.to_owned(),
-                        ty: old.ty,
-                        lazy: false,
-                        known: old.known,
-                    };
-                    local.binary_int(lhs, &op[..op.len() - 1], rhs)?.known
-                };
-                scope.insert(v, Binding::Scalar(ScalarBinding { ty: old.ty, known }));
-                assigned.insert(v);
-                let dur_op = if op == "//=" { "/=" } else { op };
-                self.append(&format!("    {v} {dur_op} {rendered};\n"))?;
-                self.at += 1;
+                break;
+            }
+            if self.is_assignment(self.at, 4) {
+                self.assignment(4, &mut scope, &scalar_roots, &mut assigned)?;
                 continue;
             }
+            let mut local = Expr::new(self.line(4)?, &scope, &self.functions);
+            let v = local.name()?;
             if v == n || scope.contains_key(v) || self.functions.contains_key(v) {
                 return Err(local.error("duplicate or shadowing local"));
             }

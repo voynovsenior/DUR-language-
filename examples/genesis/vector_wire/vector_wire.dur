@@ -1,0 +1,29 @@
+module vector_wire;
+
+// DVI1 = magic, nonnegative signed little-endian i64 count, i64 values.
+// Error 40 = invalid length or count; 41 = invalid magic.
+pub pure Result<Bytes,int> encode(IntVec values) {
+    int count = vec_len(values);
+    if (count < 0 || count > 64) { return Result<Bytes,int>::Err(40); }
+    mut Bytes data = bytes_concat(bytes_from_hex("44564931"),i64_to_le(count));
+    for (int i in 0..count) {
+        data = bytes_concat(data,i64_to_le(vec_get(values,i)));
+    }
+    return Result<Bytes,int>::Ok(data);
+}
+pub pure Result<IntVec,int> decode(Bytes data) {
+    int length = bytes_len(data);
+    if (length < 12 || length > 524) { return Result<IntVec,int>::Err(40); }
+    if (!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44564931"))) {
+        return Result<IntVec,int>::Err(41);
+    }
+    int count = i64_from_le(bytes_slice(data,4,12));
+    if (count < 0 || count > 64) { return Result<IntVec,int>::Err(40); }
+    if (length != 12 + count * 8) { return Result<IntVec,int>::Err(40); }
+    mut IntVec values = vec_new();
+    for (int i in 0..count) {
+        int at = 12 + i * 8;
+        values = vec_push(values,i64_from_le(bytes_slice(data,at,at+8)));
+    }
+    return Result<IntVec,int>::Ok(values);
+}

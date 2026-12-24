@@ -93,3 +93,12 @@ The static AArch64 Linux example can likewise use `fixture-ir5.dur` and
 `arm64_linux_probe_ir5.s`; exit 0 means all eight direct calls passed,
 including signed remainder, both arithmetic traps, call propagation, and
 lazy guard behavior. This is Linux userspace emulation, not an M5 test.
+
+### Signed bitwise operations (IR6)
+
+`python3 tools/genesis/llvm/smoke_ir6.py --dur /path/to/dur-genesis --llvm-bin /path/to/llvm/bin`
+checks native host and cross-generated object code for `& | ^ ~`. The
+two's-complement i64 bitwise operations are total; prior checked arithmetic
+retains status 1 and leaves the output untouched on failure. The separate
+`arm64_linux_probe_ir6.s` can be linked with the AArch64 Linux object of
+`fixture-ir6.dur` for eight direct-call checks in userspace emulation.

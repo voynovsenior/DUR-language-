@@ -21,6 +21,7 @@ EXAMPLES = (
     ('branch_demo.dur', 3, 42),
     ('nested_demo.dur', 4, 4),
     ('divrem_demo.dur', 5, -32),
+    ('bitwise_demo.dur', 6, 11),
 )
 MIN = -(1 << 63)
 MAX = (1 << 63) - 1
@@ -82,7 +83,7 @@ def qualify(binary, examples, cc, rustc):
             return obs.get('outcome')=='trapped' and obs.get('trap',{}).get('kind')==kind
 
         version=dur('--version').decode('ascii').strip()
-        record('version',version=='DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5 experimental)')
+        record('version',version=='DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6 experimental)')
         tools={'cc':cmd([cc,'--version'],wd).decode(errors='replace').splitlines()[0],
                'rustc':cmd([rustc,'--version'],wd).decode(errors='replace').splitlines()[0],
                'python':sys.version.split()[0]}
@@ -152,7 +153,7 @@ def qualify(binary, examples, cc, rustc):
 
         # Native executables are generated exclusively from shipped demo data
         # and the release compiler. Each target must produce the exact decimal.
-        for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32)]:
+        for src,want in [('morph_demo.durir',42),('nested_demo.durir',4),('divrem_demo.durir',-32),('bitwise_demo.durir',11)]:
             for lang,ext in [('c','c'),('rust','rs'),('python','py')]:
                 emitted=wd/(Path(src).stem+'.'+ext)
                 dur('convert',src,'--to',lang,'--out',emitted)

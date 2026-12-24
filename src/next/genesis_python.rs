@@ -101,6 +101,25 @@ pub fn emit(module: &Module) -> Result<String, String> {
                     writeln!(out, "{indent}t{i} = dur_checked({expr})").unwrap();
                     format!("t{i}")
                 }
+                Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot => {
+                    // Python's infinite two's-complement sign extension is
+                    // closed over signed i64 for these four operations.
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let expr = if matches!(op, Op::BitNot) {
+                        format!("~({rhs})")
+                    } else {
+                        let lhs = stack.pop().ok_or_else(bad)?;
+                        let sym = match op {
+                            Op::BitAnd => "&",
+                            Op::BitOr => "|",
+                            Op::BitXor => "^",
+                            _ => unreachable!(),
+                        };
+                        format!("({lhs}) {sym} ({rhs})")
+                    };
+                    writeln!(out, "{indent}t{i} = dur_checked({expr})").unwrap();
+                    format!("t{i}")
+                }
                 Op::Div | Op::Rem => {
                     let rhs = stack.pop().ok_or_else(bad)?;
                     let lhs = stack.pop().ok_or_else(bad)?;

@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parents[2]
 BIN = "bin/dur-genesis"
 EXAMPLES = {
     "morph_demo": (1,42), "calls_demo": (2,49), "branch_demo": (3,42),
-    "nested_demo": (4,4), "divrem_demo": (5,-32),
+    "nested_demo": (4,4), "divrem_demo": (5,-32), "bitwise_demo": (6,11),
 }
 BASE = "examples/genesis/"
 SENTINEL = "tools/genesis/sentinel/"

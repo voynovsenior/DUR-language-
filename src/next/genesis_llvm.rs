@@ -130,6 +130,18 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     writeln!(s, "  store i64 {value}, ptr %out, align 8\n  ret i32 0").unwrap();
                     explicit_ret = true;
                 }
+                Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot => {
+                    let right = stack.pop().ok_or("Turbo: missing bitwise operand")?;
+                    let (inst, left) = match op {
+                        Op::BitNot => ("xor", "-1".into()),
+                        Op::BitAnd => ("and", stack.pop().ok_or("Turbo: missing lhs")?),
+                        Op::BitOr => ("or", stack.pop().ok_or("Turbo: missing lhs")?),
+                        Op::BitXor => ("xor", stack.pop().ok_or("Turbo: missing lhs")?),
+                        _ => unreachable!(),
+                    };
+                    writeln!(s, "  %v{i} = {inst} i64 {left}, {right}").unwrap();
+                    stack.push(format!("%v{i}"));
+                }
                 Op::Div | Op::Rem => {
                     let right = stack.pop().ok_or("Turbo: missing divisor")?;
                     let left = stack.pop().ok_or("Turbo: missing dividend")?;

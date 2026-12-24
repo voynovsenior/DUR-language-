@@ -8,6 +8,7 @@ const HEADER2: &str = "DURIR 2 i64-checked";
 const HEADER3: &str = "DURIR 3 i64-checked";
 const HEADER4: &str = "DURIR 4 i64-checked";
 const HEADER5: &str = "DURIR 5 i64-checked";
+const HEADER6: &str = "DURIR 6 i64-checked";
 const MAX_BRANCH_DEPTH: usize = 16;
 const MAX_CALL_DEPTH: usize = 32;
 const MAX_EXPANDED_OPS: usize = 65536;
@@ -38,6 +39,10 @@ pub enum Op {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
     Neg,
     Bind(usize),
     Local(usize),
@@ -175,8 +180,19 @@ impl Module {
                     Op::Ret if depth == 1 && branch.is_some() => {
                         depth = 0;
                     }
-                    Op::Neg if depth >= 1 => (),
-                    Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem if depth >= 2 => depth -= 1,
+                    Op::Neg | Op::BitNot if depth >= 1 => (),
+                    Op::Add
+                    | Op::Sub
+                    | Op::Mul
+                    | Op::Div
+                    | Op::Rem
+                    | Op::BitAnd
+                    | Op::BitOr
+                    | Op::BitXor
+                        if depth >= 2 =>
+                    {
+                        depth -= 1
+                    }
                     _ => return Err("IR1 operand stack underflow".into()),
                 }
             }
@@ -254,7 +270,14 @@ impl Module {
             .iter()
             .flat_map(|f| &f.ops)
             .any(|op| matches!(op, Op::Div | Op::Rem));
-        let mut out = String::from(if ir5 {
+        let ir6 = self
+            .functions
+            .iter()
+            .flat_map(|f| &f.ops)
+            .any(|op| matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot));
+        let mut out = String::from(if ir6 {
+            HEADER6
+        } else if ir5 {
             HEADER5
         } else if ir4 {
             HEADER4
@@ -282,6 +305,10 @@ impl Module {
                     Op::Mul => out.push_str("mul\n"),
                     Op::Div => out.push_str("div\n"),
                     Op::Rem => out.push_str("rem\n"),
+                    Op::BitAnd => out.push_str("bitand\n"),
+                    Op::BitOr => out.push_str("bitor\n"),
+                    Op::BitXor => out.push_str("bitxor\n"),
+                    Op::BitNot => out.push_str("bitnot\n"),
                     Op::Neg => out.push_str("neg\n"),
                     Op::Bind(i) => writeln!(out, "bind {i}").unwrap(),
                     Op::Local(i) => writeln!(out, "local {i}").unwrap(),
@@ -332,6 +359,10 @@ fn lower_expr(
             }
             Op::Call(callee)
         }
+        Expr::Unary(Unary::BitNot, inner) => {
+            lower_expr(inner, params, locals, functions, ops)?;
+            Op::BitNot
+        }
         Expr::Unary(Unary::Neg, inner) => {
             lower_expr(inner, params, locals, functions, ops)?;
             Op::Neg
@@ -343,6 +374,9 @@ fn lower_expr(
                 Binary::Mul => Op::Mul,
                 Binary::Div => Op::Div,
                 Binary::Rem => Op::Rem,
+                Binary::BitAnd => Op::BitAnd,
+                Binary::BitOr => Op::BitOr,
+                Binary::BitXor => Op::BitXor,
                 _ => return Err("IR1 unsupported binary operation".into()),
             };
             lower_expr(left, params, locals, functions, ops)?;
@@ -499,7 +533,7 @@ pub fn decode(text: &str) -> Result<Module, String> {
         .split('\n');
     if !matches!(
         rows.next(),
-        Some(HEADER | HEADER2 | HEADER3 | HEADER4 | HEADER5)
+        Some(HEADER | HEADER2 | HEADER3 | HEADER4 | HEADER5 | HEADER6)
     ) {
         return Err("IR1 unknown header/version".into());
     }
@@ -540,6 +574,10 @@ pub fn decode(text: &str) -> Result<Module, String> {
                 "mul" => Op::Mul,
                 "div" => Op::Div,
                 "rem" => Op::Rem,
+                "bitand" => Op::BitAnd,
+                "bitor" => Op::BitOr,
+                "bitxor" => Op::BitXor,
+                "bitnot" => Op::BitNot,
                 "neg" => Op::Neg,
                 "eq" => Op::Eq,
                 "ne" => Op::Ne,

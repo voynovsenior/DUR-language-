@@ -80,7 +80,7 @@ def event(obj):
     fields(obj, ("function", "pc", "span", "op", "phase", "depth", "fuel_used", "stack", "locals"), ("args",))
     position(obj)
     op = text(obj["op"], "op", 128)
-    if op not in ("Add", "Sub", "Mul", "Div", "Rem", "Neg", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ret"):
+    if op not in ("Add", "Sub", "Mul", "Div", "Rem", "Neg", "BitAnd", "BitOr", "BitXor", "BitNot", "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ret"):
         match = re.fullmatch(r"(Const|Arg|Bind|Local|Call|BranchFalse)\(([^()]+)\)", op)
         require(match is not None, "invalid IR op")
         tag, num = match.groups()

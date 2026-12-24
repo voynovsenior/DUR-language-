@@ -24,9 +24,9 @@ int main() {
 - [Codex instructions](AGENTS.md)
 - [License](LICENSE)
 
-## DUR 3.0 Genesis — experimental IR1 / IR2 / IR3 / IR4 / IR5
+## DUR 3.0 Genesis — experimental IR1 / IR2 / IR3 / IR4 / IR5 / IR6
 
-This development branch starts from DUR 2.1.5-dev without replacing its VM, compiler or release labels. [Genesis roadmap and limits (Russian)](docs/DUR-3.0-GENESIS-RU.md) · [First checkpoint evidence](docs/GENESIS-FIRST-SLICE-EVIDENCE.md). IR1 admits checked signed `int64`, parameters/constants and `+`, `-`, `*`, unary `-` in one return expression per function. IR2 adds immutable signed-integer locals and bounded acyclic direct calls. IR3 adds one terminal lazy conditional and six signed comparisons. IR4 adds nested terminal conditional trees (up to 16 levels); immutable locals remain restricted to the root prefix. IR5 adds checked signed division and remainder; the reference VM distinguishes zero divisor from overflow. All profiles reject unsupported constructs. [IR2 evidence](docs/GENESIS-IR2-EVIDENCE.md) · [IR3 evidence](docs/GENESIS-IR3-EVIDENCE.md) · [IR4 evidence](docs/GENESIS-IR4-EVIDENCE.md) · [IR5 evidence](docs/GENESIS-IR5-EVIDENCE.md).
+This development branch starts from DUR 2.1.5-dev without replacing its VM, compiler or release labels. [Genesis roadmap and limits (Russian)](docs/DUR-3.0-GENESIS-RU.md) · [First checkpoint evidence](docs/GENESIS-FIRST-SLICE-EVIDENCE.md). IR1 admits checked signed `int64`, parameters/constants and `+`, `-`, `*`, unary `-` in one return expression per function. IR2 adds immutable signed-integer locals and bounded acyclic direct calls. IR3 adds one terminal lazy conditional and six signed comparisons. IR4 adds nested terminal conditional trees (up to 16 levels); immutable locals remain restricted to the root prefix. IR5 adds checked signed division and remainder; the reference VM distinguishes zero divisor from overflow. IR6 adds `&`, `|`, `^`, `~` on signed 64-bit bit patterns. All profiles reject unsupported constructs. [IR2 evidence](docs/GENESIS-IR2-EVIDENCE.md) · [IR3 evidence](docs/GENESIS-IR3-EVIDENCE.md) · [IR4 evidence](docs/GENESIS-IR4-EVIDENCE.md) · [IR5 evidence](docs/GENESIS-IR5-EVIDENCE.md).
 
 ```sh
 cargo build --locked --bin dur-genesis --bin dur

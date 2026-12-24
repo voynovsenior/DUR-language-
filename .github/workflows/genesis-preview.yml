@@ -86,7 +86,7 @@ jobs:
           "$LLVM_BIN/llc" --version
           "$LLVM_BIN/llc" --version | grep -Eq 'LLVM version 19\.'
           "$LLVM_BIN/opt" --version | grep -Eq 'LLVM version 19\.'
-          for smoke in smoke_ir4.py smoke_ir5.py; do
+          for smoke in smoke_ir4.py smoke_ir5.py smoke_ir6.py; do
             python3 "tools/genesis/llvm/$smoke" --dur "$PWD/target/release/dur-genesis" --llvm-bin "$LLVM_BIN"
           done
       - name: Build native ZIP

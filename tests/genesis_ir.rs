@@ -31,9 +31,9 @@ fn native_syntax_and_profile_fail_closed_for_whole_file() {
     for s in [
         "int main() { return true; }",
         "int main() { return absent; }",
-        "int main() { return 12 | 3; }",
+        "int main() { return 12 << 3; }",
         "int main() { mut int val = 0; return val; }",
-        "int main() { return 0; } int spill(int p) { return p & 2; }",
+        "int main() { return 0; } int spill(int p) { return p >> 2; }",
         "bool helper(bool b) { return b; } int main() { return 0; }",
         "int echo(int x) { return echo(x); } int main() { return 0; }",
         "struct S { int field; } int main() { return 0; }",

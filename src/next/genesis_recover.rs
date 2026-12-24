@@ -71,9 +71,13 @@ pub fn recover(module: &Module) -> R<String> {
             match *op {
                 Op::Arg(i) => stack.push(f.params.get(i).ok_or("recovery arg index")?.clone()),
                 Op::Const(i) => stack.push(i.to_string()),
-                Op::Neg => {
+                Op::Neg | Op::BitNot => {
                     let child = operand(&mut stack)?;
-                    let mut expr = String::from("(-(");
+                    let mut expr = String::from(if matches!(op, Op::BitNot) {
+                        "(~("
+                    } else {
+                        "(-("
+                    });
                     push(&mut expr, &child)?;
                     push(&mut expr, "))")?;
                     stack.push(expr);
@@ -83,6 +87,10 @@ pub fn recover(module: &Module) -> R<String> {
                 Op::Mul => binary(&mut stack, " * ")?,
                 Op::Div => binary(&mut stack, " / ")?,
                 Op::Rem => binary(&mut stack, " % ")?,
+                Op::BitAnd => binary(&mut stack, " & ")?,
+                Op::BitOr => binary(&mut stack, " | ")?,
+                Op::BitXor => binary(&mut stack, " ^ ")?,
+
                 Op::Eq => binary(&mut stack, " == ")?,
                 Op::Ne => binary(&mut stack, " != ")?,
                 Op::Lt => binary(&mut stack, " < ")?,

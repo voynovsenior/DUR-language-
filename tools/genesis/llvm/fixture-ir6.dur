@@ -1,0 +1,11 @@
+int band(int a, int b) { return a & b; }
+int bor(int a, int b) { return a | b; }
+int bxor(int a, int b) { return a ^ b; }
+int bnot(int a) { return ~a; }
+int mixed(int a, int b) { return ~(a ^ b) + (a & b); }
+int guard(int a, int b) {
+    if (b == 0) { return ~a; } else {
+        if (a < 0) { return (a | b) / b; } else { return (a & b) % b; }
+    }
+}
+int main() { return guard(-1,0); }

@@ -85,7 +85,7 @@ def main():
             wire.write_bytes(bad)
             p = subprocess.run([cli, "convert", wire, "--to", "c", "--out", new], cwd=wd, capture_output=True, timeout=30)
             check(p.returncode != 0 and not p.stdout and not new.exists(), "refusal", "invalid IR")
-        for decl in ["int dead(int x){ return x ^ 2; }", "int dead(int x){ return x & 1; }",
+        for decl in ["int dead(int x){ return x << 2; }", "int dead(int x){ return x >> 1; }",
                      "int dead(int x){ return main(); }"]:
             module.write_text("int main(){return 1;}\n" + decl)
             p = subprocess.run([cli, "ir", module, "--out", new], cwd=wd, capture_output=True, timeout=30)

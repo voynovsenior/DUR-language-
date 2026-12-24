@@ -20,7 +20,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "3.0.0-dev"
-VERSION_STDOUT = b"DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5 experimental)\n"
+VERSION_STDOUT = b"DUR Genesis 3.0.0-dev (IR1/IR2/IR3/IR4/IR5/IR6 experimental)\n"
 SCHEMA = "dur-genesis-package-v1"
 PLATFORMS = ("macOS-arm64", "Linux-x64")
 BINARY_PATH = "bin/dur-genesis"
@@ -30,6 +30,7 @@ PAYLOAD = (
     "README.md",
     "docs/DUR-3.0-GENESIS-RU.md",
     "docs/GENESIS-QUICKSTART-RU.md",
+    "examples/genesis/bitwise_demo.dur",
     "examples/genesis/branch_demo.dur",
     "examples/genesis/calls_demo.dur",
     "examples/genesis/divrem_demo.dur",

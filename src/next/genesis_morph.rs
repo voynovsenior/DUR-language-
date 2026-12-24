@@ -104,6 +104,15 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if c && has_rem {
         out.push_str("static inline dur_result dur_rem(int64_t a, int64_t b) {\n    if (b == 0 || (a == INT64_MIN && b == -1)) return dur_overflow();\n    return dur_ok(a % b);\n}\n");
     }
+    if c && module.functions.iter().any(|f| {
+        f.ops
+            .iter()
+            .any(|op| matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot))
+    }) {
+        // uint64_t conversion is modulo 2^64. Reconstruct the signed value
+        // without converting an out-of-range unsigned integer to int64_t.
+        out.push_str("static inline int64_t dur_from_bits(uint64_t u) {\n    if (u <= (uint64_t)INT64_MAX) return (int64_t)u;\n    return -INT64_C(1) - (int64_t)(UINT64_MAX - u);\n}\n");
+    }
     // IR2 calls may target functions defined after the caller. Emit prototypes
     // only when needed so legacy call-free IR1 text is unchanged.
     if c && module
@@ -262,6 +271,36 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 Op::Const(n) if *n == i64::MIN => "i64::MIN".into(),
                 Op::Const(n) => {
                     writeln!(out, "{indent}let t{i}: i64 = {n};").unwrap();
+                    format!("t{i}")
+                }
+                Op::BitAnd | Op::BitOr | Op::BitXor | Op::BitNot => {
+                    let rhs = stack.pop().ok_or_else(bad)?;
+                    let expr = if matches!(op, Op::BitNot) {
+                        if c {
+                            format!("~(uint64_t)({rhs})")
+                        } else {
+                            format!("!({rhs})")
+                        }
+                    } else {
+                        let lhs = stack.pop().ok_or_else(bad)?;
+                        let sym = match op {
+                            Op::BitAnd => "&",
+                            Op::BitOr => "|",
+                            Op::BitXor => "^",
+                            _ => unreachable!(),
+                        };
+                        if c {
+                            format!("(uint64_t)({lhs}) {sym} (uint64_t)({rhs})")
+                        } else {
+                            format!("({lhs}) {sym} ({rhs})")
+                        }
+                    };
+                    if c {
+                        writeln!(out, "{indent}const int64_t t{i} = dur_from_bits({expr});")
+                            .unwrap();
+                    } else {
+                        writeln!(out, "{indent}let t{i}: i64 = {expr};").unwrap();
+                    }
                     format!("t{i}")
                 }
                 Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Neg => {

@@ -158,6 +158,20 @@ impl Run<'_> {
                     .ok_or_else(|| frame.trap(TrapKind::Overflow))?;
                     frame.stack.push(Value::Int(value));
                 }
+                Op::BitAnd | Op::BitOr | Op::BitXor => {
+                    let (left, right) = frame.operands();
+                    let value = match op {
+                        Op::BitAnd => left & right,
+                        Op::BitOr => left | right,
+                        Op::BitXor => left ^ right,
+                        _ => unreachable!(),
+                    };
+                    frame.stack.push(Value::Int(value));
+                }
+                Op::BitNot => {
+                    let value = !frame.pop_int();
+                    frame.stack.push(Value::Int(value));
+                }
                 Op::Neg => {
                     let value = frame
                         .pop_int()

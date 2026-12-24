@@ -1,4 +1,4 @@
-//! Static resource envelope for the admitted pure Genesis IR1–5 scalar profile.
+//! Static resource envelope for the admitted pure Genesis IR1–6 scalar profile.
 //! No OS isolation, external-program restrictions, or native memory safety claim.
 use super::genesis::{Module, Op};
 
@@ -43,13 +43,16 @@ fn function_plan(module: &Module, index: usize, memo: &mut [Option<Plan>]) -> Re
             | Op::Mul
             | Op::Div
             | Op::Rem
+            | Op::BitAnd
+            | Op::BitOr
+            | Op::BitXor
             | Op::Eq
             | Op::Ne
             | Op::Lt
             | Op::Le
             | Op::Gt
             | Op::Ge => (2, 1),
-            Op::Neg => (1, 1),
+            Op::Neg | Op::BitNot => (1, 1),
             Op::Bind(_) => {
                 locals = locals
                     .checked_add(1)

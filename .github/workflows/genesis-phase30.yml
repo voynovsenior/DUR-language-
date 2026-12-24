@@ -19,18 +19,19 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Pin compiler and reference
         run: |
           set -euo pipefail
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = bddf2dad3ff1900a7515bec61c2e70908458b334
+          test "$(git rev-parse HEAD^)" = 5118daf9a0d892d25eed45404394a4e25d503466
+          test "$(git rev-parse HEAD^^)" = bddf2dad3ff1900a7515bec61c2e70908458b334
           rustc -vV
           cargo fetch --locked
           mkdir -p "$RUNNER_TEMP/genesis-reference"
-          git archive HEAD^ | tar -xf - -C "$RUNNER_TEMP/genesis-reference"
+          git archive HEAD^^ | tar -xf - -C "$RUNNER_TEMP/genesis-reference"
           cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-reference/Cargo.toml" --bin dur-genesis --bin dur-next
       - name: Build and verify Genesis
         run: |

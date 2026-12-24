@@ -398,8 +398,14 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,ref
             if reference_supports_features and source==admitted_nested:
                 # Phase29's explicit concrete template-to-template call is a
                 # deliberately widened rule; do not silently delete refusal.
-                typed('ir',bad,exe=reference,reject=True);check(True,'nested-concrete-baseline','previous refusal')
-                nested_wire=root/'nested-concrete.durir';nested_wire.write_bytes(typed('ir',bad))
+                new_wire=typed('ir',bad)
+                prior_caps=json.loads(typed('capabilities',exe=reference))
+                if 'nested concrete calls' in prior_caps.get('generic_specialization',''):
+                    check(new_wire==typed('ir',bad,exe=reference),'nested-concrete-baseline','previous nested concrete wire exact')
+                    check(typed('run',bad)==typed('run',bad,exe=reference),'nested-concrete-baseline','previous nested concrete VM exact')
+                else:
+                    typed('ir',bad,exe=reference,reject=True);check(True,'nested-concrete-baseline','previous refusal')
+                nested_wire=root/'nested-concrete.durir';nested_wire.write_bytes(new_wire)
                 check(vm(binary,bad,Case('main',(),42))==42 and vm(binary,nested_wire,Case('main',(),42))==42,'nested-concrete','new explicit concrete result')
                 nested_restored=root/'nested-concrete-restored.dur';typed('recover',nested_wire,'--out',nested_restored)
                 check(structural(typed('ir',nested_restored))==structural(nested_wire.read_bytes()) and vm(binary,nested_restored,Case('main',(),42))==42,'nested-concrete','new canonical recovery')

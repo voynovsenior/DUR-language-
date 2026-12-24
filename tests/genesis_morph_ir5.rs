@@ -63,6 +63,10 @@ fn signed_div_rem_exports_via_dur_convert() {
                             "-Wall",
                             "-Wextra",
                             "-Werror",
+                            // Clang diagnoses unused canonical static-inline helpers.
+                            // Keep the warning, not an error: changing generated C bytes
+                            // would invalidate exact sidecar imports from older profiles.
+                            "-Wno-error=unused-function",
                             "-fsanitize=undefined",
                             "-fno-sanitize-recover=all",
                         ][..],

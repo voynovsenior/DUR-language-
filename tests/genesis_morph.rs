@@ -116,6 +116,10 @@ fn compile_and_execute_both_editable_exports() {
                     "-Wall",
                     "-Wextra",
                     "-Werror",
+                    // Clang diagnoses unused canonical static-inline helpers.
+                    // Keep the warning, not an error: changing generated C bytes
+                    // would invalidate exact sidecar imports from older profiles.
+                    "-Wno-error=unused-function",
                 ][..],
             ),
             (

@@ -55,6 +55,10 @@ fn nested_branches_via_dur_convert_run_on_each_real_target() {
                             "-Wall",
                             "-Wextra",
                             "-Werror",
+                            // Clang diagnoses unused canonical static-inline helpers.
+                            // Keep the warning, not an error: changing generated C bytes
+                            // would invalidate exact sidecar imports from older profiles.
+                            "-Wno-error=unused-function",
                         ][..],
                     )
                 } else {

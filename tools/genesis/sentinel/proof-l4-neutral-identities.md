@@ -117,3 +117,23 @@ only for the verified result. An unsupported or differing expression
 produces UNKNOWN, never a proof of inequivalence. These tests are
 finite controls; the all-input argument above is what justifies the
 limited positive equivalence result.
+
+## Phase30: canonical typed IR8 signed i64 expression (profile v2)
+
+The same ordered identity argument now independently admits a pure typed
+IR8 signed-i64 leaf, with exactly typed i64 parameters/result and exactly
+one terminal return, operation count including return <=4096, and the same
+one-function main or selected-function-plus-trivial-main inventory. It
+rejects Bool, branches, calls, locals, mixed legacy/typed comparisons,
+unknown instructions, missing/extra return and noncanonical data. The
+admitted arithmetic and trap semantics are those of signed checked i64
+as explicit in IR8; no transformation introduces/drops a nonliteral
+operand, changes order, or turns a potentially faulting operation into a
+literal. Normal forms are compared by exact structural identity, not hashes
+or samples. A selected equivalent typed pair is labeled
+`dur3-l4-ir8-neutral-identities-v2`. Source replay optionally invokes the
+trusted snapshot as `typed ir` on both immutable source snapshots, with the
+same time/size/process bounds as legacy replay; exact bytes required before
+any proof. This establishes only the selected returned value or first
+arithmetic trap category for every i64 input under the specified semantics,
+not source compiler correctness, native code, fuel, ABI or whole program.

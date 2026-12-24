@@ -48,10 +48,10 @@ test('preload permits only fixed mode/source text arguments',()=>{
   assert.deepEqual(calls,[['dur:inspectTyped','ir',code],['dur:inspectTyped','arm64-linux',code]]);
 });
 test('inspection panel read-only explicit snapshots and stale results discarded',async()=>{
-  const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
-  const obj=Object.fromEntries(['panel','toggle','mode','start','save','status','output'].map(n=>[n,make()]));
+  const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){},replaceChildren(...children){this.children=children;}});
+  const obj=Object.fromEntries(['panel','toggle','mode','start','save','status','output','spanSelect','jump','spanHint'].map(n=>[n,make()]));
   obj.mode.value='ir';let doc={name:'main.dur',text:code},resolve;const calls=[];
-  const panel=createInspectPanel({...obj,getActive:()=>doc,api:{invalidateInspection:()=>Promise.resolve(),inspectTyped:(...args)=>{calls.push(args);return new Promise(r=>{resolve=r;});}}});
+  const panel=createInspectPanel({...obj,document:{createElement:()=>make()},selectRange:()=>true,getActive:()=>doc,api:{invalidateInspection:()=>Promise.resolve(),inspectTyped:(...args)=>{calls.push(args);return new Promise(r=>{resolve=r;});}}});
   const good={ok:true,mode:'ir',stdout:header('ir')+'fn gate\n',stderr:'',elapsed:0,receipt:'12345678-1234-1234-1234-123456789abc'};
   panel.open();assert.equal(calls.length,0);let run=panel.run();assert.deepEqual(calls,[['ir',code]]);
   resolve(good);await run;assert.equal(obj.output.textContent,good.stdout);assert.equal(doc.text,code);

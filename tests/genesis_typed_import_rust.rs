@@ -65,10 +65,10 @@ fn typed_rust_refuses_unproven_or_nonrust_constructs() {
         "fn main()->i64{1}",
         "fn main()->i64{true}",
         "fn main()->i64{if 1i64{1i64}else{0i64}}",
-        "fn main()->i64{!1i64}",
+        "fn main()->i64{!(true)}",
         "fn main()->i64{if true == 0i64{1i64}else{0i64}}",
         "fn main()->i64{if true == true == false{1i64}else{0i64}}",
-        "fn main()->i64{1i64+2i64}",
+        "fn f(x:i64)->i64{x+2i64} fn main()->i64{f(1i64)}",
         "fn main()->i64{1i64.checked_add(2i64).unwrap()}",
         "fn main()->i64{let b = true; if b{1i64}else{0i64}}",
         "fn main()->i64{let mut b:bool=true; if b{1i64}else{0i64}}",
@@ -200,5 +200,129 @@ fn rust_lazy_scope_and_resource_refusals() {
         let condition = std::iter::repeat_n("true", 17).collect::<Vec<_>>().join(op);
         let source = format!("fn f()->bool{{{condition}}} fn main()->i64{{0i64}}");
         assert!(import_rust(&source).is_err(), "accepted unbounded tree");
+    }
+}
+
+#[test]
+fn signed_i64_operations_and_native_debug_release_differential() {
+    use std::{fs, process::Command};
+    let source = r#"
+fn mix(x:i64,y:i64)->i64{ let z:i64 = !x & y ^ x | y; z }
+fn cmp(x:i64,y:i64,b:bool)->bool{ x < y && !b || x >= y && b }
+fn bit(x:i64)->i64{!x}
+fn forward(x:i64)->i64{!later(x)}
+fn later(x:i64)->i64{x ^ 42i64}
+fn consts()->i64{-(2i64 + 3i64 * (4i64 - 1i64)) + !0i64}
+fn bounds()->i64{(-9223372036854775808i64) | 9223372036854775807i64}
+fn main()->i64{if cmp(-7i64,2i64,false){forward(mix(12i64,-5i64))}else{consts()}}
+"#;
+    let translated = import_rust(source).unwrap();
+    let module = ir::lower(&translated).unwrap();
+    assert_eq!(ir::decode(&module.encode()).unwrap(), module);
+    let op = |name| {
+        &module
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap()
+            .ops
+    };
+    assert!(op("mix").contains(&ir::Op::BitAnd));
+    assert!(op("mix").contains(&ir::Op::BitXor));
+    assert!(op("mix").contains(&ir::Op::BitOr));
+    assert!(op("bit").contains(&ir::Op::BitNot));
+    assert!(op("consts").contains(&ir::Op::Add));
+    assert!(op("consts").contains(&ir::Op::Mul));
+    assert!(op("consts").contains(&ir::Op::Neg));
+    let mut driver = source.replace("fn main()", "fn dur_fragment_main()");
+    driver.push_str("\nfn main(){\n");
+    let mut expected = String::new();
+    let mut check = |name: &str, args: &[vm::Value], rust_call: String| {
+        let result = vm::execute(&module, name, args, 65536, 0).unwrap();
+        match result.outcome {
+            vm::Outcome::Value(vm::Value::Int(v)) => expected.push_str(&format!("{v}\n")),
+            vm::Outcome::Value(vm::Value::Bool(v)) => expected.push_str(&format!("{v}\n")),
+            other => panic!("unexpected outcome {other:?}"),
+        }
+        driver.push_str(&format!("println!(\"{{}}\", {rust_call});\n"));
+    };
+    for &x in &[i64::MIN, -9, 0, 7, i64::MAX] {
+        check("bit", &[vm::Value::Int(x)], format!("bit({x}i64)"));
+        check("forward", &[vm::Value::Int(x)], format!("forward({x}i64)"));
+        for &y in &[i64::MIN, -1, 0, 42, i64::MAX] {
+            check(
+                "mix",
+                &[vm::Value::Int(x), vm::Value::Int(y)],
+                format!("mix({x}i64,{y}i64)"),
+            );
+            for b in [false, true] {
+                check(
+                    "cmp",
+                    &[vm::Value::Int(x), vm::Value::Int(y), vm::Value::Bool(b)],
+                    format!("cmp({x}i64,{y}i64,{b})"),
+                );
+            }
+        }
+    }
+    check("consts", &[], "consts()".into());
+    check("bounds", &[], "bounds()".into());
+    check("main", &[], "dur_fragment_main()".into());
+    driver.push_str("}\n");
+    let path = std::env::temp_dir().join(format!("dur-typed-rust-phase30-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let file = path.join("driver.rs");
+    fs::write(&file, driver).unwrap();
+    for (name, flags) in [
+        ("debug", ["-C", "overflow-checks=yes"]),
+        ("release", ["-C", "overflow-checks=no"]),
+    ] {
+        let exe = path.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let build = Command::new("rustc")
+            .args(flags)
+            .arg(&file)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let actual = Command::new(&exe).output().unwrap();
+        assert!(
+            actual.status.success(),
+            "{}",
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        assert_eq!(String::from_utf8(actual.stdout).unwrap(), expected);
+    }
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn rust_i64_refuses_dynamic_or_overflowing_arithmetic_and_other_syntax() {
+    for s in [
+        "fn main()->i64{9223372036854775807i64+1i64}",
+        "fn main()->i64{(-9223372036854775808i64)-1i64}",
+        "fn main()->i64{-(-9223372036854775808i64)}",
+        "fn main()->i64{9223372036854775807i64*2i64}",
+        "fn main()->i64{(9223372036854775807i64+1i64)-1i64}",
+        "fn f(x:i64)->i64{x*0i64} fn main()->i64{f(42i64)}",
+        "fn f(x:i64)->i64{-x} fn main()->i64{f(42i64)}",
+        "fn main()->i64{let x:i64=1i64;x+2i64}",
+        "fn main()->i64{1i64<<2i64}",
+        "fn main()->i64{1i64>>2i64}",
+        "fn main()->i64{1i64/2i64}",
+        "fn main()->i64{1i64%2i64}",
+        "fn main()->i64{1i64 as i64}",
+        "fn main()->i64{1u64}",
+        "fn main()->i64{if true<false{1i64}else{0i64}}",
+        "fn main()->i64{true & false}",
+        "fn main()->i64{1i64|false}",
+        "fn main()->i64{if 1i64<2i64<3i64{1i64}else{0i64}}",
+        "fn f(x:i64)->i64{ f(x) } fn main()->i64{0i64}",
+    ] {
+        assert!(import_rust(s).is_err(), "accepted {s}");
     }
 }

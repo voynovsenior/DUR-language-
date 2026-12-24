@@ -470,3 +470,44 @@ dur-genesis typed run sample-go-i64.dur
 в новый файл через Save As, существующий файл не заменяется. Sentinel L4
 проверяет все входы ограниченной чистой Bool-функции и её ацикличных
 Bool-вызовов. Это не сертификат машинного кода.
+
+### Phase30: типизированный проект из нескольких файлов и импорт C/Rust
+
+Создай три файла `dur.project`, `main.dur`, `lib.dur` в одной папке:
+
+```text
+DURPROJECT 3
+name sample
+version 0.1.0
+profile typed
+entry main.dur
+module lib.dur
+```
+
+```dur
+// main.dur
+int main(){return answer();}
+```
+
+```dur
+// lib.dur
+int answer(){return 42;}
+int test_answer(){return answer()-42;}
+```
+
+```sh
+dur-genesis typed project lock .
+dur-genesis typed project check .
+dur-genesis typed project run .
+dur-genesis typed project test .
+dur-genesis typed project build .
+dur-genesis typed import-source examples/genesis/import/typed_i64.c --from c --out sample-c.dur
+dur-genesis typed import-source examples/genesis/import/typed_i64.rs --from rust --out sample-rust.dur
+```
+
+Проект возвращает 42, тест проходит. До семи явно перечисленных модулей
+с общей виртуальной областью имён; исходные хеши блокируются, незаявленные
+файлы не читаются. Это не полноценная система модулей. C/Rust импортируют
+строго ограниченные signed i64 операции; динамическая потенциально опасная
+арифметика отклоняется. В Studio из IR8 можно выбрать функцию и перейти
+к её диапазону в текущем исходнике без изменений.

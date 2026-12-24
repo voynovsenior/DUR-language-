@@ -1,7 +1,8 @@
 //! Strict source-only Rust Bool/i64 fragment. No execution of input.
+//! Explicit signed i64 bitwise and statically representable arithmetic only.
 //! The fragment entrypoint is not a Rust executable main signature.
 use super::genesis_typed;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 8192;
@@ -49,10 +50,10 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
             continue;
         } else if matches!(
             bytes.get(at..at + 2),
-            Some(b"->" | b"==" | b"!=" | b"&&" | b"||")
+            Some(b"->" | b"==" | b"!=" | b"&&" | b"||" | b"<=" | b">=")
         ) {
             at += 2;
-        } else if b"(){}:,;=-!".contains(&ch) {
+        } else if b"(){}:,;=-!+*&|^<>".contains(&ch) {
             at += 1;
         } else {
             return Err(format!(
@@ -93,11 +94,28 @@ fn rust_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+struct ValueExpr {
+    text: String,
+    ty: &'static str,
+    known: Option<i64>,
+}
+impl ValueExpr {
+    fn simple(text: impl Into<String>, ty: &'static str) -> Self {
+        Self {
+            text: text.into(),
+            ty,
+            known: None,
+        }
+    }
+}
+
 struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     at: usize,
     funcs: BTreeSet<&'a str>,
     bindings: BTreeSet<&'a str>,
+    returns: BTreeMap<&'a str, &'static str>,
+    scope_types: BTreeMap<&'a str, &'static str>,
 }
 
 impl<'a> Parser<'a> {
@@ -133,7 +151,7 @@ impl<'a> Parser<'a> {
         self.at += 1;
         Ok(n)
     }
-    fn literal(&mut self, negative: bool) -> R<String> {
+    fn literal(&mut self, negative: bool) -> R<ValueExpr> {
         let digits = self
             .peek()
             .strip_suffix("i64")
@@ -149,7 +167,11 @@ impl<'a> Parser<'a> {
             .parse()
             .map_err(|_| self.error("literal is outside i64 range"))?;
         self.at += 1;
-        Ok(value.to_string())
+        Ok(ValueExpr {
+            text: value.to_string(),
+            ty: "int",
+            known: Some(value),
+        })
     }
     fn ty(&mut self) -> R<&'static str> {
         if self.eat("i64") {
@@ -161,15 +183,67 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // Rust precedence: prefix !, equality, lazy &&, lazy ||. Only
-    // terminal conditions/returns can opt in to a logical tree.
-    // These output strings contain no comments, strings or source-controlled
-    // punctuation except grammar tokens, so lazy token detection is exact.
+    // First pass only reads explicit function signatures and skips balanced
+    // tokenized bodies. This preserves existing acyclic forward calls while
+    // enabling overload resolution for Rust's !. The second pass and actual
+    // typed DUR frontend still validate all syntax, arity, scope and cycles.
+    fn scan_signatures(&mut self) -> R<()> {
+        while !self.peek().is_empty() {
+            self.need("fn")?;
+            let name = self.name()?;
+            self.need("(")?;
+            if !self.eat(")") {
+                loop {
+                    self.name()?;
+                    self.need(":")?;
+                    self.ty()?;
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.need(",")?;
+                    if self.eat(")") {
+                        break;
+                    }
+                }
+            }
+            self.need("->")?;
+            let ty = self.ty()?;
+            if self.returns.len() >= 128 || self.returns.insert(name, ty).is_some() {
+                return Err(self.error("duplicate or excessive functions"));
+            }
+            self.need("{")?;
+            let mut depth = 1;
+            while depth > 0 {
+                match self.peek() {
+                    "" => return Err(self.error("unterminated function")),
+                    "{" => depth += 1,
+                    "}" => depth -= 1,
+                    _ => (),
+                }
+                if depth > MAX_NESTING {
+                    return Err(self.error("function nesting limit exceeded"));
+                }
+                self.at += 1;
+            }
+        }
+        self.at = 0;
+        Ok(())
+    }
+
+    // Rust precedence: prefix !/-, multiplicative, additive, &, ^, |,
+    // comparison, lazy &&, lazy ||. Only terminal conditions/returns can
+    // opt in to a logical tree. No bool bitwise promotion/implicit casts.
     fn has_lazy(expression: &str) -> bool {
         expression.contains("&&") || expression.contains("||")
     }
-
-    fn expression(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+    fn require_type(&self, expr: &ValueExpr, ty: &str) -> R<()> {
+        if expr.ty == ty {
+            Ok(())
+        } else {
+            Err(self.error("explicit scalar type mismatch"))
+        }
+    }
+    fn expression(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         if depth >= MAX_NESTING {
             return Err(self.error("expression nesting limit exceeded"));
         }
@@ -181,12 +255,13 @@ impl<'a> Parser<'a> {
                 return Err(self.error("logical chain limit exceeded"));
             }
             let rhs = self.logical_and(depth, allow_lazy)?;
-            lhs = format!("({lhs} || {rhs})");
+            self.require_type(&lhs, "bool")?;
+            self.require_type(&rhs, "bool")?;
+            lhs = ValueExpr::simple(format!("({} || {})", lhs.text, rhs.text), "bool");
         }
         Ok(lhs)
     }
-
-    fn logical_and(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+    fn logical_and(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         let mut lhs = self.comparison(depth, allow_lazy)?;
         let mut count = 0;
         while allow_lazy && self.eat("&&") {
@@ -195,69 +270,171 @@ impl<'a> Parser<'a> {
                 return Err(self.error("logical chain limit exceeded"));
             }
             let rhs = self.comparison(depth, allow_lazy)?;
-            lhs = format!("({lhs} && {rhs})");
+            self.require_type(&lhs, "bool")?;
+            self.require_type(&rhs, "bool")?;
+            lhs = ValueExpr::simple(format!("({} && {})", lhs.text, rhs.text), "bool");
         }
         Ok(lhs)
     }
-
-    fn comparison(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
-        let lhs = self.prefix(depth, allow_lazy)?;
-        if matches!(self.peek(), "==" | "!=") {
+    fn comparison(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        let lhs = self.binary_level(depth, allow_lazy, 0)?;
+        if matches!(self.peek(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
             let op = self.peek();
             self.at += 1;
-            let rhs = self.prefix(depth, allow_lazy)?;
-            if matches!(self.peek(), "==" | "!=") {
+            let rhs = self.binary_level(depth, allow_lazy, 0)?;
+            if matches!(self.peek(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
                 return Err(self.error("unparenthesized comparison chain unsupported"));
             }
-            if Self::has_lazy(&lhs) || Self::has_lazy(&rhs) {
+            if Self::has_lazy(&lhs.text) || Self::has_lazy(&rhs.text) {
                 return Err(self.error("lazy logical expression cannot be a comparison operand"));
             }
-            return Ok(format!("({lhs} {op} {rhs})"));
+            self.require_type(&rhs, lhs.ty)?;
+            if !matches!(op, "==" | "!=") {
+                self.require_type(&lhs, "int")?;
+            }
+            return Ok(ValueExpr::simple(
+                format!("({} {op} {})", lhs.text, rhs.text),
+                "bool",
+            ));
         }
         Ok(lhs)
     }
-
-    fn prefix(&mut self, depth: usize, allow_lazy: bool) -> R<String> {
+    fn binary_int(&self, l: ValueExpr, op: &str, r: ValueExpr) -> R<ValueExpr> {
+        self.require_type(&l, "int")?;
+        self.require_type(&r, "int")?;
+        // Rust release wraps ordinary overflow-prone arithmetic, while IR8
+        // traps. Only statically representable +/-/* expressions coincide
+        // across debug, release and DUR. Bitwise signed i64 is always total.
+        let known = match op {
+            "+" | "-" | "*" => {
+                let a = l
+                    .known
+                    .ok_or_else(|| self.error("dynamic Rust arithmetic refused"))?;
+                let b = r
+                    .known
+                    .ok_or_else(|| self.error("dynamic Rust arithmetic refused"))?;
+                Some(
+                    match op {
+                        "+" => a.checked_add(b),
+                        "-" => a.checked_sub(b),
+                        _ => a.checked_mul(b),
+                    }
+                    .ok_or_else(|| self.error("Rust literal arithmetic exceeds i64"))?,
+                )
+            }
+            "&" | "^" | "|" => l.known.zip(r.known).map(|(a, b)| match op {
+                "&" => a & b,
+                "^" => a ^ b,
+                _ => a | b,
+            }),
+            _ => return Err(self.error("unsupported integer operator")),
+        };
+        Ok(ValueExpr {
+            text: format!("({} {op} {})", l.text, r.text),
+            ty: "int",
+            known,
+        })
+    }
+    fn binary_level(&mut self, depth: usize, allow_lazy: bool, level: usize) -> R<ValueExpr> {
+        let ops: &[&str] = match level {
+            0 => &["|"],
+            1 => &["^"],
+            2 => &["&"],
+            3 => &["+", "-"],
+            4 => &["*"],
+            _ => return self.prefix(depth, allow_lazy),
+        };
+        let mut lhs = self.binary_level(depth, allow_lazy, level + 1)?;
+        let mut count = 0;
+        while ops.contains(&self.peek()) {
+            let op = self.peek();
+            self.at += 1;
+            count += 1;
+            if depth + count >= MAX_NESTING {
+                return Err(self.error("integer operator chain limit exceeded"));
+            }
+            let rhs = self.binary_level(depth + count, allow_lazy, level + 1)?;
+            lhs = self.binary_int(lhs, op, rhs)?;
+        }
+        Ok(lhs)
+    }
+    fn prefix(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
         if depth >= MAX_NESTING {
             return Err(self.error("expression nesting limit exceeded"));
         }
         if self.eat("!") {
             let child = self.prefix(depth + 1, allow_lazy)?;
-            return Ok(format!("(!{child})"));
+            if child.ty == "bool" {
+                return Ok(ValueExpr::simple(format!("(!{})", child.text), "bool"));
+            }
+            return Ok(ValueExpr {
+                text: format!("(~{})", child.text),
+                ty: "int",
+                known: child.known.map(|v| !v),
+            });
         }
         if self.eat("-") {
-            return self.literal(true).map(|value| format!("({value})"));
+            if self
+                .peek()
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+            {
+                let mut v = self.literal(true)?;
+                v.text = format!("({})", v.text);
+                return Ok(v);
+            }
+            let child = self.prefix(depth + 1, allow_lazy)?;
+            self.require_type(&child, "int")?;
+            let known = child
+                .known
+                .and_then(i64::checked_neg)
+                .ok_or_else(|| self.error("dynamic or overflowing Rust negation refused"))?;
+            return Ok(ValueExpr {
+                text: format!("(-{})", child.text),
+                ty: "int",
+                known: Some(known),
+            });
         }
         if self.eat("(") {
-            let e = self.expression(depth + 1, allow_lazy)?;
+            let mut e = self.expression(depth + 1, allow_lazy)?;
             self.need(")")?;
-            return Ok(format!("({e})"));
+            e.text = format!("({})", e.text);
+            return Ok(e);
         }
         if self.eat("true") {
-            return Ok("true".into());
+            return Ok(ValueExpr::simple("true", "bool"));
         }
         if self.eat("false") {
-            return Ok("false".into());
+            return Ok(ValueExpr::simple("false", "bool"));
         }
         if self
             .peek()
             .as_bytes()
             .first()
-            .is_some_and(|b| b.is_ascii_digit())
+            .is_some_and(u8::is_ascii_digit)
         {
             return self.literal(false);
         }
         let n = self.name()?;
         if !self.eat("(") {
-            return Ok(n.to_owned());
+            let ty = *self
+                .scope_types
+                .get(n)
+                .ok_or_else(|| self.error("unknown scalar binding"))?;
+            return Ok(ValueExpr::simple(n, ty));
         }
+        let ty = *self
+            .returns
+            .get(n)
+            .ok_or_else(|| self.error("unknown scalar function"))?;
         let mut args = Vec::new();
         if !self.eat(")") {
             loop {
                 if args.len() == 16 {
                     return Err(self.error("too many arguments"));
                 }
-                args.push(self.expression(depth + 1, false)?);
+                args.push(self.expression(depth + 1, false)?.text);
                 if self.eat(")") {
                     break;
                 }
@@ -267,7 +444,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        Ok(format!("{n}({})", args.join(", ")))
+        Ok(ValueExpr::simple(format!("{n}({})", args.join(", ")), ty))
     }
 
     fn result_expr(&mut self, ret: &str) -> R<String> {
@@ -276,7 +453,7 @@ impl<'a> Parser<'a> {
         if explicit {
             self.need(";")?;
         }
-        Ok(value)
+        Ok(value.text)
     }
 
     fn terminal(&mut self, out: &mut String, depth: usize, ret: &str) -> R<()> {
@@ -285,7 +462,7 @@ impl<'a> Parser<'a> {
             if depth >= 16 {
                 return Err(self.error("branch depth exceeds 16"));
             }
-            let condition = self.expression(0, true)?;
+            let condition = self.expression(0, true)?.text;
             self.need("{")?;
             out.push_str(&format!("{indent}if ({condition}) {{\n"));
             self.terminal(out, depth + 1, ret)?;
@@ -315,6 +492,7 @@ impl<'a> Parser<'a> {
         self.need("(")?;
         let mut decl = Vec::new();
         let mut scope = BTreeSet::new();
+        self.scope_types.clear();
         if !self.eat(")") {
             loop {
                 let p = self.name()?;
@@ -324,6 +502,7 @@ impl<'a> Parser<'a> {
                 self.bindings.insert(p);
                 self.need(":")?;
                 let ty = self.ty()?;
+                self.scope_types.insert(p, ty);
                 decl.push(format!("{ty} {p}"));
                 if self.eat(")") {
                     break;
@@ -347,8 +526,9 @@ impl<'a> Parser<'a> {
             self.need(":")?;
             let ty = self.ty()?;
             self.need("=")?;
-            let e = self.expression(0, false)?;
+            let e = self.expression(0, false)?.text;
             self.need(";")?;
+            self.scope_types.insert(local, ty);
             out.push_str(&format!("    {ty} {local} = {e};\n"));
             if out.len() > MAX_SOURCE {
                 return Err(self.error("translated function exceeds limit"));
@@ -369,7 +549,10 @@ pub fn import_rust(source: &str) -> R<String> {
         at: 0,
         funcs: BTreeSet::new(),
         bindings: BTreeSet::new(),
+        returns: BTreeMap::new(),
+        scope_types: BTreeMap::new(),
     };
+    p.scan_signatures()?;
     let mut out = String::new();
     while !p.peek().is_empty() {
         out.push_str(&p.function()?);

@@ -134,7 +134,7 @@ def docs(folder,win):
         "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust, Python 3 или Go. "
         "Для example/typed.dur выберите Genesis IR8 Bool для запуска/проверки или профиль IR8 Bool в панели Live Morph и целевой язык. "
          "Правая панель только для чтения; не запускает сгенерированный код. "
-        "Панель IR8 / LLVM показывает канонический IR8 или LLVM для выбранной архитектуры, не машинный код и не доказательство корректности. Кнопка «Сохранить как…» создаёт новый .durir/.ll без перезаписи; исходник и редактор не меняются. "
+        "Панель IR8 / LLVM показывает канонический IR8 или LLVM для выбранной архитектуры, не машинный код и не доказательство корректности. Кнопка «Сохранить как…» создаёт новый .durir/.ll без перезаписи; исходник и редактор не меняются. В режиме DURIR 8 можно выбрать функцию и перейти к её терминальному диапазону только в текущем снимке редактора; это не трассировка и не карта нескольких файлов. "
         "Панель Typed Import принимает исходные C/Rust/Python/Go или точный экспорт с IR8 sidecar, показывает восстановленный DUR отдельно, не запускает и не перезаписывает код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
         "Для реального запуска DPM-тестов выберите папку example/studio-dpm-demo в панели тестов и нажмите запуск. "
@@ -291,10 +291,10 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-ir8-save":
+    if failure or observed!="ok:genesis-ir8-spans":
         print(f"Preview UI smoke: {failure or observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
-    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber.",flush=True)
+    print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator.",flush=True)
 
 
 def smoke_zip(artifact,variant,expected):
@@ -373,7 +373,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

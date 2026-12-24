@@ -13,7 +13,16 @@
     mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),
     output:$('#importCode'),hint:$('#importHint')});
   const inspector=window.createInspectPanel({api,panel:$('#inspectPanel'),toggle:$('#inspectToggle'),
-    mode:$('#inspectMode'),start:$('#inspectStart'),save:$('#inspectSave'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active});
+    mode:$('#inspectMode'),start:$('#inspectStart'),save:$('#inspectSave'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active,spanSelect:$('#inspectSpan'),jump:$('#inspectJump'),
+    spanHint:$('#inspectSpanHint'),document,selectRange:(snapshot,start,end)=>{
+      const range=window.inspectionEditorSelection(snapshot,start,end,source.value);
+      if(!range)return false;
+      source.focus();source.setSelectionRange(range[0],range[1]);
+      const line=source.value.slice(0,range[0]).split('\n').length-1;
+      const lineHeight=parseFloat(getComputedStyle(source).lineHeight);
+      if(Number.isFinite(lineHeight))source.scrollTop=Math.max(0,line*lineHeight-source.clientHeight/3);
+      syncScroll();position();return true;
+    }});
   function closeInspect(){if(inspectOpen){inspectOpen=false;inspector.close();}}
   $('#inspectToggle').onclick=()=>{
     if(inspectOpen){closeInspect();return;}

@@ -314,3 +314,31 @@ local test170. DUROS 0.1.15 ordered signed checkpoint ancestry 108/108 host
 groups, no phone/image/flash. New stage CI pending.
 [ADR](docs/adr/0255-genesis-concrete-nested-generics-go-i64-and-call-proof.md)
 · [Evidence](docs/GENESIS-PHASE29-EVIDENCE.md).
+
+## Phase30 — multi-source DPM3, C/Rust signed scalars, narrow L4 proof and spans
+
+Phase29 exact full frontend passed. Dedicated qualification first attempt
+failed transient pinned Go download (curl92 HTTP/2, compiler gates passed),
+exact rerun pending; primary and Windows refs remain accepted Phase28.
+Phase30 retry hardening changes transport only, exact pinned SHA unchanged.
+
+Six Astra6.2 agents: multi-source DPM, C and Rust importers, independent
+Trinity QA, Studio span navigation, DUROS host; root integrated and wrote
+independent IR8 i64 neutral proof. DPM3 explicit up to eight flat source
+files and ordered exact SHA lock, shared function namespace, independent
+parse and combined existing frontend. No full module/import system.
+Typed C and Rust signed integer import with static safe arithmetic only,
+bitwise and comparisons, all foreign unsafe/wrap assumptions refused.
+Sentinel L4 selected pure i64 neutral operation identities, optional exact
+source replay, not native machine proof. Studio explicit current snapshot
+IR8-to-source byte/UTF16 range mapping, no edit/exec/physical project map.
+Exact integrated Genesis SHA
+`71d57a5fb0b795cc199349932505cd42bf4211f6565ae24791b0f3c6768e87df`.
+191 Rust +5 external +2 lib tests, strict Clippy; independent11,528 positive
+C/Rust +544 deliberate mutant changes, no unexpected, prior Go13,352 positive
++424 expected mutant, 51 DPM cases, 115 Sentinel all actual, independent
+1,380 i64 oracle, Studio88 Node and real sandboxed Linux GUI marker
+`ok:genesis-ir8-spans`, Linux202, Windows harness233 on Linux, extracted176.
+DUROS0.1.16 signed rollback dry-run review 114/114 host, no actual install.
+[ADR](docs/adr/0256-genesis-typed-multi-source-and-i64-imports.md)
+· [Evidence](docs/GENESIS-PHASE30-EVIDENCE.md).

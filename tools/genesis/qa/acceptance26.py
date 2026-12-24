@@ -197,7 +197,7 @@ GO_BAD=[
 ]
 
 
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False,reference_supports_mixed_go=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     if not go:raise ValueError('Go compiler required for native original source')
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
@@ -209,7 +209,17 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
         def run(*args,exe=binary,reject=False):return invoke([exe,*args],root,reject=reject)
         def typed(*args,exe=binary,reject=False):return run('typed',*args,exe=exe,reject=reject)
         baseline=root/'baseline.go';baseline.write_text(GO,encoding='ascii')
-        typed('import-source',baseline,'--from','go',exe=reference,reject=True);check(True,'baseline','prior typed Go importer refused mixed source')
+        if reference_supports_mixed_go:
+            # Explicit historical mode: Phase30's predecessor already admits
+            # mixed Go. Compare exact source & artifact bytes, never fall back.
+            previous=typed('import-source',baseline,'--from','go',exe=reference)
+            current=typed('import-source',baseline,'--from','go')
+            check(previous==current,'baseline','previous mixed Go source exact')
+            prior_dur=root/'previous-mixed-go.dur';prior_dur.write_bytes(current)
+            for args in [('ir',prior_dur),('run',prior_dur),*[('convert',prior_dur,'--to',x) for x in ('c','rust','python','go')]]:
+                check(typed(*args)==typed(*args,exe=reference),'baseline','previous mixed Go exact '+args[0])
+        else:
+            typed('import-source',baseline,'--from','go',exe=reference,reject=True);check(True,'baseline','prior typed Go importer refused mixed source')
         # Prior pure Bool Go and mixed Python import must produce byte-identical
         # DUR source, wire, VM and Morph outputs; no capability flag can fake it.
         import acceptance24 as oldqa
@@ -277,8 +287,8 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_reexports=False)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go',required=True);p.add_argument('--skip-reexports',action='store_true');p.add_argument('--reference-supports-mixed-go',action='store_true',help='reference admits mixed Go; compare exact bytes rather than refusal');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_reexports,args.reference_supports_mixed_go);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

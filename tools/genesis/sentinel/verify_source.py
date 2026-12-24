@@ -23,7 +23,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def lower_snapshot(binary, source):
+def lower_snapshot(binary, source, *, typed=False):
     """Run an explicitly trusted compiler snapshot, not an arbitrary untrusted binary."""
     with tempfile.TemporaryDirectory(prefix="dur-source-replay-") as directory:
         root=Path(directory)
@@ -37,7 +37,8 @@ def lower_snapshot(binary, source):
         # a deadline with a hard memory cap; diagnostics are not replayed.
         env={"LANG":"C","LC_ALL":"C","TZ":"UTC","PATH":os.defpath,
              "HOME":directory,"TMPDIR":directory}
-        with subprocess.Popen([str(tool),"ir",str(input_path)],cwd=directory,env=env,
+        args=[str(tool)] + (["typed", "ir"] if typed else ["ir"]) + [str(input_path)]
+        with subprocess.Popen(args,cwd=directory,env=env,
                               stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                               stdout=subprocess.PIPE,start_new_session=True) as proc:
             completed=False

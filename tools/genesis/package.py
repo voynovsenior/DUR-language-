@@ -57,6 +57,8 @@ PAYLOAD = (
     "examples/genesis/import/typed_bool.go",
     "examples/genesis/import/typed_i64.py",
     "examples/genesis/import/typed_i64.go",
+    "examples/genesis/import/typed_i64.c",
+    "examples/genesis/import/typed_i64.rs",
     "tools/genesis/time_machine.py",
     "tools/genesis/sentinel/sentinel.py",
     "tools/genesis/sentinel/verify_source.py",

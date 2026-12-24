@@ -1,4 +1,4 @@
-//! Bounded, local Genesis project manager. One source file, no dependencies,
+//! Bounded, local Genesis project manager. Flat explicitly listed sources, no dependencies,
 //! no network, no native build; the lock checks exact snapshots, not authorship.
 //! Project root (final component) and files must be ordinary filesystem entries.
 //! Parent directory aliases are not authenticated. Not a sandbox
@@ -438,6 +438,139 @@ fn parse_typed_manifest(bytes: &[u8]) -> R<Manifest<'_>> {
     })
 }
 
+// V3 is explicitly selected by the canonical manifest header. Files are
+// flat declaration units, not namespaces or imports; the same typed checker
+// admits the complete combined source. Spans refer to this virtual source in
+// entry/module order with exactly one LF between raw file byte sequences.
+const MAX_AUX_MODULES: usize = 7;
+const MAX_MULTI_LOCK: usize = 2048;
+
+struct MultiManifest<'a> {
+    name: &'a str,
+    version: &'a str,
+    files: Vec<&'a str>,
+}
+
+fn parse_multi_manifest(bytes: &[u8]) -> R<MultiManifest<'_>> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "DPM typed: manifest must be UTF-8 ASCII")?;
+    if !text.ends_with('\n') {
+        return Err("DPM typed: manifest needs final LF".into());
+    }
+    let rows: Vec<_> = text.split_terminator('\n').collect();
+    let [
+        "DURPROJECT 3",
+        name,
+        version,
+        "profile typed",
+        entry,
+        modules @ ..,
+    ] = rows.as_slice()
+    else {
+        return Err("DPM typed: malformed v3 manifest".into());
+    };
+    let name = name
+        .strip_prefix("name ")
+        .ok_or("DPM typed: missing name")?;
+    let version = version
+        .strip_prefix("version ")
+        .ok_or("DPM typed: missing version")?;
+    let entry = entry
+        .strip_prefix("entry ")
+        .ok_or("DPM typed: missing entry")?;
+    if !portable_slug(name)
+        || !version_ok(version)
+        || !entry.strip_suffix(".dur").is_some_and(portable_slug)
+        || modules.is_empty()
+        || modules.len() > MAX_AUX_MODULES
+    {
+        return Err("DPM typed: invalid v3 name/version/entry/module count".into());
+    }
+    let mut files = vec![entry];
+    let mut previous = None;
+    for row in modules {
+        let file = row
+            .strip_prefix("module ")
+            .ok_or("DPM typed: malformed module row")?;
+        if !file.strip_suffix(".dur").is_some_and(portable_slug)
+            || file == entry
+            || previous.is_some_and(|p| p >= file)
+        {
+            return Err("DPM typed: noncanonical or duplicate module basename/order".into());
+        }
+        files.push(file);
+        previous = Some(file);
+    }
+    Ok(MultiManifest {
+        name,
+        version,
+        files,
+    })
+}
+
+fn typed_multi_snapshot(root: &Path, raw_manifest: &[u8]) -> R<TypedSnapshot> {
+    let manifest = parse_multi_manifest(raw_manifest)?;
+    let mut source = String::new();
+    let mut sources = String::new();
+    for (index, file) in manifest.files.iter().enumerate() {
+        // Bound each read by the remaining *aggregate* source budget, including
+        // the LF separating files, before allocating or parsing it.
+        if index != 0 {
+            if source.len() >= MAX_SOURCE {
+                return Err("DPM typed: aggregate source size limit".into());
+            }
+            source.push('\n');
+        }
+        let bytes = read_regular(&root.join(file), MAX_SOURCE - source.len())?;
+        let unit = std::str::from_utf8(&bytes).map_err(|_| "DPM typed: module must be UTF-8")?;
+        // Parse each unit independently to prevent a declaration or token from
+        // continuing across a file boundary. Resolve/check all names only in
+        // the combined ordinary frontend, including dead declarations.
+        let ast = super::parse::parse_unlinked(unit)
+            .map_err(|why| format!("DPM typed: declaration unit {file}: {why}"))?;
+        if ast.functions.is_empty()
+            || !ast.structs.is_empty()
+            || !ast.enums.is_empty()
+            || !ast.traits.is_empty()
+            || !ast.record_templates.is_empty()
+            || !ast.enum_templates.is_empty()
+            || !ast.static_methods.is_empty()
+            || !ast.associated_types.is_empty()
+            || !ast.impls.is_empty()
+            || !ast.trait_parents.is_empty()
+        {
+            return Err(format!(
+                "DPM typed: {file} must contain complete function declarations only"
+            ));
+        }
+        let mains = ast.functions.iter().filter(|f| f.name == "main").count();
+        if mains != usize::from(index == 0) {
+            return Err(
+                "DPM typed: v3 main must appear exactly once in entry and nowhere else".into(),
+            );
+        }
+        source.push_str(unit);
+        sources.push_str(&format!("source {file} {}\n", digest(&bytes)));
+    }
+    let module =
+        genesis_typed::lower(&source).map_err(|e| format!("DPM typed: admission failed: {e}"))?;
+    let ir = module.encode();
+    let lock = format!(
+        "DURLOCK 3\nprofile typed\nmanifest {}\n{sources}ir {}\n",
+        digest(raw_manifest),
+        digest(ir.as_bytes())
+    );
+    if lock.len() > MAX_MULTI_LOCK {
+        return Err("DPM typed: multi-source lock size limit".into());
+    }
+    Ok(TypedSnapshot {
+        name: manifest.name.into(),
+        version: manifest.version.into(),
+        module,
+        ir,
+        lock,
+    })
+}
+
 struct TypedSnapshot {
     name: String,
     version: String,
@@ -448,6 +581,9 @@ struct TypedSnapshot {
 fn typed_snapshot(root: &Path) -> R<TypedSnapshot> {
     root_directory(root)?;
     let raw_manifest = read_regular(&root.join(MANIFEST), MAX_MANIFEST)?;
+    if raw_manifest.starts_with(b"DURPROJECT 3\n") {
+        return typed_multi_snapshot(root, &raw_manifest);
+    }
     let manifest = parse_typed_manifest(&raw_manifest)?;
     let raw_source = read_regular(&root.join(manifest.entry), MAX_SOURCE)?;
     let source = std::str::from_utf8(&raw_source).map_err(|_| "DPM typed: entry must be UTF-8")?;
@@ -470,7 +606,12 @@ fn typed_snapshot(root: &Path) -> R<TypedSnapshot> {
 }
 fn typed_locked(root: &Path) -> R<TypedSnapshot> {
     let state = typed_snapshot(root)?;
-    let actual = read_regular(&root.join(LOCK), MAX_LOCK)?;
+    let limit = if state.lock.starts_with("DURLOCK 3\n") {
+        MAX_MULTI_LOCK
+    } else {
+        MAX_LOCK
+    };
+    let actual = read_regular(&root.join(LOCK), limit)?;
     if actual != state.lock.as_bytes() {
         return Err("DPM typed: lock mismatch (profile, manifest, source or canonical IR); inspect changes and explicitly move old lock before relocking".into());
     }
@@ -504,7 +645,7 @@ fn typed_outcome_json(outcome: &genesis_typed_vm::Outcome, typed_value: bool) ->
         }
         Outcome::Value(Value::Int(n)) => format!(r#""outcome":"returned","value":"{n}""#),
         Outcome::Value(Value::Bool(_)) => {
-            return Err("DPM typed: unexpected Bool result for Int entry".into())
+            return Err("DPM typed: unexpected Bool result for Int entry".into());
         }
         Outcome::Trap(t) => {
             let kind = match t.kind {

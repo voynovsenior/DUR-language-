@@ -331,8 +331,24 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False):
         failures.extend(('c',name,'#include <stdbool.h>\n'+body) for name,body in C_BAD_MAIN)
         failures.extend(('rust',name,body+'\n'+main_rust) for name,body in RUST_BAD)
         failures.extend(('rust',name,body) for name,body in RUST_BAD_MAIN)
+        admitted_rust={'integer_not':('f',(42,),~42),'ordered_comparison':('f',(-1,42),True)}
         for lang,name,body in failures:
             src=root/('bad.rs' if lang=='rust' else 'bad.c');dest=root/'bad-output.dur';src.write_text(body,encoding='ascii')
+            if lang=='rust' and name in admitted_rust:
+                # Explicit expansion: require new source import/VM/native
+                # result and verify previous refusal or exact byte compatibility.
+                fn,args,want=admitted_rust[name]
+                new=typed('import-source',src,'--from',lang)
+                if reference:
+                    if baseline_caps.get('source_import_rust'):
+                        check(new==typed('import-source',src,'--from',lang,exe=reference),'prior-expanded','same prior admitted Rust bytes')
+                    else:
+                        typed('import-source',src,'--from',lang,exe=reference,reject=True)
+                admitted=root/'newly-admitted-rust.dur';admitted.write_bytes(new)
+                check(same(vm(admitted,fn,args),want),'newly-admitted',(name,'vm'))
+                actual=native_observations(root,body,'rust',[(fn,args,want),('main',(),0)],cc,rustc)
+                check(same(actual[0],want) and same(actual[1],0),'newly-admitted',(name,'native'))
+                continue
             typed('import-source',src,'--from',lang,'--out',dest,reject=True)
             check(not dest.exists() and src.read_text()==body,'refusal',(lang,name))
         # Distinguish typed and old lanes; compare actual legacy bytes/results

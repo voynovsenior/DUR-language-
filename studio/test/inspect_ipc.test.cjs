@@ -45,8 +45,8 @@ test('actual inspect IPC requires exact mode/source, packaged compiler, authenti
   await assert.rejects(handlers.get('dur:execute')(event,'run',source,'legacy'));
   await assert.rejects(handlers.get('dur:morphPreview')(event,'c',source));
   const result={ok:true,mode:'arm64-linux',stdout:'; DUR Genesis Turbo IR8 typed v1\nsource_filename = "genesis_typed"\ntarget triple = "aarch64-unknown-linux-gnu"\n',stderr:'',elapsed:0};
-  pending.resolve(result);const first=await ongoing;assert.equal(first.ok,true);assert.equal(first.stdout,result.stdout);assert.match(first.receipt,/^[a-f0-9-]{36}$/);
-  const ir=await invoke('ir',source);assert.equal(ir.ok,true);
+  pending.resolve(result);const first=await ongoing;assert.equal(first.ok,true);assert.equal(first.stdout,result.stdout);assert.equal(first.sourceSpans.length,0);assert.match(first.receipt,/^[a-f0-9-]{36}$/);
+  const ir=await invoke('ir',source);assert.equal(ir.ok,true);assert.equal(ir.sourceSpans.length,1);assert.equal(ir.sourceSpans[0].name,'main');
   const save=(...args)=>handlers.get('dur:saveInspection')(event,...args);
   const invalidate=(...args)=>handlers.get('dur:invalidateInspection')(event,...args);
   await assert.rejects(save(ir.receipt,root));await assert.rejects(invalidate(root));

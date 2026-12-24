@@ -57,6 +57,8 @@ PAYLOAD = (
     "examples/genesis/import/typed_bool.go",
     "examples/genesis/import/typed_i64.py",
     "examples/genesis/import/typed_i64.go",
+    "examples/genesis/import/typed_i64.c",
+    "examples/genesis/import/typed_i64.rs",
     "tools/genesis/time_machine.py",
 )
 MAX_BINARY = 128 * 1024 * 1024

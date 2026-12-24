@@ -180,6 +180,58 @@ function validateInspectionOutput(mode,output) {
   if(Buffer.byteLength(output,'utf8')>limit||!output.startsWith(header)||!output.endsWith('\n')||
      /[^\x09\x0a\x20-\x7e]/.test(output))throw Error('Некорректный результат или архитектура IR8/LLVM.');
 }
+// Source spans in IR8 are UTF-8 byte offsets, whereas textarea selection
+// uses UTF-16 indices. This is navigation metadata from actual trusted
+// compiler output, NOT a source map, proof, or independent IR validator.
+function inspectionSourceSpans(wire,source) {
+  validateInspectionOutput('ir',wire);
+  validateText(source);
+  const boundaries=new Map([[0,0]]);
+  let bytes=0;
+  for(let i=0;i<source.length;){
+    const cp=source.codePointAt(i);
+    // Refuse ambiguous replacement of a lone UTF-16 surrogate; the displayed
+    // IR can still be inspected/saved without navigation.
+    if(cp>=0xd800&&cp<=0xdfff)throw Error('Непарный UTF-16 символ.');
+    i+=cp>0xffff?2:1;
+    bytes+=cp<=0x7f?1:cp<=0x7ff?2:cp<=0xffff?3:4;
+    boundaries.set(bytes,i);
+  }
+  if(bytes!==Buffer.byteLength(source,'utf8'))throw Error('Некорректные границы UTF-8.');
+  const rows=wire.slice(0,-1).split('\n'),spans=[];
+  const id=/^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+  const number=/^(?:0|[1-9][0-9]{0,4})$/;
+  let previous='',cursor=1;
+  while(cursor<rows.length){
+    const f=rows[cursor++].split(' ');
+    if(f.length<5||f.length>21||f[0]!=='fn'||!id.test(f[1])||
+       f[1]<=previous||!number.test(f[2])||!number.test(f[3])||
+       !['i64','bool'].includes(f[4])||spans.length>=128)
+      throw Error('Некорректная сигнатура IR8.');
+    previous=f[1];
+    const params=new Set();
+    for(const entry of f.slice(5)){
+      const pair=entry.split(':');
+      if(pair.length!==2||!id.test(pair[0])||!['i64','bool'].includes(pair[1])||params.has(pair[0]))
+        throw Error('Некорректная сигнатура IR8.');
+      params.add(pair[0]);
+    }
+    const byteStart=Number(f[2]),byteEnd=Number(f[3]);
+    if(byteStart>=byteEnd||!boundaries.has(byteStart)||!boundaries.has(byteEnd))
+      throw Error('Диапазон IR8 не совпадает с границами исходного текста.');
+    spans.push({name:f[1],byteStart,byteEnd,start:boundaries.get(byteStart),end:boundaries.get(byteEnd)});
+    let count=0,last='';
+    while(cursor<rows.length&&rows[cursor]!=='end'){
+      const row=rows[cursor++];
+      if(row.startsWith('fn ')||!row||++count>4096)throw Error('Некорректная структура IR8.');
+      last=row;
+    }
+    if(cursor===rows.length||count<2||last!=='ret')throw Error('Некорректная структура IR8.');
+    cursor++; // exact end row
+  }
+  if(!spans.some(span=>span.name==='main'))throw Error('Отсутствует main IR8.');
+  return spans;
+}
 function inspectionExtension(mode) {
   if(!INSPECT_MODES.has(mode))throw Error('Неизвестный вид IR8/LLVM.');
   return mode==='ir'?'.durir':'.ll';
@@ -502,4 +554,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans };

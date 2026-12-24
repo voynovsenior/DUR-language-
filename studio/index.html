@@ -73,6 +73,7 @@
 <option value="ir">DURIR 8</option><option value="arm64-macos">LLVM · ARM64 macOS</option>
 <option value="arm64-linux">LLVM · ARM64 Linux</option><option value="x86_64-linux">LLVM · x86-64 Linux</option></select>
 <button id="inspectStart" class="primary" disabled>Показать</button><button id="inspectSave" disabled title="Сохранить текущий результат как новый файл, без перезаписи">Сохранить как…</button></div>
+<div class="import-controls"><label for="inspectSpan">Функция IR8</label><select id="inspectSpan" disabled aria-label="Диапазон функции"></select><button id="inspectJump" disabled>К исходнику</button></div><p id="inspectSpanHint" class="inspect-hint"></p>
 <p class="inspect-hint">Промежуточный текст компилятора, не машинный код и не доказательство корректности. До 256 КиБ IR8 / 2 МиБ LLVM.</p>
 <div id="inspectStatus" role="status" aria-live="polite"></div>
 <pre id="inspectCode" tabindex="0" aria-label="Промежуточный код — только чтение"></pre>

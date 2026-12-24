@@ -56,11 +56,11 @@ test('preload Save As accepts only opaque receipt and zero-arg invalidate',()=>{
   assert.deepEqual(calls,[['dur:saveInspection',token],['dur:invalidateInspection']]);
 });
 test('UI save is explicit receipt-only, cancel/collision retain result, edit/close disable stale save',async()=>{
-  const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
-  const obj=Object.fromEntries(['panel','toggle','mode','start','save','status','output'].map(n=>[n,make()]));
+  const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){},replaceChildren(...children){this.children=children;}});
+  const obj=Object.fromEntries(['panel','toggle','mode','start','save','status','output','spanSelect','jump','spanHint'].map(n=>[n,make()]));
   obj.mode.value='ir';const doc={name:'main.dur',text:'int main(){return 42;}'},calls=[];
   let resolve,saved;
-  const panel=createInspectPanel({...obj,getActive:()=>doc,api:{
+  const panel=createInspectPanel({...obj,document:{createElement:()=>make()},selectRange:()=>true,getActive:()=>doc,api:{
     invalidateInspection:()=>{calls.push(['invalidate']);return Promise.resolve();},
     inspectTyped:async (...args)=>{calls.push(['inspect',...args]);return {ok:true,mode:'ir',stdout:wire,stderr:'',elapsed:0,receipt:token};},
     saveInspection:(...args)=>{calls.push(['save',...args]);return new Promise(r=>{resolve=r;});}

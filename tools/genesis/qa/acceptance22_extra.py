@@ -78,7 +78,13 @@ fn main() -> i64 { 7i64 }
    p.write_text(src); out=d/'existing.dur';out.write_text('leave me')
    call(DUR,'typed','import-source',p,'--from',lang,'--out',out,ok=False)
    assert out.read_text()=='leave me'
-   call(DUR,'typed','import-source',p,'--from',lang,ok=False);count+=1
+   if lang=='rust' and src=='fn f(x: i64)->i64{!x} fn main()->i64{0i64}':
+    # Explicitly admitted Phase30 signed bitwise expression; no-clobber
+    # remains a hard gate, then require actual new typed VM result.
+    positive=d/'admitted-rust-i64.dur';positive.write_text(call(DUR,'typed','import-source',p,'--from',lang))
+    assert json.loads(call(DUR,'typed','run',positive,'--function','f','--arg',42))['value']['int']=='-43';count+=1
+   else:
+    call(DUR,'typed','import-source',p,'--from',lang,ok=False);count+=1
  src=d/'meta.dur';src.write_text('bool f(bool x){return !x;} int main(){if(f(false)){return 7;}else{return 1;}}')
  ir=d/'meta.durir';ir.write_text(call(DUR,'typed','ir',src))
  for lang,ext in [('c','c'),('rust','rs'),('python','py'),('go','go')]:

@@ -168,6 +168,10 @@ def qualify(binary, examples, cc, rustc):
         go_i64=wd/'typed-i64-go-source.dur'
         dur('typed','import-source',examples/'import'/'typed_i64.go','--from','go','--out',go_i64)
         record('typed Go i64 source',json.loads(dur('typed','run',go_i64))['value']=={'int':'42'})
+        for lang,suffix in [('c','c'),('rust','rs')]:
+            foreign_i64=wd/('typed-i64-'+lang+'-source.dur')
+            dur('typed','import-source',examples/'import'/('typed_i64.'+suffix),'--from',lang,'--out',foreign_i64)
+            record('typed '+lang+' i64 source',json.loads(dur('typed','run',foreign_i64))['value']=={'int':'42'})
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'
@@ -180,6 +184,15 @@ def qualify(binary, examples, cc, rustc):
         record('typed project test',suite['profile']=='genesis-typed-project-test-v1' and suite['passed']==1)
         dur('typed','project','build',project)
         record('typed project artifact',json.loads(dur('typed','run',project/'project.durir'))['value']=={'int':'42'})
+        dpm3=wd/'typed-multi-source-smoke';dpm3.mkdir()
+        (dpm3/'dur.project').write_bytes(b'DURPROJECT 3\nname smoke\nversion 0.1.0\nprofile typed\nentry main.dur\nmodule lib.dur\n')
+        (dpm3/'main.dur').write_bytes(b'int main(){return answer();}')
+        (dpm3/'lib.dur').write_bytes(b'int answer(){return 42;} int test_lib(){return answer()-42;}')
+        dur('typed','project','lock',dpm3)
+        record('typed project v3 exact lock',(dpm3/'dur.lock').read_bytes().startswith(b'DURLOCK 3\nprofile typed\n') and b'source lib.dur ' in (dpm3/'dur.lock').read_bytes())
+        dur('typed','project','check',dpm3);dur('typed','project','build',dpm3)
+        record('typed project v3 cross-file run',json.loads(dur('typed','project','run',dpm3))['value']=={'int':'42'} and json.loads(dur('typed','run',dpm3/'project.durir'))['value']=={'int':'42'})
+        record('typed project v3 cross-file suite',json.loads(dur('typed','project','test',dpm3))['passed']==1)
         nested='nested_demo.durir'
         for x,want in [(-11,1),(-1,2),(11,3),(0,4)]:
             record(f'nested:{x}',value(vm(nested,'classify',(x,)),want))

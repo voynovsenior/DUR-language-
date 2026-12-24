@@ -39,7 +39,7 @@ SENTINEL_PAYLOAD = {
     SENTINEL+"fixtures/bitwise-compose.durir", SENTINEL+"fixtures/bitwise-compose.macho.b64",
 }
 PAYLOAD = {BIN,"LICENSE","THIRD_PARTY_NOTICES.txt","README.md","docs/GENESIS-QUICKSTART-RU.md","docs/DUR-3.0-GENESIS-RU.md",
-           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go",
+           "tools/genesis/time_machine.py",BASE+"import/square.c",BASE+"import/square.rs", BASE+"import/mask.py",BASE+"import/literal_shift.rs",BASE+"import/literal_shift.py", BASE+"import/typed_bool.c", BASE+"import/typed_bool.rs", BASE+"import/typed_bool.py", BASE+"import/typed_bool.go", BASE+"import/typed_i64.py", BASE+"import/typed_i64.go", BASE+"import/typed_i64.c", BASE+"import/typed_i64.rs",
            *(BASE+n+".dur" for n in EXAMPLES), BASE+"typed_demo.dur", BASE+"typed_lazy_demo.dur", BASE+"typed_generic_demo.dur", BASE+"typed_multi_generic_demo.dur", BASE+"typed_nested_generic_demo.dur", *SENTINEL_PAYLOAD}
 LIMIT = 128*1024*1024
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -262,6 +262,10 @@ def smoke(data,target):
         go_i64=root/"typed-i64-go-source.dur"
         run("typed","import-source",root/BASE/"import"/"typed_i64.go","--from","go","--out",go_i64)
         check(json.loads(run("typed","run",go_i64))["value"]=={"int":"42"},"typed Go i64 source")
+        for lang,suffix in [("c","c"),("rust","rs")]:
+            foreign_i64=root/f"typed-i64-{lang}-source.dur"
+            run("typed","import-source",root/BASE/"import"/f"typed_i64.{suffix}","--from",lang,"--out",foreign_i64)
+            check(json.loads(run("typed","run",foreign_i64))["value"]=={"int":"42"},f"typed {lang} i64 source")
         typed_project=root/"typed-dpm-smoke"
         run("typed","new",typed_project)
         starter=typed_project/"main.dur"
@@ -276,6 +280,18 @@ def smoke(data,target):
         run("project","check",typed_project,code=1)
         run("typed","project","lock",typed_project,code=1)
         check((typed_project/"dur.lock").read_bytes()==lock2,"typed DPM lock no-clobber and legacy refusal")
+        dpm3=root/"typed-multi-source-smoke";dpm3.mkdir()
+        (dpm3/"dur.project").write_bytes(b"DURPROJECT 3\nname smoke\nversion 0.1.0\nprofile typed\nentry main.dur\nmodule lib.dur\n")
+        (dpm3/"main.dur").write_bytes(b"int main(){return answer();}")
+        (dpm3/"lib.dur").write_bytes(b"int answer(){return 42;} int test_lib(){return answer()-42;}")
+        run("typed","project","lock",dpm3)
+        lock3=(dpm3/"dur.lock").read_bytes();check(lock3.startswith(b"DURLOCK 3\nprofile typed\n") and b"source lib.dur " in lock3,"typed project v3 exact lock")
+        run("typed","project","check",dpm3);run("typed","project","build",dpm3)
+        check(json.loads(run("typed","project","run",dpm3))["value"]=={"int":"42"} and json.loads(run("typed","run",dpm3/"project.durir"))["value"]=={"int":"42"},"typed project v3 cross-file run")
+        check(json.loads(run("typed","project","test",dpm3))["passed"]==1,"typed project v3 cross-file suite")
+        (dpm3/"lib.dur").write_bytes((dpm3/"lib.dur").read_bytes()+b"\n")
+        run("typed","project","check",dpm3,code=1)
+        check((dpm3/"dur.lock").read_bytes()==lock3,"typed project v3 stale lock refusal")
         project=root/"dpm-smoke"
         run("new",project);run("project","lock",project);run("project","check",project);run("project","build",project)
         lock=(project/"dur.lock").read_bytes()

@@ -17,6 +17,11 @@ PROFILE="dur3-l4-neutral-identities-v1"
 SCOPE=("Selected pure straight-line signed i64 IR expression: same returned value or "
        "same first arithmetic trap category for every positional input; not native code, "
        "source lowering or whole-program certification; fuel, trace and trap/source offsets excluded")
+TYPED_PROFILE="dur3-l4-ir8-neutral-identities-v2"
+TYPED_SCOPE=("Selected canonical IR8 pure straight-line signed i64 expression; same returned "
+             "value or first arithmetic trap category for every i64 positional input. "
+             "No Bool, calls, locals, branches, source lowering, ABI, machine code, "
+             "fuel/trace or whole-program proof.")
 MAX_OPS=4096
 MAX_PARAMS=16
 SPAN=re.compile(r"0|[1-9][0-9]{0,4}")
@@ -36,15 +41,22 @@ def parse(ir,function):
     require(0<len(ir)<=sentinel.MAX_IR and ir.endswith(b"\n"),"invalid IR size or terminator")
     require(isinstance(function,str) and sentinel.ir5_name_ok(function,True),"invalid selected function name")
     lines=ir[:-1].decode("ascii").split("\n")
+    typed=lines[0]=="DURIR 8 i64-bool-checked"
     h=re.fullmatch(r"DURIR ([1-7]) i64-checked",lines[0])
-    require(h,"unsupported canonical IR header")
-    version=int(h[1])
+    require(typed or h,"unsupported canonical IR header")
+    version=8 if typed else int(h[1])
     i,previous,highest=1,"",1
     functions={}
     while i<len(lines):
         fields=lines[i].split(" "); i+=1
-        require(4<=len(fields)<=4+MAX_PARAMS and fields[0]=="fn","invalid function header")
-        name,params=fields[1],fields[4:]
+        offset=5 if typed else 4
+        require(offset<=len(fields)<=offset+MAX_PARAMS and fields[0]=="fn","invalid function header")
+        name,params=fields[1],fields[offset:]
+        if typed:
+            require(fields[4]=="i64","typed neutral proof requires signed i64 return")
+            require(all(p.endswith(":i64") and p.count(":")==1 for p in params),
+                    "typed neutral proof requires signed i64 parameters")
+            params=[p[:-4] for p in params]
         require(len(functions)<2 and name>previous and sentinel.ir5_name_ok(name,True)
                 and len(params)==len(set(params)) and all(sentinel.ir5_name_ok(p,False) for p in params),
                 "invalid or unsupported function/parameter inventory")
@@ -55,9 +67,16 @@ def parse(ir,function):
         previous=name
         ops=[]
         depth=0
+        saw_ret=False
         while i<len(lines) and lines[i]!="end":
             row=lines[i]; i+=1
             require(len(ops)<MAX_OPS,"L4 expression operation limit")
+            if typed and row=="ret":
+                require(depth==1 and ops and i<len(lines) and lines[i]=="end",
+                        "typed neutral proof requires a single terminal ret")
+                saw_ret=True
+                break
+            require(not typed or len(ops)<MAX_OPS-1,"L4 IR8 terminal return exceeds operation limit")
             if row in UNARY|BINARY:
                 n=1 if row in UNARY else 2
                 require(depth>=n,"expression operand underflow")
@@ -82,7 +101,7 @@ def parse(ir,function):
                     require(-(1<<63)<=value<(1<<63),"integer operand outside signed i64")
                     ops.append(("const",value))
                 depth+=1
-        require(i<len(lines) and depth==1 and ops,"unterminated or invalid expression")
+        require(i<len(lines) and depth==1 and ops and (not typed or saw_ret),"unterminated or invalid expression")
         i+=1
         functions[name]=(len(params),ops)
     if function=="main":
@@ -90,7 +109,7 @@ def parse(ir,function):
     else:
         require(set(functions)=={"main",function} and functions["main"]==(0,[("const",0)]),
                 "L4 named leaf requires only that leaf and a trivial nullary main")
-    require(version==highest,"noncanonical IR feature header for selected expression")
+    require(typed or version==highest,"noncanonical IR feature header for selected expression")
     return version,functions[function]
 
 
@@ -187,7 +206,10 @@ def compare(before,after,function):
         r.update(before_ir_sha256=digest(before),after_ir_sha256=digest(after))
         left_version,(left_arity,left)=parse(before,function)
         right_version,(right_arity,right)=parse(after,function)
+        require((left_version==8)==(right_version==8),"typed and legacy proof domains are separate")
         require(left_arity==right_arity,"different positional input arity")
+        if left_version==8:
+            r.update(profile=TYPED_PROFILE,scope=TYPED_SCOPE)
         arena=Arena()
         lhs,left_rewrites=arena.normalize(left)
         rhs,right_rewrites=arena.normalize(right)
@@ -225,8 +247,15 @@ def compare_files(before_path,after_path,function,dur=None,before_source=None,af
             r.update(compiler_sha256=digest(binary),before_source_sha256=digest(left_source),
                      after_source_sha256=digest(right_source),source_replay_match=False,
                      source_replay_scope="exact canonical lowering by supplied trusted compiler snapshot; not independent frontend proof")
-            lrep=verify_source.lower_snapshot(binary,left_source)
-            rrep=verify_source.lower_snapshot(binary,right_source)
+            typed_before=before.startswith(b"DURIR 8 i64-bool-checked\n")
+            typed_after=after.startswith(b"DURIR 8 i64-bool-checked\n")
+            require(typed_before==typed_after,"typed and legacy proof domains are separate")
+            if typed_before:
+                lrep=verify_source.lower_snapshot(binary,left_source,typed=True)
+                rrep=verify_source.lower_snapshot(binary,right_source,typed=True)
+            else:
+                lrep=verify_source.lower_snapshot(binary,left_source)
+                rrep=verify_source.lower_snapshot(binary,right_source)
             r.update(reproduced_before_ir_sha256=digest(lrep),reproduced_after_ir_sha256=digest(rrep))
             require(lrep==before and rrep==after,"source replay did not exactly reproduce both supplied IR inputs")
             r["source_replay_match"]=True

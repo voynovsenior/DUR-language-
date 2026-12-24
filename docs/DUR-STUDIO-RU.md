@@ -90,3 +90,13 @@ output, not untrusted renderer text. Existing destinations are refused even
 if the chooser permits selecting them; stale, changed, invalid or cancelled
 results are not saved. No source editor modification or execution. Native
 package requires `ok:genesis-ir8-save` in addition to prior checks.
+
+### Phase30: IR8 function range navigation
+
+Inspect IR8 for the active buffer, select a function range in the inspector,
+and press the explicit source selection button. Compiler byte offsets are
+validated and mapped to UTF-16 editor coordinates in the retained snapshot;
+non-ASCII, emoji and normalized newlines are handled. Stale/invalid or LLVM
+inspection has no selectable ranges. This does not resolve separate files
+in a multi-source project, change text, or execute code. Native package
+requires `ok:genesis-ir8-spans` plus previous gates.

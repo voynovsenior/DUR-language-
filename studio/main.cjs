@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -304,7 +304,11 @@ handle('inspectTyped',async (...args)=>{
       validateInspectionOutput(mode,r.stdout);
       const token=randomUUID();
       inspectionExport={token,mode,output:r.stdout};
-      return {...r,receipt:token};
+      // Failure to map a span never downgrades valid compiler output or
+      // fabricates an offset. Only source navigation becomes unavailable.
+      let sourceSpans=[];
+      if(mode==='ir')try{sourceSpans=inspectionSourceSpans(r.stdout,content);}catch{}
+      return {...r,receipt:token,sourceSpans};
     }
     return r;
   }catch{return {ok:false,mode,stdout:'',stderr:'Не удалось получить IR8/LLVM.',elapsed:0};}
@@ -784,8 +788,45 @@ app.whenReady().then(async()=>{
         })()`);
       }
       if(hasGenesis){phase='exercise explicit no-clobber IR8/LLVM Save As';await smokeInspectionSave();}
+      if(hasGenesis){
+        phase='exercise actual IR8 source-span navigator';
+        await win.webContents.executeJavaScript(`(async()=>{
+          const toggle=document.querySelector('#inspectToggle'),panel=document.querySelector('#inspectPanel');
+          const mode=document.querySelector('#inspectMode'),start=document.querySelector('#inspectStart');
+          const span=document.querySelector('#inspectSpan'),jump=document.querySelector('#inspectJump');
+          const status=document.querySelector('#inspectStatus'),editor=document.querySelector('#source');
+          if(!toggle||!panel||!mode||!start||!span||!jump||!status||!editor)throw Error('Span navigator missing');
+          const text='// Привет 🌌\\nbool gate(bool b){return !b;}\\nint main(){return 42;}\\n';
+          function source(value){editor.value=value;editor.dispatchEvent(new Event('input',{bubbles:true}));}
+          function target(value){mode.value=value;mode.dispatchEvent(new Event('change',{bubbles:true}));}
+          const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,100));}throw Error(label+': '+status.textContent);};
+          source(text);const tabs=document.querySelector('#tabs').textContent;
+          toggle.click();target('ir');if(!jump.disabled)throw Error('Span navigator initially enabled');
+          start.click();await wait(()=>!jump.disabled&&status.className==='ok','IR8 source spans');
+          if(span.options.length!==2)throw Error('Function span inventory mismatch');
+          for(const [name,fragment] of [['gate','!b'],['main','42']]){
+            const option=Array.from(span.options).find(x=>x.textContent.startsWith(name+' · '));
+            if(!option)throw Error('Missing function span');
+            const byteStart=new TextEncoder().encode(text.slice(0,text.indexOf(fragment))).length;
+            if(!option.textContent.includes(String(byteStart)+'–'))throw Error('Incorrect UTF8 byte span');
+            span.value=option.value;jump.click();
+            if(editor.value.slice(editor.selectionStart,editor.selectionEnd)!==fragment)
+              throw Error('UTF16 editor selection mismatch');
+          }
+          if(editor.value!==text||document.querySelector('#tabs').textContent!==tabs)throw Error('Span navigation changed source/editor tabs');
+          target('arm64-linux');if(!jump.disabled||span.options.length)throw Error('Stale IR8 spans on LLVM switch');
+          start.click();await wait(()=>!start.disabled&&status.className==='ok','LLVM inspection');
+          if(!jump.disabled||span.options.length)throw Error('LLVM fabricated source spans');
+          target('ir');start.click();await wait(()=>!jump.disabled,'IR8 navigator recovery');
+          source('int main(){return unknown;}');
+          if(!jump.disabled||span.options.length)throw Error('Source edit retained spans');
+          start.click();await wait(()=>!start.disabled&&status.className==='error','Invalid input');
+          if(!jump.disabled||span.options.length)throw Error('Invalid source fabricated spans');
+          toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
+        })()`);
+      }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-save' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-spans' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

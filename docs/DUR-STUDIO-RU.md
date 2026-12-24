@@ -72,3 +72,12 @@ timeout. Closing/cancelling invalidates stale results. Native packager now
 requires marker `ok:genesis-typed-import`. A Windows independent DPM test
 fixture uses async canonical path just like the main/core; no production
 path guard was loosened. Native rerun required.
+
+### Phase28: read-only IR8 / LLVM inspection
+
+Select the inspection mode and explicitly request a view of the current
+buffer snapshot. IR8 is canonical checked wire; LLVM text supports fixed
+arm64-macos, arm64-linux, x86_64-linux targets. The view is read-only,
+separate from the editor, and does not compile to native code or execute it.
+Invalid input or stale snapshots clear the result. Native package requires
+`ok:genesis-ir8-inspect`; earlier smoke gates remain mandatory.

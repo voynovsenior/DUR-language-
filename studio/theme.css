@@ -44,3 +44,9 @@
 #importHint,#importStatus{margin:0;padding:7px 10px;font:11px/1.5 var(--mono);color:var(--soft);overflow-wrap:anywhere}
 #importStatus.ok{color:var(--green)}#importStatus.error{color:#ff8790}
 #importCode{min-height:0;flex:1;margin:0;padding:8px 12px;overflow:auto;white-space:pre;color:#d4dbea;font:13px/1.6 var(--mono);tab-size:4;user-select:text}
+
+#inspectPanel[hidden]{display:none}
+#inspectPanel{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;background:#1a1e26;border-left:1px solid var(--stroke);overflow:hidden}
+.inspect-hint,#inspectStatus{margin:0;padding:7px 10px;font:11px/1.5 var(--mono);color:var(--soft);overflow-wrap:anywhere}
+#inspectStatus.ok{color:var(--green)}#inspectStatus.error{color:#ff8790}
+#inspectCode{min-height:0;flex:1;margin:0;padding:8px 12px;overflow:auto;white-space:pre;color:#d4dbea;font:13px/1.6 var(--mono);tab-size:4;user-select:text}

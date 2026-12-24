@@ -155,6 +155,13 @@ def qualify(binary, examples, cc, rustc):
         generic_wire.write_bytes(dur('typed','ir',generic))
         record('typed generic main',json.loads(dur('typed','run',generic_wire))['value']=={'int':'42'})
         record('typed generic Bool specialization',json.loads(dur('typed','run',generic_wire,'--function','select_value','--arg','false'))['value']=={'bool':False})
+        multi=examples/'typed_multi_generic_demo.dur'
+        record('typed multi generic main',json.loads(dur('typed','run',multi))['value']=={'int':'42'})
+        record('typed multi generic Bool name',json.loads(dur('typed','run',multi,'--function','choose__genesis_bool','--arg','false','--arg','true','--arg','false'))['value']=={'bool':False})
+        record('typed multi generic i64 name',json.loads(dur('typed','run',multi,'--function','choose__genesis_i64','--arg','true','--arg','-7','--arg','42'))['value']=={'int':'-7'})
+        i64_recovered=wd/'typed-i64-source.dur'
+        dur('typed','import-source',examples/'import'/'typed_i64.py','--from','python','--out',i64_recovered)
+        record('typed Python i64 source',json.loads(dur('typed','run',i64_recovered))['value']=={'int':'42'})
         project=wd/'typed-smoke'
         dur('typed','new',project)
         starter=project/'main.dur'

@@ -19,11 +19,17 @@ BRANCH_SCOPE = ("Selected canonical terminal Bool tree with at most eight Boolea
                 "arguments and 16 branch levels; all positional inputs, returned "
                 "Bool only. No source lowering, resource equivalence, trace, "
                 "native code or whole-program proof.")
+LOCAL_PROFILE = "dur3-l4-ir8-bool-locals-exhaustive-v3"
+LOCAL_SCOPE = ("Selected canonical terminal Bool tree with immutable root Bool "
+               "locals, at most eight Boolean arguments, 256 operations and 16 "
+               "branch levels; all positional inputs, returned Bool only. No source "
+               "lowering, resource equivalence, trace, native code or whole-program proof.")
 MAX_PARAMS = 8
 MAX_OPS = 256
 MAX_BRANCH_DEPTH = 16
 NUMBER = re.compile(r"0|[1-9][0-9]{0,4}")
 ARG = re.compile(r"arg (0|[1-9][0-9]?)")
+LOCAL = re.compile(r"(bind|local) (0|[1-9][0-9]{0,2})")
 BRANCH = re.compile(r"brfalse (0|[1-9][0-9]{0,2})")
 require = sentinel.require
 
@@ -79,6 +85,7 @@ def parse(data, selected):
         for row in rows:
             m = ARG.fullmatch(row)
             b = BRANCH.fullmatch(row)
+            local = LOCAL.fullmatch(row)
             if m:
                 n = int(m[1])
                 require(n < len(params), "argument outside signature")
@@ -89,6 +96,8 @@ def parse(data, selected):
                 ops.append((row, None))
             elif b:
                 ops.append(("brfalse", int(b[1])))
+            elif local:
+                ops.append((local[1], int(local[2])))
             else:
                 raise sentinel.Unknown("unsupported instruction in Bool tree")
         validate_tree(ops, 0, len(ops), 0)
@@ -97,9 +106,12 @@ def parse(data, selected):
     return functions[selected]
 
 
-def validate_tree(ops, start, end, depth):
+def validate_tree(ops, start, end, depth, bound=0):
     """Independently admit a depth-first terminal tree, all paths checked.
 
+    Root immutable bindings consume exactly one Bool and introduce a fresh
+    sequential slot, which is readable only after initialization. Branch arms
+    inherit the number of initialized slots but cannot change it.
     Each expression starts with an empty stack and produces exactly one
     Bool at a branch or return. A branch partitions the remaining interval
     into disjoint nonempty terminal subtrees. There is no fallthrough,
@@ -110,6 +122,14 @@ def validate_tree(ops, start, end, depth):
         op, value = ops[pc]
         if op in ("arg", "lit"):
             stack_depth += 1
+        elif op == "local":
+            require(value < bound, "read of unbound local slot")
+            stack_depth += 1
+        elif op == "bind":
+            require(depth == 0 and value == bound and stack_depth == 1,
+                    "invalid immutable root binding or Bool stack")
+            bound += 1
+            stack_depth = 0
         elif op == "not":
             require(stack_depth >= 1, "operand stack underflow")
         elif op in ("eq", "ne"):
@@ -123,8 +143,8 @@ def validate_tree(ops, start, end, depth):
             require(depth < MAX_BRANCH_DEPTH and pc > start
                     and pc+1 < value < end and stack_depth == 1,
                     "invalid branch tree, depth or Bool stack")
-            validate_tree(ops, pc+1, value, depth+1)
-            validate_tree(ops, value, end, depth+1)
+            validate_tree(ops, pc+1, value, depth+1, bound)
+            validate_tree(ops, value, end, depth+1, bound)
             return
         else:
             raise sentinel.Unknown("unsupported instruction in Bool tree")
@@ -133,6 +153,7 @@ def validate_tree(ops, start, end, depth):
 
 def evaluate(ops, args):
     stack = []
+    locals_ = []
     pc = 0
     # Successful structural validation proves forward progress and finite
     # execution for every input. An explicit bound also fails closed if
@@ -143,6 +164,12 @@ def evaluate(ops, args):
             stack.append(args[value])
         elif op == "lit":
             stack.append(value)
+        elif op == "local":
+            stack.append(locals_[value])
+        elif op == "bind":
+            require(value == len(locals_) and len(stack) == 1,
+                    "unexpected invalid immutable binding")
+            locals_.append(stack.pop())
         elif op == "not":
             stack.append(not stack.pop())
         elif op in ("eq", "ne"):
@@ -170,7 +197,9 @@ def compare(before, after, selected):
         n, lhs = parse(before, selected)
         m, rhs = parse(after, selected)
         require(n == m, "different positional input domains")
-        if any(op == "brfalse" for op, _ in lhs+rhs):
+        if any(op in ("bind", "local") for op, _ in lhs+rhs):
+            report.update(profile=LOCAL_PROFILE, scope=LOCAL_SCOPE)
+        elif any(op == "brfalse" for op, _ in lhs+rhs):
             report.update(profile=BRANCH_PROFILE, scope=BRANCH_SCOPE)
         report.update(arity=n, domain_size=2**n, before_operations=len(lhs),
                       after_operations=len(rhs), checked_inputs=0)

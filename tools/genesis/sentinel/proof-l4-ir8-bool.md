@@ -40,3 +40,21 @@ equality. Verify independently by rerunning the simple checker.
 Trusted basis: Python's Boolean operations, parser, interpreter and
 the specified Boolean semantics. Excludes source lowering, fuel/trace,
 calls, memory, OS, machine instructions, wider programs or certification.
+
+## Phase28: immutable root Bool locals (profile v3)
+
+When either selected function contains `bind N` or `local N`, the report uses
+`dur3-l4-ir8-bool-locals-exhaustive-v3`, with explicit expanded scope.
+A root `bind N` consumes the single expression result and initializes exactly
+the next sequential slot (starting at zero); the stack is then empty.
+`local N` reads only a previously initialized immutable Bool slot. Each
+terminal branch inherits the fixed root slot inventory; no arm may bind,
+mutate or read an uninitialized slot, even in unreachable code. The same
+arity, operation and branch depth bounds apply (at most 127 total bindings
+under 256 operations). All initializer expressions are total Bool operations,
+so induction on root binding order establishes a finite immutable Bool
+vector for each input tuple. The existing terminal-tree argument applies
+with those slots as fixed readable values. Exhaustion therefore establishes
+result equivalence for all input tuples in this limited domain. No proof
+of general memory safety, native code, fuel equality or whole-program
+semantics is implied. Old v1 and v2 report profiles remain unchanged.

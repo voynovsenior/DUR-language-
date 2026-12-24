@@ -1,0 +1,8 @@
+T choose<T>(bool flag, T a, T b) {
+    if (flag) { return a; } else { return b; }
+}
+int main() {
+    if (choose::<bool>(true, true, false)) {
+        return choose::<int>(false, 0, 42);
+    } else { return 0; }
+}

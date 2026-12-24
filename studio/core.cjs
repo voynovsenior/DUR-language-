@@ -166,6 +166,39 @@ async function importTyped(binary,mode,language,source,ir=null) {
   } finally {await fs.rm(dir,{recursive:true,force:true});}
 }
 
+// Read-only inspection uses the compiler's existing typed CLI. A returned
+// string is IR text, not machine code, execution, or a proof certificate.
+const INSPECT_MODES=new Map([
+  ['ir',null],['arm64-macos','arm64-apple-macosx11.0.0'],
+  ['arm64-linux','aarch64-unknown-linux-gnu'],['x86_64-linux','x86_64-unknown-linux-gnu']
+]);
+async function inspectTyped(binary,mode,text) {
+  validateText(text);
+  if(!INSPECT_MODES.has(mode))throw Error('Неизвестный вид IR8/LLVM.');
+  const started=Date.now(),limit=mode==='ir'?262144:2*1024*1024;
+  const fail=stderr=>({ok:false,mode,stdout:'',stderr,elapsed:Date.now()-started});
+  if(typeof binary!=='string'||!binary)return fail('DUR Genesis недоступен.');
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dur-inspect-'));
+  try{
+    const source=path.join(dir,'buffer.dur');
+    await fs.writeFile(source,text,{flag:'wx',mode:0o600});
+    const args=mode==='ir'?['typed','ir',source]:['typed','llvm',source,'--target',mode];
+    return await new Promise(resolve=>execFile(path.resolve(binary),args,{
+      cwd:dir,timeout:10000,maxBuffer:limit,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>{
+      if(error)return resolve(fail('Генерация IR8/LLVM прервана, недоступна или исходник не поддерживается.'));
+      if(stderr.length!==0||stdout.length===0||stdout.length>limit)return resolve(fail('Некорректный результат IR8/LLVM.'));
+      let output;
+      try{output=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(stdout);}catch{return resolve(fail('Некорректная кодировка IR8/LLVM.'));}
+      const header=mode==='ir'?'DURIR 8 i64-bool-checked\n':
+        '; DUR Genesis Turbo IR8 typed v1\nsource_filename = "genesis_typed"\ntarget triple = "'+INSPECT_MODES.get(mode)+'"\n';
+      if(!output.startsWith(header)||!output.endsWith('\n')||/[^\x09\x0a\x20-\x7e]/.test(output))
+        return resolve(fail('Некорректный результат или архитектура IR8/LLVM.'));
+      return resolve({ok:true,mode,stdout:output,stderr:'',elapsed:Date.now()-started});
+    }));
+  }finally{await fs.rm(dir,{recursive:true,force:true});}
+}
+
 const TEST_REPORT_LIMIT = 128 * 1024;
 const TEST_COUNT_LIMIT = 32;
 const TEST_FUEL = 65536;
@@ -418,4 +451,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped };

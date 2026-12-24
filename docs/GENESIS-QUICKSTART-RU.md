@@ -435,3 +435,21 @@ dur-genesis typed run examples/genesis/typed_generic_demo.dur
 или точный экспорт и соответствующий IR8-файл. Восстановленный DUR
 показывается отдельно и не выполняется и не заменяет открытый файл.
 См. [ADR 0253](adr/0253-genesis-typed-scalar-specialization-and-imports.md).
+
+### Phase28: два явных типа одного шаблона и типизированный Python int
+
+```sh
+dur-genesis typed run examples/genesis/typed_multi_generic_demo.dur
+dur-genesis typed import-source examples/genesis/import/typed_i64.py --from python --out sample-i64.dur
+dur-genesis typed run sample-i64.dur
+```
+
+Оба примера возвращают 42. Один generic-шаблон теперь допускает явные
+вызовы под Bool и i64 одновременно. Для двух типов используются конкретные
+имена `choose__genesis_bool` и `choose__genesis_i64`; единственный тип
+сохраняет прежнее имя. Это не полноценные generics. Python-импорт принимает
+явно аннотированные `int`/`bool`, сравнения и побитовые операции; арифметика
+с неизвестным в момент импорта результатом или выходом за i64 отклоняется.
+Studio показывает канонический IR8 и LLVM-текст для трёх фиксированных
+архитектурных целей, не запускает код и не сертифицирует машинный код.
+[ADR 0254](adr/0254-genesis-multiple-scalar-instances-and-python-i64.md).

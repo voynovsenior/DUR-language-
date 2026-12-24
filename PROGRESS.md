@@ -261,3 +261,31 @@ No full general generics, unsafe/ arbitrary source imports, machine proof,
 or Stable; native exact stage27 pending. DUROS 0.1.13 now records verified
 package transition in existing integrity journal with independent pinned
 plan, CAS head and checkpoint distinction; 95/95 host. No device action.
+
+## Phase28 — multi scalar specialization, Python integer import, IR8/LLVM inspector
+
+Phase27 exact dedicated and frontend gates passed (761 tests, no failures,
+5 external gates executed separately). Primary and Windows preview refs
+advanced to `2d3a2b1c6a89d7ea13263ff45d4d407130d099b5`. Native Windows
+DPM fixture correction verified; exact both Studio builds passed 21 extracted
+checks: [Mac arm64](https://github.com/voynovsenior/DUR-language-/actions/runs/51598914890/artifacts/17774541775)
+and [Windows x64](https://github.com/voynovsenior/DUR-language-/actions/runs/51598914890/artifacts/17772754025).
+
+Six Astra 6.2 agents: generic specialization, strict Python importer,
+independent differential, Sentinel L4, Studio inspector, DUROS. Root integrated
+and ran actual gates. New IR8 templates support explicit Bool/i64 choices
+in the same program; single choice symbols/wire unchanged, two deterministic
+collision-checked mangled names. Original generic and concrete frontends
+both pass; no general generics. Morph Python signed i64 and Bool mixed
+signatures, comparisons/bitwise and statically checked integer arithmetic;
+reject unknown dynamic integer arithmetic or overflow. Independent L4 Bool
+checker now admits verified immutable root locals, no general machine proof.
+Studio explicit read-only IR8/LLVM inspection for three targets (not native
+code execution). Exact compiler SHA `ed38954158d037f37a861d7cf4629f48345414f50f63eb7f35f02b1700a09366`.
+177 focused Rust, 5 gated external, 2 lib tests, strict Clippy; independent
+12,508 positive observations, 2,224 deliberate mutant differences, no
+unexpected; Sentinel 106/106, Studio Node78/78, actual sandboxed Electron
+`ok:genesis-ir8-inspect`, Linux preview194, Windows host-harness225, local
+extracted test167. New native CI pending. DUROS 0.1.14 independent signed
+checkpoint successor and 102/102 host groups, no phone/images/flash.
+[Evidence](docs/GENESIS-PHASE28-EVIDENCE.md) · [ADR](docs/adr/0254-genesis-multiple-scalar-instances-and-python-i64.md).

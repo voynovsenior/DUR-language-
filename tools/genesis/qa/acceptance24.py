@@ -338,17 +338,22 @@ def qualify(binary,reference,go):
             return value(json.loads(typed('run',path,*flags)))
         caps=json.loads(typed('capabilities'));oldcaps=json.loads(typed('capabilities',exe=reference))
         check(caps.get('source_import') is True and set(caps.get('source_import_languages',[]))=={'c','rust','python','go'} and caps.get('machine_certification') is False,'boundary','new restricted language inventory')
-        check(set(oldcaps.get('source_import_languages',[]))=={'c','rust'},'boundary','old source-only inventory')
+        oldlangs=set(oldcaps.get('source_import_languages',[]))
+        check(oldlangs in ({'c','rust'},{'c','rust','python','go'}),'boundary','known reference source-only inventory')
         for lang,text in [('python',PYTHON),('go',GO)]:
             rows=cases(lang)
             for mutation in (False,True):
                 wd=root/(lang+('-mutant' if mutation else '-positive'));wd.mkdir()
                 foreign=wd/('original.py' if lang=='python' else 'original.go')
                 source=mutated(text,lang) if mutation else text;foreign.write_text(source,encoding='ascii')
-                typed('import-source',foreign,'--from',lang,exe=reference,reject=True)
-                check(True,'baseline','prior typed importer refused new language')
+                old_emitted = typed('import-source',foreign,'--from',lang,exe=reference) if lang in oldlangs else None
+                if old_emitted is None:
+                    typed('import-source',foreign,'--from',lang,exe=reference,reject=True)
+                    check(True,'baseline','prior typed importer refused new language')
                 before=foreign.read_bytes();imported=wd/'imported.dur'
                 emitted=typed('import-source',foreign,'--from',lang)
+                if old_emitted is not None:
+                    check(emitted==old_emitted,'baseline','prior typed import remains byte identical')
                 typed('import-source',foreign,'--from',lang,'--out',imported)
                 check(imported.read_bytes()==emitted and foreign.read_bytes()==before,'import','same source/output bytes')
                 typed('import-source',foreign,'--from',lang,'--out',imported,reject=True)
@@ -391,8 +396,22 @@ def qualify(binary,reference,go):
         failures.extend(('go',n,'package main\n'+s+'\n') for n,s in GO_BAD_MAIN)
         failures.append(('go','wrong_package','package other\nfunc main() int64 {return 0}\n'))
         failures.append(('go','missing_package','func main() int64 {return 0}\n'))
+        admitted_python={'int_helper':('f',(42,),42),'int_equality':('f',(False,),True),'main_arithmetic':('main',(),2)}
         for lang,name,body in failures:
             foreign=root/('bad.py' if lang=='python' else 'bad.go');foreign.write_text(body,encoding='ascii');dest=root/'bad.dur'
+            if lang=='python' and name in admitted_python:
+                # Explicit Phase28 expansion: retain the old refusal as a
+                # reference regression, now require successful VM/native equivalence.
+                fn,args,want=admitted_python[name]
+                new_bytes=typed('import-source',foreign,'--from',lang)
+                if 'Bool and/or i64' in oldcaps.get('generic_specialization',''):
+                    check(new_bytes==typed('import-source',foreign,'--from',lang,exe=reference),'baseline','previous expanded Python bytes')
+                else:
+                    typed('import-source',foreign,'--from',lang,exe=reference,reject=True)
+                imported=root/'newly-supported.dur';imported.write_bytes(new_bytes)
+                check(same(vm(imported,fn,args),want),'newly-admitted',(name,'vm'))
+                check(same(native_observations(root,body,lang,[(fn,args,want)],go)[0],want),'newly-admitted',(name,'native'))
+                continue
             typed('import-source',foreign,'--from',lang,'--out',dest,reject=True)
             check(not dest.exists() and foreign.read_text()==body,'refusal',(lang,name))
         for lang,minimal in [('python',b'def main() -> int:\n    return 0\n'),('go',b'package main\nfunc main() int64 { return 0 }\n')]:

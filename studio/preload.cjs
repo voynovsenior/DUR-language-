@@ -21,4 +21,9 @@ api.importTypedFiles=(...args)=>{
     throw Error('Недопустимые аргументы импорта.');
   return ipcRenderer.invoke('dur:importTypedFiles',...args);
 };
+api.inspectTyped=(...args)=>{
+  if(args.length!==2||!['ir','arm64-macos','arm64-linux','x86_64-linux'].includes(args[0])||typeof args[1]!=='string')
+    throw Error('Недопустимый запрос инспекции.');
+  return ipcRenderer.invoke('dur:inspectTyped',...args);
+};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

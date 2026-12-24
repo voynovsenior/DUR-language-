@@ -1,9 +1,11 @@
 //! Source-only Python 3 to the opt-in typed Genesis IR8 subset. This parser
 //! never executes Python or invokes a foreign parser. Boolean values are exact
 //! bool within this closed, pure program, not Python's general truthiness.
-//! `main() -> int` returns only explicit signed i64 decimal literals.
-use super::genesis_typed::lower;
-use std::collections::{BTreeMap, BTreeSet};
+//! Int values are exact signed i64. Python bitwise operations preserve that
+//! domain; ordinary arithmetic is admitted only when each intermediate is
+//! statically proved representable. Dynamic Python arithmetic is refused.
+use super::genesis_typed::{lower, ScalarType};
+use std::collections::BTreeMap;
 
 const MAX_SOURCE: usize = 65_536;
 const MAX_TOKENS: usize = 8192;
@@ -47,9 +49,12 @@ fn lines(source: &str) -> R<Vec<Line<'_>>> {
                 while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
                     at += 1;
                 }
-            } else if matches!(bytes.get(at..at + 2), Some(b"->" | b"==" | b"!=")) {
+            } else if matches!(
+                bytes.get(at..at + 2),
+                Some(b"->" | b"==" | b"!=" | b"<=" | b">=")
+            ) {
                 at += 2;
-            } else if b"(),:=-".contains(&bytes[at]) {
+            } else if b"(),:=-+*~&^|<>".contains(&bytes[at]) {
                 at += 1;
             } else {
                 return Err(error(
@@ -89,30 +94,53 @@ fn name_ok(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && !RESERVED.contains(&s)
 }
-struct BoolExpr {
-    text: String,
-    lazy: bool,
+#[derive(Clone)]
+struct Signature {
+    params: Vec<ScalarType>,
+    ret: ScalarType,
 }
-impl BoolExpr {
-    fn simple(text: impl Into<String>) -> Self {
+struct ValueExpr {
+    text: String,
+    ty: ScalarType,
+    lazy: bool,
+    known: Option<i64>,
+}
+impl ValueExpr {
+    fn simple(text: impl Into<String>, ty: ScalarType) -> Self {
         Self {
             text: text.into(),
+            ty,
             lazy: false,
+            known: None,
         }
+    }
+    fn literal(n: i64) -> Self {
+        Self {
+            text: n.to_string(),
+            ty: ScalarType::Int,
+            lazy: false,
+            known: Some(n),
+        }
+    }
+}
+fn type_name(ty: ScalarType) -> &'static str {
+    match ty {
+        ScalarType::Bool => "bool",
+        ScalarType::Int => "int",
     }
 }
 struct Expr<'a, 'b> {
     words: &'b [&'a str],
     at: usize,
     line: usize,
-    scope: &'b BTreeSet<&'a str>,
-    functions: &'b BTreeMap<&'a str, usize>,
+    scope: &'b BTreeMap<&'a str, ScalarType>,
+    functions: &'b BTreeMap<&'a str, Signature>,
 }
 impl<'a, 'b> Expr<'a, 'b> {
     fn new(
         line: &'b Line<'a>,
-        scope: &'b BTreeSet<&'a str>,
-        functions: &'b BTreeMap<&'a str, usize>,
+        scope: &'b BTreeMap<&'a str, ScalarType>,
+        functions: &'b BTreeMap<&'a str, Signature>,
     ) -> Self {
         Self {
             words: &line.words,
@@ -158,6 +186,15 @@ impl<'a, 'b> Expr<'a, 'b> {
         self.at += 1;
         Ok(n)
     }
+    fn ty(&mut self) -> R<ScalarType> {
+        if self.eat("bool") {
+            Ok(ScalarType::Bool)
+        } else if self.eat("int") {
+            Ok(ScalarType::Int)
+        } else {
+            Err(self.error("only exact bool/int annotations admitted"))
+        }
+    }
     fn bounded(&self, depth: usize) -> R<()> {
         if depth > MAX_DEPTH {
             Err(self.error("expression depth limit"))
@@ -165,140 +202,273 @@ impl<'a, 'b> Expr<'a, 'b> {
             Ok(())
         }
     }
-    fn atom(&mut self, depth: usize, allow_lazy: bool) -> R<BoolExpr> {
-        self.bounded(depth)?;
-        if self.eat("(") {
-            let e = if allow_lazy {
-                self.logical_or(depth + 1)?
-            } else {
-                self.logical_not(depth + 1, false)?
-            };
-            self.need(")")?;
-            return Ok(BoolExpr {
-                text: format!("({})", e.text),
-                lazy: e.lazy,
-            });
+    fn expect_type(&self, e: &ValueExpr, ty: ScalarType) -> R<()> {
+        if e.ty != ty {
+            Err(self.error("explicit scalar type mismatch; no Python truthiness/coercion"))
+        } else {
+            Ok(())
         }
-        if self.eat("True") {
-            return Ok(BoolExpr::simple("true"));
-        }
-        if self.eat("False") {
-            return Ok(BoolExpr::simple("false"));
-        }
-        let n = self.name()?;
-        if self.eat("(") {
-            if self.scope.contains(n) {
-                return Err(self.error("cannot call Bool binding"));
-            }
-            let argc = *self
-                .functions
-                .get(n)
-                .ok_or_else(|| self.error("only earlier pure Bool functions may be called"))?;
-            let mut args = Vec::new();
-            if !self.eat(")") {
-                loop {
-                    if args.len() >= argc {
-                        return Err(self.error("call arity mismatch"));
-                    }
-                    args.push(self.logical_not(depth + 1, false)?.text);
-                    if self.eat(")") {
-                        break;
-                    }
-                    self.need(",")?;
-                }
-            }
-            if args.len() != argc {
-                return Err(self.error("call arity mismatch"));
-            }
-            return Ok(BoolExpr::simple(format!("{n}({})", args.join(", "))));
-        }
-        if !self.scope.contains(n) {
-            return Err(self.error("unbound Bool identifier"));
-        }
-        Ok(BoolExpr::simple(n))
     }
-    fn equality(&mut self, depth: usize, allow_lazy: bool) -> R<BoolExpr> {
-        let lhs = self.atom(depth, allow_lazy)?;
-        if matches!(self.peek(), "==" | "!=") {
-            let op = self.peek();
-            self.at += 1;
-            let rhs = self.atom(depth + 1, allow_lazy)?;
-            if lhs.lazy || rhs.lazy {
-                return Err(self.error("lazy comparison operands unsupported"));
-            }
-            if matches!(self.peek(), "==" | "!=") {
-                return Err(self.error("Python chained comparisons unsupported"));
-            }
-            return Ok(BoolExpr::simple(format!(
-                "({} {op} {})",
-                lhs.text, rhs.text
-            )));
-        }
-        Ok(lhs)
-    }
-    // Python: comparisons bind more tightly than not, then and, then or.
-    // Parenthesized output prevents DUR's prefix-! precedence from changing it.
-    fn logical_not(&mut self, depth: usize, allow_lazy: bool) -> R<BoolExpr> {
-        self.bounded(depth)?;
-        if self.eat("not") {
-            let e = self.logical_not(depth + 1, allow_lazy)?;
-            return Ok(BoolExpr {
-                text: format!("!({})", e.text),
-                lazy: e.lazy,
-            });
-        }
-        self.equality(depth, allow_lazy)
-    }
-    fn logical_and(&mut self, depth: usize) -> R<BoolExpr> {
-        let mut lhs = self.logical_not(depth, true)?;
-        let mut count = 0;
-        while self.eat("and") {
-            count += 1;
-            self.bounded(depth + count)?;
-            let rhs = self.logical_not(depth + count, true)?;
-            lhs = BoolExpr {
-                text: format!("({} && {})", lhs.text, rhs.text),
-                lazy: true,
-            };
-        }
-        Ok(lhs)
-    }
-    fn logical_or(&mut self, depth: usize) -> R<BoolExpr> {
-        let mut lhs = self.logical_and(depth)?;
-        let mut count = 0;
-        while self.eat("or") {
-            count += 1;
-            self.bounded(depth + count)?;
-            let rhs = self.logical_and(depth + count)?;
-            lhs = BoolExpr {
-                text: format!("({} || {})", lhs.text, rhs.text),
-                lazy: true,
-            };
-        }
-        Ok(lhs)
-    }
-    fn integer(&mut self) -> R<String> {
-        let neg = self.eat("-");
+    fn decimal(&mut self, negative: bool) -> R<ValueExpr> {
         let n = self.peek();
         if n.is_empty()
             || !n.bytes().all(|b| b.is_ascii_digit())
             || (n.len() > 1 && n.starts_with('0'))
             || n.len() > 19
         {
-            return Err(self.error("main must return a canonical signed decimal i64 literal"));
+            return Err(self.error("expected canonical signed decimal i64 literal"));
         }
         self.at += 1;
-        let literal = if neg { format!("-{n}") } else { n.to_owned() };
-        let value = literal
-            .parse::<i64>()
-            .map_err(|_| self.error("integer literal out of i64 range"))?;
-        Ok(value.to_string())
+        let lit = if negative {
+            format!("-{n}")
+        } else {
+            n.to_owned()
+        };
+        Ok(ValueExpr::literal(lit.parse::<i64>().map_err(|_| {
+            self.error("integer literal out of i64 range")
+        })?))
+    }
+    fn atom(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        self.bounded(depth)?;
+        if self.eat("(") {
+            let mut e = if allow_lazy {
+                self.logical_or(depth + 1)?
+            } else {
+                self.logical_not(depth + 1, false)?
+            };
+            self.need(")")?;
+            e.text = format!("({})", e.text);
+            return Ok(e);
+        }
+        if self.eat("True") {
+            return Ok(ValueExpr::simple("true", ScalarType::Bool));
+        }
+        if self.eat("False") {
+            return Ok(ValueExpr::simple("false", ScalarType::Bool));
+        }
+        if self
+            .peek()
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_digit)
+        {
+            return self.decimal(false);
+        }
+        let n = self.name()?;
+        if self.eat("(") {
+            if self.scope.contains_key(n) {
+                return Err(self.error("cannot call scalar binding"));
+            }
+            let sig = self
+                .functions
+                .get(n)
+                .ok_or_else(|| self.error("only earlier pure scalar functions may be called"))?;
+            let mut args = Vec::new();
+            if !self.eat(")") {
+                loop {
+                    let ty = *sig
+                        .params
+                        .get(args.len())
+                        .ok_or_else(|| self.error("call arity mismatch"))?;
+                    let arg = self.logical_not(depth + 1, false)?;
+                    self.expect_type(&arg, ty)?;
+                    args.push(arg.text);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.need(",")?;
+                }
+            }
+            if args.len() != sig.params.len() {
+                return Err(self.error("call arity mismatch"));
+            }
+            return Ok(ValueExpr::simple(
+                format!("{n}({})", args.join(", ")),
+                sig.ret,
+            ));
+        }
+        let ty = *self
+            .scope
+            .get(n)
+            .ok_or_else(|| self.error("unbound scalar identifier"))?;
+        Ok(ValueExpr::simple(n, ty))
+    }
+    fn unary(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        self.bounded(depth)?;
+        if self.eat("-") {
+            // Direct negative literal handles i64::MIN without an intermediate
+            // positive out-of-range value and preserves existing import bytes.
+            if self
+                .peek()
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+            {
+                return self.decimal(true);
+            }
+            let e = self.unary(depth + 1, allow_lazy)?;
+            self.expect_type(&e, ScalarType::Int)?;
+            let known = e
+                .known
+                .and_then(i64::checked_neg)
+                .ok_or_else(|| self.error("Python dynamic or overflowing negation refused"))?;
+            return Ok(ValueExpr {
+                text: format!("-({})", e.text),
+                ty: ScalarType::Int,
+                lazy: false,
+                known: Some(known),
+            });
+        }
+        if self.eat("~") {
+            let e = self.unary(depth + 1, allow_lazy)?;
+            self.expect_type(&e, ScalarType::Int)?;
+            return Ok(ValueExpr {
+                text: format!("~({})", e.text),
+                ty: ScalarType::Int,
+                lazy: false,
+                known: e.known.map(|v| !v),
+            });
+        }
+        self.atom(depth, allow_lazy)
+    }
+    fn binary_int(&self, l: ValueExpr, op: &str, r: ValueExpr) -> R<ValueExpr> {
+        self.expect_type(&l, ScalarType::Int)?;
+        self.expect_type(&r, ScalarType::Int)?;
+        // Unlike Python's arbitrary integers, the IR8 VM traps outside i64.
+        // Prove every arithmetic subexpression by checked constant evaluation;
+        // unknown-argument arithmetic is never silently assigned DUR semantics.
+        let known = match op {
+            "+" | "-" | "*" => {
+                let a = l
+                    .known
+                    .ok_or_else(|| self.error("dynamic Python arithmetic refused"))?;
+                let b = r
+                    .known
+                    .ok_or_else(|| self.error("dynamic Python arithmetic refused"))?;
+                Some(
+                    match op {
+                        "+" => a.checked_add(b),
+                        "-" => a.checked_sub(b),
+                        _ => a.checked_mul(b),
+                    }
+                    .ok_or_else(|| self.error("Python literal arithmetic exceeds i64"))?,
+                )
+            }
+            "&" | "^" | "|" => l.known.zip(r.known).map(|(a, b)| match op {
+                "&" => a & b,
+                "^" => a ^ b,
+                _ => a | b,
+            }),
+            _ => return Err(self.error("unsupported integer operator")),
+        };
+        Ok(ValueExpr {
+            text: format!("({} {op} {})", l.text, r.text),
+            ty: ScalarType::Int,
+            lazy: false,
+            known,
+        })
+    }
+    fn binary_level(&mut self, depth: usize, allow_lazy: bool, level: usize) -> R<ValueExpr> {
+        // Python precedence from weakest to strongest: | ^ & +,- * unary.
+        let ops: &[&str] = match level {
+            0 => &["|"],
+            1 => &["^"],
+            2 => &["&"],
+            3 => &["+", "-"],
+            4 => &["*"],
+            _ => return self.unary(depth, allow_lazy),
+        };
+        let mut lhs = self.binary_level(depth, allow_lazy, level + 1)?;
+        let mut count = 0;
+        while ops.contains(&self.peek()) {
+            let op = self.peek();
+            self.at += 1;
+            count += 1;
+            self.bounded(depth + count)?;
+            let rhs = self.binary_level(depth + count, allow_lazy, level + 1)?;
+            lhs = self.binary_int(lhs, op, rhs)?;
+        }
+        Ok(lhs)
+    }
+    fn equality(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        let lhs = self.binary_level(depth, allow_lazy, 0)?;
+        if matches!(self.peek(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            let op = self.peek();
+            self.at += 1;
+            let rhs = self.binary_level(depth + 1, allow_lazy, 0)?;
+            if lhs.lazy || rhs.lazy {
+                return Err(self.error("lazy comparison operands unsupported"));
+            }
+            self.expect_type(&rhs, lhs.ty)?;
+            if !matches!(op, "==" | "!=") {
+                self.expect_type(&lhs, ScalarType::Int)?;
+            }
+            if matches!(self.peek(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+                return Err(self.error("Python chained comparisons unsupported"));
+            }
+            return Ok(ValueExpr::simple(
+                format!("({} {op} {})", lhs.text, rhs.text),
+                ScalarType::Bool,
+            ));
+        }
+        Ok(lhs)
+    }
+    // Python: comparisons bind more tightly than not, then and, then or.
+    fn logical_not(&mut self, depth: usize, allow_lazy: bool) -> R<ValueExpr> {
+        self.bounded(depth)?;
+        if self.eat("not") {
+            let e = self.logical_not(depth + 1, allow_lazy)?;
+            self.expect_type(&e, ScalarType::Bool)?;
+            return Ok(ValueExpr {
+                text: format!("!({})", e.text),
+                ty: ScalarType::Bool,
+                lazy: e.lazy,
+                known: None,
+            });
+        }
+        self.equality(depth, allow_lazy)
+    }
+    fn logical_and(&mut self, depth: usize) -> R<ValueExpr> {
+        let mut lhs = self.logical_not(depth, true)?;
+        let mut count = 0;
+        while self.eat("and") {
+            count += 1;
+            self.bounded(depth + count)?;
+            let rhs = self.logical_not(depth + count, true)?;
+            self.expect_type(&lhs, ScalarType::Bool)?;
+            self.expect_type(&rhs, ScalarType::Bool)?;
+            lhs = ValueExpr {
+                text: format!("({} && {})", lhs.text, rhs.text),
+                ty: ScalarType::Bool,
+                lazy: true,
+                known: None,
+            };
+        }
+        Ok(lhs)
+    }
+    fn logical_or(&mut self, depth: usize) -> R<ValueExpr> {
+        let mut lhs = self.logical_and(depth)?;
+        let mut count = 0;
+        while self.eat("or") {
+            count += 1;
+            self.bounded(depth + count)?;
+            let rhs = self.logical_and(depth + count)?;
+            self.expect_type(&lhs, ScalarType::Bool)?;
+            self.expect_type(&rhs, ScalarType::Bool)?;
+            lhs = ValueExpr {
+                text: format!("({} || {})", lhs.text, rhs.text),
+                ty: ScalarType::Bool,
+                lazy: true,
+                known: None,
+            };
+        }
+        Ok(lhs)
     }
 }
 struct Parser<'a> {
     lines: Vec<Line<'a>>,
     at: usize,
-    functions: BTreeMap<&'a str, usize>,
+    functions: BTreeMap<&'a str, Signature>,
     main: bool,
     out: String,
 }
@@ -320,8 +490,8 @@ impl<'a> Parser<'a> {
         &mut self,
         indent: usize,
         depth: usize,
-        is_main: bool,
-        scope: &BTreeSet<&'a str>,
+        ret: ScalarType,
+        scope: &BTreeMap<&'a str, ScalarType>,
     ) -> R<()> {
         let mut e = Expr::new(self.line(indent)?, scope, &self.functions);
         let pad = " ".repeat(indent);
@@ -329,27 +499,27 @@ impl<'a> Parser<'a> {
             if depth >= 16 {
                 return Err(e.error("terminal branch depth limit"));
             }
-            let cond = e.logical_or(0)?.text;
+            let cond = e.logical_or(0)?;
+            e.expect_type(&cond, ScalarType::Bool)?;
+            let cond = cond.text;
             e.need(":")?;
             e.end()?;
             self.append(&format!("{pad}if ({cond}) {{\n"))?;
             self.at += 1;
-            self.terminal(indent + 4, depth + 1, is_main, scope)?;
+            self.terminal(indent + 4, depth + 1, ret, scope)?;
             let mut other = Expr::new(self.line(indent)?, scope, &self.functions);
             other.need("else")?;
             other.need(":")?;
             other.end()?;
             self.append(&format!("{pad}}} else {{\n"))?;
             self.at += 1;
-            self.terminal(indent + 4, depth + 1, is_main, scope)?;
+            self.terminal(indent + 4, depth + 1, ret, scope)?;
             self.append(&format!("{pad}}}\n"))?;
         } else {
             e.need("return")?;
-            let value = if is_main {
-                e.integer()?
-            } else {
-                e.logical_or(0)?.text
-            };
+            let value = e.logical_or(0)?;
+            e.expect_type(&value, ret)?;
+            let value = value.text;
             e.end()?;
             self.append(&format!("{pad}return {value};\n"))?;
             self.at += 1;
@@ -357,7 +527,7 @@ impl<'a> Parser<'a> {
         Ok(())
     }
     fn function(&mut self) -> R<()> {
-        let mut scope = BTreeSet::new();
+        let mut scope = BTreeMap::new();
         let mut e = Expr::new(self.line(0)?, &scope, &self.functions);
         e.need("def")?;
         let is_main = e.eat("main");
@@ -374,15 +544,15 @@ impl<'a> Parser<'a> {
             loop {
                 let p = e.name()?;
                 if p == n
-                    || params.contains(&p)
+                    || params.iter().any(|(name, _)| *name == p)
                     || self.functions.contains_key(p)
                     || params.len() >= 16
                 {
                     return Err(e.error("duplicate/shadowing parameter or limit"));
                 }
                 e.need(":")?;
-                e.need("bool")?;
-                params.push(p);
+                let ty = e.ty()?;
+                params.push((p, ty));
                 if e.eat(")") {
                     break;
                 }
@@ -390,19 +560,19 @@ impl<'a> Parser<'a> {
             }
         }
         e.need("->")?;
-        e.need(if is_main { "int" } else { "bool" })?;
+        let ret = e.ty()?;
+        if is_main && ret != ScalarType::Int {
+            return Err(e.error("main must return int"));
+        }
         e.need(":")?;
         e.end()?;
         scope.extend(params.iter().copied());
         let declaration = params
             .iter()
-            .map(|p| format!("bool {p}"))
+            .map(|(p, ty)| format!("{} {p}", type_name(*ty)))
             .collect::<Vec<_>>()
             .join(", ");
-        self.append(&format!(
-            "{} {n}({declaration}) {{\n",
-            if is_main { "int" } else { "bool" }
-        ))?;
+        self.append(&format!("{} {n}({declaration}) {{\n", type_name(ret)))?;
         self.at += 1;
         while self
             .lines
@@ -411,24 +581,32 @@ impl<'a> Parser<'a> {
         {
             let mut local = Expr::new(self.line(4)?, &scope, &self.functions);
             let v = local.name()?;
-            if v == n || scope.contains(v) || self.functions.contains_key(v) {
+            if v == n || scope.contains_key(v) || self.functions.contains_key(v) {
                 return Err(local.error("duplicate or shadowing local"));
             }
             local.need(":")?;
-            local.need("bool")?;
+            let ty = local.ty()?;
             local.need("=")?;
-            let value = local.logical_not(0, false)?.text;
+            let value = local.logical_not(0, false)?;
+            local.expect_type(&value, ty)?;
+            let value = value.text;
             local.end()?;
-            scope.insert(v);
-            self.append(&format!("    bool {v} = {value};\n"))?;
+            scope.insert(v, ty);
+            self.append(&format!("    {} {v} = {value};\n", type_name(ty)))?;
             self.at += 1;
         }
-        self.terminal(4, 0, is_main, &scope)?;
+        self.terminal(4, 0, ret, &scope)?;
         self.append("}\n")?;
         if is_main {
             self.main = true;
         } else {
-            self.functions.insert(n, params.len());
+            self.functions.insert(
+                n,
+                Signature {
+                    params: params.into_iter().map(|(_, ty)| ty).collect(),
+                    ret,
+                },
+            );
         }
         Ok(())
     }

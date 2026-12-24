@@ -311,3 +311,11 @@ dur-genesis typed run examples/genesis/typed_generic_demo.dur
 или точный экспорт и соответствующий IR8-файл. Восстановленный DUR
 показывается отдельно и не выполняется и не заменяет открытый файл.
 См. [ADR 0253](adr/0253-genesis-typed-scalar-specialization-and-imports.md).
+
+**Phase28:** один ограниченный generic-шаблон IR8 может явно применяться к
+Bool и i64 одновременно. Morph импортирует ограниченные аннотированные
+Python-функции со знаковыми i64, а Sentinel L4 исчерпывающе проверяет
+конечные чистые Bool-функции с неизменяемыми локальными переменными.
+Studio показывает фактические IR8 и LLVM-тексты; это не подтверждение
+машинного кода. См. [ADR 0254](adr/0254-genesis-multiple-scalar-instances-and-python-i64.md)
+и [результаты](GENESIS-PHASE28-EVIDENCE.md).

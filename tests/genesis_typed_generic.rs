@@ -2,7 +2,7 @@
 use durc::next::{genesis_typed as ir, genesis_typed_vm as vm};
 #[test]
 fn explicit_per_template_scalar_specialization() {
-    let source="T keep<T>(T a){T b=a;return b;} T num<T>(T a){return a;} int main(){if(keep::<bool>(true)){return num::<int>(42);}else{return 0;}}";
+    let source = "T keep<T>(T a){T b=a;return b;} T num<T>(T a){return a;} int main(){if(keep::<bool>(true)){return num::<int>(42);}else{return 0;}}";
     let m = ir::lower(source).unwrap();
     let keep = m.functions.iter().find(|f| f.name == "keep").unwrap();
     assert_eq!(keep.ret, ir::ScalarType::Bool);
@@ -16,14 +16,15 @@ fn explicit_per_template_scalar_specialization() {
     assert_eq!(ir::decode(&m.encode()).unwrap(), m);
 }
 #[test]
-fn refuses_implicit_conflicting_unused_and_invalid_generic() {
+fn refuses_implicit_unused_and_invalid_generic() {
     for s in [
         "T id<T>(T a){return a;} int main(){return id(42);}",
-        "T id<T>(T a){return a;} int main(){if(id::<bool>(true)){return id::<int>(42);}else{return 0;}}",
         "T id<T>(T a){return a;} int main(){return 0;}",
         "T id<T>(T a){return true;} int main(){if(id::<bool>(true)){return 1;}else{return 0;}}",
         "T id<T>(T a){return a;} int main(){return id::<int>(true);}",
-    ] { assert!(ir::lower(s).is_err(),"{s}"); }
+    ] {
+        assert!(ir::lower(s).is_err(), "{s}");
+    }
 }
 
 #[test]
@@ -68,12 +69,10 @@ int main(){if(leaf(choose(false,false,true))){return 42;}else{return 0;}}";
 }
 
 #[test]
-fn generic_recheck_refuses_dead_conflicts_nested_generic_and_non_parametric_bodies() {
+fn generic_recheck_refuses_nested_generic_and_non_parametric_bodies() {
     for s in [
         "T id<T>(T a){return 1;} int main(){return id::<int>(42);}",
         "T id<T>(T a){return a+1;} int main(){return id::<int>(42);}",
-        "T id<T>(T a){return a;} int dead(){return id::<int>(42);} int main(){if(id::<bool>(true)){return 1;}else{return 0;}}",
-        "T id<T>(T a){return a;} int main(){if(true){return id::<int>(42);}else{if(id::<bool>(false)){return 0;}else{return 1;}}}",
         "T id<T>(T a){return a;} T wrap<T>(T a){return id(a);} int main(){return wrap::<int>(42);}",
         "T id<T>(T a){return a;} T wrap<T>(T a){int x=id::<int>(1);return a;} int main(){return wrap::<int>(42);}",
         "T rec<T>(T a){return rec(a);} int main(){return rec::<int>(42);}",
@@ -83,5 +82,114 @@ fn generic_recheck_refuses_dead_conflicts_nested_generic_and_non_parametric_bodi
         "int f<T>(int a){return a;} int main(){return f::<int>(42);}",
         "T unused<T>(T a){return a;} T id<T>(T a){return a;} int main(){return id::<int>(42);}",
         "T id<T>(T a){return a;} int main(){return id::<int>(42)+id(1);}",
-    ] { assert!(ir::lower(s).is_err(),"accepted {s}"); }
+    ] {
+        assert!(ir::lower(s).is_err(), "accepted {s}");
+    }
+}
+
+#[test]
+fn explicit_multi_scalar_specialization_preserves_types_order_and_locations() {
+    let source = "T keep<T>(T a){T b=a;return b;}
+bool flag(bool x){return keep::<bool>(keep::<bool>(x));}
+int main(){if(flag(true)){return keep::<int>(42);}else{return keep::<int>(0);}}";
+    assert!(durc::next::check(source).is_ok());
+    let m = ir::lower(source).unwrap();
+    let names = m
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        ["flag", "keep__genesis_bool", "keep__genesis_i64", "main"]
+    );
+    let b = &m.functions[1];
+    let i = &m.functions[2];
+    assert_eq!(b.ret, ir::ScalarType::Bool);
+    assert_eq!(i.ret, ir::ScalarType::Int);
+    assert_eq!(b.params, [("a".into(), ir::ScalarType::Bool)]);
+    assert_eq!(i.params, [("a".into(), ir::ScalarType::Int)]);
+    assert_eq!(b.span, i.span);
+    assert_eq!(b.ops, i.ops);
+    assert_eq!(ir::decode(&m.encode()).unwrap(), m);
+    assert_eq!(ir::lower(source).unwrap().encode(), m.encode());
+    for x in [false, true] {
+        assert_eq!(
+            vm::execute(&m, &b.name, &[vm::Value::Bool(x)], 65536, 0)
+                .unwrap()
+                .outcome,
+            vm::Outcome::Value(vm::Value::Bool(x))
+        );
+    }
+    for x in [i64::MIN, -1, 0, 42, i64::MAX] {
+        assert_eq!(
+            vm::execute(&m, &i.name, &[vm::Value::Int(x)], 65536, 0)
+                .unwrap()
+                .outcome,
+            vm::Outcome::Value(vm::Value::Int(x))
+        );
+    }
+    assert!(vm::execute(&m, "keep", &[vm::Value::Int(1)], 65536, 0).is_err());
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+}
+
+#[test]
+fn explicit_choices_include_dead_ordinary_functions_and_terminal_branches() {
+    for s in [
+        "T id<T>(T a){return a;} int dead(){return id::<int>(42);} int main(){if(id::<bool>(true)){return 1;}else{return 0;}}",
+        "T id<T>(T a){return a;} int main(){if(true){return id::<int>(42);}else{if(id::<bool>(false)){return 0;}else{return 1;}}}",
+    ] {
+        let m = ir::lower(s).unwrap();
+        assert!(m.functions.iter().any(|f| f.name == "id__genesis_bool"));
+        assert!(m.functions.iter().any(|f| f.name == "id__genesis_i64"));
+        assert!(!m.functions.iter().any(|f| f.name == "id"));
+    }
+    let mono = "T id<T>(T a){return a;} bool f(){return id::<bool>(true);} int main(){if(f()){return 1;}else{return 0;}}";
+    let m = ir::lower(mono).unwrap();
+    assert!(m.functions.iter().any(|f| f.name == "id"));
+    assert!(
+        !m.functions
+            .iter()
+            .any(|f| f.name.starts_with("id__genesis_"))
+    );
+}
+
+#[test]
+fn generated_collision_and_concrete_expansion_bounds_fail_closed() {
+    for s in [
+        "T id<T>(T a){return a;} bool id__genesis_bool(bool x){return x;} int main(){if(id::<bool>(true)){return id::<int>(42);}else{return 0;}}",
+        "T id<T>(T a){return a;} int id__genesis_i64(int x){return x;} int main(){if(id::<bool>(true)){return id::<int>(42);}else{return 0;}}",
+        "T id<T>(T a){return a;} int main(){int id__genesis_i64=5;if(id::<bool>(true)){return id::<int>(id__genesis_i64);}else{return 0;}}",
+        "T id<T>(T a){return a;} int f(int id__genesis_i64){return id__genesis_i64;} int main(){if(id::<bool>(true)){return id::<int>(42);}else{return 0;}}",
+    ] {
+        assert!(durc::next::check(s).is_ok(), "not originally admitted {s}");
+        let e = ir::lower(s).unwrap_err();
+        assert!(e.contains("specialization generated name collision"), "{e}");
+    }
+    let long = "a".repeat(120);
+    let single = format!("T {long}<T>(T a){{return a;}} int main(){{return {long}::<int>(42);}}");
+    assert!(ir::lower(&single).is_ok());
+    let multi = format!(
+        "T {long}<T>(T a){{return a;}} int main(){{if({long}::<bool>(true)){{return {long}::<int>(42);}}else{{return 0;}}}}"
+    );
+    assert!(
+        ir::lower(&multi)
+            .unwrap_err()
+            .contains("generated name collision or limit")
+    );
+    let base = "T id<T>(T a){return a;} int main(){if(id::<bool>(true)){return id::<int>(42);}else{return 0;}}";
+    let mut at_limit = base.to_owned();
+    for n in 0..125 {
+        at_limit.push_str(&format!("int filler{n}(){{return 0;}}"));
+    }
+    assert_eq!(ir::lower(&at_limit).unwrap().functions.len(), 128);
+    at_limit.push_str("int excess(){return 0;}");
+    assert!(
+        ir::lower(&at_limit)
+            .unwrap_err()
+            .contains("128 concrete functions")
+    );
 }

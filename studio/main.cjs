@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped } = require('./core.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -17,7 +17,7 @@ const bin = (!distributed && process.env.DUR_COMPILER_PATH) ||
 const genesisBin = (!distributed && process.env.DUR_GENESIS_PATH) ||
   path.join(process.resourcesPath, 'compiler', process.platform === 'win32' ? 'dur-genesis.exe' : 'dur-genesis');
 const docs = new Map(), projectFiles = new Map();
-let win, root = null, busy = false, morphBusy = false, importBusy = false, dirty = false;
+let win, root = null, busy = false, morphBusy = false, importBusy = false, inspectBusy = false, dirty = false;
 let dirtyVersion = 0, testSelection = null, testPicking = false, testBusy = false;
 // Never populated in normal operation; smoke creates only its own pinned
 // temporary fixtures internally. No environment or renderer path override.
@@ -154,7 +154,7 @@ function projectDiagnostic(stderr) {
 handle('pickTestProject', async (...args) => {
   const profile=projectProfile(args);
   const tagged=result=>args.length?{...result,profile}:result;
-  if (testBusy || testPicking || importBusy) throw Error('Дождись завершения текущего действия.');
+  if (testBusy || testPicking || importBusy || inspectBusy) throw Error('Дождись завершения текущего действия.');
   testPicking = true;
   testSelection = null; // cancellation, error and prior selection cannot leak stale state
   try {
@@ -177,7 +177,7 @@ handle('testProject', async (...args) => {
   const profile=projectProfile(args);
   const tagged=result=>args.length?{...result,profile}:result;
   const failed=msg=>tagged(testError(msg));
-  if (testPicking || testBusy || busy || morphBusy || importBusy)
+  if (testPicking || testBusy || busy || morphBusy || importBusy || inspectBusy)
     return failed('Компилятор или выбор папки уже работает.');
   if (dirty) return failed('Сначала сохрани или закрой изменённый буфер; тесты читают файлы с диска.');
   const selected = testSelection;
@@ -221,7 +221,7 @@ handle('execute', async (...args) => {
   if (!['check','run'].includes(mode)||!['legacy','typed'].includes(profile))
     throw Error('Неизвестная команда или профиль.');
   validateText(content);
-  if(busy || testBusy || importBusy)throw Error('Компилятор уже запущен.');
+  if(busy || testBusy || importBusy || inspectBusy)throw Error('Компилятор уже запущен.');
   busy=true;
   try {
     if(profile==='typed') {
@@ -233,7 +233,7 @@ handle('execute', async (...args) => {
   } finally {busy=false;}
 });
 handle('morphPreview', async (target, content) => {
-  if (morphBusy || testBusy || importBusy) throw Error('Компилятор уже работает.');
+  if (morphBusy || testBusy || importBusy || inspectBusy) throw Error('Компилятор уже работает.');
   morphBusy = true;
   try {
     // Older Studio packages contain only the historical bytecode CLI.
@@ -251,7 +251,7 @@ handle('importTypedFiles',async (...args)=>{
   const [mode,language]=args, choice=importChoice(mode,language);
   const started=Date.now();
   const result=(status,stderr='')=>({ok:false,status,mode,language,stdout:'',stderr,elapsed:Date.now()-started});
-  if(busy||morphBusy||testBusy||testPicking||importBusy)return result('error','Компилятор или выбор файла уже работает.');
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy)return result('error','Компилятор или выбор файла уже работает.');
   importBusy=true;
   try {
     if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())
@@ -275,6 +275,21 @@ handle('importTypedFiles',async (...args)=>{
     return await importTyped(genesisBin,mode,language,source,ir);
   }catch{return result('error','Не удалось прочитать или импортировать выбранный текстовый файл.');}
   finally{importBusy=false;}
+});
+handle('inspectTyped',async (...args)=>{
+  if(args.length!==2||!['ir','arm64-macos','arm64-linux','x86_64-linux'].includes(args[0]))
+    throw Error('Недопустимый вид инспекции.');
+  const [mode,content]=args;
+  validateText(content);
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy)
+    return {ok:false,mode,stdout:'',stderr:'Компилятор уже работает.',elapsed:0};
+  inspectBusy=true;
+  try{
+    if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())
+      return {ok:false,mode,stdout:'',stderr:'DUR Genesis не установлен в этой сборке Studio.',elapsed:0};
+    return await inspectTyped(genesisBin,mode,content);
+  }catch{return {ok:false,mode,stdout:'',stderr:'Не удалось получить IR8/LLVM.',elapsed:0};}
+  finally{inspectBusy=false;}
 });
 async function writeSmokeResult(value) {
   const marker = process.env.DUR_STUDIO_SMOKE_RESULT;
@@ -647,8 +662,46 @@ app.whenReady().then(async()=>{
         await smokeDpm();
       }
       if(hasGenesis){phase='exercise explicit Typed Morph source and metadata import';await smokeTypedImport();}
+      if(hasGenesis){
+        phase='exercise read-only typed IR8 and LLVM inspection';
+        await win.webContents.executeJavaScript(`(async()=>{
+          const toggle=document.querySelector('#inspectToggle'),panel=document.querySelector('#inspectPanel');
+          const mode=document.querySelector('#inspectMode'),start=document.querySelector('#inspectStart');
+          const status=document.querySelector('#inspectStatus'),code=document.querySelector('#inspectCode'),editor=document.querySelector('#source');
+          if(!toggle||!panel||!mode||!start||!status||!code)throw Error('Inspection panel missing');
+          const text='bool gate(bool b){return !b;} int main(){if(gate(false)){return 42;}else{return 0;}}';
+          const setSource=value=>{editor.value=value;editor.dispatchEvent(new Event('input',{bubbles:true}));};
+          const choose=value=>{mode.value=value;mode.dispatchEvent(new Event('change',{bubbles:true}));};
+          setSource(text);const tabs=document.querySelector('#tabs').textContent;
+          async function run(expected,fragment){
+            start.click();
+            for(let i=0;i<200&&start.disabled;i++)await new Promise(resolve=>setTimeout(resolve,100));
+            if(start.disabled||status.className!==expected)throw Error('Inspection failed: '+status.textContent);
+            if(expected==='ok'?!code.textContent.includes(fragment):code.textContent!=='')
+              throw Error('Inspection output mismatch');
+          }
+          toggle.click();if(panel.hidden)throw Error('Inspection did not open');
+          choose('ir');await run('ok','DURIR 8 i64-bool-checked');
+          if(!code.textContent.includes('brfalse')||!code.textContent.includes('fn gate'))throw Error('IR8 wire incomplete');
+          for(const [target,triple] of [
+            ['arm64-macos','arm64-apple-macosx11.0.0'],
+            ['arm64-linux','aarch64-unknown-linux-gnu'],['x86_64-linux','x86_64-unknown-linux-gnu']
+          ]){
+            choose(target);if(code.textContent)throw Error('Target switch retained old output');
+            await run('ok','target triple = "'+triple+'"');
+            if(!code.textContent.includes('@dur8_gate'))throw Error('LLVM function missing');
+          }
+          if(editor.value!==text||document.querySelector('#tabs').textContent!==tabs)throw Error('Inspection changed editor');
+          setSource('int main(){return unknown;}');
+          if(code.textContent)throw Error('Editing retained stale inspection');
+          await run('error','');
+          choose('ir');await run('error','');
+          setSource(text);await run('ok','DURIR 8 i64-bool-checked');
+          toggle.click();if(!panel.hidden||code.textContent)throw Error('Closing retained inspection');
+        })()`);
+      }
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-import' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ir8-inspect' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

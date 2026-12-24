@@ -96,5 +96,10 @@ func main() int64 {
  p.write_text('package main;func main() int64{return 42;};')
  assert call(DUR,'typed','import-source',p,'--from','go')==normal;count+=1
  if BASE.exists():
-  call(BASE,'typed','import-source',p,'--from','go',ok=False);count+=1
+  prior=json.loads(call(BASE,'typed','capabilities'))
+  if 'go' in prior.get('source_import_languages',[]):
+   assert call(BASE,'typed','import-source',p,'--from','go')==normal
+  else:
+   call(BASE,'typed','import-source',p,'--from','go',ok=False)
+  count+=1
 print(f'Independent Go native/CLI checks: {count}/{count}')

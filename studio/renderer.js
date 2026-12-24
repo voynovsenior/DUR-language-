@@ -5,16 +5,26 @@
   const source=$('#source'), colour=$('#colour'), gutter=$('#gutter'), numbers=$('#numbers'), consoleBox=$('#console');
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
-  let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false;
+  let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
     pick:$('#dpmPick'),run:$('#dpmRun'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults')});
   const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
     mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),
     output:$('#importCode'),hint:$('#importHint')});
+  const inspector=window.createInspectPanel({api,panel:$('#inspectPanel'),toggle:$('#inspectToggle'),
+    mode:$('#inspectMode'),start:$('#inspectStart'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active});
+  function closeInspect(){if(inspectOpen){inspectOpen=false;inspector.close();}}
+  $('#inspectToggle').onclick=()=>{
+    if(inspectOpen){closeInspect();return;}
+    closeImport();if(morphOpen)setMorph(false);
+    if(dpmOpen){dpmOpen=false;dpm.close();}
+    inspectOpen=true;inspector.open();
+  };
   function closeImport(){if(importOpen){importOpen=false;importer.close();}}
   $('#importToggle').onclick=()=>{
     if(importOpen){closeImport();return;}
+    closeInspect();
     if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     importOpen=true;importer.open();
@@ -38,13 +48,13 @@
     if(open)refreshMorph();else morphScheduler.stop();
   }
   $('#morphToggle').onclick=()=>{
-    if(!morphOpen)closeImport();
+    if(!morphOpen){closeInspect();closeImport();}
     if(!morphOpen&&dpmOpen){dpmOpen=false;dpm.close();}
     setMorph(!morphOpen);
   };
   $('#dpmToggle').onclick=()=>{
     dpmOpen=!dpmOpen;
-    if(dpmOpen)closeImport();
+    if(dpmOpen){closeInspect();closeImport();}
     if(dpmOpen){if(morphOpen)setMorph(false);dpm.open();}
     else dpm.close();
   };
@@ -84,7 +94,7 @@
   }
   function select(d){
     if(active){active.cursor=source.selectionStart;active.top=source.scrollTop;active.left=source.scrollLeft;}
-    active=d;source.value=d.text;source.setSelectionRange(d.cursor,d.cursor);paint();
+    active=d;inspector.invalidate();source.value=d.text;source.setSelectionRange(d.cursor,d.cursor);paint();
     source.scrollTop=d.top;source.scrollLeft=d.left;syncScroll();tabs();tree();syncDirty();source.focus();refreshMorph();
   }
   function current(doc){if(!doc)return;let d=docs.find(x=>x.id===doc.id);if(!d){d=draft(doc.name,doc.content,doc.content,doc.id);docs.push(d);} select(d);}
@@ -102,7 +112,7 @@
     if(!project.files.length) panel.append(el('div','treehint','В этой папке пока нет файлов .dur.'));
     if(project.truncated)panel.append(el('div','treehint','Показана часть проекта. Остальные файлы можно открыть отдельно.'));
   }
-  async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);}
+  async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;inspector.invalidate();if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);}
   function add(){const d=draft('untitled-'+(counter++)+'.dur');docs.push(d);select(d);}
   const execution=window.createExecutionPanel({api,profile:$('#executionProfile'),check:$('#check'),run:$('#run'),
     task:$('#task'),state,log,report,getActive:()=>active});
@@ -111,7 +121,7 @@
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
   $('#clear').onclick=()=>consoleBox.replaceChildren();
-  source.addEventListener('input',()=>{active.text=source.value;paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();});
+  source.addEventListener('input',()=>{active.text=source.value;inspector.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();});
   source.addEventListener('scroll',syncScroll);document.addEventListener('selectionchange',position);
   source.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.shiftKey){e.preventDefault();document.execCommand('insertText',false,'    ');}});
   document.addEventListener('keydown',guard(async e=>{

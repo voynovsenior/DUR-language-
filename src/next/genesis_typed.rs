@@ -637,6 +637,7 @@ pub(super) fn lower_ast(mut ast: super::ast::Program) -> Result<Module, String> 
     if !ast.static_methods.is_empty() {
         super::genesis_typed_trait::lower(&mut ast)?;
     }
+    super::genesis_typed_enum::flatten_standard(&mut ast)?;
     if !ast.enums.is_empty() {
         super::genesis_typed_enum::flatten(&mut ast)?;
     }

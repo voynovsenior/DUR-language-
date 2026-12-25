@@ -215,6 +215,7 @@
   $('#markerExample').onclick=guard(()=>openCheckedExample($('#markerExample'),()=>api.openMarkerExample(),'generic-marker','Маркер'));
   $('#traitExample').onclick=guard(()=>openCheckedExample($('#traitExample'),()=>api.openTraitExample(),'static-trait','Static trait'));
   $('#twoTraitExample').onclick=guard(()=>openCheckedExample($('#twoTraitExample'),()=>api.openTwoTraitExample(),'two-static-methods','Trait ×2'));
+  $('#optionResultExample').onclick=guard(()=>openCheckedExample($('#optionResultExample'),()=>api.openOptionResultExample(),'option-result','Option / Result'));
 
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');

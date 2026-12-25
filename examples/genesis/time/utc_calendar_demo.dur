@@ -1,0 +1,48 @@
+module utc_calendar_demo scoped;
+import utc_calendar;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<5 || length>53) { return Result<string,int>::Err(173); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44544331"))) { return Result<string,int>::Err(173); }
+    int mode=bytes_get(data,4);
+    if(mode==1) {
+        int ts=utc_calendar.parse_utc(bytes_slice(data,5,length))?;
+        return Result<string,int>::Ok(text_concat("TIME ",int_to_decimal_text(ts)));
+    }
+    if(mode==2) {
+        if(length!=13) { return Result<string,int>::Err(173); }
+        Bytes result=utc_calendar.format_utc(i64_from_le(bytes_slice(data,5,13)))?;
+        return Result<string,int>::Ok(text_concat("UTC ",bytes_to_utf8(result)));
+    }
+    if(mode==3 || mode==4) {
+        if(length!=21) { return Result<string,int>::Err(173); }
+        int a=i64_from_le(bytes_slice(data,5,13));
+        int b=i64_from_le(bytes_slice(data,13,21));
+        if(mode==3) {
+            int ts=utc_calendar.add_seconds(a,b)?;
+            return Result<string,int>::Ok(text_concat("TIME ",int_to_decimal_text(ts)));
+        }
+        int delta=utc_calendar.difference(a,b)?;
+        return Result<string,int>::Ok(text_concat("DIFF ",int_to_decimal_text(delta)));
+    }
+    if(mode==5) {
+        if(length!=53) { return Result<string,int>::Err(173); }
+        int ts=utc_calendar.from_fields(i64_from_le(bytes_slice(data,5,13)),i64_from_le(bytes_slice(data,13,21)),i64_from_le(bytes_slice(data,21,29)),i64_from_le(bytes_slice(data,29,37)),i64_from_le(bytes_slice(data,37,45)),i64_from_le(bytes_slice(data,45,53)))?;
+        return Result<string,int>::Ok(text_concat("TIME ",int_to_decimal_text(ts)));
+    }
+    return Result<string,int>::Err(173);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"calendar.dtc");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

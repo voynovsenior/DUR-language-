@@ -1,0 +1,94 @@
+module utc_calendar;
+
+// Proleptic Gregorian UTC civil dates, 0001..9999; Unix seconds, no leap seconds.
+pure int minimum() { return -62135596800; }
+pure int maximum() { return 253402300799; }
+pure bool in_range(int ts) { return ts>=minimum() && ts<=maximum(); }
+pure bool leap(int y) { return y%4==0 && (y%100!=0 || y%400==0); }
+pure int month_days(int y,int m) {
+    if(m==2) { if(leap(y)) { return 29; } return 28; }
+    if(m==4 || m==6 || m==9 || m==11) { return 30; }
+    return 31;
+}
+pure int before_year(int y) {
+    int prev=y-1;
+    return 365*prev+prev/4-prev/100+prev/400;
+}
+pub pure Result<int,int> from_fields(int y,int m,int d,int h,int minute,int sec) {
+    if(y<1 || y>9999 || m<1 || m>12 || d<1 || h<0 || h>23 || minute<0 || minute>59 || sec<0 || sec>59) { return Result<int,int>::Err(170); }
+    if(d>month_days(y,m)) { return Result<int,int>::Err(170); }
+    mut int days=before_year(y)-before_year(1970)+d-1;
+    for(int j in 1..m) { days=days+month_days(y,j); }
+    return Result<int,int>::Ok(days*86400+h*3600+minute*60+sec);
+}
+pub pure Result<IntVec,int> to_fields(int ts) {
+    if(!in_range(ts)) { return Result<IntVec,int>::Err(171); }
+    // DUR signed division truncates toward zero: adjust to floor day.
+    mut int days=ts/86400;
+    mut int second_of_day=ts%86400;
+    if(second_of_day<0) { days=days-1; second_of_day=second_of_day+86400; }
+    int absolute=days+before_year(1970);
+    mut int lo=1;
+    mut int hi=10000;
+    for(int j in 0..14) {
+        if(hi-lo>1) {
+            int mid=(lo+hi)/2;
+            if(before_year(mid)<=absolute) { lo=mid; } else { hi=mid; }
+        }
+    }
+    mut int remainder=absolute-before_year(lo);
+    mut int month=1;
+    for(int j in 1..13) {
+        if(month==j) {
+            int count=month_days(lo,j);
+            if(remainder>=count) { remainder=remainder-count; month=month+1; }
+        }
+    }
+    mut IntVec fields=vec_push(vec_new(),lo);
+    fields=vec_push(fields,month);
+    fields=vec_push(fields,remainder+1);
+    fields=vec_push(fields,second_of_day/3600);
+    fields=vec_push(fields,(second_of_day/60)%60);
+    return Result<IntVec,int>::Ok(vec_push(fields,second_of_day%60));
+}
+pure Result<int,int> digits(Bytes data,int start,int width) {
+    mut int result=0;
+    for(int i in 0..width) {
+        int b=bytes_get(data,start+i);
+        if(b<48 || b>57) { return Result<int,int>::Err(172); }
+        result=result*10+(b-48);
+    }
+    return Result<int,int>::Ok(result);
+}
+pub pure Result<int,int> parse_utc(Bytes text) {
+    if(bytes_len(text)!=20) { return Result<int,int>::Err(172); }
+    if(bytes_get(text,4)!=45 || bytes_get(text,7)!=45 || bytes_get(text,10)!=84 || bytes_get(text,13)!=58 || bytes_get(text,16)!=58 || bytes_get(text,19)!=90) { return Result<int,int>::Err(172); }
+    int y=digits(text,0,4)?;
+    int m=digits(text,5,2)?;
+    int d=digits(text,8,2)?;
+    int h=digits(text,11,2)?;
+    int minute=digits(text,14,2)?;
+    int sec=digits(text,17,2)?;
+    return from_fields(y,m,d,h,minute,sec);
+}
+pure Bytes digit(int n) { return bytes_slice(i64_to_le(48+n),0,1); }
+pure Bytes two(int n) { return bytes_concat(digit(n/10),digit(n%10)); }
+pure Bytes four(int n) { return bytes_concat(two(n/100),two(n%100)); }
+pub pure Result<Bytes,int> format_utc(int ts) {
+    IntVec f=to_fields(ts)?;
+    mut Bytes date=bytes_concat(bytes_concat(bytes_concat(four(vec_get(f,0)),bytes_from_hex("2d")),two(vec_get(f,1))),bytes_from_hex("2d"));
+    date=bytes_concat(date,two(vec_get(f,2)));
+    mut Bytes clock=bytes_concat(bytes_concat(bytes_concat(two(vec_get(f,3)),bytes_from_hex("3a")),two(vec_get(f,4))),bytes_from_hex("3a"));
+    clock=bytes_concat(clock,two(vec_get(f,5)));
+    return Result<Bytes,int>::Ok(bytes_concat(bytes_concat(bytes_concat(date,bytes_from_hex("54")),clock),bytes_from_hex("5a")));
+}
+pub pure Result<int,int> add_seconds(int ts,int delta) {
+    if(!in_range(ts)) { return Result<int,int>::Err(171); }
+    // Limits minus a valid ts are both representable, even for extreme delta.
+    if(delta<minimum()-ts || delta>maximum()-ts) { return Result<int,int>::Err(171); }
+    return Result<int,int>::Ok(ts+delta);
+}
+pub pure Result<int,int> difference(int later,int earlier) {
+    if(!in_range(later) || !in_range(earlier)) { return Result<int,int>::Err(171); }
+    return Result<int,int>::Ok(later-earlier);
+}

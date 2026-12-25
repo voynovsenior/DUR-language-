@@ -94,6 +94,7 @@ handle('openGenericExample',(...args)=>checkedExample('generic-two.dur',args));
 handle('openMarkerExample',(...args)=>checkedExample('generic-marker.dur',args));
 handle('openTraitExample',(...args)=>checkedExample('static-trait.dur',args));
 handle('openTwoTraitExample',(...args)=>checkedExample('two-static-methods.dur',args));
+handle('openOptionResultExample',(...args)=>checkedExample('option-result.dur',args));
 
 handle('openFile', async () => {
   const {canceled,filePaths} = await dialog.showOpenDialog(win,{properties:['openFile'], filters});
@@ -1355,6 +1356,24 @@ async function smokeTwoTraitExample(){
   })()`);
   console.log('Two-method trait example: explicit Bool/i64 implementations, VM42, four concrete methods, cyclic dispatch refused');
 }
+async function smokeOptionResultExample(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id),example=by('optionResultExample'),editor=by('source'),profile=by('executionProfile'),run=by('run'),check=by('check'),task=by('task'),consoleBox=by('console'),inspect=by('inspectToggle'),start=by('inspectStart'),mode=by('inspectMode'),code=by('inspectCode');
+    const before=editor.value;
+    const wait=async(f,l)=>{for(let i=0;i<240;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+task.textContent);};
+    by('clear').click();example.click();await wait(()=>!example.disabled&&editor.value.includes('mut Option<int>')&&editor.value.includes('mut Result<int,int>'),'local standard sum example load');
+    if(profile.value!=='typed'||consoleBox.textContent.includes('▶ Запуск')||before===editor.value)throw Error('Option/Result example must open checked draft without execution');
+    run.click();await wait(()=>!run.disabled&&task.textContent==='ГОТОВО','explicit Option/Result VM run');
+    if(!Array.from(consoleBox.querySelectorAll('.log-out')).some(e=>e.textContent==='42'))throw Error('Option/Result example did not return 42');
+    inspect.click();mode.value='ir';mode.dispatchEvent(new Event('change',{bubbles:true}));start.click();
+    await wait(()=>!start.disabled&&code.textContent.includes('fn genesis_join_1_1'),'Option/Result lowered IR preview');
+    if(!code.textContent.includes('fn option_value')||!code.textContent.includes('fn result_value')||code.textContent.includes('Option<int>')||code.textContent.includes('Result<int,int>'))throw Error('Local sums must lower to scalar IR');
+    inspect.click();editor.value=editor.value.replace('Option::None => { return 0; }','');editor.dispatchEvent(new Event('input',{bubbles:true}));
+    by('clear').click();check.click();await wait(()=>!check.disabled&&task.textContent==='ОШИБКА','nonexhaustive Option match rejected');
+    if(consoleBox.querySelector('.log-ok'))throw Error('Nonexhaustive match accepted');
+  })()`);
+  console.log('Option/Result example: bounded local int/bool standard sum, VM42, scalar IR joins, nonexhaustive match rejected; no ABI');
+}
 async function smokeShieldSlots(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
   await win.webContents.executeJavaScript(`(async()=>{
@@ -2217,9 +2236,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-project-morph-go' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-option-result' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

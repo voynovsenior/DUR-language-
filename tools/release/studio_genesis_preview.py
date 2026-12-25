@@ -36,6 +36,7 @@ GENERIC_TWO = (ROOT/"studio/fixtures/generic-two.dur").read_text(encoding="utf-8
 GENERIC_MARKER = (ROOT/"studio/fixtures/generic-marker.dur").read_text(encoding="utf-8")
 STATIC_TRAIT = (ROOT/"studio/fixtures/static-trait.dur").read_text(encoding="utf-8")
 TWO_STATIC_METHODS = (ROOT/"studio/fixtures/two-static-methods.dur").read_text(encoding="utf-8")
+OPTION_RESULT = (ROOT/"studio/fixtures/option-result.dur").read_text(encoding="utf-8")
 DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
 DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
 TYPED_DPM_EXAMPLE = b"bool flip(bool v){return !v;} int test_bool(){if(flip(false)){return 0;}else{return 1;}} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
@@ -125,6 +126,7 @@ def docs(folder,win):
     (folder/"example/generic-marker.dur").write_text(GENERIC_MARKER,encoding="utf-8")
     (folder/"example/static-trait.dur").write_text(STATIC_TRAIT,encoding="utf-8")
     (folder/"example/two-static-methods.dur").write_text(TWO_STATIC_METHODS,encoding="utf-8")
+    (folder/"example/option-result.dur").write_text(OPTION_RESULT,encoding="utf-8")
     project=folder/"example/studio-dpm-demo"
     project.mkdir()
     (project/"dur.project").write_bytes(DPM_MANIFEST)
@@ -149,7 +151,8 @@ def docs(folder,win):
         "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust, Python 3 или Go. "
         "Для example/typed.dur выберите Genesis IR8 Bool для запуска/проверки или профиль IR8 Bool в панели Live Morph и целевой язык. JavaScript/BigInt (Node ESM), TypeScript (.mts), C++17, Java (DurProgram.java) WebAssembly (.wat) Zig 0.14 (.zig) Kotlin/JVM (DurProgram.kt) C#/.NET (DurProgram.cs) и Swift 6 (DurProgram.swift) — только текстовый экспорт IR8; бинарный экспорт .wasm недоступен. JavaScript: импорт только ограниченных аннотированных JSDoc исходников .js/.mjs, не сгенерированного ESM или metadata; Java: импорт только одного public final class с public static long/boolean методами (не сгенерированный DurProgram.java и не metadata); TypeScript: импорт только явно типизированных bigint/boolean исходников .ts/.mts, не generated ESM или metadata; импорт прочих новых языков недоступен. "
         "Кнопка «Пример · Generics ×2» открывает проверенный исходник из поставки без запуска; выберите явный Run, чтобы получить 42; IR8 показывает четыре независимые int/bool специализации. «Пример · Маркер» показывает пустые прямые scalar marker trait-ограничения; они проверяются при компиляции, не добавляют методы, стираются в IR8. «Пример · Static trait» показывает один явный pure static scalar-метод для int/bool, без динамического dispatch, объектов и default-методов. «Пример · Trait ×2» показывает два метода, явные int/bool реализации и ациклические межметодные вызовы; четыре конкретные функции в IR8. "
-         "Правая панель только для чтения; не запускает сгенерированный код. "
+         "«Пример · Option / Result» открывает проверенный исходник локальных scalar int/bool сумм и исчерпывающего match; выберите явный Run (42). Нет ABI, вложенных/аффинных типов, передачи sum между функциями и общего ?-оператора; IR8 показывает скаляризованные теги и значения. "
+        "Правая панель только для чтения; не запускает сгенерированный код. "
         "Панель IR8 / LLVM показывает канонический IR8 или LLVM для выбранной архитектуры, не машинный код и не доказательство корректности. Кнопка «Сохранить как…» создаёт новый .durir/.ll без перезаписи; исходник и редактор не меняются. В режиме DURIR 8 можно выбрать функцию и перейти к её терминальному диапазону только в текущем снимке редактора; это не трассировка и не карта нескольких файлов. "
         "Кнопка «Проверить формат» в Typed DPM читает сохранённые явно перечисленные файлы до lock, только оформление; не проверяет типы, не запускает и не изменяет файлы. Панель Typed Import принимает исходные C/Rust/Python/Go ограниченный аннотированный JavaScript примитивный Java и явный скалярный TypeScript, или точный экспорт C/Rust/Python/Go с IR8 sidecar, показывает восстановленный DUR отдельно, не запускает и не перезаписывает код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
@@ -387,6 +390,19 @@ def compiler_smoke(legacy,genesis,work):
     invalid_trait=work/"cyclic trait preview.dur";invalid_trait.write_text(TWO_STATIC_METHODS.replace("return a;","return Duo::int::score(a,b);",1),encoding="utf-8")
     refusal=subprocess.run([str(genesis),"typed","check",str(invalid_trait)],capture_output=True,timeout=30)
     require(refusal.returncode!=0 and not refusal.stdout,"cross-method dispatch cycle accepted")
+    sums=work/"option result preview.dur";sums.write_text(OPTION_RESULT,encoding="utf-8")
+    sum_check=run([genesis,"typed","check",sums],capture_output=True).stdout
+    require(b"7 functions" in sum_check,"local standard sum check mismatch")
+    sum_ir=run([genesis,"typed","ir",sums],capture_output=True).stdout
+    require(b"fn option_value " in sum_ir and b"fn result_value " in sum_ir and b"fn genesis_join_1_1 " in sum_ir and b"Option<int>" not in sum_ir,"local standard sum IR mismatch")
+    sum_vm=json.loads(run([genesis,"typed","run",sums],capture_output=True).stdout)
+    require(sum_vm.get("outcome")=="returned" and sum_vm.get("value")=={"int":"42"},"local standard sums VM mismatch")
+    for function,args,value in [("option_value",["false","19"],"0"),("result_value",["true","21"],"21")]:
+        branch=json.loads(run([genesis,"typed","run",sums,"--function",function,"--arg",args[0],"--arg",args[1]],capture_output=True).stdout)
+        require(branch.get("value")=={"int":value},"local standard sum branch mismatch")
+    invalid_sum=work/"nonexhaustive option preview.dur";invalid_sum.write_text(OPTION_RESULT.replace("Option::None => { return 0; }",""),encoding="utf-8")
+    refusal=subprocess.run([str(genesis),"typed","check",str(invalid_sum)],capture_output=True,timeout=30)
+    require(refusal.returncode!=0 and not refusal.stdout,"nonexhaustive match accepted")
     # External WABT assembly and actual WebAssembly execution are optional
     # development tests, not installer or Studio runtime dependencies.
 
@@ -460,7 +476,7 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-project-morph-go":
+    if failure or observed!="ok:genesis-option-result":
         print(f"Preview UI smoke: process={failure or 'exit 0'}; marker={observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
     print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator; actual read-only typed DPM v2/v3 inventory and SHA-bound source preview and exact bounded read-only editor snapshot comparison; explicit Typed DPM first-lock creation with cancellation, no overwrite and actual verified inventory; explicit independent SHA-256 pin and budget verification of existing artifact, no execution; explicit Time Machine typed VM recording and exact reversible snapshot navigation, trap and truncated prefix; opt-in typed live compiler diagnostics with actual UTF-8 byte caret and stale-result clearing; active document literal search with exact Unicode selection and stale-offset clearing; locked Typed DPM documentation with exact lock and signature display; explicit independently pinned pure typed package VM, returned and trapped outcomes; exact editor line and Unicode column navigation; lexical paired bracket navigation with comment and malformed-group refusal; real editor multiline indent and unindent with undo; imported recorded Sentinel status viewer only, no proof verification; actual Shield fuel and logical scalar slot preflight and explicitly bounded VM return/trap; content-addressed registry publish, verify, explicit VM return, wrong pin, no clobber and low-budget refusal.",flush=True)
@@ -547,7 +563,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","ui-dpm-format-layout-only-pre-lock-no-write","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-export-only","ui-typed-typescript-export-and-restricted-scalar-source-only-import","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-export-only","ui-typed-kotlin-export-only","ui-typed-csharp-export-only","ui-typed-swift-export-only","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused",
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","ui-dpm-format-layout-only-pre-lock-no-write","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-export-only","ui-typed-typescript-export-and-restricted-scalar-source-only-import","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-export-only","ui-typed-kotlin-export-only","ui-typed-csharp-export-only","ui-typed-swift-export-only","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused","ui-typed-typescript-source-only-import","ui-typed-project-morph-c-rust-go-export-verify","ui-typed-dependency-plan-audit-read-only","ui-real-local-option-result-vm42-nonexhaustive-refused",
                           "ui-trinity-platform-unsupported" if variant.startswith("Windows") else "ui-trinity-native-vm-node-finite-tests"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name

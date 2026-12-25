@@ -633,3 +633,154 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
     p.enums.clear();
     Ok(())
 }
+
+/// The ordinary frontend already has Option/Result. Genesis IR8 now admits a
+/// bounded local subset via the same checked nominal payload flattening used
+/// above. No standard sum representation crosses the scalar function ABI.
+fn standard(ty: &Type) -> bool {
+    matches!(ty, Type::Option(_) | Type::Result(..))
+}
+fn standard_root(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Let {ty,..} if standard(ty))
+}
+fn contains_standard(stmt: &Stmt) -> bool {
+    if standard_root(stmt) {
+        return true;
+    }
+    match stmt {
+        Stmt::If { yes, no, .. } => yes.iter().chain(no).any(contains_standard),
+        Stmt::Block(body) | Stmt::While { body, .. } | Stmt::Loop(body) => {
+            body.iter().any(contains_standard)
+        }
+        Stmt::Match { arms, .. } => arms.iter().any(|a| a.body.iter().any(contains_standard)),
+        _ => false,
+    }
+}
+fn std_constructor(value: &mut Expr, expected: &Type, kind: &str) -> R<()> {
+    let Expr::StdVariant(actual, tag, args) = value else {
+        return Err(
+            "Genesis standard sum requires explicit matching Option/Result constructor".into(),
+        );
+    };
+    if actual != expected {
+        return Err("Genesis standard sum constructor type mismatch".into());
+    }
+    *value = Expr::Variant(kind.to_owned(), tag.clone(), std::mem::take(args));
+    Ok(())
+}
+pub(super) fn flatten_standard(p: &mut Program) -> R<()> {
+    if !p
+        .functions
+        .iter()
+        .any(|f| f.body.iter().any(contains_standard))
+    {
+        return Ok(());
+    }
+    // Validate the unmodified standard types and every arm, even if a known
+    // constructor will eliminate the arm in the scalar representation.
+    super::check_program(&mut p.clone()).map_err(|e| e.message)?;
+    if !p.enums.is_empty()
+        || !p.structs.is_empty()
+        || !p.record_templates.is_empty()
+        || !p.enum_templates.is_empty()
+        || !p.traits.is_empty()
+        || !p.impls.is_empty()
+        || p.functions.iter().any(|f| {
+            !f.type_params.is_empty() || !scalar(&f.ret) || f.params.iter().any(|(t, _)| !scalar(t))
+        })
+    {
+        return Err("Genesis standard sum profile requires scalar function boundaries and no mixed nominal declarations".into());
+    }
+    let functions = p
+        .functions
+        .iter()
+        .map(|f| f.name.clone())
+        .collect::<BTreeSet<_>>();
+    let mut count = 0;
+    for f in &mut p.functions {
+        if !f.body.iter().any(contains_standard) {
+            continue;
+        }
+        count += 1;
+        if count > 8 {
+            return Err("Genesis standard sum root limit exceeds 8".into());
+        }
+        let Some((first, rest)) = f.body.split_first_mut() else {
+            unreachable!()
+        };
+        if !standard_root(first) || rest.iter().any(contains_standard) {
+            return Err(
+                "Genesis standard sum requires one explicit first root per function".into(),
+            );
+        }
+        let Stmt::Let {
+            ty,
+            name,
+            mutable,
+            value,
+            ..
+        } = first
+        else {
+            unreachable!()
+        };
+        let Some((kind, cases)) = ty.standard_cases() else {
+            return Err("Genesis standard sum type unsupported".into());
+        };
+        if cases
+            .iter()
+            .any(|(_, payload)| payload.iter().any(|ty| !scalar(ty)))
+        {
+            return Err("Genesis standard sum payload must be concrete Bool/i64".into());
+        }
+        let layouts = cases
+            .iter()
+            .map(|(tag, payload)| (tag.to_string(), payload.to_vec()))
+            .collect::<Vec<_>>();
+        let expected = ty.clone();
+        std_constructor(value, &expected, kind)?;
+        let dynamic = *mutable;
+        if dynamic {
+            let [Stmt::If { yes, no, .. }, Stmt::Match {
+                value: Expr::Name(scrutinee, _),
+                ..
+            }] = rest
+            else {
+                return Err("Genesis standard sum mutable root requires one selecting if and terminal match".into());
+            };
+            if scrutinee != name {
+                return Err("Genesis standard sum scrutinee must be its initialized root".into());
+            }
+            for body in [yes, no] {
+                let [Stmt::Assign {
+                    name: target,
+                    op: AssignOp::Set,
+                    value,
+                    ..
+                }] = body.as_mut_slice()
+                else {
+                    return Err(
+                        "Genesis standard sum selecting branch requires one assignment".into(),
+                    );
+                };
+                if target != name {
+                    return Err("Genesis standard sum selecting branch target mismatch".into());
+                }
+                std_constructor(value, &expected, kind)?;
+            }
+        } else if !matches!(rest,[Stmt::Match{value:Expr::Name(scrutinee,_),..}] if scrutinee==name)
+        {
+            return Err(
+                "Genesis standard sum immutable root requires terminal match on its named root"
+                    .into(),
+            );
+        }
+        // Both existing lowering paths independently recheck constructor and
+        // pattern identities, all payload expressions and selected arm shape.
+        if dynamic {
+            dynamic_payload_root(f, kind, &layouts, &functions)?;
+        } else {
+            payload_root(f, kind, &layouts, &functions)?;
+        }
+    }
+    Ok(())
+}

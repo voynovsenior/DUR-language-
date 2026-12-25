@@ -45,7 +45,7 @@ def native_driver(go,root,rows,env,debug):
 def main():
  ap=argparse.ArgumentParser()
  for a in ('candidate','baseline','dur-cli','go','gocache'):ap.add_argument('--'+a,type=P,required=True)
- p=ap.parse_args();c,b,dur,go,cache=(x.resolve() for x in (p.candidate,p.baseline,p.dur_cli,p.go,p.gocache));cache.mkdir(exist_ok=True,parents=True);env=go_env(cache);version=invoke(go,'version',env=env).decode().strip();go_hash=digest(go)
+ ap.add_argument("--allow-go-project-trinity",action="store_true",help="Phase69 explicit admission delta; dirty target must refuse before compiler");p=ap.parse_args();c,b,dur,go,cache=(x.resolve() for x in (p.candidate,p.baseline,p.dur_cli,p.go,p.gocache));cache.mkdir(exist_ok=True,parents=True);env=go_env(cache);version=invoke(go,'version',env=env).decode().strip();go_hash=digest(go)
  report={'candidate_sha256':digest(c),'baseline_sha256':digest(b),'dur_cli_sha256':digest(dur),'go_version':version,'go_sha256':go_hash,'native_go_observations':0,'vm_observations':0,'native_go_builds':0,'standalone_successes':0,'standalone_traps':0,'exact_previous_project_exports':0,'exact_previous_verify_reports':0,'deterministic_go_exports':0,'verified_go_exports':0,'source_inventory_checks':0,'output_digest_checks':0,'generated_unit_checks':0,'platform_neutral_unit_checks':0,'prior_go_project_refusals':0,'negative_refusals':0,'edited_target_detected':0,'native_target_edit_observed':0,'prior_ir_exact':0,'prior_export_exact':0,'source_mutation_changes_per_route':0,'unexpected':0,'proof':False,'native_trap_contract':'generic arithmetic trap exit1 stderr; VM exact category'}
  ex=P(__file__).resolve().parents[3]/'examples/genesis'
  for f in sorted(ex.glob('typed*.dur')):
@@ -99,8 +99,13 @@ def main():
     jv=json.loads(typed(c,'run',root/'project.durir','--function',row.name,*sum((['--arg',str(v).lower()] for v in row.args),[])));v=jv['trap']['kind'] if jv['outcome']=='trapped' else (jv['value']['bool'] if 'bool' in jv['value'] else int(jv['value']['int']));assert type(v)==type(row.result) and v==row.result;report['vm_observations']+=1
    if kind=='mixed' and not mut:
     edited=wd/'edited';typed(c,'project','convert',root,'--to','go','--lock-sha256',pin,'--into',edited);unit=next(x['output'] for x in j['units'] if x['source']=='lib.dur');f=edited/unit;s=f.read_text();changed=s.replace('durAdd(', 'durSub(',1);assert changed!=s;f.write_text(changed);assert digest(f)!=next(x['sha256'] for x in j['outputs'] if x['file']==unit);refusal(c,'project','verify-morph',root,'--to','go','--lock-sha256',pin,'--target-dir',edited);report['edited_target_detected']+=1;exe=edited/'mutant';build(go,edited,exe,env);assert invoke(exe,env=env)==b'-2\n';report['native_target_edit_observed']+=1
-   # Native Trinity is intentionally still restricted to C/Rust, never Go.
-   vfile=wd/'vectors';vfile.write_text('DURVECTORS 1\nmain\n');refusal(c,'project','trinity',root,'--to','go','--lock-sha256',pin,'--target-dir',target,'--vectors',vfile,'--compiler',go,'--compiler-sha256',go_hash);report['negative_refusals']+=1
+   # Phase68 refused the Go Trinity route. Phase69 explicitly admits it but
+   # this already-built target is dirty and must still fail precompiler.
+   vfile=wd/'vectors';vfile.write_text('DURVECTORS 1\nmain\n');args=('project','trinity',root,'--to','go','--lock-sha256',pin,'--target-dir',target,'--vectors',vfile,'--compiler',go,'--compiler-sha256',go_hash)
+   if p.allow_go_project_trinity:
+    before=snapshot(target);before_source=snapshot(root);rr=subprocess.run([c,'typed',*args],capture_output=True,timeout=120);assert rr.returncode==2 and not rr.stderr,(rr.returncode,rr.stderr,rr.stdout);receipt=json.loads(rr.stdout);assert receipt['profile']=='genesis-trinity-native-project-v1' and receipt['target']=='go' and receipt['status']=='UNSUPPORTED' and receipt['reason']=='project integrity refusal; run verify-morph' and not receipt['compiler_invoked'] and not receipt['native_executed'] and not receipt['proof'];assert snapshot(target)==before and snapshot(root)==before_source
+   else:refusal(c,*args)
+   report['negative_refusals']+=1
   root=d/'trap-project';root.mkdir();(root/'dur.project').write_text('DURPROJECT 2\nname trap-project\nversion 0.1.0\nprofile typed\nentry main.dur\n');(root/'main.dur').write_text('int main(){return 1/0;}');typed(b,'project','lock',root);typed(b,'project','build',root);pin=digest(root/'dur.lock');target=d/'trap-go';typed(c,'project','convert',root,'--to','go','--lock-sha256',pin,'--into',target);exe=target/'trap';build(go,target,exe,env);r=subprocess.run([exe],capture_output=True,env=env);assert r.returncode==1 and not r.stdout and r.stderr==b'DUR: arithmetic trap\n';report['standalone_traps']+=1;report['native_go_builds']+=1
  assert report['source_mutation_changes_per_route']>0 and digest(c)==report['candidate_sha256'] and digest(b)==report['baseline_sha256'] and digest(go)==go_hash;print(json.dumps(report,indent=2))
 if __name__=='__main__':main()

@@ -10,7 +10,7 @@ import trinity_ir8 as tr
 MIN=-(1<<63);MAX=(1<<63)-1
 PREFIX='pure int calc(int a,int b){return a^b;} pure bool bad(){return 1/0==0;} '
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=False):
+def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=False,reference_supports_comptime=False,allow_local_standard_sums_delta=False,allow_go_trinity_delta=False):
  counts=collections.Counter();rng=random.Random(68093);pins=[digest(x)for x in(exe,dur,ref)];tr.BOOL_FNS=set()
  pairs=[(MIN,0),(MIN,MAX),(MAX,0),(MAX,MAX),(-1,0),(0,0),(0,1),(40,3),(41,3),(MAX,-1),(-9007199254740993,7),(9007199254740993,7)]+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX))for _ in range(12)]
  with tempfile.TemporaryDirectory()as td:
@@ -20,13 +20,17 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=Fal
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_comptime_calls_delta=True,allow_project_go_delta=allow_project_go_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_comptime_calls_delta=not reference_supports_comptime,allow_project_go_delta=allow_project_go_delta,allow_local_standard_sums_delta=allow_local_standard_sums_delta,allow_go_trinity_delta=allow_go_trinity_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   old=root/'const.dur';old.write_text('int main(){const int x=20+22;return x;}')
   for args in (('ir',old),('run',old),*(('convert',old,'--to',x)for x in json.loads(call(ref,'capabilities'))['export'])):assert call(exe,*args)==call(ref,*args);counts['prior_const_exact']+=1
   for i,(x,y)in enumerate(pairs):
-   wd=root/str(i);wd.mkdir();source=wd/'source.dur';source.write_text(PREFIX+f'int main(){{comptime int a=calc({x},{y});comptime int b=calc(a,7);comptime bool ok=false&&bad();if(ok){{return 0;}}else{{return b;}}}}');want=(x^y)^7;before=snap(wd);no=wd/'absent.durir';call(ref,'ir',source,'--out',no,reject=True);assert snap(wd)==before;counts['prior_comptime_refused']+=1
+   wd=root/str(i);wd.mkdir();source=wd/'source.dur';source.write_text(PREFIX+f'int main(){{comptime int a=calc({x},{y});comptime int b=calc(a,7);comptime bool ok=false&&bad();if(ok){{return 0;}}else{{return b;}}}}');want=(x^y)^7;before=snap(wd);no=wd/'absent.durir';
+   if reference_supports_comptime:prior_wire=call(ref,'ir',source);assert snap(wd)==before
+   else:call(ref,'ir',source,'--out',no,reject=True);assert snap(wd)==before;counts['prior_comptime_refused']+=1
    for b in (exe,dur):call(b,'ir',source,'--out',no,reject=True,typed=False);assert snap(wd)==before;counts['legacy_comptime_refused']+=1
-   wire=wd/'source.durir';wire.write_bytes(call(exe,'ir',source));assert call(dur,'ir',source)==wire.read_bytes()and call(exe,'ir',wire)==wire.read_bytes();recovered=wd/'recover.dur';recovered.write_bytes(call(exe,'recover',wire));assert a.structural(call(exe,'ir',recovered))==a.structural(wire.read_bytes())
+   wire=wd/'source.durir';wire.write_bytes(call(exe,'ir',source))
+   if reference_supports_comptime:assert wire.read_bytes()==prior_wire;counts['prior_comptime_wire_exact']+=1
+   assert call(dur,'ir',source)==wire.read_bytes()and call(exe,'ir',wire)==wire.read_bytes();recovered=wd/'recover.dur';recovered.write_bytes(call(exe,'recover',wire));assert a.structural(call(exe,'ir',recovered))==a.structural(wire.read_bytes())
    manual=wd/'manual.dur';manual.write_text(PREFIX+f'int main(){{int a={x^y};int b={want};bool ok=false;if(ok){{return 0;}}else{{return b;}}}}');manual_wire=call(ref,'ir',manual);assert a.structural(manual_wire)==a.structural(wire.read_bytes()),(i,manual_wire,wire.read_bytes());counts['manual_folded_ir_exact_ignoring_spans']+=1
    assert sum(l.startswith(b'fn ')for l in wire.read_bytes().splitlines())==3;counts['no_generated_evaluator']+=1
    for b,f in ((exe,source),(exe,wire),(exe,recovered),(dur,wire)):
@@ -43,4 +47,4 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=Fal
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','rustc','go','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.allow_project_go_delta),indent=2)+'\n')
+ p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');p.add_argument('--reference-supports-comptime',action='store_true');p.add_argument('--allow-local-standard-sums-delta',action='store_true');p.add_argument('--allow-go-trinity-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.allow_project_go_delta,u.reference_supports_comptime,u.allow_local_standard_sums_delta,u.allow_go_trinity_delta),indent=2)+'\n')

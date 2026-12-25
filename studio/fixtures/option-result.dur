@@ -1,0 +1,31 @@
+// Genesis: локальные Option/Result, только scalar int/bool.
+// Каждый локальный sum проверяется исчерпывающим match.
+int option_value(bool present, int n) {
+    mut Option<int> item = Option<int>::None;
+    if (present) {
+        item = Option<int>::Some(n+1);
+    } else {
+        item = Option<int>::None;
+    }
+    match (item) {
+        Option::Some(value) => { return value; },
+        Option::None => { return 0; }
+    }
+}
+
+int result_value(bool success, int n) {
+    mut Result<int,int> item = Result<int,int>::Err(0);
+    if (success) {
+        item = Result<int,int>::Ok(n);
+    } else {
+        item = Result<int,int>::Err(n+1);
+    }
+    match (item) {
+        Result::Ok(value) => { return value; },
+        Result::Err(code) => { return code; }
+    }
+}
+
+int main() {
+    return option_value(true,19) + result_value(false,21);
+}

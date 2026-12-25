@@ -210,3 +210,5 @@ Phase66: [structured async source, exact Morph project verification, pinned loca
 Phase67: [native project Trinity, scalar match, dependency planning and Sentinel outcome contracts](docs/GENESIS-PHASE67-EVIDENCE.md).
 
 Phase68: [checked comptime, Go project Morph, Base64 and bounded module equivalence](docs/GENESIS-PHASE68-EVIDENCE.md).
+
+Phase69: [local standard sums, Go native project Trinity, UTC calendar and independent module receipt replay](docs/GENESIS-PHASE69-EVIDENCE.md).

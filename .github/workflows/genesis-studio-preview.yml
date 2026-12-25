@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase68 native installers and Go project Morph preview
+name: DUR Studio Genesis phase69 native installers and checked Option/Result preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase68]
+    branches: [dev/dur-3.0-genesis-phase69]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase68'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase69'
     strategy:
       fail-fast: false
       matrix:

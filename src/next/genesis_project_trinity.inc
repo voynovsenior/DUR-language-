@@ -1,5 +1,5 @@
 // Native project Trinity: finite differential execution of only the regenerated
-// checked C11/Rust project. A caller explicitly trusts the selected compiler
+// checked C11/Rust/Go project. A caller explicitly trusts the selected compiler
 // executable and its host toolchain/linker dependencies. No OS sandbox or proof.
 const NATIVE_PROJECT_VECTOR_LIMIT: usize = 65_536;
 const NATIVE_PROJECT_ROW_LIMIT: usize = 64;
@@ -76,6 +76,7 @@ impl NativeProjectReceipt {
             target: match target {
                 "c" => "c",
                 "rust" => "rust",
+                "go" => "go",
                 _ => "unsupported",
             },
             lock: None,
@@ -228,6 +229,7 @@ fn native_project_literal(v: &genesis_typed_vm::Value, target: &str) -> String {
                 format!("INT64_C({n})")
             }
         }
+        Value::Int(n) if target == "go" => format!("int64({n})"),
         Value::Int(n) if *n == i64::MIN => "i64::MIN".into(),
         Value::Int(n) => format!("{n}i64"),
     }
@@ -241,13 +243,26 @@ fn native_project_driver(
     const C_ENTRY: &str =
         "\nint main(void) { int64_t v=dur_fn_main(); printf(\"%\" PRId64 \"\\n\",v); return 0; }\n";
     const RUST_ENTRY: &str = "\nfn main() { println!(\"{}\", dur_fn_main()); }\n";
+    const GO_ENTRY: &str = "\nfunc main() { fmt.Println(dur_fn_main()) }\n";
     let c = target == "c";
+    let go = target == "go";
     let mut text = root_source
-        .strip_suffix(if c { C_ENTRY } else { RUST_ENTRY })
+        .strip_suffix(if c {
+            C_ENTRY
+        } else if go {
+            GO_ENTRY
+        } else {
+            RUST_ENTRY
+        })
         .ok_or("unknown generated project entry")?
         .to_owned();
     if c {
         text.push_str("\nint main(int argc,char **argv){if(argc!=2)return 2;char *end;long index=strtol(argv[1],&end,10);if(end==argv[1]||*end!='\\0')return 2;switch(index){\n");
+    } else if go {
+        if text != "package main\n\nimport \"fmt\"\n" {
+            return Err("unknown generated Go entry prelude");
+        }
+        text.push_str("import \"os\"\nimport \"strconv\"\n\nfunc main(){if len(os.Args)!=2 {os.Exit(2)}; index,err:=strconv.Atoi(os.Args[1]); if err!=nil {os.Exit(2)}; switch index {\n");
     } else {
         text.push_str("\nfn main(){let Some(index)=std::env::args().nth(1).and_then(|s|s.parse::<usize>().ok()) else {std::process::exit(2)};match index {\n");
     }
@@ -274,6 +289,11 @@ fn native_project_driver(
                 format!("printf(\"i64 %\" PRId64 \"\\n\", {call})")
             };
             text.push_str(&format!("case {i}: {action}; return 0;\n"));
+        } else if go {
+            text.push_str(&format!(
+                "case {i}: fmt.Printf(\"{}\\n\", {call})\n",
+                if is_bool { "bool %t" } else { "i64 %d" }
+            ));
         } else {
             text.push_str(&format!(
                 "{i} => println!(\"{} {{}}\", {call}),\n",
@@ -283,6 +303,8 @@ fn native_project_driver(
     }
     text.push_str(if c {
         "default:return 2;}}\n"
+    } else if go {
+        "default:os.Exit(2) }}\n"
     } else {
         "_=>std::process::exit(2),}}\n"
     });
@@ -350,6 +372,7 @@ fn native_project_process(
     root: &Path,
     deadline: std::time::Duration,
     invoked: &mut bool,
+    go_build: bool,
 ) -> NativeR<NativeProjectProcess> {
     use std::{process::Stdio, time::Instant};
     cmd.current_dir(root)
@@ -362,6 +385,23 @@ fn native_project_process(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if go_build {
+        // Go refuses modules located directly at its TMPDIR root. Keep the
+        // private compiler temporary directory separate from the module.
+        let tmp = root.join("go-tmp");
+        fs::create_dir(&tmp).map_err(|_| "Go scratch temp creation failed")?;
+        cmd.env("TMPDIR", tmp)
+            .env("GOENV", "off")
+            .env("GOFLAGS", "")
+            .env("GOTOOLCHAIN", "local")
+            .env("GOWORK", "off")
+            .env("GOPROXY", "off")
+            .env("GOSUMDB", "off")
+            .env("CGO_ENABLED", "0")
+            .env("GOCACHE", root.join("go-cache"))
+            .env("GOMODCACHE", root.join("go-mod-cache"))
+            .env("GOPATH", root.join("go-path"));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -487,7 +527,7 @@ fn native_project_trinity_inner(
     )) {
         return Err("Linux x86_64 or aarch64 native project Trinity host required");
     }
-    if !matches!(input.target, "c" | "rust") {
+    if !matches!(input.target, "c" | "rust" | "go") {
         return Err("unsupported native project target");
     }
     let root = normalized_root(input.root).map_err(|_| "invalid source project path")?;
@@ -534,7 +574,14 @@ fn native_project_trinity_inner(
     let scratch = native_project_scratch()?;
     let work = &scratch.0;
     let c = input.target == "c";
-    let root_name = if c { "dur_entry.c" } else { "main.rs" };
+    let go = input.target == "go";
+    let root_name = if c {
+        "dur_entry.c"
+    } else if go {
+        "dur_entry.go"
+    } else {
+        "main.rs"
+    };
     let root_source = artifacts
         .files
         .iter()
@@ -546,12 +593,25 @@ fn native_project_trinity_inner(
         std::str::from_utf8(&root_source.1).map_err(|_| "invalid regenerated entry UTF-8")?,
         input.target,
     )?;
-    let driver_name = if c { "driver.c" } else { "driver.rs" };
+    let driver_name = if c {
+        "driver.c"
+    } else if go {
+        "driver.go"
+    } else {
+        "driver.rs"
+    };
     write_new(work, driver_name, driver.as_bytes()).map_err(|_| "scratch driver write failed")?;
     let mut units = Vec::new();
     for (name, bytes) in &artifacts.files {
-        let unit = name.starts_with("unit_") && name.ends_with(if c { ".c" } else { ".rs" });
-        if unit || c && name == "dur_project.h" {
+        let unit = if go {
+            name.starts_with("unit_") && name.ends_with("_durunit.go")
+        } else {
+            name.starts_with("unit_") && name.ends_with(if c { ".c" } else { ".rs" })
+        };
+        if unit
+            || c && name == "dur_project.h"
+            || go && matches!(name.as_str(), "dur_runtime.go" | "go.mod")
+        {
             write_new(work, name, bytes).map_err(|_| "scratch module write failed")?;
             if unit {
                 units.push(name.as_str());
@@ -573,6 +633,8 @@ fn native_project_trinity_inner(
                 driver_name,
             ])
             .args(units);
+    } else if go {
+        command.args(["build", "-mod=readonly", "-buildvcs=false"]);
     } else {
         command.args([
             "--edition=2021",
@@ -585,11 +647,15 @@ fn native_project_trinity_inner(
         ]);
     }
     command.args(["-o", "native-project"]);
+    if go {
+        command.arg(".");
+    }
     let compiled = native_project_process(
         &mut command,
         work,
-        std::time::Duration::from_secs(45),
+        std::time::Duration::from_secs(if go { 90 } else { 45 }),
         &mut receipt.compiler_invoked,
+        go,
     )?;
     if native_project_tool_hash(&compiler)? != input.compiler_pin {
         return Err("compiler pin changed during build");
@@ -615,6 +681,7 @@ fn native_project_trinity_inner(
             work,
             std::time::Duration::from_secs(3),
             &mut receipt.native_executed,
+            false,
         )?);
         let matched = vm.matches_native(&native);
         receipt.matched += usize::from(matched);
@@ -715,7 +782,8 @@ mod native_project_trinity_tests {
                 &mut cmd,
                 &scratch.0,
                 Duration::from_millis(50),
-                &mut invoked
+                &mut invoked,
+                false,
             )
             .err(),
             Some("native process deadline or failure")
@@ -727,8 +795,14 @@ mod native_project_trinity_tests {
             "x=0; while [ \"$x\" -lt 20000 ]; do printf '%s' 'abcdefghij'; x=$((x+1)); done",
         ]);
         assert_eq!(
-            native_project_process(&mut cmd, &scratch.0, Duration::from_secs(4), &mut invoked)
-                .err(),
+            native_project_process(
+                &mut cmd,
+                &scratch.0,
+                Duration::from_secs(4),
+                &mut invoked,
+                false
+            )
+            .err(),
             Some("native pipe output limit")
         );
     }

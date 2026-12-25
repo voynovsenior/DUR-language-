@@ -1,12 +1,16 @@
 # DURVEOX · DUR 3.0 Genesis — progress
 
-Snapshot 2026-12-24 at 14:45 MSK. Experimental, not Alpha 1 completion or Stable. Primary `dev/dur-3.0-genesis` and Windows preview branch fast-forwarded to `667503f6f511a2c2351a70401e981314d3cdee51` after phase16 dedicated CI and full frontend 669/669. Next IR7 development isolated, main and 2.1.5 untouched.
+Snapshot 2026-12-25 at 13:37 MSK. Experimental Genesis development, not Alpha 1 completion or Stable. Primary `dev/dur-3.0-genesis` and Windows preview branch point to `ad19673a690770d2a6035718291b82a50967ace1` (Phase47), after Phase45–47 full frontend and dedicated qualification. Subsequent isolated checkpoint branches Phase48–54 carry native development evidence; primary promotion requires exact full and dedicated CI. Main and 2.1.5 readiness remain untouched.
+
+Current features include bounded checked i64/Bool IR8, sequential scalar range/conditional lowering, C/Rust/Python/Go source import/export subsets, JavaScript BigInt and C++17 export-only, independent scoped Sentinel/Trinity and deterministic VM resource envelope, local content-addressed DPM package publishing/verification/restoration/inventory, typed native object CLI, local DURchain/Ed25519/Merkle prototypes, and native DUR-written bounded self-hosting experiments through CIB7. Phase50 real native Studio installers passed installed-app CLI and GUI smoke for macOS ARM64 and Windows x64. These are development previews, not publisher-signed stable installers. Six parallel Astra 6.2 agents and the integrating root worked on Phase54; historical counts are not current active-agent claims. See the latest phase section and linked evidence at the bottom of this ledger.
+
+The historical sections below retain the original qualification scope and should not be read as the present feature ceiling.
 
 ## Agents and scope
 
 Six Astra 6.2 agents were used in parallel for this checkpoint: (1) Core/Shield + IR, (2) Morph/Trinity audit + exporters/recovery, (3) Turbo/platform audit + LLVM, (4) independent requirements audit and QA, (5) DUROS integrity and device research, (6) Eclipse APK prototype. Root integrated and independently ran verification. Next slice also used six agents: C source import, Rust source import, Sentinel ARM64 templates, independent differential acceptance, Trinity IR6 differential driver, Studio Live Morph. This records actual completed assignments, not a claim agents remain active after finishing.
 
-## Implemented and tested
+## Historical early implementation and testing
 
 - Genesis IR1–6: checked i64 arithmetic, immutable locals, bounded acyclic calls, nested terminal conditions, signed div/rem, bitwise AND/OR/XOR/NOT. No full control-flow (loops/joins), type/memory/concurrency implementation in Genesis IR yet.
 - Morph C/Rust/Python export, exact metadata recovery, restricted source-only C/Rust import; IR6 export/recovery included, source-only C/Rust/Python bitwise import added with language-specific precedence and signed types. Read-only Studio Live Morph preview implemented; full project conversion and two-way editing absent.
@@ -590,3 +594,7 @@ Parent `b479ecfcf750ef1a3c097e2cb7ef2c54dd93d6cf`, Genesis SHA `02c521b5d79809cf
 ## Phase 53 — JavaScript BigInt Morph, quantized bias/ReLU/clamp and CIB6 typed helper calls
 
 Parent `be11a1a71aa388b2d945ce0af2d17dcd4ef0f993`, Genesis SHA `84717e675813b471f8db0e99c08f37167bb679cb9ffa20da5337e28907863d97`. New editable typed Node ESM export 5730 actual Node+5730 VM (90 intended), independent3805+3805/315 intended, 18 old wires+72 previous exports exact; historical C783+783/333; zero unexpected. Native int8 CPU bias3342+3 with12776 outputs and1112 overflow refusals, previous matvec1570+2. CIB6 8001 (7794 terminal,1212 precise overflow), prior CIB5 1217, old native hashes exact. Sentinel239/239, old machine and IR fixtures regenerated exact. Studio143+18 actual full GUI JavaScript marker, BigInt and trap checked, no JS import. Root303+4+15 actual external, strict Clippy, LLVM object28, preview226. [Evidence](docs/GENESIS-PHASE53-EVIDENCE.md). Experimental.
+
+## Phase 54 — checked C++17 Morph, two-layer native CPU, CIB7 call composition and Boolean truth-table Sentinel
+
+Parent `d1a2dbcfa21e148885e4100107aa41d1c455a986`, Genesis SHA `2ed4e80a6158694046c5c5fa06f0fc1dee011228901e9dcafdb0e0eb30ed8e6e`. C++ authored11460 actual native+5730 VM (90 intended), independent4566+4566/378 intended, prior JS3805+3805/315;19 old IR and95 old emission bytes exact, 20 strict compile-fail. Zero unexpected. CPU quantized two-layer1396+2 and720 real separate layer comparisons, prior bias3342+3. Native CIB7 5204 (5041 terminal incl 2008 first and72 second traps), prior CIB6 8001 exact. Sentinel244/244, 1183 native x64+VM/math pairs,1664 bit mutations,56 independent Boolean truth-table rows; actual ARM64/x64 matching receipts verified under narrow profile, no full program cert. Studio145+18 actual C++17 Live Morph GUI and real g++ checked fixture. Root304+4+16, strict Clippy, LLVM object28, preview226. [Evidence](docs/GENESIS-PHASE54-EVIDENCE.md). Experimental.

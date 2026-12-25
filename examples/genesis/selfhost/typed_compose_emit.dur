@@ -1,0 +1,19 @@
+module typed_compose_emit scoped;
+import typed_compose_bundle;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult caller=storage_read_with(cap,"source.dur");
+            if (!bytes_result_ok(caller)) { return -2; }
+            BytesResult left=storage_read_with(cap,"left.dur");
+            if (!bytes_result_ok(left)) { return -3; }
+            BytesResult right=storage_read_with(cap,"right.dur");
+            if (!bytes_result_ok(right)) { return -4; }
+            match (typed_compose_bundle.compile(bytes_result_or(caller,bytes_from_utf8("")),bytes_result_or(left,bytes_from_utf8("")),bytes_result_or(right,bytes_from_utf8("")))) {
+                Result::Err(message) => { return print_text(message); },
+                Result::Ok(wire) => { return print_text(text_concat("CIB7 ",bytes_to_hex(wire))); }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+int f(int a,int b){return (a & b)^b;}
+int g(int a,int b){return (a | b)^a;}
+int h(int a,int b){return (~a)&b;}
+int i(int a,int b){return (~a)|b;}
+int j(int a,int b){return ~(a^b);}
+int k(int a,int b){return ~(a|b);}
+int l(int a,int b){return ~(a&b);}
+int main(){return 0;}

@@ -1,0 +1,17 @@
+{
+  "candidate_sha256": "2ed4e80a6158694046c5c5fa06f0fc1dee011228901e9dcafdb0e0eb30ed8e6e",
+  "baseline_sha256": "84717e675813b471f8db0e99c08f37167bb679cb9ffa20da5337e28907863d97",
+  "cxx_version": "x86_64-linux-gnu-g++-14 (Debian 14.2.0-19) 14.2.0",
+  "vectors_per_variant": 2865,
+  "native_cpp_observations": 11460,
+  "vm_observations": 5730,
+  "legacy_exact_wire": 19,
+  "legacy_exact_exports": 95,
+  "negative_import_refusals": 4,
+  "trap_kinds": {
+    "overflow": 428,
+    "division_by_zero": 90,
+    "invalid_shift": 404
+  },
+  "intended_mutations": 90
+}

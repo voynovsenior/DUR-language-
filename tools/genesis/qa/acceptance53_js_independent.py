@@ -65,7 +65,7 @@ const cases=[
  [()=>m.dur_fn_guarded(0n,1n,2n),'TypeError'],[()=>m.dur_fn_guarded(Object(false),1n,2n),'TypeError']];
 for(const [f,want] of cases){try{f();throw Error('accepted invalid input');}catch(e){if(e.name!==want)throw e;console.log(want);}}
 """
-def qualify(exe,other,ref,node,examples):
+def qualify(exe,other,ref,node,examples,reference_supports_js=False):
     counts=collections.Counter();rng=random.Random(53441)
     edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
     pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
@@ -77,7 +77,12 @@ def qualify(exe,other,ref,node,examples):
         wd=Path(d)
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
-        assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go"]',b'"export":["c","rust","python","go","javascript"]')
+        if reference_supports_js:
+            # Stage54 introduces C++ independently; existing JS/export/import fields must stay byte exact.
+            expected=previous.replace(b'"export":["c","rust","python","go","javascript"]',b'"export":["c","rust","python","go","javascript","cpp"]')
+            assert typed(exe,'capabilities') in (previous,expected)
+        else:
+            assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go"]',b'"export":["c","rust","python","go","javascript"]')
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
         counts['capabilities_exact_except_new_export']+=1
@@ -85,7 +90,7 @@ def qualify(exe,other,ref,node,examples):
             old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
             if old.returncode:continue
             assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
-            for lang in ('c','rust','go','python'):
+            for lang in ('c','rust','go','python','javascript') if reference_supports_js else ('c','rust','go','python'):
                 assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
                 counts['prior_exports_exact']+=1
         for mut in (False,True):
@@ -118,9 +123,12 @@ def qualify(exe,other,ref,node,examples):
                     before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
             # Existing destination must not be overwritten; old export intentionally refuses.
             before=snap(root);typed(exe,'convert',wire,'--to','js','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
-            typed(ref,'convert',wire,'--to','js','--out',root/'old.mjs',reject=True);assert not (root/'old.mjs').exists();counts['old_target_refused']+=1
+            if reference_supports_js:
+                assert typed(ref,'convert',wire,'--to','js')==js.read_bytes();counts['prior_js_exact']+=1
+            else:
+                typed(ref,'convert',wire,'--to','js','--out',root/'old.mjs',reject=True);assert not (root/'old.mjs').exists();counts['old_target_refused']+=1
     return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'node_version':subprocess.check_output([node,'--version']).decode().strip(),'counts':dict(counts),'proof':False,'unexpected':0}
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','node','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.examples_dir.resolve()),indent=2)+'\n')
+    p.add_argument('--reference-supports-js',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.examples_dir.resolve(),u.reference_supports_js),indent=2)+'\n')

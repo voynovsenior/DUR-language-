@@ -1,0 +1,22 @@
+module quantized_two_layer;
+import quantized_bias;
+
+// Layer 1 always has explicit signed int8 output with optional ReLU.
+// First layer is input_count -> hidden_count, second hidden_count -> output_count.
+pub pure Result<Bytes,int> hidden(Bytes w1,int input_count,int hidden_count,Bytes input,IntVec b1,int n1,int d1,bool relu1) {
+    return quantized_bias.biased_int8(w1,hidden_count,input_count,input,b1,n1,d1,relu1);
+}
+pub pure Result<IntVec,int> run_i64(Bytes w1,Bytes w2,int input_count,int hidden_count,int output_count,Bytes input,IntVec b1,IntVec b2,int n1,int d1,int n2,int d2,bool relu1,bool relu2) {
+    if(output_count<1 || output_count>16 || hidden_count<1 || hidden_count>16) { return Result<IntVec,int>::Err(100); }
+    if(bytes_len(w2)!=output_count*hidden_count || vec_len(b2)!=output_count) { return Result<IntVec,int>::Err(100); }
+    if(n2<0 || d2<=0) { return Result<IntVec,int>::Err(101); }
+    Bytes h=hidden(w1,input_count,hidden_count,input,b1,n1,d1,relu1)?;
+    return quantized_bias.biased_i64(w2,output_count,hidden_count,h,b2,n2,d2,relu2);
+}
+pub pure Result<Bytes,int> run_int8(Bytes w1,Bytes w2,int input_count,int hidden_count,int output_count,Bytes input,IntVec b1,IntVec b2,int n1,int d1,int n2,int d2,bool relu1,bool relu2) {
+    if(output_count<1 || output_count>16 || hidden_count<1 || hidden_count>16) { return Result<Bytes,int>::Err(100); }
+    if(bytes_len(w2)!=output_count*hidden_count || vec_len(b2)!=output_count) { return Result<Bytes,int>::Err(100); }
+    if(n2<0 || d2<=0) { return Result<Bytes,int>::Err(101); }
+    Bytes h=hidden(w1,input_count,hidden_count,input,b1,n1,d1,relu1)?;
+    return quantized_bias.biased_int8(w2,output_count,hidden_count,h,b2,n2,d2,relu2);
+}

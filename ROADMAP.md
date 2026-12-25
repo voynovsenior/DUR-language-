@@ -26,3 +26,15 @@ Phase44: [logical scalar resource budgeting, conditional C, sorted table, typed 
 Phase45: [tested ranges, DPM budget, L4 evidence and Studio](docs/GENESIS-PHASE45-EVIDENCE.md). Native GUI CI remains a release gate.
 
 Phase46: [native-object build path, integrity SDK, bounded Go loops, typed bytecode and Shield](docs/GENESIS-PHASE46-EVIDENCE.md). Native targets and proof scope remain explicit.
+
+Phase47–54 locally implemented checkpoints (experimental, qualification remains separate):
+- [Phase 47 evidence](docs/GENESIS-PHASE47-EVIDENCE.md)
+- [Phase 48 evidence](docs/GENESIS-PHASE48-EVIDENCE.md)
+- [Phase 49 evidence](docs/GENESIS-PHASE49-EVIDENCE.md)
+- [Phase 50 evidence](docs/GENESIS-PHASE50-EVIDENCE.md)
+- [Phase 51 evidence](docs/GENESIS-PHASE51-EVIDENCE.md)
+- [Phase 52 evidence](docs/GENESIS-PHASE52-EVIDENCE.md)
+- [Phase 53 evidence](docs/GENESIS-PHASE53-EVIDENCE.md)
+- [Phase 54 evidence](docs/GENESIS-PHASE54-EVIDENCE.md)
+
+The requested long-term Genesis capabilities (full ownership/borrow/effect semantics, general concurrency, comprehensive LLVM targets, complete multi-language import, proof-carrying certification, mature SDK/Studio and Stable release) remain individually gated; no total-completion claim. DUROS device work is deferred until the language is further complete.

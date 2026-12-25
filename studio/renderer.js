@@ -106,11 +106,11 @@
   });
   function refreshMorph(){
     const typed=morphProfile.value==='typed';
-    $('#morphJsOption').disabled=!typed;
+    $('#morphJsOption').disabled=$('#morphCppOption').disabled=!typed;
     if(!morphOpen||!active)return;
-    if(!typed&&morphTarget.value==='javascript'){
+    if(!typed&&['javascript','cpp'].includes(morphTarget.value)){
       morphScheduler.stop();morphCode.textContent='';morphStatus.className='error';
-      morphStatus.textContent='JavaScript доступен только в Typed IR8; выбери профиль или язык.';
+      morphStatus.textContent=(morphTarget.value==='cpp'?'C++17':'JavaScript')+' доступен только в Typed IR8; выбери профиль или язык.';
       return;
     }
     morphScheduler.refresh((typed?'typed:':'')+morphTarget.value,active.text);

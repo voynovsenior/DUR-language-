@@ -1,0 +1,222 @@
+module typed_compose_bundle;
+import lexer_tokens;
+import typed_entry_ir;
+import typed_entry_bytecode;
+import typed_compose_vm;
+
+pure Bytes u8(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pure bool token(Bytes data,IntVec rows,int i,string text) {
+    if (i>=vec_len(rows) || vec_get(rows,i)<=0) { return false; }
+    return bytes_eq(bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2)),bytes_from_utf8(text));
+}
+pure Result<Bytes,string> caller_header(Bytes data) {
+    if (bytes_len(data)>512) { return Result<Bytes,string>::Err("ERR caller limit"); }
+    IntVec rows=lexer_tokens.scan(data);
+    if (vec_get(rows,0)<0) { return Result<Bytes,string>::Err(lexer_tokens.render(rows)); }
+    if (!token(data,rows,0,"pure")) { return Result<Bytes,string>::Err("ERR caller header"); }
+    mut int i=3;
+    mut int ret=1;
+    if (token(data,rows,i,"bool")) { ret=2; }
+    else if (!token(data,rows,i,"int")) { return Result<Bytes,string>::Err("ERR caller header"); }
+    i+=3;
+    if (!token(data,rows,i,"main") || !token(data,rows,i+3,"(")) { return Result<Bytes,string>::Err("ERR caller header"); }
+    i+=6;
+    mut IntVec names=vec_new();
+    mut Bytes kinds=bytes_from_utf8("");
+    while (!token(data,rows,i,")")) {
+        if (vec_len(names)>=8) { return Result<Bytes,string>::Err("ERR caller count"); }
+        mut int ty=1;
+        if (token(data,rows,i,"bool")) { ty=2; }
+        else if (!token(data,rows,i,"int")) { return Result<Bytes,string>::Err("ERR caller parameter"); }
+        i+=3;
+        if (vec_get(rows,i)!=2) { return Result<Bytes,string>::Err("ERR caller parameter"); }
+        int begin=vec_get(rows,i+1);int endpos=vec_get(rows,i+2);
+        for (int j in 0..vec_len(names)/2) {
+            if (bytes_eq(bytes_slice(data,begin,endpos),bytes_slice(data,vec_get(names,j*2),vec_get(names,j*2+1)))) { return Result<Bytes,string>::Err("ERR caller duplicate"); }
+        }
+        names=vec_push(vec_push(names,begin),endpos);kinds=bytes_concat(kinds,u8(ty));i+=3;
+        if (token(data,rows,i,")")) { break; }
+        if (!token(data,rows,i,",") || token(data,rows,i+3,")")) { return Result<Bytes,string>::Err("ERR caller parameter"); }
+        i+=3;
+    }
+    i+=3;
+    if (!token(data,rows,i,"{") || !token(data,rows,i+3,"return")) { return Result<Bytes,string>::Err("ERR caller body"); }
+    i+=6;
+    mut int target=1;
+    if (token(data,rows,i,"right")) { target=0; }
+    else if (!token(data,rows,i,"left")) { return Result<Bytes,string>::Err("ERR caller target"); }
+    i+=3;
+    if (!token(data,rows,i,"(")) { return Result<Bytes,string>::Err("ERR caller call"); }
+    i+=3;
+    if (target==0 && !token(data,rows,i,"left")) { return Result<Bytes,string>::Err("ERR caller order"); }
+    if (target==1 && !token(data,rows,i,"right")) { return Result<Bytes,string>::Err("ERR caller order"); }
+    i+=3;
+    if (!token(data,rows,i,"(")) { return Result<Bytes,string>::Err("ERR caller call"); }
+    i+=3;
+    mut Bytes map=bytes_from_utf8("");
+    while (!token(data,rows,i,")")) {
+        if (bytes_len(map)>=4 || vec_get(rows,i)!=2) { return Result<Bytes,string>::Err("ERR caller argument"); }
+        mut int slot=-1;
+        for (int j in 0..vec_len(names)/2) {
+            if (bytes_eq(bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2)),bytes_slice(data,vec_get(names,j*2),vec_get(names,j*2+1)))) { slot=j; }
+        }
+        if (slot<0) { return Result<Bytes,string>::Err("ERR caller unknown"); }
+        map=bytes_concat(map,u8(slot));i+=3;
+        if (token(data,rows,i,")")) { break; }
+        if (!token(data,rows,i,",") || token(data,rows,i+3,")")) { return Result<Bytes,string>::Err("ERR caller argument"); }
+        i+=3;
+    }
+    i+=3;
+    if (!token(data,rows,i,")")) { return Result<Bytes,string>::Err("ERR caller call"); }
+    i+=3;
+    if (!token(data,rows,i,";") || !token(data,rows,i+3,"}") || i+6>=vec_len(rows) || vec_get(rows,i+6)!=0) { return Result<Bytes,string>::Err("ERR caller body"); }
+    mut Bytes out=bytes_concat(bytes_from_utf8("CIB7"),u8(bytes_len(kinds)));
+    out=bytes_concat(out,kinds);out=bytes_concat(out,u8(ret));out=bytes_concat(out,u8(target));
+    return Result<Bytes,string>::Ok(bytes_concat(bytes_concat(out,u8(bytes_len(map))),map));
+}
+pure Result<Bytes,string> compile_helper(Bytes source) {
+    match (typed_entry_ir.lower(source)) {
+        Result::Err(message) => { return Result<Bytes,string>::Err(message); },
+        Result::Ok(ir) => { return typed_entry_bytecode.encode(ir); }
+    }
+}
+pure Result<Bytes,string> check_call(Bytes header,IntVec ir,IntVec second,int argc,int mapstart) {
+    int count=bytes_get(header,4);
+    int end=vec_len(ir);
+    int secondlen=vec_len(second);
+    if (vec_get(second,secondlen-1)!=bytes_get(header,5+count)) { return Result<Bytes,string>::Err("ERR call result"); }
+    int secondop=vec_get(second,0);
+    if ((secondop!=21 && secondop!=22) || vec_get(second,2)==21 || vec_get(second,2)==22) { return Result<Bytes,string>::Err("ERR second arity"); }
+    if (secondop-20!=vec_get(ir,end-1)) { return Result<Bytes,string>::Err("ERR second type"); }
+    mut int params=0;
+    for (int i in 0..end/2) {
+        int op=vec_get(ir,i*2);
+        if (op!=21 && op!=22) { break; }
+        params+=1;
+    }
+    if (params!=argc) { return Result<Bytes,string>::Err("ERR call arity"); }
+    for (int i in 0..argc) {
+        int slot=bytes_get(header,mapstart+i);
+        if (slot>=count) { return Result<Bytes,string>::Err("ERR call slot"); }
+        if (bytes_get(header,5+slot)!=vec_get(ir,i*2)-20) { return Result<Bytes,string>::Err("ERR call type"); }
+    }
+    return Result<Bytes,string>::Ok(bytes_from_utf8(""));
+}
+// Returns the selected, validated helper bytes. Both helpers must decode.
+pure Result<Bytes,string> select(Bytes bundle) {
+    int size=bytes_len(bundle);
+    if (size<12 || size>1470) { return Result<Bytes,string>::Err("ERR bundle length"); }
+    if (!bytes_eq(bytes_slice(bundle,0,4),bytes_from_utf8("CIB7"))) { return Result<Bytes,string>::Err("ERR bundle magic"); }
+    int count=bytes_get(bundle,4);
+    if (count>4 || size<8+count+4) { return Result<Bytes,string>::Err("ERR bundle header"); }
+    for (int i in 0..count) {
+        int t=bytes_get(bundle,5+i);
+        if (t!=1 && t!=2) { return Result<Bytes,string>::Err("ERR bundle type"); }
+    }
+    int ret=bytes_get(bundle,5+count);int target=bytes_get(bundle,6+count);int argc=bytes_get(bundle,7+count);
+    if ((ret!=1 && ret!=2) || target>1 || argc>4) { return Result<Bytes,string>::Err("ERR bundle header"); }
+    int start=8+count;
+    mut int p=start+argc;
+    if (size-p<4) { return Result<Bytes,string>::Err("ERR bundle truncated"); }
+    int leftlen=bytes_get(bundle,p)+256*bytes_get(bundle,p+1);p+=2;
+    if (leftlen<5 || leftlen>725 || size-p<leftlen+2) { return Result<Bytes,string>::Err("ERR bundle truncated"); }
+    Bytes leftwire=bytes_slice(bundle,p,p+leftlen);p+=leftlen;
+    int rightlen=bytes_get(bundle,p)+256*bytes_get(bundle,p+1);p+=2;
+    if (rightlen<5 || rightlen>725 || size-p<rightlen) { return Result<Bytes,string>::Err("ERR bundle truncated"); }
+    Bytes rightwire=bytes_slice(bundle,p,p+rightlen);p+=rightlen;
+    if (p!=size) { return Result<Bytes,string>::Err("ERR bundle trailing"); }
+    match (typed_entry_bytecode.decode(leftwire)) {
+        Result::Err(message) => { return Result<Bytes,string>::Err("ERR left helper"); },
+        Result::Ok(leftir) => {
+            match (typed_entry_bytecode.decode(rightwire)) {
+                Result::Err(message) => { return Result<Bytes,string>::Err("ERR right helper"); },
+                Result::Ok(rightir) => {
+                    mut IntVec chosen=leftir;
+                    mut IntVec second=rightir;
+                    mut Bytes firstwire=leftwire;
+                    mut Bytes secondwire=rightwire;
+                    if (target==1) { chosen=rightir;second=leftir;firstwire=rightwire;secondwire=leftwire; }
+                    Bytes pair=bytes_concat(bytes_concat(bytes_slice(i64_to_le(bytes_len(firstwire)),0,2),firstwire),secondwire);
+                    match (check_call(bundle,chosen,second,argc,start)) {
+                        Result::Err(message) => { return Result<Bytes,string>::Err(message); },
+                        Result::Ok(ignored) => { return Result<Bytes,string>::Ok(pair); }
+                    }
+                }
+            }
+        }
+    }
+}
+pub pure Result<Bytes,string> compile(Bytes caller,Bytes left,Bytes right) {
+    match (caller_header(caller)) {
+        Result::Err(message) => { return Result<Bytes,string>::Err(message); },
+        Result::Ok(header) => {
+            match (compile_helper(left)) {
+                Result::Err(message) => { return Result<Bytes,string>::Err(text_concat("ERR left ",message)); },
+                Result::Ok(l) => {
+                    match (compile_helper(right)) {
+                        Result::Err(message) => { return Result<Bytes,string>::Err(text_concat("ERR right ",message)); },
+                        Result::Ok(r) => {
+                            Bytes bundle=bytes_concat(bytes_concat(bytes_concat(header,bytes_slice(i64_to_le(bytes_len(l)),0,2)),l),bytes_concat(bytes_slice(i64_to_le(bytes_len(r)),0,2),r));
+                            match (select(bundle)) {
+                                Result::Err(message) => { return Result<Bytes,string>::Err(message); },
+                                Result::Ok(wire) => { return Result<Bytes,string>::Ok(bundle); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+pub pure string run_bundle(Bytes bundle,Bytes args) {
+    match (select(bundle)) {
+        Result::Err(message) => { return message; },
+        Result::Ok(helper) => {
+            int count=bytes_get(bundle,4);
+            int size=bytes_len(args);
+            if (size<5 || size>41) { return "ERR args length"; }
+            if (!bytes_eq(bytes_slice(args,0,4),bytes_from_utf8("CIA7"))) { return "ERR args magic"; }
+            if (bytes_get(args,4)!=count) { return "ERR args count"; }
+            mut IntVec offsets=vec_new();
+            mut int p=5;
+            for (int i in 0..count) {
+                if (p>=size) { return "ERR args truncated"; }
+                int t=bytes_get(args,p);
+                if (t!=bytes_get(bundle,5+i)) { return "ERR args type"; }
+                mut int n=2;
+                if (t==1) { n=9; }
+                if (size-p<n) { return "ERR args truncated"; }
+                if (t==2 && bytes_get(args,p+1)>1) { return "ERR args bool"; }
+                offsets=vec_push(vec_push(offsets,p),p+n);p+=n;
+            }
+            if (p!=size) { return "ERR args trailing"; }
+            int argc=bytes_get(bundle,7+count);int start=8+count;
+            mut Bytes forwarded=bytes_concat(bytes_from_utf8("CIA5"),u8(argc));
+            for (int i in 0..argc) {
+                int slot=bytes_get(bundle,start+i);
+                forwarded=bytes_concat(forwarded,bytes_slice(args,vec_get(offsets,slot*2),vec_get(offsets,slot*2+1)));
+            }
+            int n=bytes_get(helper,0)+256*bytes_get(helper,1);
+            Bytes firstwire=bytes_slice(helper,2,2+n);
+            Bytes secondwire=bytes_slice(helper,2+n,bytes_len(helper));
+            match (typed_compose_vm.run_wire(firstwire,forwarded)) {
+                Result::Err(message) => { return text_concat("FIRST ",message); },
+                Result::Ok(value) => {
+                    int kind=vec_get(value,0); int v=vec_get(value,1);
+                    Bytes newargs=bytes_concat(bytes_from_utf8("CIA5"),bytes_concat(u8(1),u8(kind)));
+                    mut Bytes nextargs=bytes_concat(newargs,u8(0));
+                    if (kind==1) { nextargs=bytes_concat(newargs,i64_to_le(v)); }
+                    else { nextargs=bytes_concat(newargs,u8(v)); }
+                    match (typed_compose_vm.run_wire(secondwire,nextargs)) {
+                        Result::Err(message) => { return text_concat("SECOND ",message); },
+                        Result::Ok(last) => {
+                            if (vec_get(last,0)==1) { return text_concat("RESULT I64 ",int_to_decimal_text(vec_get(last,1))); }
+                            if (vec_get(last,1)==0) { return "RESULT BOOL false"; }
+                            return "RESULT BOOL true";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

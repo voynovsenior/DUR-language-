@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -43,6 +43,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   }
   const js=await core.morphPreview(fixture,'typed:javascript',typedSource);
   const a=JSON.parse(js.stdout);assert.deepEqual([a[0],a[1],...a.slice(3)],['typed','convert','--to','javascript']);assert.equal(path.basename(a[2]),'buffer.dur');
+  const cpp=await core.morphPreview(fixture,'typed:cpp',typedSource);const c=JSON.parse(cpp.stdout);assert.deepEqual([c[0],c[1],...c.slice(3)],['typed','convert','--to','cpp']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -91,4 +92,25 @@ test('actual typed JavaScript export equals CLI and Node checked BigInt executio
   assert.equal(trap.status,1);assert.equal(trap.stdout,'');assert.equal(trap.stderr,'DUR: arithmetic trap\n');
   const invalid=await core.morphPreview(genesis,'typed:javascript','int main(){return unknown;}');assert.equal(invalid.ok,false);assert.equal(invalid.stdout,'');
   assert.throws(()=>core.importChoice('source','javascript'));assert.throws(()=>core.importChoice('metadata','javascript'));
+});
+
+test('actual typed C++17 export exactly matches CLI, restricted to typed export only',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-cpp-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:cpp',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','cpp'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/checked C\+\+17/);assert.match(actual.stdout,/dur_fn_main/);assert.match(actual.stdout,/DurTrap/);
+  const refused=await core.morphPreview(genesis,'typed:cpp','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  assert.throws(()=>core.importChoice('source','cpp'));assert.throws(()=>core.importChoice('metadata','cpp'));
+});
+test('native Linux C++17 fixture42 and overflow trap when C++ compiler is present',{skip:!genesis||process.platform!=='linux'},async t=>{
+  const {spawnSync}=require('node:child_process');if(spawnSync('c++',['--version']).status!==0){t.skip('C++ compiler not available');return;}
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-cpp-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  for(const [name,source,exit,stdout,stderr] of [['returned',typedSource,0,'42\n',''],['trapped','int main(){return 9223372036854775807+1;}',1,'','DUR: arithmetic trap\n']]){
+    const actual=await core.morphPreview(genesis,'typed:cpp',source);assert.equal(actual.ok,true,actual.stderr);
+    const file=path.join(dir,name+'.cpp'),out=path.join(dir,name);await fs.writeFile(file,actual.stdout);
+    const compiled=spawnSync('c++',['-std=c++17','-Wall','-Wextra','-Werror',file,'-o',out],{encoding:'utf8',timeout:30000});
+    assert.equal(compiled.status,0,compiled.stderr);const run=spawnSync(out,[],{encoding:'utf8',timeout:10000});
+    assert.equal(run.status,exit);assert.equal(run.stdout,stdout);assert.equal(run.stderr,stderr);
+  }
 });

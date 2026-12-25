@@ -10,11 +10,13 @@ enum Target {
     Python,
     Go,
     Javascript,
+    Cpp,
 }
 impl Target {
     fn ty(self, t: ScalarType) -> &'static str {
         match (self, t) {
             (Self::C, ScalarType::Int) => "int64_t",
+            (Self::Cpp, ScalarType::Int) => "std::int64_t",
             (Self::C, ScalarType::Bool) => "_Bool",
             (Self::Rust, ScalarType::Int) => "i64",
             (Self::Go, ScalarType::Int) => "int64",
@@ -33,6 +35,9 @@ impl Target {
             Self::Go => format!("int64({n})"),
             Self::Python => n.to_string(),
             Self::Javascript => format!("{n}n"),
+            Self::Cpp if n == i64::MIN => "std::int64_t{INT64_MIN}".into(),
+            Self::Cpp if n < 0 => format!("std::int64_t{{-INT64_C({})}}", -n),
+            Self::Cpp => format!("std::int64_t{{INT64_C({n})}}"),
         }
     }
     fn boolean(self, b: bool) -> &'static str {
@@ -50,6 +55,7 @@ impl Target {
             Self::Python => format!("{name} = {expr}"),
             Self::Go => format!("var {name} {} = {expr}; _ = {name}", self.ty(ty)),
             Self::Javascript => format!("const {name} = {expr};"),
+            Self::Cpp => format!("[[maybe_unused]] const {} {name} = {expr};", self.ty(ty)),
         }
     }
     fn signature(self, f: &super::genesis_typed::Function) -> String {
@@ -60,7 +66,7 @@ impl Target {
             .map(|(p, t)| {
                 let p = ident("dur_arg_", p);
                 match self {
-                    Self::C => format!("{} {p}", self.ty(*t)),
+                    Self::C | Self::Cpp => format!("{} {p}", self.ty(*t)),
                     Self::Go => format!("{p} {}", self.ty(*t)),
                     Self::Javascript => p,
                     _ => format!("{p}: {}", self.ty(*t)),
@@ -78,6 +84,7 @@ impl Target {
             Self::Python => format!("def {name}({args}) -> {ret}"),
             Self::Go => format!("func {name}({args}) {ret}"),
             Self::Javascript => format!("export function {name}({args})"),
+            Self::Cpp => format!("inline {ret} {name}({args})"),
         }
     }
 }
@@ -279,6 +286,121 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 "#;
 
+// Portable C++17 checked semantics; no signed arithmetic or signed shift
+// executes before its representability guard. No unrepresentable signed
+// conversion is used for bit-pattern reconstruction.
+const CPP_HELPERS: &str = r#"// DUR Genesis typed scalar export: checked C++17 i64 and bool.
+#include <cstdint>
+#include <limits>
+#include <exception>
+#include <tuple>
+#include <type_traits>
+#include <iostream>
+
+namespace dur_genesis {
+using I64 = std::int64_t;
+using U64 = std::uint64_t;
+inline constexpr I64 durMin = std::numeric_limits<I64>::min();
+inline constexpr I64 durMax = std::numeric_limits<I64>::max();
+static_assert(std::numeric_limits<I64>::digits == 63 && durMin == -durMax-1);
+static_assert(std::numeric_limits<U64>::digits == 64);
+enum class TrapKind { overflow, division_by_zero, invalid_shift };
+class DurTrap final : public std::exception {
+public:
+    explicit DurTrap(TrapKind kind) noexcept : kind_(kind) {}
+    TrapKind kind() const noexcept { return kind_; }
+    const char* category() const noexcept {
+        switch (kind_) {
+            case TrapKind::overflow: return "overflow";
+            case TrapKind::division_by_zero: return "division_by_zero";
+            case TrapKind::invalid_shift: return "invalid_shift";
+        }
+        return "invalid_trap_kind";
+    }
+    const char* what() const noexcept override { return "DUR: arithmetic trap"; }
+private:
+    TrapKind kind_;
+};
+[[noreturn]] inline void durOverflow() { throw DurTrap(TrapKind::overflow); }
+inline I64 dur_add(I64 a,I64 b) {
+    if ((b>0 && a>durMax-b) || (b<0 && a<durMin-b)) durOverflow();
+    return a+b;
+}
+inline I64 dur_sub(I64 a,I64 b) {
+    if ((b>0 && a<durMin+b) || (b<0 && a>durMax+b)) durOverflow();
+    return a-b;
+}
+inline I64 dur_mul(I64 a,I64 b) {
+    if ((a>0 && b>0 && a>durMax/b) ||
+        (a>0 && b<0 && b<durMin/a) ||
+        (a<0 && b>0 && a<durMin/b) ||
+        (a<0 && b<0 && a<durMax/b)) durOverflow();
+    return a*b;
+}
+inline I64 dur_neg(I64 a) {
+    if (a==durMin) durOverflow();
+    return -a;
+}
+inline void dur_divcheck(I64 a,I64 b) {
+    if (b==0) throw DurTrap(TrapKind::division_by_zero);
+    if (a==durMin && b==-1) durOverflow();
+}
+inline I64 dur_div(I64 a,I64 b) { dur_divcheck(a,b); return a/b; }
+inline I64 dur_rem(I64 a,I64 b) { dur_divcheck(a,b); return a%b; }
+inline I64 dur_from_bits(U64 bits) {
+    if (bits <= static_cast<U64>(durMax)) return static_cast<I64>(bits);
+    return -I64{1}-static_cast<I64>(std::numeric_limits<U64>::max()-bits);
+}
+inline unsigned dur_shiftcount(I64 b) {
+    if (b<0 || b>63) throw DurTrap(TrapKind::invalid_shift);
+    return static_cast<unsigned>(b);
+}
+inline I64 dur_shl(I64 a,I64 b) {
+    const unsigned n=dur_shiftcount(b);
+    const U64 raw=static_cast<U64>(a);
+    const U64 magnitude=a<0 ? U64{0}-raw:raw;
+    const U64 limit=a<0 ? U64{1}<<63:static_cast<U64>(durMax);
+    if (magnitude>(limit>>n)) durOverflow();
+    return dur_from_bits(raw<<n);
+}
+inline I64 dur_shr(I64 a,I64 b) {
+    const unsigned n=dur_shiftcount(b);
+    U64 raw=static_cast<U64>(a)>>n;
+    if (a<0 && n!=0) raw|=std::numeric_limits<U64>::max()<<(64-n);
+    return dur_from_bits(raw);
+}
+"#;
+const CPP_ENTRY: &str = r#"
+} // namespace dur_genesis
+#ifndef DUR_GENESIS_NO_MAIN
+int main() {
+    try {
+        std::cout << dur_genesis::dur_fn_main() << '\n';
+        return 0;
+    } catch (const dur_genesis::DurTrap& trap) {
+        std::cerr << trap.what() << '\n';
+        return 1;
+    }
+}
+#endif
+"#;
+
+fn cpp_strict_overloads(f: &super::genesis_typed::Function) -> String {
+    let name = ident("dur_fn_", &f.name);
+    let params = f
+        .params
+        .iter()
+        .map(|(_, ty)| Target::Cpp.ty(*ty))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ret = Target::Cpp.ty(f.ret);
+    // Only deduced exact scalar wrappers are public. There is deliberately
+    // no ordinary public typed overload for a braced list or conversion
+    // to select when argument deduction fails. The implementation is
+    // named in a separate detail namespace and not a public ABI.
+    format!("template<class... Args, std::enable_if_t<std::is_same_v<std::tuple<std::decay_t<Args>...>, std::tuple<{params}>>, int> = 0> inline {ret} {name}(Args&&... args) {{ return detail::{name}(static_cast<Args&&>(args)...); }}\ntemplate<class... Args, std::enable_if_t<!std::is_same_v<std::tuple<std::decay_t<Args>...>, std::tuple<{params}>>, int> = 0> {ret} {name}(Args&&...) = delete;")
+}
+
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     module.validate()?;
     let t = match target {
@@ -287,6 +409,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         "python" => Target::Python,
         "go" => Target::Go,
         "javascript" | "js" => Target::Javascript,
+        "cpp" | "c++" => Target::Cpp,
         _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
     };
     let mut out = match t {
@@ -295,8 +418,12 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Python => PY_HELPERS.to_owned(),
         Target::Go => format!("{GO_HELPERS}{GO_TAKE}"),
         Target::Javascript => JS_HELPERS.to_owned(),
+        Target::Cpp => CPP_HELPERS.to_owned(),
     };
-    if t == Target::C {
+    if t == Target::Cpp {
+        out.push_str("namespace detail {\n");
+    }
+    if matches!(t, Target::C | Target::Cpp) {
         for f in &module.functions {
             writeln!(out, "{};", t.signature(f)).unwrap();
         }
@@ -318,7 +445,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         for (p, ty) in &f.params {
             let p = ident("dur_arg_", p);
             match t {
-                Target::C => writeln!(out, "    (void){p};").unwrap(),
+                Target::C | Target::Cpp => writeln!(out, "    (void){p};").unwrap(),
                 Target::Python => writeln!(
                     out,
                     "    {}({p})",
@@ -402,7 +529,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         out,
                         "{indent}{}",
                         match t {
-                            Target::C | Target::Javascript => format!("if ({v}) {{"),
+                            Target::C | Target::Javascript | Target::Cpp => format!("if ({v}) {{"),
                             Target::Python => format!("if {v}:"),
                             _ => format!("if {v} {{"),
                         }
@@ -416,7 +543,10 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     writeln!(
                         out,
                         "{indent}return {v}{}",
-                        if matches!(t, Target::C | Target::Rust | Target::Javascript) {
+                        if matches!(
+                            t,
+                            Target::C | Target::Rust | Target::Javascript | Target::Cpp
+                        ) {
                             ";"
                         } else {
                             ""
@@ -437,6 +567,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     (
                         match t {
                             Target::C => format!("dur_from_bits(~(uint64_t)({v}))"),
+                            Target::Cpp => format!("dur_from_bits(~static_cast<U64>({v}))"),
                             Target::Rust => format!("!({v})"),
                             Target::Go => format!("^({v})"),
                             Target::Python | Target::Javascript => format!("~({v})"),
@@ -492,6 +623,10 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     (
                         if bit && t == Target::C {
                             format!("dur_from_bits((uint64_t)({a}) {sym} (uint64_t)({b}))")
+                        } else if bit && t == Target::Cpp {
+                            format!(
+                                "dur_from_bits(static_cast<U64>({a}) {sym} static_cast<U64>({b}))"
+                            )
                         } else {
                             format!("({a}) {sym} ({b})")
                         },
@@ -518,12 +653,19 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             out.push_str("}\n");
         }
     }
+    if t == Target::Cpp {
+        out.push_str("} // namespace detail\n");
+        for f in &module.functions {
+            writeln!(out, "{}", cpp_strict_overloads(f)).unwrap();
+        }
+    }
     out.push_str(match t {
         Target::C=>"\nint main(void) { int64_t v=dur_fn_main(); printf(\"%\" PRId64 \"\\n\",v); return 0; }\n",
         Target::Rust=>"\nfn main() { println!(\"{}\", dur_fn_main()); }\n",
         Target::Go=>"\nfunc main() { fmt.Println(dur_fn_main()) }\n",
         Target::Python=>"\nif __name__ == '__main__':\n    import sys\n    try:\n        print(dur_fn_main())\n    except DurTrap:\n        print('DUR: arithmetic trap', file=sys.stderr)\n        sys.exit(1)\n",
         Target::Javascript=>JS_ENTRY,
+        Target::Cpp=>CPP_ENTRY,
     });
     Ok(out)
 }
@@ -541,6 +683,7 @@ fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
     let args = b.map_or_else(|| a.to_owned(), |b| format!("{a}, {b}"));
     match t {
         Target::C => format!("dur_take(dur_{name}({args}))"),
+        Target::Cpp => format!("dur_{name}({args})"),
         Target::Go => {
             let mut chars = name.chars();
             let cap = chars.next().unwrap().to_ascii_uppercase();

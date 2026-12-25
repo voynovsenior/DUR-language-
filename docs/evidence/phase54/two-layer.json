@@ -1,0 +1,29 @@
+{
+  "actual_separate_stage_comparisons": 720,
+  "authority_checks": 2,
+  "cases": 1396,
+  "compiler_sha256": "0e3f770ab7aeaa1e5781e7df99a7bede2e3a66e38f89acb1736683342a6088e2",
+  "counts": {
+    "ERR 100": 5,
+    "ERR 101": 32,
+    "ERR 102": 7,
+    "ERR 11": 592,
+    "hidden_int8": 144,
+    "i64": 154,
+    "int8": 154,
+    "relu_i64": 154,
+    "relu_int8": 154
+  },
+  "native_sha256": "5c650b642d94fbcc09e915a8d3ee67f2667ca5e8cb9a9c343d374d3a477dc8bc",
+  "output_scalars": 4816,
+  "passed": true,
+  "previous_native_sha256": "0453190370744c8de20a8eb689948fb4185a2a53d25b5edae533f634741f7492",
+  "profile": "native-dur-next-qint8-two-layer",
+  "source_sha256": {
+    "quantized_bias.dur": "5798bbb19dbd30e39cf8a5282e3965695b856116e86b12fe054a6322d203bb85",
+    "quantized_matvec.dur": "09352131139c3bf1e3a3147a280f95aad0deb84405bea460b513ab28276bb56c",
+    "quantized_two_layer.dur": "ce7ec7c645ddc85c7ca406b9eaa1fa1e0a4439aeb3a756f56fe5eaf8a721e3da",
+    "quantized_two_layer_demo.dur": "549c26fb339dc7178395c0426ca7bba832bf69ec4a7e6a44acb0f3ff1d23b539",
+    "tensor.dur": "3a54fe76c38eda0f5f54e0e026046f4997f6c54e374b492290719857117963ad"
+  }
+}

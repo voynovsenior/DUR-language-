@@ -14,6 +14,20 @@ int main() {
 }
 ```
 
+## Genesis development preview
+
+The separately qualified Genesis branch is experimental. It does not replace
+DUR 2.1.5 readiness or claim full ownership, async/concurrency or arbitrary
+machine-code certification. See the [live development ledger](PROGRESS.md)
+and [release roadmap](ROADMAP.md).
+
+Verified Phase50 native Studio preview installer artifacts (requires access to
+GitHub Actions): [macOS ARM64 DMG](https://github.com/voynovsenior/DUR-language-/actions/runs/51768634954/artifacts/17842955827)
+and [Windows x64 EXE](https://github.com/voynovsenior/DUR-language-/actions/runs/51768634954/artifacts/17841328911).
+Actual installed CLI and Studio GUI smoke passed on native CI runners. These
+are ad-hoc/unsigned dev previews, not notarized or publisher-signed releases;
+later development branches remain separately qualified.
+
 ## Documentation
 - [Language reference](specifications/LANGUAGE.md)
 - [Grammar draft](specifications/GRAMMAR.ebnf)

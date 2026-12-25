@@ -16,6 +16,8 @@ for (const name of ['pickTestProject','testProject'])
       throw Error('Недопустимый профиль проекта.');
     return ipcRenderer.invoke('dur:' + name,...args);
   };
+api.invalidateProjectImport=(...args)=>{if(args.length)throw Error('Недопустимый запрос.');return ipcRenderer.invoke('dur:invalidateProjectImport');};
+api.importGoProject=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!(/^[a-f0-9]{64}$/.test(args[0]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[1])))throw Error('Недопустимый импорт проекта.');return ipcRenderer.invoke('dur:importGoProject',...args);};
 api.importTypedFiles=(...args)=>{
   if(args.length!==2||!['source','metadata'].includes(args[0])||!(['c','rust','python','go'].includes(args[1])||(args[0]==='source'&&['javascript','java','typescript'].includes(args[1]))))
     throw Error('Недопустимые аргументы импорта.');

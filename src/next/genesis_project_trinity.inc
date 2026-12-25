@@ -334,12 +334,14 @@ fn native_project_scratch() -> NativeR<NativeProjectScratch> {
             "dur-project-trinity-{}-{stamp}-{id}",
             std::process::id()
         ));
-        let mut b = fs::DirBuilder::new();
+        let b = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let b = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut b = b;
             b.mode(0o700);
-        }
+            b
+        };
         match b.create(&p) {
             Ok(()) => return Ok(NativeProjectScratch(p)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
@@ -634,7 +636,7 @@ fn native_project_trinity_inner(
             ])
             .args(units);
     } else if go {
-        command.args(["build", "-mod=readonly", "-buildvcs=false"]);
+        command.args(["build", "-mod=readonly", "-buildvcs=false", "-trimpath"]);
     } else {
         command.args([
             "--edition=2021",

@@ -37,12 +37,14 @@ impl Stage {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let mut builder = DirBuilder::new();
+        let builder = DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         for number in 0..1024 {
             let path = parent.join(format!(".dur-next-{}-{nonce}-{number}", process::id()));
             match builder.create(&path) {

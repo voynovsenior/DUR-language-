@@ -1,0 +1,9 @@
+# Experimental canonical signed variable-length integer codecs
+
+Existing unsigned u64 ULEB128 host primitives remain unchanged. Native pure DUR `signed_varint` adds two explicit signed i64 wire profiles: direct signed LEB128 (SLEB64) and ZigZag mapped to existing canonical unsigned ULEB128. SLEB encodes shortest two's-complement 7-bit groups with continuation bits, signed final group. Negative quotients use floor division adjustment rather than relying on truncation. SLEB decode validates exact 1..10-byte framing first, sign-extends final payload then reconstructs checked reverse Horner, rejects values outside signed i64 and re-encodes to enforce shortest canonical wire. ZigZag maps 0→0, −1→1, 1→2, i64 MIN→u64 MAX; computes magnitude without negating MIN, uses checked u64 conversion/multiply and existing ULEB host codec; decoder checks 10th unsigned group overflow and canonical ULEB framing then safely maps quotient/parity to signed i64. Each codec returns a separate format, never autodetects or substitutes the other. No fixed-width integer narrowing or saturation. Error180 malformed,truncated,overlong,noncanonical;181 numeric overflow; lengths >10 malformed before arithmetic.
+
+Read-only demo `varint.dsv`: ASCII DSV1, mode byte 1 SLEB encode / 2 SLEB decode / 3 ZigZag encode / 4 ZigZag decode; encode payload exact signed LE i64, decode raw variable-length bytes; total outer ≤16. Error182 framing. Output ENCODED lowercase hex or VALUE signed decimal, ERR, absent capability/file -1/-2. Native never writes input. Independent Python bigint oracle via minimum signed bit-width, unsigned bit-length and canonical exact re-encoding, signed extrema, transitions at every 7-bit boundary, actual native encoder output fed into native decoder, malformed/truncated/nonminimal, exhaustive tenth payload groups and random malformed input. No encryption or compression/security claim.
+
+```sh
+python3 tools/genesis/qa/signed_varint_oracle.py path/to/dur-next
+```

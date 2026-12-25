@@ -68,3 +68,5 @@ Phase67: [bounded terminal scalar match, actual native project Trinity, pinned d
 Phase68: [checked compile-time pure calls, offline Go project conversion/verify, canonical Base64 and bounded module equivalence](docs/GENESIS-PHASE68-EVIDENCE.md).
 
 Phase69: [bounded local Option/Result, Linux native Go project differential, canonical UTC calendar and module receipt replay](docs/GENESIS-PHASE69-EVIDENCE.md).
+
+Phase70: [bounded lexical blocks, Go source-project import, signed SLEB/ZigZag and scoped checked-neg machine validation](docs/GENESIS-PHASE70-EVIDENCE.md).

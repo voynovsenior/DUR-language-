@@ -1,0 +1,37 @@
+DURIR 8 i64-bool-checked
+fn abschecked 25 54 i64 a:i64
+arg 0
+const 0
+lt
+brfalse 7
+arg 0
+neg
+ret
+arg 0
+ret
+end
+fn main 196 197 i64
+const 0
+ret
+end
+fn negadd 89 95 i64 a:i64 b:i64
+arg 0
+neg
+arg 1
+add
+ret
+end
+fn negsub 129 135 i64 a:i64 b:i64
+arg 0
+neg
+arg 1
+sub
+ret
+end
+fn subneg 169 175 i64 a:i64 b:i64
+arg 0
+arg 1
+neg
+sub
+ret
+end

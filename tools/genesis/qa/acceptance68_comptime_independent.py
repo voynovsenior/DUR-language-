@@ -10,7 +10,7 @@ import trinity_ir8 as tr
 MIN=-(1<<63);MAX=(1<<63)-1
 PREFIX='pure int calc(int a,int b){return a^b;} pure bool bad(){return 1/0==0;} '
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=False,reference_supports_comptime=False,allow_local_standard_sums_delta=False,allow_go_trinity_delta=False):
+def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=False,reference_supports_comptime=False,allow_local_standard_sums_delta=False,allow_go_trinity_delta=False,allow_lexical_blocks_delta=False,allow_project_source_import_delta=False,allow_checked_array_get_delta=False,allow_kotlin_import_delta=False):
  counts=collections.Counter();rng=random.Random(68093);pins=[digest(x)for x in(exe,dur,ref)];tr.BOOL_FNS=set()
  pairs=[(MIN,0),(MIN,MAX),(MAX,0),(MAX,MAX),(-1,0),(0,0),(0,1),(40,3),(41,3),(MAX,-1),(-9007199254740993,7),(9007199254740993,7)]+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX))for _ in range(12)]
  with tempfile.TemporaryDirectory()as td:
@@ -20,7 +20,7 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=Fal
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_comptime_calls_delta=not reference_supports_comptime,allow_project_go_delta=allow_project_go_delta,allow_local_standard_sums_delta=allow_local_standard_sums_delta,allow_go_trinity_delta=allow_go_trinity_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_comptime_calls_delta=not reference_supports_comptime,allow_project_go_delta=allow_project_go_delta,allow_local_standard_sums_delta=allow_local_standard_sums_delta,allow_go_trinity_delta=allow_go_trinity_delta,allow_lexical_blocks_delta=allow_lexical_blocks_delta,allow_project_source_import_delta=allow_project_source_import_delta,allow_checked_array_get_delta=allow_checked_array_get_delta,allow_kotlin_import_delta=allow_kotlin_import_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   old=root/'const.dur';old.write_text('int main(){const int x=20+22;return x;}')
   for args in (('ir',old),('run',old),*(('convert',old,'--to',x)for x in json.loads(call(ref,'capabilities'))['export'])):assert call(exe,*args)==call(ref,*args);counts['prior_const_exact']+=1
   for i,(x,y)in enumerate(pairs):
@@ -47,4 +47,4 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_go_delta=Fal
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','rustc','go','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');p.add_argument('--reference-supports-comptime',action='store_true');p.add_argument('--allow-local-standard-sums-delta',action='store_true');p.add_argument('--allow-go-trinity-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.allow_project_go_delta,u.reference_supports_comptime,u.allow_local_standard_sums_delta,u.allow_go_trinity_delta),indent=2)+'\n')
+ p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');p.add_argument('--reference-supports-comptime',action='store_true');p.add_argument('--allow-local-standard-sums-delta',action='store_true');p.add_argument('--allow-go-trinity-delta',action='store_true');p.add_argument('--allow-lexical-blocks-delta',action='store_true');p.add_argument('--allow-project-source-import-delta',action='store_true');p.add_argument('--allow-checked-array-get-delta',action='store_true');p.add_argument('--allow-kotlin-import-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.allow_project_go_delta,u.reference_supports_comptime,u.allow_local_standard_sums_delta,u.allow_go_trinity_delta,u.allow_lexical_blocks_delta,u.allow_project_source_import_delta,u.allow_checked_array_get_delta,u.allow_kotlin_import_delta),indent=2)+'\n')

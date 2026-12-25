@@ -3,12 +3,13 @@
 // editor, build/run path, clipboard, or file writer implicitly.
 (function(root){
   const LANGS=['c','rust','python','go','javascript','java','typescript'],MODES=['source','metadata'];
-  function createImportPanel({api,panel,toggle,mode,language,jsOption,javaOption,tsOption,start,status,output,hint}){
+  function createImportPanel({api,panel,toggle,mode,language,jsOption,javaOption,tsOption,start,status,output,hint,projectControls,projectPin,projectName,projectStart}){
     let visible=false,busy=false,revision=0;
     const sourceOnly=()=>mode.value==='metadata'&&['javascript','java','typescript'].includes(language.value);
     const sourceOnlyMessage=()=> (language.value==='java'?'Java: только примитивный исходник':language.value==='typescript'?'TypeScript: только явно типизированный скалярный исходник':'JavaScript: только аннотированный исходник')+', без IR8 metadata.';
     function setStatus(text,cls=''){status.textContent=text;status.className=cls;}
     function clear(){output.textContent='';}
+    const validProject=()=>/^[a-f0-9]{64}$/.test(projectPin?.value||'')&&/^[a-z][a-z0-9_-]{0,63}$/.test(projectName?.value||'')&&!/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(projectName.value);
     function sync(){
       panel.hidden=!visible;panel.setAttribute('aria-busy',String(busy));
       toggle.setAttribute('aria-expanded',String(visible));
@@ -17,13 +18,14 @@
       if(javaOption)javaOption.disabled=mode.value==='metadata';
       if(tsOption)tsOption.disabled=mode.value==='metadata';
       start.disabled=!visible||busy||sourceOnly();
+      if(projectStart){projectPin.disabled=projectName.disabled=!visible||busy;projectStart.disabled=!visible||busy||!validProject();}
       hint.textContent=mode.value==='metadata'
         ?'Неизменённый экспорт до 2 МиБ и соответствующий .durir до 256 КиБ.'
         :language.value==='javascript'?'Только канонические JSDoc bigint/boolean, .js или .mjs до 64 КиБ, без запуска. Произвольный JS и обычный экспорт не импортируются.':language.value==='java'?'Один public final class с public static long/boolean методами; имя .java должно соответствовать классу, до 64 КиБ. Без объектов, произвольных Java-программ, metadata и запуска.':language.value==='typescript'?'Только явно типизированные bigint/boolean функции и локальные значения, .ts или .mts до 64 КиБ. Без произвольных TS-программ, metadata и запуска.':'Поддерживаемое подмножество исходного языка, файл до 64 КиБ.';
     }
     function open(){visible=true;revision++;clear();setStatus(sourceOnly()?sourceOnlyMessage():'Выбери режим и язык.',sourceOnly()?'error':'');sync();}
-    function close(){visible=false;revision++;clear();setStatus('');sync();}
-    function changed(){revision++;clear();setStatus(sourceOnly()?sourceOnlyMessage():'Выбери файлы заново.',sourceOnly()?'error':'');sync();}
+    function close(){visible=false;revision++;clear();setStatus('');if(projectPin)projectPin.value='';if(projectName)projectName.value='';if(projectStart)Promise.resolve(api.invalidateProjectImport?.()).catch(()=>{});sync();}
+    function changed(){revision++;if(projectStart)Promise.resolve(api.invalidateProjectImport?.()).catch(()=>{});clear();setStatus(sourceOnly()?sourceOnlyMessage():'Выбери файлы заново.',sourceOnly()?'error':'');sync();}
     async function run(){
       if(!visible||busy)return;
       const selectedMode=mode.value,selectedLanguage=language.value;
@@ -48,6 +50,17 @@
       }catch{if(visible&&ticket===revision){clear();setStatus('Импорт не выполнен.','error');}}
       finally{busy=false;sync();}
     }
+    function projectChanged(){revision++;clear();setStatus('Введи независимый SHA-256 и имя новой папки.');Promise.resolve(api.invalidateProjectImport?.()).catch(()=>{});sync();}
+    async function importProject(){
+      if(!visible||busy||!validProject())return;
+      const ticket=++revision,pin=projectPin.value,name=projectName.value;busy=true;clear();setStatus('Выбери исходный проект Go, затем папку для нового проекта DUR…');sync();
+      try{const r=await api.importGoProject(pin,name);if(!visible||ticket!==revision)return;
+        if(r?.ok!==true||r.status!=='imported'||r.report?.profile!=='genesis-typed-go-project-source-import-v1'||r.report.source_manifest_sha256!==pin||r.report.executed!==false||r.report.proof!==false||typeof r.summary!=='string'||r.summary.length>32768||r.destination!==name){setStatus(r?.status==='cancelled'?'Импорт отменён.':r?.stderr||'Импорт проекта не подтверждён.',r?.status==='cancelled'?'':'error');return;}
+        output.textContent=r.summary;setStatus('Проект DUR создан и проверен · '+name,'ok');
+      }catch{if(visible&&ticket===revision){clear();setStatus('Импорт проекта не подтверждён. Проверь новую папку.','error');}}
+      finally{busy=false;sync();}
+    }
+    if(projectStart){projectStart.onclick=importProject;projectPin.oninput=projectChanged;projectName.oninput=projectChanged;}
     mode.onchange=language.onchange=changed;start.onclick=run;sync();
     return {open,close,run};
   }

@@ -1,0 +1,79 @@
+module signed_varint;
+
+// Signed canonical SLEB64. Existing unsigned LEB64 host codec remains unchanged.
+pure Bytes one(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pub pure Bytes encode_sleb(int value) {
+    mut int v=value;
+    mut Bytes out=bytes_from_hex("");
+    mut bool finished=false;
+    for(int i in 0..10) {
+        if(!finished) {
+            mut int low=v%128;
+            mut int rest=v/128;
+            if(low<0) { low=low+128; rest=rest-1; }
+            if((rest==0 && low<64) || (rest== -1 && low>=64)) {
+                out=bytes_concat(out,one(low));
+                finished=true;
+            } else { out=bytes_concat(out,one(low+128)); }
+            v=rest;
+        }
+    }
+    return out;
+}
+pure bool framed(Bytes data) {
+    int n=bytes_len(data);
+    if(n<1 || n>10) { return false; }
+    for(int i in 0..n-1) { if(bytes_get(data,i)<128) { return false; } }
+    return bytes_get(data,n-1)<128;
+}
+pub pure Result<int,int> decode_sleb(Bytes data) {
+    if(!framed(data)) { return Result<int,int>::Err(180); }
+    int n=bytes_len(data);
+    mut int value=bytes_get(data,n-1);
+    if(value>=64) { value=value-128; }
+    // Reverse Horner with sign-extended most significant 7-bit chunk.
+    // i64 MIN divisible by 128 and MAX remainder127: these bounds make
+    // both multiplication and following nonnegative digit addition safe.
+    for(int k in 1..n) {
+        if(value< -72057594037927936 || value>72057594037927935) { return Result<int,int>::Err(181); }
+        int digit=bytes_get(data,n-1-k)-128;
+        value=value*128+digit;
+    }
+    if(!bytes_eq(encode_sleb(value),data)) { return Result<int,int>::Err(180); }
+    return Result<int,int>::Ok(value);
+}
+// Signed ZigZag maps -1 -> 1, +1 -> 2, i64 MIN -> u64 MAX.
+// Avoid negating MIN directly: magnitude = -(value+1) for negatives.
+// Use existing canonical unsigned ULEB128 host primitive, no new u64 codec.
+pub pure Result<Bytes,int> encode_zigzag(int value) {
+    mut int magnitude=value;
+    if(value<0) { magnitude= -(value+1); }
+    match(cast<uint64>(magnitude)) {
+        Result::Err(e) => { return Result<Bytes,int>::Err(181); },
+        Result::Ok(m) => {
+            uint64 two=2;
+            uint64 one_uint=1;
+            mut uint64 code=m*two;
+            if(value<0) { code=code+one_uint; }
+            return Result<Bytes,int>::Ok(u64_to_uleb128(code));
+        }
+    }
+}
+pub pure Result<int,int> decode_zigzag(Bytes data) {
+    if(!framed(data)) { return Result<int,int>::Err(180); }
+    if(bytes_len(data)==10 && bytes_get(data,9)>1) { return Result<int,int>::Err(181); }
+    match(try_u64_from_uleb128(data)) {
+        Option::None => { return Result<int,int>::Err(180); },
+        Option::Some(code) => {
+            uint64 two=2;
+            uint64 one_uint=1;
+            match(cast<int>(code/two)) {
+                Result::Err(e) => { return Result<int,int>::Err(181); },
+                Result::Ok(magnitude) => {
+                    if(code%two==one_uint) { return Result<int,int>::Ok(-magnitude-1); }
+                    return Result<int,int>::Ok(magnitude);
+                }
+            }
+        }
+    }
+}

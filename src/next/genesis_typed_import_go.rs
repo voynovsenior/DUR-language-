@@ -1114,3 +1114,88 @@ pub fn import_go(source: &str) -> R<String> {
     module.validate()?;
     Ok(out)
 }
+
+/// Import separately lexed files from one explicitly named non-executable Go
+/// package. Order is the manifest's sorted modules followed by the entry.
+/// Keeping the parser's package symbol table across units permits checked
+/// calls to earlier declarations while preventing cross-file token splicing.
+pub(super) fn import_go_project_units(sources: &[&str]) -> R<Vec<String>> {
+    if !(2..=8).contains(&sources.len()) {
+        return Err("Typed Go project import: requires 2..8 declaration units".into());
+    }
+    let mut total_source = 0usize;
+    let mut total_tokens = 0usize;
+    let mut total_rendered = 0usize;
+    let mut p = Parser {
+        tokens: Vec::new(),
+        at: 0,
+        funcs: BTreeMap::new(),
+        scope: BTreeMap::new(),
+        known_locals: BTreeMap::new(),
+        local_names: BTreeSet::new(),
+        used: BTreeSet::new(),
+        all_names: BTreeSet::new(),
+        main: false,
+    };
+    let mut units = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        total_source += source.len();
+        if total_source > MAX_SOURCE {
+            return Err("Typed Go project import: aggregate source limit".into());
+        }
+        p.tokens = lex(source)?;
+        p.at = 0;
+        total_tokens += p.tokens.len();
+        if total_tokens > MAX_TOKENS {
+            return Err("Typed Go project import: aggregate token limit".into());
+        }
+        p.need("package")?;
+        p.need("durproject")?;
+        p.need(";")?;
+        let mut unit = String::new();
+        while !p.peek().is_empty() {
+            let fun = p.function()?;
+            total_rendered += fun.len();
+            if total_rendered > MAX_SOURCE {
+                return Err("Typed Go project import: aggregate rendered limit".into());
+            }
+            unit.push_str(&fun);
+        }
+        if unit.is_empty() || p.main != (index + 1 == sources.len()) {
+            return Err(
+                "Typed Go project import: nonempty modules, main only in final entry required"
+                    .into(),
+            );
+        }
+        let mut depth = 0usize;
+        for byte in unit.bytes() {
+            match byte {
+                b'(' => {
+                    depth += 1;
+                    if depth > MAX_RENDERED_DEPTH {
+                        return Err("Typed Go project import: rendered nesting limit".into());
+                    }
+                }
+                b')' => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or("Typed Go project import: unbalanced rendered expression")?;
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 {
+            return Err("Typed Go project import: unbalanced rendered expression".into());
+        }
+        units.push(unit);
+    }
+    if p.funcs.keys().any(|name| p.all_names.contains(name)) {
+        return Err(
+            "Typed Go project import: local/parameter shadowing package function unsupported"
+                .into(),
+        );
+    }
+    // Reuse the normal DPM3 checked frontend; final project entry ordering is
+    // different from Go's conservative parser admission order.
+    Ok(units)
+}

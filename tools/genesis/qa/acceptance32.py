@@ -199,7 +199,7 @@ NESTED_BAD=[
  'int main(){mut int x=1;y=42;return x;}',
  'int main(){mut int x=1;return x+true;}',
 ]
-def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,reference_supports_linear=False,candidate_supports_join=False,reference_supports_join=False):
+def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,reference_supports_linear=False,candidate_supports_join=False,reference_supports_join=False,candidate_supports_lexical=False,reference_supports_lexical=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,category,detail):
@@ -262,6 +262,12 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,ref
                     check(typed('ir',bad)==typed('ir',bad,exe=reference),'join-baseline','previous exact wire')
                 else:typed('ir',bad,exe=reference,reject=True);check(True,'join-baseline','prior refusal')
                 check(all(value(vm(binary,p,Case('main',(),2)))==2 for p in (bad,wire,restored)),'join-admitted','historical join fixture source/IR/recovered')
+            elif candidate_supports_lexical and source=='int main(){mut int x=1;{mut int y=2;y=42;x=y;}return x;}':
+                wire=root/'known-lexical.durir';wire.write_bytes(typed('ir',bad));restored=root/'known-lexical-restored.dur';typed('recover',wire,'--out',restored)
+                if reference_supports_lexical:
+                    check(typed('ir',bad)==typed('ir',bad,exe=reference),'lexical-baseline','previous exact wire')
+                else:typed('ir',bad,exe=reference,reject=True);check(True,'lexical-baseline','prior refusal')
+                check(all(value(vm(binary,p,Case('main',(),42)))==42 for p in (bad,wire,restored)),'lexical-admitted','historical lexical fixture source/IR/recovered')
             else:
                 typed('ir',bad,'--out',dest,reject=True);check(not dest.exists() and bad.read_text()==source,'refusal',source)
         for src,want in [
@@ -287,8 +293,8 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,ref
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
-    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-linear',action='store_true');p.add_argument('--candidate-supports-join',action='store_true');p.add_argument('--reference-supports-join',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_linear,args.candidate_supports_join,args.reference_supports_join);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-linear',action='store_true');p.add_argument('--candidate-supports-join',action='store_true');p.add_argument('--reference-supports-join',action='store_true');p.add_argument('--candidate-supports-lexical',action='store_true');p.add_argument('--reference-supports-lexical',action='store_true');p.add_argument('--report',type=Path)
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_linear,args.candidate_supports_join,args.reference_supports_join,args.candidate_supports_lexical,args.reference_supports_lexical);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

@@ -14,7 +14,7 @@
     status:$('#dpmStatus'),results:$('#dpmResults'),getEditorSnapshot:()=>active?{name:active.name,text:source.value}:null});
   const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
     mode:$('#importMode'),language:$('#importLanguage'),jsOption:$('#importJsOption'),javaOption:$('#importJavaOption'),tsOption:$('#importTsOption'),start:$('#importStart'),status:$('#importStatus'),
-    output:$('#importCode'),hint:$('#importHint')});
+    output:$('#importCode'),hint:$('#importHint'),projectControls:$('#goProjectImportControls'),projectPin:$('#goProjectImportPin'),projectName:$('#goProjectImportName'),projectStart:$('#goProjectImportStart')});
   const inspector=window.createInspectPanel({api,panel:$('#inspectPanel'),toggle:$('#inspectToggle'),
     mode:$('#inspectMode'),start:$('#inspectStart'),save:$('#inspectSave'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active,spanSelect:$('#inspectSpan'),jump:$('#inspectJump'),
     spanHint:$('#inspectSpanHint'),document,selectRange:(snapshot,start,end)=>{

@@ -144,3 +144,10 @@
 #dpmDepsControls button{border:1px solid var(--stroke);background:var(--editor);border-radius:4px;padding:5px;white-space:normal}
 #dpmPanel:has(#dpmDepsControls[open]:not([hidden])){overflow-y:auto}
 #dpmPanel:has(#dpmDepsControls[open]:not([hidden])) #dpmResults{min-height:200px;flex-shrink:0}
+
+#goProjectImportControls{padding:8px 12px;border-top:1px solid var(--stroke);border-bottom:1px solid var(--stroke);font:11px/1.35 var(--mono);flex-shrink:0}
+#goProjectImportControls summary{cursor:pointer;color:#d4dbea;font-weight:600}#goProjectImportControls p{margin:6px 0;color:var(--soft)}
+#goProjectImportControls label,#goProjectImportControls input,#goProjectImportControls button{display:block;width:100%;margin-top:5px}
+#goProjectImportControls input{padding:5px 7px;background:#15191f;color:var(--ink);border:1px solid var(--stroke);border-radius:4px;font:12px var(--mono)}
+#goProjectImportControls button{border:1px solid var(--stroke);background:var(--editor);border-radius:4px;padding:5px;white-space:normal}
+#importPanel:has(#goProjectImportControls[open]) #importCode{min-height:180px;flex-shrink:0}#importPanel:has(#goProjectImportControls[open]){overflow-y:auto}

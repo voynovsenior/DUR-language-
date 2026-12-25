@@ -101,6 +101,12 @@ fn all_compound_ops_checked_and_traps_not_erased() {
 }
 #[test]
 fn refuse_joins_loops_aliasing_aggregate_mutation_and_bad_types() {
+    // Phase70 admits bounded plain scalar lexical blocks. This formerly
+    // rejected fixture now has an explicit positive checked VM assertion.
+    assert_eq!(
+        run("int main(){mut int x=1;{mut int y=2;y=42;x=y;}return x;}"),
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
     for s in [
         "int main(){int x=1;x=2;return x;}",
         "int main(){mut int x=1;x=true;return x;}",
@@ -115,7 +121,6 @@ fn refuse_joins_loops_aliasing_aggregate_mutation_and_bad_types() {
         "struct R{int a;} int main(){mut int x=1;R r=R{a:42};x=r.a;return x;}",
         "T id<T>(T a){return a;} int main(){mut int x=1;x=id::<int>(42);return x;}",
         "int main(){mut int x=1;mut ref int p=mut ref x;*p=42;return x;}",
-        "int main(){mut int x=1;{mut int y=2;y=42;x=y;}return x;}",
         "int main(){mut int x=1;if(true){return x;}else{x=42;return x;}}",
         "int main(){mut bool x=false;x=true&&false;if(x){return 1;}else{return 42;}}",
     ] {

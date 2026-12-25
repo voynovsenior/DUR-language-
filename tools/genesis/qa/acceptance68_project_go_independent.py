@@ -6,7 +6,8 @@ from acceptance46_registry import snap
 from acceptance53_js_independent import exact_capability_append
 
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,go,allow_comptime_calls_delta=False,reference_supports_project_go=False,allow_local_standard_sums_delta=False,allow_go_trinity_delta=False):
+def qualify(exe,dur,ref,go,allow_comptime_calls_delta=False,reference_supports_project_go=False,allow_local_standard_sums_delta=False,allow_go_trinity_delta=False,allow_lexical_blocks_delta=False,allow_project_source_import_delta=False,allow_checked_array_get_delta=False,allow_kotlin_import_delta=False,reference_supports_go_trinity=False):
+ assert not(reference_supports_go_trinity and allow_go_trinity_delta),'reference already supports Go Trinity, no introduction delta'
  counts=collections.Counter();pins=[digest(x)for x in(exe,dur,ref)];assert subprocess.check_output([go,'version']).startswith(b'go version go1.27.5 ')
  with tempfile.TemporaryDirectory()as td:
   root=Path(td)
@@ -15,7 +16,7 @@ def qualify(exe,dur,ref,go,allow_comptime_calls_delta=False,reference_supports_p
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=not reference_supports_project_go,allow_local_standard_sums_delta=allow_local_standard_sums_delta,allow_go_trinity_delta=allow_go_trinity_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=not reference_supports_project_go,allow_local_standard_sums_delta=allow_local_standard_sums_delta,allow_go_trinity_delta=allow_go_trinity_delta,allow_lexical_blocks_delta=allow_lexical_blocks_delta,allow_project_source_import_delta=allow_project_source_import_delta,allow_checked_array_get_delta=allow_checked_array_get_delta,allow_kotlin_import_delta=allow_kotlin_import_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   env=dict(os.environ);env.update(GOTOOLCHAIN='local',GOENV='off',GOFLAGS='',GO111MODULE='on',GOWORK='off',GOPROXY='off',GOSUMDB='off',CGO_ENABLED='0',GOCACHE=str(root/'gocache'),GOPATH=str(root/'gopath'))
   modules={'windows.dur':'int win(int a){return a^3;}\n','arm64.dur':'int arm(int a){return a+4;}\n','test.dur':'int testfn(int a){return a-4;}\n','linux.dur':'int lin(int a){mut int x=a;if(a>0){x+=1;}else{x-=1;}return x;}\n'}
   for version in (2,3):
@@ -52,14 +53,22 @@ def qualify(exe,dur,ref,go,allow_comptime_calls_delta=False,reference_supports_p
     binary2=root/(out.name+'-edit');v=subprocess.run([go,'build','-buildvcs=false','-mod=readonly','-o',binary2,'.'],cwd=out,env=env,capture_output=True,timeout=180);assert v.returncode==0,(v.stdout,v.stderr);assert subprocess.check_output([binary2],cwd=out,timeout=30)==b'43\n';counts['editable_native_control']+=1
     unit.write_text(original);assert json.loads(call(b,*verify))['verified']is True;extra=out/'dur-program';extra.write_text('build product');bad=snap(out);call(b,*verify,reject=True);assert snap(out)==bad;extra.unlink();counts['extra_member_no_write']+=1
     wrong=root/(out.name+'-wrong');call(b,*convert[:-4],'--lock-sha256','0'*64,'--into',wrong,reject=True);assert not wrong.exists()and snap(p)==frozen;counts['bad_source_pin_no_write']+=1
-    # Go project native Trinity remains unsupported; no compiler/proof promotion.
-    vectors=root/'vectors';vectors.write_text('DURVECTORS 1\nmain\n');bad=snap(out);r=subprocess.run([ref if allow_go_trinity_delta else b,'typed','project','trinity',p,'--to','go','--lock-sha256',pin,'--target-dir',out,'--vectors',vectors,'--compiler',go,'--compiler-sha256',digest(go)],capture_output=True,timeout=30);assert r.returncode!=0 and snap(out)==bad
-    if r.stdout:
-     receipt=json.loads(r.stdout);assert receipt['status']=='UNSUPPORTED' and receipt['proof']is False and receipt['compiler_invoked']is False
-    counts['prior_go_trinity_not_supported'if allow_go_trinity_delta else 'go_trinity_not_supported']+=1
+    # New reference/candidate may both support Go Trinity: reject a dirty target before compiler launch.
+    vectors=root/'vectors';vectors.write_text('DURVECTORS 1\nmain\n')
+    if reference_supports_go_trinity:
+     extra=out/'unexpected-build-product';extra.write_text('dirty');bad=snap(root)
+     for runner in (b,ref):
+      r=subprocess.run([runner,'typed','project','trinity',p,'--to','go','--lock-sha256',pin,'--target-dir',out,'--vectors',vectors,'--compiler',go,'--compiler-sha256',digest(go)],capture_output=True,timeout=30)
+      assert r.returncode==2 and not r.stderr and snap(root)==bad;receipt=json.loads(r.stdout);assert receipt['status']=='UNSUPPORTED' and receipt['proof']is False and receipt['compiler_invoked']is False and receipt['native_executed']is False and receipt['reason'];counts['dirty_go_trinity_refused_before_compiler_no_write']+=1
+     extra.unlink()
+    else:
+     bad=snap(out);r=subprocess.run([ref if allow_go_trinity_delta else b,'typed','project','trinity',p,'--to','go','--lock-sha256',pin,'--target-dir',out,'--vectors',vectors,'--compiler',go,'--compiler-sha256',digest(go)],capture_output=True,timeout=30);assert r.returncode!=0 and snap(out)==bad
+     if r.stdout:
+      receipt=json.loads(r.stdout);assert receipt['status']=='UNSUPPORTED' and receipt['proof']is False and receipt['compiler_invoked']is False
+     counts['prior_go_trinity_not_supported'if allow_go_trinity_delta else 'go_trinity_not_supported']+=1
  assert [digest(x)for x in(exe,dur,ref)]==pins
  return dict(candidate_sha256=pins[0],dur_sha256=pins[1],reference_sha256=pins[2],go_sha256=digest(go),counts=dict(counts),proof=False,unexpected=0)
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','go','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--allow-comptime-calls-delta',action='store_true');p.add_argument('--reference-supports-project-go',action='store_true');p.add_argument('--allow-local-standard-sums-delta',action='store_true');p.add_argument('--allow-go-trinity-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.go.resolve(),u.allow_comptime_calls_delta,u.reference_supports_project_go,u.allow_local_standard_sums_delta,u.allow_go_trinity_delta),indent=2)+'\n')
+ p.add_argument('--allow-comptime-calls-delta',action='store_true');p.add_argument('--reference-supports-project-go',action='store_true');p.add_argument('--allow-local-standard-sums-delta',action='store_true');p.add_argument('--allow-go-trinity-delta',action='store_true');p.add_argument('--allow-lexical-blocks-delta',action='store_true');p.add_argument('--allow-project-source-import-delta',action='store_true');p.add_argument('--allow-checked-array-get-delta',action='store_true');p.add_argument('--allow-kotlin-import-delta',action='store_true');p.add_argument('--reference-supports-go-trinity',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.go.resolve(),u.allow_comptime_calls_delta,u.reference_supports_project_go,u.allow_local_standard_sums_delta,u.allow_go_trinity_delta,u.allow_lexical_blocks_delta,u.allow_project_source_import_delta,u.allow_checked_array_get_delta,u.allow_kotlin_import_delta,u.reference_supports_go_trinity),indent=2)+'\n')

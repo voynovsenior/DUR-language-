@@ -105,8 +105,8 @@ fn scratch()->R<Scratch> {
     let stamp=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|"clock error")?.as_nanos();
     for _ in 0..32 {
         let p=std::env::temp_dir().join(format!("dur-trinity-{}-{stamp}-{}",std::process::id(),SEQ.fetch_add(1,Ordering::Relaxed)));
-        let mut b=fs::DirBuilder::new();
-        #[cfg(unix)] {use std::os::unix::fs::DirBuilderExt;b.mode(0o700);}
+        let b=fs::DirBuilder::new();
+        #[cfg(unix)] let b={use std::os::unix::fs::DirBuilderExt;let mut b=b;b.mode(0o700);b};
         match b.create(&p){Ok(())=>return Ok(Scratch(p)),Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},Err(_)=>return Err("scratch creation failed")}
     }
     Err("scratch allocation limit")

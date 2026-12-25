@@ -562,3 +562,7 @@ Parent `1f9087ef8f517a134cd6704dfa622b53ba1e144d`; post-quota/cloud restoration 
 Exact parent `fd6da964f972a0cbae36e8be71242cf8a8babda0`; final Genesis SHA `7b77c86c36f85473d34298f933d6d05182efb5bf7740ab002e30bc9453aec741`. 282 focused+2 lib+1 slot guard+2 bin+14 external, strict Clippy. Actual pinned LLVM object CLI28 checks, x64 linked ABI calls 42/7/overflow, ARM64 ELF/Mach-O header scope only. Go and prior Python each904 control+904 mutant, 640 intended changes each, 0 unexpected; native integrity3412+3, CIB2 1335 groups; DPM capped/uncapped exact prior receipts, no writes. Real Studio138+6 bundled aliased-TMPDIR GUI correct. [Evidence](docs/GENESIS-PHASE46-EVIDENCE.md). No blanket native proof or Stable claim.
 
 Final Sentinel218/218 with actual solver and machine profiles; Linux preview226/package unit26.
+
+## Phase 47 — canonical C11 range Morph, logical resource model, DCL1 and typed branches
+
+Parent `11cec357af34d6678a66f0c0bdc4bde027678cf4`; exact Genesis SHA `2a8bf76f72ddc9db1d2d48206b258155145612b68135884b0b7129525c22195c`. Independent C 1017+1017 (720 intended mutant differences), Go 904+904 (640 intended), earlier C 1206+1206 (486 intended), no unexpected differences. Native chain3016+16+3, typed branches997+8. Sentinel222/222 (logical-slot model, no full correctness certificate), actual LLVM object28, Studio138+6 real bundled GUI. 284 focused Rust+4 library/bin, strict Clippy. [Detailed evidence](docs/GENESIS-PHASE47-EVIDENCE.md). Experimental; native release gates remain pending.

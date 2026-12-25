@@ -117,7 +117,7 @@ def main():
         static_src+="int64_t main(void){return INT64_C(0);}\n"
         verify(d/"static",static_src,static_rows,static_reps)
         for f in sorted((root/"examples/genesis/import").glob("typed*.c")):
-            if f.name in ("typed_c_mutation.c","typed_c_joins.c"):continue
+            if f.name in ("typed_c_mutation.c","typed_c_joins.c","typed_c_ranges.c"):continue
             old=d/"old.dur";new=d/"new.dur";oldir=d/"old.ir";newir=d/"new.ir"
             call(base,"typed","import-source",f,"--from","c","--out",old)
             call(candidate,"typed","import-source",f,"--from","c","--out",new)

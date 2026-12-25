@@ -1,0 +1,37 @@
+module record_chain_demo scoped;
+import record_chain;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if (length < 77 || length > 1273) { return Result<string,int>::Err(85); }
+    if (!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44434631"))) { return Result<string,int>::Err(85); }
+    int mode=bytes_get(data,4);
+    int first=i64_from_le(bytes_slice(data,5,13));
+    Bytes previous=bytes_slice(data,13,45);
+    Bytes final_pin=bytes_slice(data,45,77);
+    if (mode == 1) {
+        bool valid=record_chain.verify_chain(bytes_slice(data,77,length),first,previous,final_pin)?;
+        if (valid) { return Result<string,int>::Ok("MATCH"); }
+        return Result<string,int>::Ok("MISMATCH");
+    }
+    if (mode == 2) {
+        if (length < 109) { return Result<string,int>::Err(85); }
+        Bytes commitment=bytes_slice(data,77,109);
+        Bytes wire=record_chain.append_record(bytes_slice(data,109,length),first,previous,final_pin,commitment)?;
+        return Result<string,int>::Ok(text_concat("CHAIN ",bytes_to_hex(wire)));
+    }
+    return Result<string,int>::Err(85);
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"chain.dcf");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

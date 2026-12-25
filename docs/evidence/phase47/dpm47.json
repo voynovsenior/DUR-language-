@@ -1,0 +1,19 @@
+{
+  "candidate_sha256": "2a8bf76f72ddc9db1d2d48206b258155145612b68135884b0b7129525c22195c",
+  "dur_sha256": "6a6295aec81da95c5eed04ca1a4ff0d19fc5c57b3f943c476de68ca4a8c521a1",
+  "reference_sha256": "7b77c86c36f85473d34298f933d6d05182efb5bf7740ab002e30bc9453aec741",
+  "counts": {
+    "legacy_byte_exact": 16,
+    "legacy_bounded_byte_exact": 48,
+    "bounded_verify": 24,
+    "invalid_or_low_cap": 112,
+    "wrong_pin": 16,
+    "low_fuel": 16,
+    "duplicate_option": 16,
+    "original_snapshot_unchanged": 8,
+    "bounded_run-verified": 24,
+    "malformed_repinned": 8,
+    "malformed_snapshot_unchanged": 2
+  },
+  "proof": false
+}

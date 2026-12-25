@@ -1,0 +1,11 @@
+{
+  "candidate_sha256": "7b232b15bebff9d16404d941f48c0b6fcf51b037d5d6111fb83548092264e0b7",
+  "baseline_sha256": "d38981c9731f216ed153f46b37f55a7c57706f7df60031a3365bf9e378d7aba0",
+  "vectors_per_variant": 257,
+  "vm_observations": 1542,
+  "native_c_observations": 1028,
+  "native_reexport_observations": 136,
+  "exact_legacy": 5,
+  "recovered": 2,
+  "intended_mutations": 256
+}

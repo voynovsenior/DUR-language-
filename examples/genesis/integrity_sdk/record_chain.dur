@@ -1,0 +1,54 @@
+module record_chain;
+import integrity_sdk;
+
+// 80 malformed wire; 81 bad pin/commitment length; 82 sequence range;
+// 83 existing chain mismatch; 84 full capacity.
+pure Result<int,int> count_records(Bytes wire) {
+    int length=bytes_len(wire);
+    if (length < 12 || length > 1164) { return Result<int,int>::Err(80); }
+    if (!bytes_eq(bytes_slice(wire,0,4),bytes_from_hex("44434c31"))) { return Result<int,int>::Err(80); }
+    int count=i64_from_le(bytes_slice(wire,4,12));
+    if (count < 0 || count > 16) { return Result<int,int>::Err(80); }
+    if (length != 12 + count*72) { return Result<int,int>::Err(80); }
+    return Result<int,int>::Ok(count);
+}
+
+pub pure Bytes empty_chain() {
+    return bytes_from_hex("44434c310000000000000000");
+}
+
+pub pure Result<bool,int> verify_chain(Bytes wire,int first,Bytes previous,Bytes expected_final) {
+    if (bytes_len(previous) != 32 || bytes_len(expected_final) != 32) { return Result<bool,int>::Err(81); }
+    int count=count_records(wire)?;
+    if (first < 0) { return Result<bool,int>::Err(82); }
+    if (count > 0) {
+        if (first > 9223372036854775807-(count-1)) { return Result<bool,int>::Err(82); }
+    }
+    mut Bytes current=previous;
+    for (int i in 0..count) {
+        int at=12+i*72;
+        int sequence=i64_from_le(bytes_slice(wire,at,at+8));
+        if (sequence != first+i) { return Result<bool,int>::Ok(false); }
+        Bytes commitment=bytes_slice(wire,at+8,at+40);
+        Bytes recorded=bytes_slice(wire,at+40,at+72);
+        Bytes actual=integrity_sdk.record_head(sequence,current,commitment)?;
+        if (!bytes_eq(recorded,actual)) { return Result<bool,int>::Ok(false); }
+        current=actual;
+    }
+    return Result<bool,int>::Ok(bytes_eq(current,expected_final));
+}
+
+pub pure Result<Bytes,int> append_record(Bytes wire,int first,Bytes previous,Bytes expected_final,Bytes commitment) {
+    if (bytes_len(commitment) != 32) { return Result<Bytes,int>::Err(81); }
+    bool valid=verify_chain(wire,first,previous,expected_final)?;
+    if (!valid) { return Result<Bytes,int>::Err(83); }
+    int count=count_records(wire)?;
+    if (count == 16) { return Result<Bytes,int>::Err(84); }
+    if (first > 9223372036854775807-count) { return Result<Bytes,int>::Err(82); }
+    int sequence=first+count;
+    Bytes next=integrity_sdk.record_head(sequence,expected_final,commitment)?;
+    Bytes header=bytes_concat(bytes_from_hex("44434c31"),i64_to_le(count+1));
+    Bytes prefix=bytes_concat(header,bytes_slice(wire,12,bytes_len(wire)));
+    Bytes record=bytes_concat(bytes_concat(i64_to_le(sequence),commitment),next);
+    return Result<Bytes,int>::Ok(bytes_concat(prefix,record));
+}

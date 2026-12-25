@@ -1,0 +1,35 @@
+module record_chain_checks scoped;
+import record_chain;
+int main() {
+    Bytes zeros=bytes_from_hex("0000000000000000000000000000000000000000000000000000000000000000");
+    Bytes c=bytes_from_hex("1d449ba50dfed7df5e99f4f089c0c2df5a7d98a344b48ea623532e14c6c23433");
+    Bytes h=bytes_from_hex("4b270f805e77b48f75148e97818ef493ecfbb4bc45a8be374cf96f784ae8862d");
+    Bytes empty=record_chain.empty_chain();
+    Bytes expected=bytes_from_hex("44434c3101000000000000002a000000000000001d449ba50dfed7df5e99f4f089c0c2df5a7d98a344b48ea623532e14c6c234334b270f805e77b48f75148e97818ef493ecfbb4bc45a8be374cf96f784ae8862d");
+    match (record_chain.append_record(empty,42,zeros,zeros,c)) {
+        Result::Ok(wire) => { if (!bytes_eq(wire,expected)) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match (record_chain.verify_chain(expected,42,zeros,h)) {
+        Result::Ok(valid) => { if (!valid) { return 2; } },
+        Result::Err(code) => { return code; }
+    }
+    match (record_chain.verify_chain(expected,43,zeros,h)) {
+        Result::Ok(valid) => { if (valid) { return 3; } },
+        Result::Err(code) => { return code; }
+    }
+    match (record_chain.verify_chain(expected,42,bytes_from_hex("00"),h)) {
+        Result::Ok(valid) => { return 4; },
+        Result::Err(code) => { if (code != 81) { return 5; } }
+    }
+    match (record_chain.append_record(empty,42,zeros,zeros,bytes_from_hex("00"))) {
+        Result::Ok(wire) => { return 6; },
+        Result::Err(code) => { if (code != 81) { return 7; } }
+    }
+    match (record_chain.append_record(expected,42,zeros,zeros,c)) {
+        Result::Ok(wire) => { return 8; },
+        Result::Err(code) => { if (code != 83) { return 9; } }
+    }
+    if (!bytes_eq(empty,bytes_from_hex("44434c310000000000000000"))) { return 10; }
+    return 42;
+}

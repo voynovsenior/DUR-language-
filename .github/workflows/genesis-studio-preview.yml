@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase46 Shield logical slots preview
+name: DUR Studio Genesis phase47 Shield logical slots preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase46]
+    branches: [dev/dur-3.0-genesis-phase47]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase46'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase47'
     strategy:
       fail-fast: false
       matrix:

@@ -88,7 +88,7 @@ fn lex(mut s: &str) -> R<(bool, bool, Vec<Tok<'_>>)> {
                 i += 1;
             }
             Tok::Num(&s[start..i])
-        } else if ["++", "--", "//", "/*", "<%", "%>", "<:", ":>", "%:"]
+        } else if ["--", "//", "/*", "<%", "%>", "<:", ":>", "%:"]
             .iter()
             .any(|op| s[i..].starts_with(op))
         {
@@ -97,8 +97,8 @@ fn lex(mut s: &str) -> R<(bool, bool, Vec<Tok<'_>>)> {
             i += 3;
             Tok::Sym(&s[start..i])
         } else if [
-            "==", "!=", "&&", "||", "<=", ">=", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=",
-            "|=", "^=",
+            "++", "==", "!=", "&&", "||", "<=", ">=", "<<", ">>", "+=", "-=", "*=", "/=", "%=",
+            "&=", "|=", "^=",
         ]
         .iter()
         .any(|op| s[i..].starts_with(op))
@@ -787,6 +787,99 @@ impl<'a> Parser<'a> {
         self.need(Tok::Sym("}"))
     }
 
+    // Only the canonical postincrement header is accepted. A signed
+    // iteration begins strictly below end <= INT64_MAX, so i++ is safe.
+    fn range_literal(&mut self) -> R<i64> {
+        if self.accept(Tok::Name("INT64_MIN")) {
+            return Ok(i64::MIN);
+        }
+        if self.accept(Tok::Name("INT64_MAX")) {
+            return Ok(i64::MAX);
+        }
+        let negative = self.accept(Tok::Sym("-"));
+        self.need(Tok::Name("INT64_C"))?;
+        let n = self
+            .macro_literal()?
+            .known
+            .ok_or("typed C missing literal witness")?;
+        Ok(if negative { -n } else { n })
+    }
+    fn root_range(
+        &mut self,
+        func: &str,
+        roots: &BTreeSet<&'a str>,
+        assigned: &mut BTreeSet<&'a str>,
+    ) -> R<()> {
+        self.need(Tok::Name("for"))?;
+        self.need(Tok::Sym("("))?;
+        if !self.stdint {
+            return Err("typed C range requires stdint.h".into());
+        }
+        self.need(Tok::Name("int64_t"))?;
+        let index = self.name()?;
+        if index == func || self.vars.contains_key(index) || self.functions.contains_key(index) {
+            return Err("typed C range requires a fresh induction name".into());
+        }
+        self.need(Tok::Sym("="))?;
+        let start = self.range_literal()?;
+        self.need(Tok::Sym(";"))?;
+        self.need(Tok::Name(index))?;
+        self.need(Tok::Sym("<"))?;
+        let end = self.range_literal()?;
+        self.need(Tok::Sym(";"))?;
+        self.need(Tok::Name(index))?;
+        self.need(Tok::Sym("++"))?;
+        self.need(Tok::Sym(")"))?;
+        self.need(Tok::Sym("{"))?;
+        let count = (i128::from(end) - i128::from(start)).max(0);
+        if count > 32 {
+            return Err("typed C range exceeds 32 iterations".into());
+        }
+        let initial = self.known_locals.clone();
+        let body_start = self.i;
+        self.vars.insert(index, ScalarType::Int);
+        writeln!(self.out, "    for(int {index} in {start}..{end}) {{").unwrap();
+        let out_start = self.out.len();
+        let mut first_body = None;
+        for offset in 0..count.max(1) {
+            if count != 0 {
+                let v = i64::try_from(i128::from(start) + offset)
+                    .map_err(|_| "typed C induction overflow")?;
+                self.known_locals.insert(index, v);
+            }
+            self.i = body_start;
+            self.out.truncate(out_start);
+            let mut n = 0;
+            while self.is_assignment() {
+                n += 1;
+                if n > 16 {
+                    return Err("typed C range body exceeds 16 assignments".into());
+                }
+                self.assignment("        ", roots, assigned)?;
+            }
+            if n == 0 {
+                return Err("typed C range requires scalar assignments".into());
+            }
+            self.need(Tok::Sym("}"))?;
+            let emitted = &self.out[out_start..];
+            if first_body.as_deref().is_some_and(|s| s != emitted) {
+                return Err("typed C range output differs by iteration".into());
+            }
+            if first_body.is_none() {
+                first_body = Some(emitted.to_owned());
+            }
+        }
+        self.vars.remove(index);
+        self.known_locals.remove(index);
+        // Inspect a dead body for grammar/types, but never export its facts.
+        if count == 0 {
+            self.known_locals = initial;
+        }
+        self.out.push_str("    }\n");
+        self.accept(Tok::Sym(";"));
+        Ok(())
+    }
+
     fn function(&mut self) -> R<()> {
         self.vars.clear();
         self.known_locals.clear();
@@ -852,9 +945,18 @@ impl<'a> Parser<'a> {
         .unwrap();
         let mut mutable_roots = BTreeSet::new();
         let mut assigned = BTreeSet::new();
+        let mut has_range = false;
         loop {
             let immutable = self.accept(Tok::Name("const"));
             if !immutable && !matches!(self.peek(), Tok::Name("_Bool" | "bool" | "int64_t")) {
+                if self.peek() == Tok::Name("for") {
+                    if has_range {
+                        return Err("typed C admits one range per function".into());
+                    }
+                    self.root_range(n, &mutable_roots, &mut assigned)?;
+                    has_range = true;
+                    continue;
+                }
                 if self.root_join(&mutable_roots, &mut assigned)? {
                     continue;
                 }

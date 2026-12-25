@@ -686,3 +686,9 @@ Six parallel agents worked on original-ownership-checked lexical loans, bounded 
 ## Phase76 — terminal branch loans, WAT source import and checked dependency activation
 
 Six parallel agents worked on originally checked branch-local scalar loans, actual WAT source import, pinned new-project dependency activation, independent machine validation, independent native QA and Studio. Root adds an actual-host ARM64 CI typed ABI gate and validates x64 baseline. [Evidence, limitations and regressions](docs/GENESIS-PHASE76-EVIDENCE.md). All 13 bounded source import routes now in compiler inventory, not arbitrary conversion.
+
+## Phase77 — Rust source projects, pinned numeric direct resolver, native DUR CIB9
+
+Six parallel agents worked on real multi-file Rust source import, bounded numeric registry selection, DUR-written mutable bytecode front-end and VM, independent machine validation, independent native QA and Studio. Root integrates exact evidence. [Evidence, limits and regressions](docs/GENESIS-PHASE77-EVIDENCE.md). No arbitrary Cargo or full self-hosting claim.
+
+Phase76 native Linux AArch64 typed ABI/loan equivalence CI [passed](https://github.com/voynovsenior/DUR-language-/actions/runs/51798578278): 28 object checks and648 actual ARM64 native+648 VM observations, 12 exact pair/target object comparisons. This is native Linux ARM64 CI, not physical M5. Receipt details in Phase77 evidence.

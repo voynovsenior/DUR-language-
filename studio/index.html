@@ -95,6 +95,14 @@
 <button id="dpmActivationRun" disabled>Создать новый проект…</button>
 <p>Проверь кандидат перед созданием. Без автозапуска, без автоматического открытия и замены исходного проекта.</p>
 </details>
+<details id="dpmResolverControls"><summary>Разрешить версии офлайн</summary>
+<p>Каталог показывает локальное состояние, но не устанавливает доверие. Для плана нужен независимый SHA-256 всего каталога, не автоматически взятый из реестра.</p>
+<button id="dpmResolverCatalog" disabled>Выбрать реестр и показать каталог</button>
+<label for="dpmResolverPin">Независимый SHA-256 каталога</label><input id="dpmResolverPin" maxlength="64" spellcheck="false" autocomplete="off">
+<label for="dpmResolverRows">Требования (до 8 строк NAME SPEC)</label><textarea id="dpmResolverRows" maxlength="4096" rows="3" spellcheck="false" placeholder="pkg &gt;=1.0.0,&lt;2.0.0"></textarea>
+<button id="dpmResolverRun" disabled>Выбрать реестр и проверить план версий</button>
+<p>Точное =1.2.3 или числовой диапазон &gt;=1.0.0,&lt;2.0.0. Только чтение, без публикации или активации.</p>
+</details>
 </details>
 <section id="dpmPackageControls" hidden aria-label="Запуск независимо проверенного пакета">
 <strong>ПАКЕТ · Ограниченная VM</strong>
@@ -114,8 +122,9 @@
 <button id="importStart" class="primary" disabled>Выбрать файлы и импортировать</button>
 </div>
 <p id="importHint"></p>
-<details id="goProjectImportControls"><summary>Go · Импорт проекта</summary>
-<p>Ограниченные типизированные скалярные исходники Go. Манифест go.import (GOSOURCEPROJECT 1, package durproject, entry + 1–7 modules с SHA-256). Независимый SHA-256 манифеста; исходная папка не изменяется. Создаётся новая папка DUR, без запуска, сети или автоматического открытия.</p>
+<details id="goProjectImportControls"><summary>Morph · Импорт проекта</summary>
+<label for="morphProjectLanguage">Исходный язык проекта</label><select id="morphProjectLanguage"><option value="go">Go</option><option value="rust">Rust</option></select>
+<p id="morphProjectHint"></p>
 <label for="goProjectImportPin">SHA-256 манифеста</label><input id="goProjectImportPin" maxlength="64" spellcheck="false" autocomplete="off" placeholder="64 строчных hex-символа">
 <label for="goProjectImportName">Имя новой папки DUR</label><input id="goProjectImportName" maxlength="64" spellcheck="false" autocomplete="off" placeholder="recovered-project">
 <button id="goProjectImportStart" disabled>Выбрать исходную и родительскую папки…</button>

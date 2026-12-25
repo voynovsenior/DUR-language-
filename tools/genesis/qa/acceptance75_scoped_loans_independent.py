@@ -21,7 +21,7 @@ def oracle(name,args,mut):
  if name=='trap':n=args[0];return 'overflow'if n>MAX-22 else n+22
  raise AssertionError(name)
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_scoped_scalar_loans=False,allow_cpp_import_delta=False,allow_project_dependency_intent_delta=False,allow_terminal_branch_loans_delta=False,allow_wat_import_delta=False,allow_project_dependency_activation_delta=False):
+def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_scoped_scalar_loans=False,allow_cpp_import_delta=False,allow_project_dependency_intent_delta=False,allow_terminal_branch_loans_delta=False,allow_wat_import_delta=False,allow_project_dependency_activation_delta=False,allow_project_source_import_rust_delta=False,allow_project_dependency_resolution_delta=False,reference_supports_terminal_branch_loans=False):
  counts=collections.Counter();rng=random.Random(70181);pins=[digest(x)for x in(exe,dur,ref)];tr.BOOL_FNS={'toggle'};edges=[MIN,MIN+1,-9007199254740993,-64,-3,-2,-1,0,1,2,3,7,63,64,9007199254740993,MAX-1,MAX]+[rng.randint(MIN,MAX)for _ in range(32)];rows=[(n,(x,))for n in ('scope','child','trap')for x in edges]+[('toggle',(b,))for b in (True,False)]+[('main',())]
  with tempfile.TemporaryDirectory()as td:
   root=Path(td)
@@ -30,7 +30,7 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_scoped_
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stderr if reject else p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_scoped_scalar_loans_delta=not reference_supports_scoped_scalar_loans,allow_cpp_import_delta=allow_cpp_import_delta,allow_project_dependency_intent_delta=allow_project_dependency_intent_delta,allow_terminal_branch_loans_delta=allow_terminal_branch_loans_delta,allow_wat_import_delta=allow_wat_import_delta,allow_project_dependency_activation_delta=allow_project_dependency_activation_delta)
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_scoped_scalar_loans_delta=not reference_supports_scoped_scalar_loans,allow_cpp_import_delta=allow_cpp_import_delta,allow_project_dependency_intent_delta=allow_project_dependency_intent_delta,allow_terminal_branch_loans_delta=allow_terminal_branch_loans_delta,allow_wat_import_delta=allow_wat_import_delta,allow_project_dependency_activation_delta=allow_project_dependency_activation_delta,allow_project_source_import_rust_delta=allow_project_source_import_rust_delta,allow_project_dependency_resolution_delta=allow_project_dependency_resolution_delta)
   assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   old=root/'old.dur';old.write_text('int main(){mut int x=40;x+=2;return x;}')
   for args in (('ir',old),('run',old),*(('convert',old,'--to',x)for x in json.loads(call(ref,'capabilities'))['export'])):assert call(exe,*args)==call(ref,*args);counts['prior_scalar_exact']+=1
@@ -52,12 +52,15 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_scoped_
   bad=['int main(){mut int x=1;mut ref int p=mut ref x;{ref int q=ref p;*p=2;return *q;}return x;}','int main(){mut int x=1;{mut ref int p=mut ref x;x=2;return *p;}return x;}','int main(){mut int x=1;{mut ref int p=mut ref x;*p=2;}return *p;}','int main(){mut int x=1;{mut ref int p=mut ref x;*p=2;}{int x=3;return x;}}','int main(){mut int x=1;if(true){mut ref int p=mut ref x;*p=2;return x;}else{return 0;}}','int main(){mut int x=1;{mut ref int p=mut ref x;mut ref int q=mut ref p;*q=2;}return x;}']
   for i,s in enumerate(bad):
    f=root/f'bad{i}.dur';f.write_text(s);before=snap(root)
-   if i==4 and allow_terminal_branch_loans_delta:
+   if i==4 and (allow_terminal_branch_loans_delta or reference_supports_terminal_branch_loans):
     # Precisely this previously refused final-root branch-local loan is intentionally opened.
     # Require old refusal and new actual typed execution, not a skipped negative.
-    call(ref,'ir',f,'--out',root/'no.durir',reject=True);assert snap(root)==before
+    if reference_supports_terminal_branch_loans:
+     prior=call(ref,'ir',f);assert prior and snap(root)==before and a.same(a.value(a.vm(ref,f,a.Case('main',(),2))),2);counts['prior_opened_terminal_branch_wire_exact']+=1
+    else:call(ref,'ir',f,'--out',root/'no.durir',reject=True);assert snap(root)==before
     for b in (exe,dur):
      wire=call(b,'ir',f);assert wire and snap(root)==before
+     if reference_supports_terminal_branch_loans:assert wire==prior
      assert a.same(a.value(a.vm(b,f,a.Case('main',(),2))),2) and snap(root)==before
      counts['intentionally_opened_terminal_branch_loan']+=1
     continue
@@ -69,4 +72,4 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_scoped_
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','rustc','go','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-cpp-import-delta',action='store_true');p.add_argument('--allow-project-dependency-intent-delta',action='store_true');p.add_argument('--allow-terminal-branch-loans-delta',action='store_true');p.add_argument('--allow-wat-import-delta',action='store_true');p.add_argument('--allow-project-dependency-activation-delta',action='store_true');p.add_argument('--reference-supports-scoped-scalar-loans',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.reference_supports_scoped_scalar_loans,u.allow_cpp_import_delta,u.allow_project_dependency_intent_delta,u.allow_terminal_branch_loans_delta,u.allow_wat_import_delta,u.allow_project_dependency_activation_delta),indent=2)+'\n')
+ p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-cpp-import-delta',action='store_true');p.add_argument('--allow-project-dependency-intent-delta',action='store_true');p.add_argument('--allow-terminal-branch-loans-delta',action='store_true');p.add_argument('--reference-supports-terminal-branch-loans',action='store_true');p.add_argument('--allow-wat-import-delta',action='store_true');p.add_argument('--allow-project-dependency-activation-delta',action='store_true');p.add_argument('--allow-project-source-import-rust-delta',action='store_true');p.add_argument('--allow-project-dependency-resolution-delta',action='store_true');p.add_argument('--reference-supports-scoped-scalar-loans',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.reference_supports_scoped_scalar_loans,u.allow_cpp_import_delta,u.allow_project_dependency_intent_delta,u.allow_terminal_branch_loans_delta,u.allow_wat_import_delta,u.allow_project_dependency_activation_delta,u.allow_project_source_import_rust_delta,u.allow_project_dependency_resolution_delta,u.reference_supports_terminal_branch_loans),indent=2)+'\n')

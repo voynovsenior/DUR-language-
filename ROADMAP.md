@@ -82,3 +82,5 @@ Phase74: [shared scalar reborrows, explicit Zig import and pinned multi-file aud
 Phase75: [scoped scalar loans, C++17 source import and local direct dependency edit planning/staging](docs/GENESIS-PHASE75-EVIDENCE.md).
 
 Phase76: [selected branch-local loans, WAT source import and explicit new-project dependency activation](docs/GENESIS-PHASE76-EVIDENCE.md), dedicated ARM64 native CI.
+
+Phase77: [Rust source project input, explicit numeric direct dependency resolution and native DUR-written CIB9](docs/GENESIS-PHASE77-EVIDENCE.md).

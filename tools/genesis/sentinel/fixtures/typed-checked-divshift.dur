@@ -1,0 +1,5 @@
+int divshl(int a,int b,int c){return (a/b)<<c;}
+int divshr(int a,int b,int c){return (a/b)>>c;}
+int shldiv(int a,int b,int c){return (a<<b)/c;}
+int shrdiv(int a,int b,int c){return (a>>b)/c;}
+int main(){return 0;}

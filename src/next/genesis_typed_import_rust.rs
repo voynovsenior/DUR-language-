@@ -924,3 +924,150 @@ pub fn import_rust(source: &str) -> R<String> {
         .map_err(|why| format!("Typed Rust import: DUR subset rejected translation: {why}"))?;
     Ok(out)
 }
+
+/// Only project units may expose public scalar functions. Strip the exact
+/// top-level visibility token after independently tokenizing each unit; do
+/// not remove arbitrary inner tokens or synthesize missing declarations.
+fn public_project_tokens(source: &str) -> R<Vec<Token<'_>>> {
+    if source
+        .as_bytes()
+        .iter()
+        .enumerate()
+        .any(|(i, b)| *b == b'\r' && source.as_bytes().get(i + 1) != Some(&b'\n'))
+    {
+        return Err("Typed Rust project import: bare CR unsupported".into());
+    }
+    let tokens = tokenize(source)?;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while !tokens[i].text.is_empty() {
+        if tokens[i].text != "pub" || tokens.get(i + 1).map(|t| t.text) != Some("fn") {
+            return Err(
+                "Typed Rust project import: each declaration requires explicit pub fn".into(),
+            );
+        }
+        i += 1;
+        loop {
+            let t = tokens[i];
+            if t.text.is_empty() || t.text == "}" {
+                return Err("Typed Rust project import: unterminated function signature".into());
+            }
+            out.push(t);
+            i += 1;
+            if t.text == "{" {
+                break;
+            }
+        }
+        let mut depth = 1usize;
+        while depth > 0 {
+            let t = tokens[i];
+            match t.text {
+                "" => return Err("Typed Rust project import: unterminated function body".into()),
+                "{" => depth += 1,
+                "}" => depth -= 1,
+                _ => {}
+            }
+            if depth > MAX_NESTING {
+                return Err("Typed Rust project import: nested body limit".into());
+            }
+            out.push(t);
+            i += 1;
+        }
+    }
+    if out.is_empty() {
+        return Err("Typed Rust project import: empty declaration unit".into());
+    }
+    out.push(tokens[i]);
+    Ok(out)
+}
+
+/// Separate flat Rust library units. Native include! order is canonical and
+/// independently checked by the project manifest importer before this call.
+/// Collect actual signatures across every unit first (Rust allows forward
+/// calls), then normalize each body independently; the final project frontend
+/// validates combined arity/types, main and call-graph semantics.
+pub(super) fn import_rust_project_units(sources: &[&str]) -> R<Vec<String>> {
+    if !(2..=8).contains(&sources.len()) {
+        return Err("Typed Rust project import: requires 2..8 declaration units".into());
+    }
+    let mut total_source = 0usize;
+    let mut total_tokens = 0usize;
+    let mut total_rendered = 0usize;
+    let mut p = Parser {
+        tokens: Vec::new(),
+        at: 0,
+        funcs: BTreeSet::new(),
+        bindings: BTreeSet::new(),
+        returns: BTreeMap::new(),
+        scope_types: BTreeMap::new(),
+        known_locals: BTreeMap::new(),
+        arrays: BTreeMap::new(),
+        mutable_locals: BTreeSet::new(),
+    };
+    let mut units = Vec::new();
+    for source in sources {
+        total_source += source.len();
+        if total_source > MAX_SOURCE {
+            return Err("Typed Rust project import: aggregate source limit".into());
+        }
+        let tokens = public_project_tokens(source)?;
+        total_tokens += tokens.len();
+        if total_tokens > MAX_TOKENS {
+            return Err("Typed Rust project import: aggregate token limit".into());
+        }
+        units.push(tokens);
+    }
+    for tokens in &units {
+        p.tokens = tokens.clone();
+        p.at = 0;
+        p.scan_signatures()?;
+    }
+    let mut outputs = Vec::new();
+    for (index, tokens) in units.into_iter().enumerate() {
+        p.tokens = tokens;
+        p.at = 0;
+        let mut out = String::new();
+        while !p.peek().is_empty() {
+            let f = p.function()?;
+            total_rendered += f.len();
+            if total_rendered > MAX_SOURCE {
+                return Err("Typed Rust project import: aggregate rendered limit".into());
+            }
+            out.push_str(&f);
+        }
+        // Exactly the canonical entry unit last contains main.
+        if p.funcs.contains("main") != (index + 1 == sources.len()) {
+            return Err("Typed Rust project import: main only in final entry unit required".into());
+        }
+        let mut depth = 0usize;
+        for b in out.bytes() {
+            match b {
+                b'(' => {
+                    depth += 1;
+                    if depth > MAX_TRANSLATED_DEPTH {
+                        return Err(
+                            "Typed Rust project import: rendered expression nesting limit".into(),
+                        );
+                    }
+                }
+                b')' => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or("Typed Rust project import: unbalanced rendered expression")?
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 {
+            return Err("Typed Rust project import: unbalanced rendered expression".into());
+        }
+        outputs.push(out);
+    }
+    if p.funcs.iter().any(|f| p.bindings.contains(f)) {
+        return Err(
+            "Typed Rust project import: local/parameter shadowing project function unsupported"
+                .into(),
+        );
+    }
+    Ok(outputs)
+}

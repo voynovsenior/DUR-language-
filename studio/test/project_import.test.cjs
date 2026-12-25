@@ -18,3 +18,33 @@ test('project importer explicit pin and destination, no auto execution, stale re
  panel.open();assert.equal(obj.projectStart.disabled,true);assert.equal(calls.length,0);obj.projectPin.value='0'.repeat(64);obj.projectPin.oninput();assert.equal(obj.projectStart.disabled,true);obj.projectName.value='recovered';obj.projectName.oninput();assert.equal(obj.projectStart.disabled,false);assert.equal(calls.length,0);
  const run=obj.projectStart.onclick();assert.deepEqual(calls,[['0'.repeat(64),'recovered']]);assert.equal(obj.start.disabled,true);panel.close();resolve({ok:true,status:'imported',report:{profile:'genesis-typed-go-project-source-import-v1',source_manifest_sha256:'0'.repeat(64),executed:false,proof:false},summary:'validated',destination:'recovered'});await run;assert.equal(obj.output.textContent,'');assert.equal(obj.projectPin.value,'');assert.ok(revoked>=3);
 });
+
+const {importRustProject}=require('../project_import_core.cjs');
+const rustEntry='include!("unit.rs");\npub fn main() -> i64 { return value(); }\n',rustUnit='pub fn value() -> i64 { return 42i64; }\n';
+const rustManifest=`RUSTSOURCEPROJECT 1\nname demo\nversion 0.1.0\ncrate durproject\nentry lib.rs ${hash(rustEntry)}\nmodule unit.rs ${hash(rustUnit)}\n`;
+test('strict Rust project manifest canonical library entry and no arbitrary paths or generated metadata',()=>{
+ assert.equal(parseManifest(rustManifest,'rust').files.length,2);
+ for(const bad of [rustManifest.replace('lib.rs','main.rs'),rustManifest.replace('unit.rs','../unit.rs'),rustManifest.replace('unit.rs','unit_2.rs'),rustManifest.replace('crate durproject','crate main'),rustManifest.replace('unit.rs','lib.rs'),rustManifest.slice(0,-1),rustManifest+'module a.rs '+hash(rustUnit)+'\n'])assert.throws(()=>parseManifest(bad,'rust'));assert.throws(()=>parseManifest(rustManifest,'go'));
+});
+test('actual pinned Rust source project import, native original and recovered DUR VM42, exact membership and no clobber',{skip:!bin},async()=>{
+ const t=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'studio-rust-project-import-'))),src=path.join(t,'source'),dest=path.join(t,'dest');
+ try{await fs.mkdir(src);await fs.mkdir(dest);for(const [f,b] of [['rust.import',rustManifest],['lib.rs',rustEntry],['unit.rs',rustUnit]])await fs.writeFile(path.join(src,f),b);
+ const root=await identity(src,'root'),parent=await identity(dest,'root'),pin=hash(rustManifest),expected=await snapshotSource(root,pin,'rust'),invoke=(name,p,active=true)=>importRustProject(bin,root,parent,name,p,async()=>active);
+ assert.equal((await invoke('wrong','0'.repeat(64))).ok,false);assert.equal((await invoke('cancel',pin,false)).ok,false);await fs.writeFile(path.join(src,'Cargo.toml'),'[package]');assert.equal((await invoke('extra',pin)).ok,false);await fs.unlink(path.join(src,'Cargo.toml'));
+ const r=await invoke('recovered',pin);assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.report.crate,'durproject');assert.equal(r.report.source_language,'rust');assert.equal(r.report.executed,false);assert.equal(r.report.proof,false);assert.throws(()=>validateReport(JSON.stringify({...r.report,executed:true})+'\n',expected,pin,'rust'));
+ const out=path.join(dest,'recovered');assert.deepEqual((await fs.readdir(out)).sort(),['dur.lock','dur.project','lib.dur','project.durir','unit.dur']);assert.equal(JSON.parse(execFileSync(bin,['typed','project','run',out],{encoding:'utf8'})).value.int,'42');const original=await fs.readFile(path.join(out,'lib.dur'));assert.equal((await invoke('recovered',pin)).ok,false);assert.deepEqual(await fs.readFile(path.join(out,'lib.dur')),original);
+ assert.deepEqual(await snapshotSource(root,pin,'rust'),expected);assert.deepEqual(await fs.readdir(dest),['recovered']);
+ }finally{await fs.rm(t,{recursive:true,force:true});}
+});
+test('provisioned Rust1.100.1 explicitly compiles original pinned library and harness without Cargo',{skip:!process.env.DUR_RUSTC_PATH},async()=>{
+ const t=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'studio-rust-native-project-'))),rustc=path.resolve(process.env.DUR_RUSTC_PATH);
+ try{assert.match(execFileSync(rustc,['--version'],{encoding:'utf8'}),/^rustc 1\.100\.1 /);await fs.writeFile(path.join(t,'lib.rs'),rustEntry);await fs.writeFile(path.join(t,'unit.rs'),rustUnit);await fs.writeFile(path.join(t,'driver.rs'),'extern crate durproject; fn main(){println!("{}",durproject::main());}');
+ const lib=path.join(t,'libdurproject.rlib'),exe=path.join(t,'driver');execFileSync(rustc,['--edition=2021','--crate-name','durproject','--crate-type=rlib','-D','warnings',path.join(t,'lib.rs'),'-o',lib],{cwd:t,timeout:30000});execFileSync(rustc,['--edition=2021','--extern','durproject='+lib,path.join(t,'driver.rs'),'-o',exe],{cwd:t,timeout:30000});assert.equal(execFileSync(exe,[],{encoding:'utf8'}),'42\n');
+ }finally{await fs.rm(t,{recursive:true,force:true});}
+});
+test('project language selector invalidates old pin review and Rust import uses only explicit Rust API',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}}),obj=Object.fromEntries(['panel','toggle','mode','language','start','status','output','hint','projectControls','projectPin','projectName','projectStart','projectLang','projectHint'].map(n=>[n,make()]));obj.mode.value='source';obj.language.value='go';obj.projectLang.value='go';let resolve;const calls=[];
+ const panel=createImportPanel({...obj,api:{importGoProject:()=>{throw Error('wrong route');},importRustProject:(...args)=>{calls.push(args);return new Promise(r=>resolve=r);},invalidateProjectImport(){}}});
+ panel.open();obj.projectLang.value='rust';obj.projectLang.onchange();assert.match(obj.projectHint.textContent,/rust.import/);assert.equal(obj.projectStart.disabled,true);obj.projectPin.value='a'.repeat(64);obj.projectPin.oninput();obj.projectName.value='recovered';obj.projectName.oninput();assert.equal(obj.projectStart.disabled,false);
+ const pending=obj.projectStart.onclick();assert.deepEqual(calls,[['a'.repeat(64),'recovered']]);panel.close();resolve({ok:true,status:'imported',report:{profile:'genesis-typed-rust-project-source-import-v1',source_manifest_sha256:'a'.repeat(64),executed:false,proof:false},summary:'validated',destination:'recovered'});await pending;assert.equal(obj.output.textContent,'');assert.equal(obj.projectLang.value,'go');
+});

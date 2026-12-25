@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase76 native installers, WAT source import and dependency activation
+name: DUR Studio Genesis phase77 native installers, Rust source projects and direct dependency resolver
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase76]
+    branches: [dev/dur-3.0-genesis-phase77]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase76'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase77'
     strategy:
       fail-fast: false
       matrix:

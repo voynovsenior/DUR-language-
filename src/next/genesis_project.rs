@@ -97,6 +97,58 @@ fn canonical_directory_within(path: &Path, root: &Path) -> R<bool> {
     Ok(false)
 }
 
+/// Resolve an import's source and destination parent once, then use those
+/// resolved paths for every read and publication. A caller-selected alias
+/// must not redirect later writes to a different directory.
+fn source_import_paths(root: &Path, output: &Path) -> R<(PathBuf, PathBuf)> {
+    root_directory(root)?;
+    let source = root
+        .canonicalize()
+        .map_err(|e| fs_err("canonical import source", root, e))?;
+    root_directory(&source)?;
+    let name = output
+        .file_name()
+        .ok_or("Source project import: new directory basename required")?;
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let parent = parent
+        .canonicalize()
+        .map_err(|e| fs_err("canonical import output parent", parent, e))?;
+    root_directory(&parent)?;
+    if canonical_directory_within(&parent, &source)? {
+        return Err("Source project import: output must be outside source directory".into());
+    }
+    Ok((source, parent.join(name)))
+}
+
+/// Recheck resolved authorities before publication. This does not claim
+/// isolation from hostile concurrent filesystem replacement; normal writes
+/// never traverse the caller's original path aliases after resolution.
+fn source_import_check_publication(source: &Path, output: &Path) -> R<()> {
+    root_directory(source)?;
+    let parent = output
+        .parent()
+        .ok_or("Source project import: output parent required")?;
+    root_directory(parent)?;
+    if source
+        .canonicalize()
+        .map_err(|e| fs_err("recheck import source", source, e))?
+        != source
+        || parent
+            .canonicalize()
+            .map_err(|e| fs_err("recheck import output parent", parent, e))?
+            != parent
+    {
+        return Err("Source project import: resolved directory authority changed".into());
+    }
+    if canonical_directory_within(parent, source)? {
+        return Err("Source project import: output must be outside source directory".into());
+    }
+    Ok(())
+}
+
 fn read_regular(path: &Path, limit: usize) -> R<Vec<u8>> {
     let meta = fs::symlink_metadata(path).map_err(|e| fs_err("input", path, e))?;
     if !meta.is_file() || is_reparse(&meta) || meta.len() > limit as u64 {
@@ -1240,6 +1292,7 @@ fn typed_cache_artifact(root: &Path, cache: &Path, expected: &str, restore: bool
 include!("genesis_project_morph.inc");
 include!("genesis_project_trinity.inc");
 include!("genesis_project_import.inc");
+include!("genesis_project_rust_import.inc");
 
 const DEPS_FILE: &str = "dur.deps";
 const MAX_DEPS_BYTES: usize = 4096;
@@ -1499,6 +1552,106 @@ fn typed_activate_dependencies(root: &Path, registry: &Path, lock_pin: &str, old
         state.name,state.version,state.manifest_format,state.sources.len(),digest(state.ir.as_bytes()),proposed_entries.len(),plan.max_fuel)+"\n")
 }
 
+/// A numeric, canonical three-component release version. No pre-release or
+/// build metadata are part of the current DPM manifest grammar.
+fn version_tuple(text: &str) -> R<[u32;3]> {
+    if !version_ok(text) { return Err("DPM resolve: expected canonical major.minor.patch".into()); }
+    let mut result = [0;3];
+    for (part,field) in text.split('.').zip(&mut result) {
+        *field = part.parse().map_err(|_| "DPM resolve: invalid version component")?;
+    }
+    Ok(result)
+}
+struct CatalogEntry { name: String, version: String, numeric: [u32;3], pin: String }
+/// A separate stricter catalog, not the existing self-consistency inventory.
+/// Every package in the bounded local directory is independently admitted;
+/// conflicting exact name/version identities make the entire catalog unusable.
+fn dependency_catalog(registry: &Path, fuel: u64) -> R<Vec<CatalogEntry>> {
+    const MAX_CATALOG: usize = 32;
+    const MAX_TOTAL: usize = 4 * 1024 * 1024;
+    root_directory(registry)?;
+    let mut names = Vec::new();
+    for entry in fs::read_dir(registry).map_err(|e| fs_err("list dependency catalog",registry,e))? {
+        let entry = entry.map_err(|e| fs_err("read dependency catalog member",registry,e))?;
+        if names.len() == MAX_CATALOG { return Err("DPM catalog: object count limit (32)".into()); }
+        let name = entry.file_name().into_string().map_err(|_| "DPM catalog: non-UTF8 member")?;
+        let pin = name.strip_suffix(".durpkg").ok_or("DPM catalog: noncanonical member")?;
+        typed_pin(pin)?;
+        names.push(name);
+    }
+    names.sort_unstable();
+    let mut total = 0;
+    let mut entries = Vec::new();
+    for name in names {
+        let pin = name.strip_suffix(".durpkg").ok_or("DPM catalog: invalid digest filename")?;
+        let data = read_regular(&registry.join(&name),MAX_PACKAGE.min(MAX_TOTAL-total))?;
+        total += data.len();
+        let (state, _) = package_admit(&data,pin,fuel)?;
+        let numeric = version_tuple(&state.version)?;
+        entries.push(CatalogEntry { name:state.name,version:state.version,numeric,pin:pin.to_owned() });
+    }
+    entries.sort_unstable_by(|a,b| (&a.name,a.numeric,&a.pin).cmp(&(&b.name,b.numeric,&b.pin)));
+    if entries.windows(2).any(|w| w[0].name == w[1].name && w[0].numeric == w[1].numeric) {
+        return Err("DPM catalog: conflicting package hashes for an exact name/version".into());
+    }
+    Ok(entries)
+}
+fn dependency_catalog_text(entries: &[CatalogEntry]) -> String {
+    let mut text = "DURREGISTRY 1\n".to_owned();
+    for row in entries { text.push_str(&format!("package {} {} {}\n",row.name,row.version,row.pin)); }
+    text
+}
+fn typed_registry_catalog(registry: &Path,budget: &str) -> R<String> {
+    let fuel = typed_pin_budget(&"0".repeat(64),budget)?;
+    Ok(dependency_catalog_text(&dependency_catalog(registry,fuel)?))
+}
+#[derive(Clone, Copy)]
+enum DirectRequirement { Exact([u32;3]), Range([u32;3],[u32;3]) }
+impl DirectRequirement {
+    fn parse(raw: &str) -> R<Self> {
+        if let Some(text) = raw.strip_prefix(">=") {
+            let (lo,hi) = text.split_once(",<").ok_or("DPM resolve: use >=LOWER,<UPPER (exclusive upper)")?;
+            let lo=version_tuple(lo)?;let hi=version_tuple(hi)?;
+            if lo>=hi { return Err("DPM resolve: empty or reversed version range".into()); }
+            return Ok(Self::Range(lo,hi));
+        }
+        let exact=raw.strip_prefix('=').ok_or("DPM resolve: use =VERSION or >=LOWER,<UPPER")?;
+        Ok(Self::Exact(version_tuple(exact)?))
+    }
+    fn admits(self, candidate:[u32;3]) -> bool {
+        match self { Self::Exact(v)=>candidate==v, Self::Range(lo,hi)=>lo<=candidate && candidate<hi }
+    }
+}
+/// Resolve only explicitly requested direct dependencies from an exact pinned
+/// catalog snapshot. No output file, linkage or transitive graph is produced.
+fn typed_resolve_dependencies(root:&Path,registry:&Path,lock_pin:&str,catalog_pin:&str,budget:&str,flags:&[&str]) -> R<String> {
+    let fuel=typed_pin_budget(lock_pin,budget)?;
+    typed_pin(catalog_pin)?;
+    let state=typed_locked(root)?;
+    if digest(state.lock.as_bytes())!=lock_pin { return Err("DPM resolve: independently pinned project lock mismatch".into()); }
+    let (groups,tail)=flags.as_chunks::<3>();
+    if !tail.is_empty() || groups.len()>MAX_DEPS { return Err("DPM resolve: expected up to eight --require NAME SPEC groups".into()); }
+    let mut requirements = std::collections::BTreeMap::new();
+    for group in groups {
+        let ["--require",name,spec]=group else { return Err("DPM resolve: expected --require NAME SPEC".into()); };
+        if !portable_slug(name) || requirements.insert(*name,DirectRequirement::parse(spec)?).is_some() {
+            return Err("DPM resolve: invalid or duplicate direct dependency name".into());
+        }
+    }
+    let catalog=dependency_catalog(registry,fuel)?;
+    let text=dependency_catalog_text(&catalog);
+    if digest(text.as_bytes())!=catalog_pin { return Err("DPM resolve: independently pinned registry catalog mismatch".into()); }
+    let mut proposed=format!("DURDEPS 1\nproject-lock {lock_pin}\n");
+    for (name,requirement) in requirements {
+        // Catalog order is numeric semver; duplicate identities were rejected.
+        let selected=catalog.iter().rev().find(|row| row.name==name && requirement.admits(row.numeric))
+            .ok_or_else(|| format!("DPM resolve: no admitted direct package satisfies {name}"))?;
+        proposed.push_str(&format!("package {} {} {}\n",selected.name,selected.version,selected.pin));
+    }
+    parse_dependency_list(proposed.as_bytes(),lock_pin)?;
+    Ok(proposed)
+}
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {
@@ -1534,10 +1687,13 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["project",op @ ("deps-plan"|"deps-lock"),dir,"--lock-sha256",lock,"--registry",registry,"--budget",budget,flags @ ..]=>typed_plan_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,budget,flags,*op=="deps-lock"),
         ["project",op @ ("deps-edit-plan"|"deps-edit-lock"),dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget,flags @ ..]=>typed_edit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget,flags,*op=="deps-edit-lock"),
         ["project","deps-activate",dir,"--lock-sha256",lock,"--deps-sha256",old,"--proposed-sha256",proposed,"--registry",registry,"--budget",budget,"--into",output]=>typed_activate_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,old,proposed,budget,&normalized_root(output)?),
+        ["project","deps-resolve",dir,"--lock-sha256",lock,"--registry",registry,"--catalog-sha256",catalog,"--budget",budget,flags @ ..]=>typed_resolve_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,catalog,budget,flags),
+        ["registry","catalog",dir,"--budget",budget]=>typed_registry_catalog(&normalized_root(dir)?,budget),
         ["project","audit",dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget]=>typed_audit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget),
         ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
         ["project","convert",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","go","--manifest-sha256",pin,"--into",output]=>typed_project_import_go(&normalized_root(dir)?,pin,&normalized_root(output)?),
+        ["project","import-source",dir,"--from","rust","--manifest-sha256",pin,"--into",output]=>typed_project_import_rust(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","verify-morph",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
@@ -1548,7 +1704,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed project deps-resolve DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --budget N [--require NAME SPEC ...] | typed registry catalog DIR --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

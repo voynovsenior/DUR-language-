@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase77 (locally qualified checkpoint)
+
+- Morph: pinned multi-file Rust library source import and editable locked declaration units.
+- DPM: exact independent catalog SHA and bounded canonical numeric direct dependency version selection.
+- Self-host: native DUR CIB9 mutation, checked division/remainder and typed locals; old bytecodes unchanged.
+- Studio: Rust source project and dependency resolver.
+- Corrected canonical Go/Rust path authority; all eight independent gates, 381 Rust and 23 external, 398 Sentinel, 222 Studio and 21 packaging tests passed; both actual packaged GUI smoke runs passed.
+- Scoped machine checking for signed divide and shift; not general certification.
+
+[Evidence and limitations](docs/GENESIS-PHASE77-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase76 (locally qualified checkpoint)
 
 - Core: checked terminal branch-local scalar loans, selected continuation helper.

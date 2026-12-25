@@ -138,4 +138,64 @@ async function activationAction(binary,root,registry,mode,pin,budget,oldPin,prop
  }catch{return fail();}
 }
 
-module.exports={parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction,activationDelta,activationAction};
+const versionOrder=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]<y[i]?-1:1;return 0;};
+function parseRequirements(text){
+ if(typeof text!=='string'||text.length>4096)throw Error('requirements');
+ const rows=text===''?[]:text.split('\n').map(l=>l.split(' '));if(rows.length>8)throw Error('count');
+ const out=[];
+ for(const row of rows){const [name,spec]=row;if(row.length!==2||!validRestoreName(name)||out.some(x=>x[0]===name))throw Error('requirement');
+   if(spec.startsWith('=')){if(!version(spec.slice(1)))throw Error('version');}
+   else {const m=/^>=(.+),<(.+)$/.exec(spec);if(!m||!version(m[1])||!version(m[2])||versionOrder(m[1],m[2])>=0)throw Error('range');}
+   out.push([name,spec]);
+ }
+ return out.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+}
+function parseCatalog(raw){
+ if(typeof raw!=='string'||raw.length>16384||!raw.startsWith('DURREGISTRY 1\n')||!raw.endsWith('\n'))throw Error('catalog');
+ const tail=raw.slice('DURREGISTRY 1\n'.length),rows=tail?tail.slice(0,-1).split('\n').map(l=>l.split(' ')):[];if(rows.length>32)throw Error('count');
+ const out=[];
+ for(const row of rows){const [tag,name,v,pin]=row;if(row.length!==4||tag!=='package'||!validRestoreName(name)||!version(v)||!sha(pin)||out.some(x=>x[2]===pin||(x[0]===name&&x[1]===v)))throw Error('catalog row');
+  if(out.length){const [prevName,prevV]=out.at(-1);if(name<prevName||(name===prevName&&versionOrder(v,prevV)<=0))throw Error('catalog order');}
+  out.push([name,v,pin]);}
+ if(raw!=='DURREGISTRY 1\n'+out.map(x=>'package '+x.join(' ')+'\n').join(''))throw Error('catalog canonical');return out;
+}
+function resolveRequirements(requirements,catalog){
+ const selected=[];
+ for(const [name,spec] of requirements){const matched=catalog.filter(x=>x[0]===name&&(spec.startsWith('=')?x[1]===spec.slice(1):(()=>{const m=/^>=(.+),<(.+)$/.exec(spec);return versionOrder(x[1],m[1])>=0&&versionOrder(x[1],m[2])<0;})()));
+  if(!matched.length)throw Error('not found');selected.push(matched.reduce((a,b)=>versionOrder(a[1],b[1])>=0?a:b));}
+ return selected;
+}
+async function catalogFiles(registry){
+ if(!await same(registry,'root'))throw Error('registry');const entries=[];let total=0;
+ const dir=await fs.opendir(registry.file);for await(const e of dir){
+  if(entries.length>=32||!e.isFile()||!/^[a-f0-9]{64}\.durpkg$/.test(e.name))throw Error('member');
+  const bytes=await readFile(path.join(registry.file,e.name),Math.min(PACKAGE_LIMIT,4*1024*1024-total));const pin=e.name.slice(0,-7);if(digest(bytes)!==pin)throw Error('pin');total+=bytes.length;entries.push({pin,bytes:bytes.length});
+ }
+ entries.sort((a,b)=>a.pin<b.pin?-1:a.pin>b.pin?1:0);if(!await same(registry,'root'))throw Error('registry');return entries;
+}
+async function resolutionAction(binary,root,registry,mode,pin,budget,catalogPin,text,current){
+ const fail=()=>({ok:false,status:'error',report:null,profile:'typed',stderr:'Разрешение не подтверждено. Проверь независимый SHA-256 каталога, lock, требования и полный локальный реестр.'});
+ if(!['catalog','resolve'].includes(mode)||!validProjectPin(pin,budget)||typeof current!=='function'||(mode==='resolve'?!sha(catalogPin):catalogPin!=='')||(mode==='catalog'&&text!==''))return fail();
+ try{
+  const requirements=parseRequirements(text),source=await identity(root,'root'),exe=path.resolve(binary);
+  if(!(await fs.lstat(exe)).isFile()||await fs.realpath(exe)!==exe||!await current())return fail();
+  const inv=await runProjectInventory(exe,root);if(!inv.ok||inv.report.lock_sha256!==pin)return fail();
+  const members=(await fs.readdir(root)).sort(),before=await catalogFiles(registry);
+  const run=args=>new Promise(resolve=>execFile(exe,args,{cwd:path.dirname(exe),encoding:'buffer',shell:false,windowsHide:true,timeout:30000,maxBuffer:16384},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+  const cat=await run(['typed','registry','catalog',registry.file,'--budget',budget]);if(cat.error||cat.stderr.length||!await current())return fail();
+  const textCat=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(cat.stdout),rows=parseCatalog(textCat),observedPin=digest(cat.stdout);
+  if(JSON.stringify(rows.map(x=>x[2]).sort())!==JSON.stringify(before.map(x=>x.pin)))return fail();
+  const stable=async()=>await current()&&await same(source,'root')&&await same(registry,'root')&&JSON.stringify(await catalogFiles(registry))===JSON.stringify(before)&&JSON.stringify((await fs.readdir(root)).sort())===JSON.stringify(members)&&JSON.stringify((await runProjectInventory(exe,root)).report)===JSON.stringify(inv.report)&&await current();
+  if(!await stable())return fail();
+  const report={profile:'genesis-typed-dependency-catalog-v1-studio',project_lock_sha256:pin,catalog_sha256:observedPin,canonical:textCat,dependency_count:rows.length,executed:false,wrote_files:false,linked:false,resolved_transitively:false,signature_verified:false};
+  if(mode==='catalog')return {ok:true,status:'catalog',report,profile:'typed',stderr:''};
+  if(observedPin!==catalogPin)return fail();
+  const chosen=resolveRequirements(requirements,rows),expected=canonical(pin,chosen);
+  const args=['typed','project','deps-resolve',root,'--lock-sha256',pin,'--registry',registry.file,'--catalog-sha256',catalogPin,'--budget',budget,...requirements.flatMap(x=>['--require',...x])];
+  const plan=await run(args);
+  if(plan.error||plan.stderr.length||!plan.stdout.equals(Buffer.from(expected))||!await stable())return fail();
+  return {ok:true,status:'resolved',report:{...report,profile:'genesis-typed-dependency-resolution-v1-studio',canonical:expected,plan_sha256:digest(plan.stdout),dependency_count:chosen.length,dependencies:chosen.map(([name,version,package_sha256])=>({name,version,package_sha256}))},profile:'typed',stderr:''};
+ }catch{return fail();}
+}
+
+module.exports={parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction,activationDelta,activationAction,parseRequirements,parseCatalog,resolveRequirements,resolutionAction};

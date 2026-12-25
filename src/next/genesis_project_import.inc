@@ -69,20 +69,9 @@ fn parse_go_import_manifest(raw: &[u8]) -> R<GoImportManifest<'_>> {
 }
 fn typed_project_import_go(root: &Path, pin: &str, output: &Path) -> R<String> {
     typed_pin_budget(pin, "65536")?;
-    root_directory(root)?;
-    let canonical_root = root
-        .canonicalize()
-        .map_err(|e| fs_err("canonical Go import root", root, e))?;
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let canonical_parent = parent
-        .canonicalize()
-        .map_err(|e| fs_err("canonical Go import output parent", parent, e))?;
-    if canonical_parent.starts_with(&canonical_root) {
-        return Err("Go project import: output must be outside source directory".into());
-    }
+    let (resolved_root, resolved_output) = source_import_paths(root, output)?;
+    let root = resolved_root.as_path();
+    let output = resolved_output.as_path();
     let raw = read_regular(&root.join(GO_IMPORT_MANIFEST), GO_IMPORT_MANIFEST_LIMIT)?;
     if digest(&raw) != pin {
         return Err("Go project import: independently pinned manifest SHA256 mismatch".into());
@@ -175,6 +164,7 @@ fn typed_project_import_go(root: &Path, pin: &str, output: &Path) -> R<String> {
         rows.join(",")
     ) + "\n";
     // Reject no-clobber before writing; rollback only our own created entries.
+    source_import_check_publication(root, output)?;
     fs::create_dir(output).map_err(|e| fs_err("create new Go-imported project", output, e))?;
     let mut created = Vec::new();
     for (name, bytes) in &files {

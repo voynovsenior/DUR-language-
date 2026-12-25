@@ -1,0 +1,7 @@
+RUSTSOURCEPROJECT 1
+name imported-rust
+version 0.1.0
+crate durproject
+entry lib.rs c0e08e911d617fb2f78c74ec58f70ec14e47182c64f29f7fe4f1a3e26f363f75
+module alpha.rs 00a80412ae6b12920e3dd92c63cd008f8dfc881a93e4f5edfc2e38fc238b0e01
+module beta.rs a7ccb3d1a6e444923b036e7b135fae15c48d36d9f89eecce5225ea0beb20b40f

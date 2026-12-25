@@ -139,7 +139,7 @@
 #dpmDepsControls[hidden]{display:none}
 #dpmDepsControls{padding:8px 12px;border-top:1px solid var(--stroke);font:11px/1.35 var(--mono);flex-shrink:0}
 #dpmDepsControls summary{cursor:pointer;color:#d4dbea;font-weight:600}#dpmDepsControls p{margin:6px 0;color:var(--soft)}
-#dpmActivationControls,#dpmIntentControls{margin-top:8px;padding:8px 0 0;border-top:1px solid var(--stroke)}
+#dpmResolverControls,#dpmActivationControls,#dpmIntentControls{margin-top:8px;padding:8px 0 0;border-top:1px solid var(--stroke)}
 #dpmIntentControls select{display:block;width:100%;margin-top:5px}
 #dpmDepsControls label,#dpmDepsControls input,#dpmDepsControls textarea,#dpmDepsControls button{display:block;width:100%;margin-top:5px}
 #dpmDepsControls input,#dpmDepsControls textarea{padding:5px 7px;background:#15191f;color:var(--ink);border:1px solid var(--stroke);border-radius:4px;font:12px var(--mono)}

@@ -41,7 +41,7 @@ def oracle(n,args,mut):
  raise AssertionError(n)
 def digest(f):
  with f.open('rb')as raw:return hashlib.file_digest(raw,'sha256').hexdigest()
-def qualify(exe,dur,ref,node,wat2wasm,validate,archive,reference_supports_wat_import=False,allow_terminal_branch_loans_delta=False,allow_project_dependency_activation_delta=False):
+def qualify(exe,dur,ref,node,wat2wasm,validate,archive,reference_supports_wat_import=False,allow_terminal_branch_loans_delta=False,allow_project_dependency_activation_delta=False,allow_project_source_import_rust_delta=False,allow_project_dependency_resolution_delta=False):
  toolpins={archive:'a10d4f4b15b91de8ab2ccb4700ef12185736f0bc96ee809e53ab17f7ea743fd2',wat2wasm:'03a9d82d25f372d735eb8c8a27373012d3e7a072a4258f3f5a3a4bd004e4a703',validate:'ebf60c773058e955401dab4bb12a7413e3483091266f8a94bab7120446c62098'}
  assert all(digest(f)==h for f,h in toolpins.items());pins=[digest(f)for f in(exe,dur,ref,node)];node_version=subprocess.check_output([node,'--version']).decode().strip()
  counts=collections.Counter();rng=random.Random(76117);edges=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,7,63,64,9007199254740993,MAX]+[rng.randint(MIN,MAX)for _ in range(7)];rows=[(n,t)for n in ('blend','prior')for t in itertools.product(edges,repeat=2)]+[(n,())for n in ('exact','minval','main')]
@@ -57,7 +57,7 @@ def qualify(exe,dur,ref,node,wat2wasm,validate,archive,reference_supports_wat_im
    if reject:assert p.returncode and not out.exists();return p.stdout+p.stderr
    assert not p.returncode and not p.stderr,(p.stdout,p.stderr)
    p=subprocess.run([validate,out],capture_output=True,timeout=60,cwd=root);assert not p.returncode and not p.stderr,(p.stdout,p.stderr)
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_wat_import_delta=not reference_supports_wat_import,allow_terminal_branch_loans_delta=allow_terminal_branch_loans_delta,allow_project_dependency_activation_delta=allow_project_dependency_activation_delta)
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_wat_import_delta=not reference_supports_wat_import,allow_terminal_branch_loans_delta=allow_terminal_branch_loans_delta,allow_project_dependency_activation_delta=allow_project_dependency_activation_delta,allow_project_source_import_rust_delta=allow_project_source_import_rust_delta,allow_project_dependency_resolution_delta=allow_project_dependency_resolution_delta)
   assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   for mut in (False,True):
    wd=root/str(mut);wd.mkdir();f=wd/'Original.wat';f.write_text(SOURCE.replace('i64.xor i64.const 7','i64.or i64.const 7')if mut else SOURCE);before=snap(wd);out=wd/'imported.dur'
@@ -108,4 +108,4 @@ def qualify(exe,dur,ref,node,wat2wasm,validate,archive,reference_supports_wat_im
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','node','wat2wasm','validate','archive','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--allow-terminal-branch-loans-delta',action='store_true');p.add_argument('--allow-project-dependency-activation-delta',action='store_true');p.add_argument('--reference-supports-wat-import',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.wat2wasm.resolve(),u.validate.resolve(),u.archive.resolve(),u.reference_supports_wat_import,u.allow_terminal_branch_loans_delta,u.allow_project_dependency_activation_delta),indent=2)+'\n')
+ p.add_argument('--allow-terminal-branch-loans-delta',action='store_true');p.add_argument('--allow-project-dependency-activation-delta',action='store_true');p.add_argument('--allow-project-source-import-rust-delta',action='store_true');p.add_argument('--allow-project-dependency-resolution-delta',action='store_true');p.add_argument('--reference-supports-wat-import',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.wat2wasm.resolve(),u.validate.resolve(),u.archive.resolve(),u.reference_supports_wat_import,u.allow_terminal_branch_loans_delta,u.allow_project_dependency_activation_delta,u.allow_project_source_import_rust_delta,u.allow_project_dependency_resolution_delta),indent=2)+'\n')

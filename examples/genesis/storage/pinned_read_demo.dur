@@ -1,0 +1,57 @@
+module pinned_read_demo scoped;
+import pinned_read;
+int report(int code) { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+int read_pinned(StorageReadCap authority,string key,string size_text,string pin_text) {
+    IntResult size=try_decimal_text_to_int(size_text);
+    BytesResult pin=try_bytes_from_hex(pin_text);
+    if(!int_result_ok(size) || !bytes_result_ok(pin)) { return report(215); }
+    match(pinned_read.read(authority,key,int_result_or(size,0),bytes_result_or(pin,bytes_from_hex("")))) {
+        Result::Ok(value) => { return print_text(text_concat("DATA ",bytes_to_hex(value))); },
+        Result::Err(code) => { return report(code); }
+    }
+}
+int dispatch(StorageReadCap authority,string mode,int count,string key) {
+    if(text_eq(mode,"host")) {
+        // Independent host refusal probe: deliberately does not prevalidate key.
+        if(count!=2) { return report(215); }
+        BytesResult got=storage_read_with(authority,key);
+        if(!bytes_result_ok(got)) { return report(bytes_result_code(got)); }
+        return print_text(text_concat("HOST ",bytes_to_hex(sha256(bytes_result_or(got,bytes_from_hex(""))))));
+    }
+    if(!text_eq(mode,"read") || count!=4) { return report(215); }
+    match(arg_text(2)) {
+        Option::None => { return report(215); },
+        Option::Some(size_text) => {
+            match(arg_text(3)) {
+                Option::None => { return report(215); },
+                Option::Some(pin_text) => { return read_pinned(authority,key,size_text,pin_text); }
+            }
+        }
+    }
+}
+int main() {
+    match(arg_count()) {
+        Option::None => { return report(215); },
+        Option::Some(count) => {
+            if(count<2) { return report(215); }
+            match(arg_text(0)) {
+                Option::None => { return report(215); },
+                Option::Some(mode) => {
+                    match(arg_text(1)) {
+                        Option::None => { return report(215); },
+                        Option::Some(key) => {
+                            if(text_eq(mode,"key") && count==2) {
+                                if(pinned_read.key_valid(key)) { return print_text("VALID"); }
+                                return print_text("INVALID");
+                            }
+                            match(storage_read_cap()) {
+                                Option::None => { return report(2); },
+                                Option::Some(authority) => { return dispatch(authority,mode,count,key); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

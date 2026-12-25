@@ -1,0 +1,183 @@
+//! Bounded direct local scalar loans after original CFG ownership validation.
+//! No references cross the IR8 scalar ABI; aliases disappear only after
+//! original source type/loan checking. Reads/writes target the exact owner.
+use super::ast::{AssignOp, Expr, Program, ScalarPlace, Stmt, Type};
+use std::collections::BTreeMap;
+type R<T> = Result<T, String>;
+const MAX_FN_LOANS: usize = 16;
+const MAX_MODULE_LOANS: usize = 32;
+fn scalar(ty: &Type) -> bool {
+    matches!(ty, Type::Int | Type::Bool)
+}
+fn direct_ref(stmt: &Stmt) -> bool {
+    matches!(
+        stmt,
+        Stmt::Let {
+            ty: Type::ScalarRef(..),
+            ..
+        }
+    )
+}
+#[derive(Clone, Debug)]
+struct Owner {
+    kind: ScalarPlace,
+    mutable: bool,
+}
+#[derive(Clone, Debug)]
+struct Loan {
+    owner: String,
+    exclusive: bool,
+}
+type Owners = BTreeMap<String, Owner>;
+type Loans = BTreeMap<String, Loan>;
+fn expression(expr: &mut Expr, owners: &Owners, loans: &Loans) -> R<()> {
+    match expr {
+        Expr::Int(_) | Expr::Bool(_) => Ok(()),
+        Expr::Name(name, _) => {
+            if loans.contains_key(name) {
+                return Err(
+                    "Genesis local loan cannot be used as an escaping reference value".into(),
+                );
+            }
+            if !owners.contains_key(name) {
+                return Err("Genesis local loan scalar value must be an initialized root".into());
+            }
+            Ok(())
+        }
+        Expr::Deref(name, range) => {
+            let loan = loans
+                .get(name)
+                .ok_or("Genesis local loan dereference requires admitted direct loan")?;
+            *expr = Expr::Name(loan.owner.clone(), *range);
+            Ok(())
+        }
+        Expr::Unary(_, value) => expression(value, owners, loans),
+        Expr::Binary(_, a, b) => {
+            expression(a, owners, loans)?;
+            expression(b, owners, loans)
+        }
+        Expr::Call(_, args, _) => {
+            for arg in args {
+                expression(arg, owners, loans)?;
+            }
+            Ok(())
+        }
+        _ => Err(
+            "Genesis local loan only supports scalar value expressions and direct dereference"
+                .into(),
+        ),
+    }
+}
+fn terminal(stmt: &mut Stmt, owners: &Owners, loans: &Loans) -> R<()> {
+    match stmt {
+        Stmt::Return(value, _) => expression(value, owners, loans),
+        Stmt::If { cond, yes, no, .. } => {
+            expression(cond, owners, loans)?;
+            let ([a], [b]) = (yes.as_mut_slice(), no.as_mut_slice()) else {
+                return Err("Genesis local loan terminal branches must be single terminals".into());
+            };
+            terminal(a, owners, loans)?;
+            terminal(b, owners, loans)
+        }
+        _ => Err("Genesis local loan requires terminal return or condition".into()),
+    }
+}
+fn fresh(name: &str, owners: &Owners, loans: &Loans) -> R<()> {
+    if owners.contains_key(name) || loans.contains_key(name) {
+        return Err("Genesis local loan duplicate or shadowed root binding".into());
+    }
+    Ok(())
+}
+pub(super) fn flatten(p: &mut Program) -> R<()> {
+    if !p.functions.iter().any(|f| f.body.iter().any(direct_ref)) {
+        return Ok(());
+    }
+    // The existing ordinary checker performs original lexical/type checking
+    // and CFG loan conflict/lifetime analysis (DUR-O diagnostics). Do not
+    // erase aliases, loan creation, or original reads/writes before this.
+    let mut original = p.clone();
+    // Plain typed source has no linked filename. The checker already owns
+    // byte ranges; keep them in the human diagnostic under a truthful source
+    // placeholder rather than dropping the paired loan/access locations.
+    for f in &mut original.functions {
+        if f.source_file.is_none() {
+            f.source_file = Some("<source>".into());
+        }
+    }
+    super::check_program(&mut original).map_err(|why| why.human())?;
+    let mut total = 0;
+    for f in &mut p.functions {
+        if !f.body.iter().any(direct_ref) {
+            continue;
+        }
+        if !f.type_params.is_empty()
+            || f.return_borrow.is_some()
+            || !scalar(&f.ret)
+            || f.params.iter().any(|(t, _)| !scalar(t))
+        {
+            return Err("Genesis local loan requires ordinary scalar function signatures without reference ABI".into());
+        }
+        let count = f.body.iter().filter(|s| direct_ref(s)).count();
+        total += count;
+        if count > MAX_FN_LOANS || total > MAX_MODULE_LOANS {
+            return Err("Genesis local loan limit exceeds 16 per function or 32 per module".into());
+        }
+        let mut owners = Owners::new();
+        let mut loans = Loans::new();
+        for (ty, name) in &f.params {
+            owners.insert(
+                name.clone(),
+                Owner {
+                    kind: ScalarPlace::from_type(ty).ok_or("invalid scalar parameter")?,
+                    mutable: false,
+                },
+            );
+        }
+        let Some((last, prefix)) = f.body.split_last_mut() else {
+            return Err("Genesis local loan requires a terminal continuation".into());
+        };
+        let mut body = Vec::new();
+        for stmt in prefix {
+            match stmt {
+                Stmt::Let{mutable,ty:Type::ScalarRef(kind,exclusive),name,value,..}=>{
+                    fresh(name,&owners,&loans)?;
+                    if *mutable||!matches!(kind,ScalarPlace::Int|ScalarPlace::Bool){return Err("Genesis local loan requires unrebindable explicit Bool/i64 reference".into());}
+                    let owner_name=match value {
+                        Expr::Borrow(owner,_) if !*exclusive=>owner,
+                        Expr::BorrowMut(owner,_) if *exclusive=>owner,
+                        _=>return Err("Genesis local loan requires direct matching ref or mut ref initializer".into()),
+                    };
+                    // A borrowed alias is not an owner here. No reborrow or
+                    // reference-producing call is admitted by this profile.
+                    let owner=owners.get(owner_name).ok_or("Genesis local loan requires initialized direct scalar owner, no reborrow")?;
+                    if owner.kind!=*kind||(*exclusive&&!owner.mutable){return Err("Genesis local loan owner type or mutability mismatch".into());}
+                    loans.insert(name.clone(),Loan{owner:owner_name.clone(),exclusive:*exclusive});
+                }
+                Stmt::Let{mutable,ty,name,value,..}=>{
+                    fresh(name,&owners,&loans)?;
+                    if !scalar(ty){return Err("Genesis local loan requires explicit Bool/i64 root values".into());}
+                    expression(value,&owners,&loans)?;
+                    owners.insert(name.clone(),Owner{kind:ScalarPlace::from_type(ty).ok_or("invalid scalar root")?,mutable:*mutable});
+                    body.push(stmt.clone());
+                }
+                Stmt::Assign{name,value,..}=>{
+                    if !owners.get(name).is_some_and(|o|o.mutable){return Err("Genesis local loan assignment requires mutable scalar root, not reference rebinding".into());}
+                    expression(value,&owners,&loans)?;body.push(stmt.clone());
+                }
+                Stmt::AssignDeref{name,range,value}=>{
+                    let loan=loans.get(name).ok_or("Genesis local loan write requires admitted direct exclusive loan")?;
+                    if !loan.exclusive||!owners.get(&loan.owner).is_some_and(|o|o.mutable){return Err("Genesis local loan write requires exclusive mutable owner".into());}
+                    // Rewrite RHS first, preserving original eager ordering;
+                    // existing scalar mutation pass versions the exact owner.
+                    expression(value,&owners,&loans)?;
+                    body.push(Stmt::Assign{name:loan.owner.clone(),range:*range,op:AssignOp::Set,value:value.clone()});
+                }
+                _=>return Err("Genesis local loan supports only root linear scalar declarations and assignments".into()),
+            }
+        }
+        terminal(last, &owners, &loans)?;
+        body.push(last.clone());
+        f.body = body;
+    }
+    Ok(())
+}

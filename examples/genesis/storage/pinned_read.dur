@@ -1,0 +1,23 @@
+module pinned_read;
+// Storage capability accepts only one portable key component; portable_path_valid
+// also supports nested lexical paths, but those are not valid storage keys.
+pub pure bool key_valid(string key) {
+    if(!portable_path_valid(key)) { return false; }
+    match(try_portable_path_leaf(key)) {
+        Option::None => { return false; },
+        Option::Some(leaf) => { return text_eq(leaf,key); }
+    }
+}
+// Caller supplies a trusted, independently obtained size and SHA-256 pin.
+// This compares the exact returned immutable Bytes, not a prior path stat.
+pub Result<Bytes,int> read(StorageReadCap authority,string key,int expected_size,Bytes expected_sha256) {
+    if(!key_valid(key)) { return Result<Bytes,int>::Err(210); }
+    if(expected_size<0 || expected_size>4096) { return Result<Bytes,int>::Err(211); }
+    if(bytes_len(expected_sha256)!=32) { return Result<Bytes,int>::Err(212); }
+    BytesResult loaded=storage_read_with(authority,key);
+    if(!bytes_result_ok(loaded)) { return Result<Bytes,int>::Err(bytes_result_code(loaded)); }
+    Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+    if(bytes_len(data)!=expected_size) { return Result<Bytes,int>::Err(213); }
+    if(!bytes_eq(sha256(data),expected_sha256)) { return Result<Bytes,int>::Err(214); }
+    return Result<Bytes,int>::Ok(data);
+}

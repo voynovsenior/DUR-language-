@@ -634,6 +634,7 @@ pub fn lower(source: &str) -> Result<Module, String> {
 
 pub(super) fn lower_ast(mut ast: super::ast::Program) -> Result<Module, String> {
     super::genesis_typed_match::flatten(&mut ast)?;
+    super::genesis_typed_local_loans::flatten(&mut ast)?;
     super::genesis_typed_scope::flatten(&mut ast)?;
     super::genesis_typed_dynamic_range::flatten(&mut ast)?;
     if !ast.static_methods.is_empty() {

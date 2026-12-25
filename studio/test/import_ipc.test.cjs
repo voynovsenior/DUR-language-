@@ -119,3 +119,10 @@ test('actual main native chooser admits .cs only for C# source mode, metadata bl
  assert.equal((await h.invoke('source','csharp')).ok,true);assert.equal((await h.invoke('source','csharp')).status,'error');assert.equal((await h.invoke('source','csharp')).status,'error');assert.equal((await h.invoke('source','csharp')).status,'cancelled');
  assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar csharp\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'csharp');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['cs']);
 });
+
+test('actual main native chooser admits .swift only for Swift source mode, metadata blocked before dialog',async t=>{
+ const h=await harness(t),dir=path.dirname(h.source),kt=path.join(dir,'source.swift'),kts=path.join(dir,'source.swiftinterface');await fs.writeFile(kt,'scalar swift\n');await fs.writeFile(kts,'script\n');
+ await assert.rejects(h.invoke('metadata','swift'));assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);h.queue.push(h.pick(kt),h.pick(kts),h.pick(h.wrong),h.cancel);
+ assert.equal((await h.invoke('source','swift')).ok,true);assert.equal((await h.invoke('source','swift')).status,'error');assert.equal((await h.invoke('source','swift')).status,'error');assert.equal((await h.invoke('source','swift')).status,'cancelled');
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar swift\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'swift');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['swift']);
+});

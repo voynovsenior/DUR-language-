@@ -670,3 +670,7 @@ Six parallel agents worked on typed safe dynamic index, native Kotlin import, ac
 ## Phase72 — guarded range, C# source-only import and HTTP framing
 
 Six parallel agents worked on guard-proved finite dynamic range, native C# source import, native DUR bounded HTTP frame parser, machine validation, independent native QA/benchmarking and Studio. [Evidence, benchmark and limits](docs/GENESIS-PHASE72-EVIDENCE.md). No arbitrary C# migration or network server claim.
+
+## Phase73 — local scalar loans, Swift source-only import and pinned reads
+
+Six parallel agents worked on original-ownership-checked scalar loan lowering, native Swift source import, native pinned local storage read, independently decoded machine validation, independent QA and Studio. Root integrates exact evidence and platform CI. [Evidence, limitations and regressions](docs/GENESIS-PHASE73-EVIDENCE.md). No general reference ABI, arbitrary Swift or complete security claim.

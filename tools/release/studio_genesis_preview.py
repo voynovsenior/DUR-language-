@@ -39,6 +39,7 @@ TWO_STATIC_METHODS = (ROOT/"studio/fixtures/two-static-methods.dur").read_text(e
 OPTION_RESULT = (ROOT/"studio/fixtures/option-result.dur").read_text(encoding="utf-8")
 KOTLIN_SOURCE = (ROOT/"studio/fixtures/scalar-kotlin.kt").read_text(encoding="utf-8")
 CSHARP_SOURCE = (ROOT/"studio/fixtures/scalar-csharp.cs").read_text(encoding="utf-8")
+SWIFT_SOURCE = (ROOT/"studio/fixtures/scalar-swift.swift").read_text(encoding="utf-8")
 DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
 DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
 TYPED_DPM_EXAMPLE = b"bool flip(bool v){return !v;} int test_bool(){if(flip(false)){return 0;}else{return 1;}} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
@@ -131,6 +132,7 @@ def docs(folder,win):
     (folder/"example/option-result.dur").write_text(OPTION_RESULT,encoding="utf-8")
     (folder/"example/scalar-kotlin.kt").write_text(KOTLIN_SOURCE,encoding="utf-8")
     (folder/"example/scalar-csharp.cs").write_text(CSHARP_SOURCE,encoding="utf-8")
+    (folder/"example/scalar-swift.swift").write_text(SWIFT_SOURCE,encoding="utf-8")
     project=folder/"example/studio-dpm-demo"
     project.mkdir()
     (project/"dur.project").write_bytes(DPM_MANIFEST)
@@ -296,7 +298,7 @@ def compiler_smoke(legacy,genesis,work):
         require(b"flip" in out and needle.encode() in out,"typed conversion missing expected output")
     typed_caps=json.loads(run([genesis,"typed","capabilities"],capture_output=True).stdout)
     require(set(typed_caps.get("export",[]))==set(EXPECTED_TARGETS)|{"javascript","cpp","typescript","java","wat","zig","kotlin","csharp","swift"} and
-            set(typed_caps.get("source_import_languages",[]))==set(EXPECTED_TARGETS)|{"javascript","java","typescript","kotlin","csharp"} and
+            set(typed_caps.get("source_import_languages",[]))==set(EXPECTED_TARGETS)|{"javascript","java","typescript","kotlin","csharp","swift"} and
             set(typed_caps.get("metadata_import",[]))==set(EXPECTED_TARGETS),
             "typed source/metadata import language scope differs")
     js=run([genesis,"typed","convert",typed,"--to","javascript"],capture_output=True).stdout
@@ -342,6 +344,14 @@ def compiler_smoke(legacy,genesis,work):
     require(value.get("outcome")=="returned" and value.get("value")=={"int":"42"},"scalar C# source import VM mismatch")
     nope_cs=subprocess.run([str(genesis),"typed","import",str(scalar_cs),"--from","csharp","--ir",str(side)],capture_output=True,timeout=30)
     require(nope_cs.returncode!=0 and not nope_cs.stdout,"C# metadata unexpectedly accepted")
+    scalar_swift=work/"scalar preview.swift"
+    scalar_swift.write_text(SWIFT_SOURCE,encoding="utf-8")
+    swift_recovered=run([genesis,"typed","import-source",scalar_swift,"--from","swift"],capture_output=True).stdout
+    swift_recovered_file=work/"recovered scalar swift.dur";swift_recovered_file.write_bytes(swift_recovered)
+    value=json.loads(run([genesis,"typed","run",swift_recovered_file],capture_output=True).stdout)
+    require(value.get("outcome")=="returned" and value.get("value")=={"int":"42"},"scalar Swift source import VM mismatch")
+    nope_swift=subprocess.run([str(genesis),"typed","import",str(scalar_swift),"--from","swift","--ir",str(side)],capture_output=True,timeout=30)
+    require(nope_swift.returncode!=0 and not nope_swift.stdout,"Swift metadata unexpectedly accepted")
     # Execute only a known bundled test fixture in CI, never arbitrary user-generated JS inside Studio.
     generated=work/"typed preview.mjs";generated.write_bytes(js)
     output=run(["node",generated],capture_output=True).stdout
@@ -509,7 +519,7 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-csharp-source-import":
+    if failure or observed!="ok:genesis-swift-source-import":
         print(f"Preview UI smoke: process={failure or 'exit 0'}; marker={observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
     print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator; actual read-only typed DPM v2/v3 inventory and SHA-bound source preview and exact bounded read-only editor snapshot comparison; explicit Typed DPM first-lock creation with cancellation, no overwrite and actual verified inventory; explicit independent SHA-256 pin and budget verification of existing artifact, no execution; explicit Time Machine typed VM recording and exact reversible snapshot navigation, trap and truncated prefix; opt-in typed live compiler diagnostics with actual UTF-8 byte caret and stale-result clearing; active document literal search with exact Unicode selection and stale-offset clearing; locked Typed DPM documentation with exact lock and signature display; explicit independently pinned pure typed package VM, returned and trapped outcomes; exact editor line and Unicode column navigation; lexical paired bracket navigation with comment and malformed-group refusal; real editor multiline indent and unindent with undo; imported recorded Sentinel status viewer only, no proof verification; actual Shield fuel and logical scalar slot preflight and explicitly bounded VM return/trap; content-addressed registry publish, verify, explicit VM return, wrong pin, no clobber and low-budget refusal.",flush=True)
@@ -596,7 +606,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","ui-dpm-format-layout-only-pre-lock-no-write","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-export-only","ui-typed-typescript-export-and-restricted-scalar-source-only-import","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-export-only","ui-typed-kotlin-text-export","ui-typed-csharp-text-export","ui-typed-swift-export-only","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused","ui-typed-typescript-source-only-import","ui-typed-project-morph-c-rust-go-export-verify","ui-typed-dependency-plan-audit-read-only","ui-real-local-option-result-vm42-nonexhaustive-refused","ui-pinned-go-source-project-import-vm42-no-clobber","ui-restricted-kotlin-source-only-import-vm42-no-metadata","ui-restricted-csharp-source-only-import-vm42-no-metadata",
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","ui-dpm-format-layout-only-pre-lock-no-write","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-export-only","ui-typed-typescript-export-and-restricted-scalar-source-only-import","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-export-only","ui-typed-kotlin-text-export","ui-typed-csharp-text-export","ui-typed-swift-text-export","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused","ui-typed-typescript-source-only-import","ui-typed-project-morph-c-rust-go-export-verify","ui-typed-dependency-plan-audit-read-only","ui-real-local-option-result-vm42-nonexhaustive-refused","ui-pinned-go-source-project-import-vm42-no-clobber","ui-restricted-kotlin-source-only-import-vm42-no-metadata","ui-restricted-csharp-source-only-import-vm42-no-metadata","ui-restricted-swift-source-only-import-vm42-no-metadata",
                           "ui-trinity-platform-unsupported" if variant.startswith("Windows") else "ui-trinity-native-vm-node-finite-tests"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name

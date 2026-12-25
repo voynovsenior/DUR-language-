@@ -74,3 +74,5 @@ Phase70: [bounded lexical blocks, Go source-project import, signed SLEB/ZigZag a
 Phase71: [safe optional dynamic local index, Kotlin source-only primitive import, HMAC-SHA256 and scoped L5 selected arithmetic](docs/GENESIS-PHASE71-EVIDENCE.md).
 
 Phase72: [bounded guarded dynamic range, C# source-only primitive import and strict HTTP/1.1 framing](docs/GENESIS-PHASE72-EVIDENCE.md).
+
+Phase73: [bounded direct scalar loans, explicit Swift import and pinned local read](docs/GENESIS-PHASE73-EVIDENCE.md). General lifetime/ABI, dependencies and GPU remain open.

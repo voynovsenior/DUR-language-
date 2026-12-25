@@ -71,3 +71,5 @@ Phase72 локально квалифицирован отдельно; CI ещ�
 | DUROS | Сохранена отдельная Linux-first ветка; работа отложена по прямому указанию пользователя до основного DUR. |
 
 [Phase70](GENESIS-PHASE70-EVIDENCE.md) · [Phase71](GENESIS-PHASE71-EVIDENCE.md) · [Phase72](GENESIS-PHASE72-EVIDENCE.md).
+
+**Phase73:** оригинальный анализ владения перед lowering ограниченных прямых скалярных ref/mut ref; строгий Swift source-only (десятый ограниченный импорт); native pinned storage verification; независимые checked shift/subtraction L5. Точные локальные 370 Rust тестов, 23 внешних, 366 Sentinel, 198 Studio, 21 packaging, 8 independent gates; не общая память/ABI и не Stable. [Доказательства](GENESIS-PHASE73-EVIDENCE.md).

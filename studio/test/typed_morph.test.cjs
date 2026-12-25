@@ -281,14 +281,15 @@ test('provisioned .NET10.0.405 Roslyn compiles actual preview offline and execut
   assert.equal(execFileSync(tool,[out],{encoding:'utf8',timeout:10000}),'fixture-ok\n');
 });
 
-test('actual Swift 6 typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+test('actual Swift 6 typed preview matches exact CLI; generated export refused by source-only import, metadata unavailable',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-swift-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:swift',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','swift'],{encoding:'utf8'}));
   assert.match(actual.stdout,/typed Swift export/);assert.match(actual.stdout,/public enum DurTrap/);assert.match(actual.stdout,/public func dur_fn_main\(\) throws -> Int64/);assert.match(actual.stdout,/Bool/);
   const refused=await core.morphPreview(genesis,'typed:swift','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  assert.throws(()=>core.importChoice('source','swift'));assert.throws(()=>core.importChoice('metadata','swift'));
+  assert.equal(core.importChoice('source','swift').extension,'swift');assert.throws(()=>core.importChoice('metadata','swift'));
+  const generatedRefusal=await core.importTyped(genesis,'source','swift',Buffer.from(actual.stdout));assert.equal(generatedRefusal.ok,false);assert.equal(generatedRefusal.stdout,'');
 });
 test('provisioned Swift 6.2.3 compiles actual preview and executes Int64/Bool wrappers and checked overflow',{skip:!genesis||!process.env.DUR_SWIFTC_PATH},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-swift-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

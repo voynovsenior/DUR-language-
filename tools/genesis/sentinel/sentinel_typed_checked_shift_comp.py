@@ -35,7 +35,7 @@ X64_CODES={k:bytes.fromhex(v) for k,v in {
  "shradd":"48 83 fe 3f 77 0d 48 89 c8 89 f1 48 d3 ff 48 01 d7 71 06 b8 01 00 00 00 c3 48 89 38 31 c0 c3",
 }.items()}
 
-def parse(ir,selected,target):
+def parse(ir,selected,target,kinds_table=KINDS,arm_codes=ARM_CODES,x64_codes=X64_CODES):
     require(target in PROFILES,"unsupported machine target")
     require(type(ir) is bytes and 0<len(ir)<=sentinel.MAX_IR and ir.endswith(b"\n"),"invalid IR wire")
     require(type(selected) is str and sentinel.ir5_name_ok(selected,True) and selected!="main","select shift composition")
@@ -57,9 +57,9 @@ def parse(ir,selected,target):
             require(len(params)==3 and all(len(p)==2 and p[1]=="i64" and sentinel.ir5_name_ok(p[0],False) for p in pairs)
                     and len({p[0] for p in pairs})==3,"invalid signed parameters")
             require(len(rows)>=i+7 and rows[i:i+2]==["arg 0","arg 1"] and rows[i+3]=="arg 2" and rows[i+5:i+7]==["ret","end"],"unsupported composition IR")
-            kind=next((k for k,p in KINDS.items() if p==(rows[i+2],rows[i+4])),None)
+            kind=next((k for k,p in kinds_table.items() if p==(rows[i+2],rows[i+4])),None)
             require(kind is not None,"unsupported ordered shift/add")
-            code=(ARM_CODES if target==ARM else X64_CODES)[kind];kinds[name]=kind;i+=7
+            code=(arm_codes if target==ARM else x64_codes)[kind];kinds[name]=kind;i+=7
         entries[name]=(kind,code,[int(start),int(end)])
     require("main" in entries and selected in kinds,"missing selected function or main")
     return entries,kinds
@@ -75,9 +75,9 @@ def decode(actual,target):
     if target==ARM:
         for i,(w,) in enumerate(struct.iter_unpack("<I",actual)):
             pc=4*i;nxt=pc+4;rd,rn,rm=w&31,(w>>5)&31,(w>>16)&31
-            if w&0xffe0fc00==0xab000000:
-                require(rd==8 and rn in (0,8) and rm in (1,2),"invalid ADD operands")
-                op=("add",rd,rn,rm)
+            if rd!=31 and w&0xffe0fc00 in (0xab000000,0xeb000000):
+                require(rd==8 and rn in (0,8) and rm in (1,2),"invalid ADD/SUB operands")
+                op=("add" if w&0xffe0fc00==0xab000000 else "sub",rd,rn,rm)
             elif w&0xffc0001f==0xf100001f:
                 imm=(w>>10)&0xfff;require(imm in (63,64) and rn in (1,2),"invalid count comparison")
                 op=("countcmp",rn,imm)
@@ -109,8 +109,8 @@ def decode(actual,target):
                 op=("countcmp",actual[pc+2]&7,63);pc+=4
             elif actual[pc] in (0x70,0x71,0x74,0x75,0x76,0x77):
                 require(pc+2<=len(actual),"truncated x86 branch");op=("branch",actual[pc],pc+2+sx(actual[pc+1],8));pc+=2
-            elif raw in (b"\x48\x01\xf7",b"\x48\x01\xd6",b"\x48\x01\xd7"):
-                rd=raw[2]&7;op=("add",rd,rd,(raw[2]>>3)&7);pc+=3
+            elif raw[:2] in (b"\x48\x01",b"\x48\x29") and len(raw)==3 and raw[2] in (0xf7,0xd6,0xd7):
+                rd=raw[2]&7;op=("add" if raw[1]==1 else "sub",rd,rd,(raw[2]>>3)&7);pc+=3
             elif actual[pc:pc+2] in (b"\x48\x89",b"\x49\x89"):
                 require(len(raw)==3,"truncated move/store")
                 mod=raw[2]>>6;rs=(raw[2]>>3)&7;rd=(raw[2]&7)+(8 if raw[0]==0x49 else 0)
@@ -146,7 +146,7 @@ def machine_paths(actual,target):
         def reg(n):
             require(n in regs and type(regs[n]) is tuple,"uninitialized symbolic register");return regs[n]
         def scalar(v):
-            require(v!=P and v[0] in ("arg","add","shl","shr"),"not a scalar expression");return v
+            require(v!=P and v[0] in ("arg","add","sub","shl","shr"),"not a scalar expression");return v
         if kind=="move":
             new[op[1]]=reg(op[2]);walk(nxt,new,flag,guards,arith,status,stores,active)
         elif kind=="move32":
@@ -167,9 +167,9 @@ def machine_paths(actual,target):
             lhs,rhs=reg(op[1]),reg(op[2])
             require(lhs[0]=="roundtrip" and lhs[1][1]==rhs,"reverse-shift overflow compare does not match original input")
             walk(nxt,regs,("shift-overflow",lhs[1]),guards,arith,status,stores,active)
-        elif kind=="add":
-            _,rd,rn,rm=op;expr=("add",scalar(reg(rn)),scalar(reg(rm)));new[rd]=expr
-            walk(nxt,new,("add-overflow",expr),guards,arith+(expr,),status,stores,active)
+        elif kind in ("add","sub"):
+            _,rd,rn,rm=op;expr=(kind,scalar(reg(rn)),scalar(reg(rm)));new[rd]=expr
+            walk(nxt,new,("arith-overflow",expr),guards,arith+(expr,),status,stores,active)
         elif kind=="branch":
             cc,dst=op[1:];require(flag is not None,"branch without correct flags")
             if flag[0]=="count":
@@ -178,8 +178,8 @@ def machine_paths(actual,target):
                     pol=cc in (8,2)
                 else:require(flag[2]==63 and cc in (0x76,0x77),"invalid count branch");pol=cc==0x77
                 pred=("invalid",flag[1])
-            elif flag[0]=="add-overflow":
-                require(cc in ((6,7) if target==ARM else (0x70,0x71)),"invalid ADD overflow branch")
+            elif flag[0]=="arith-overflow":
+                require(cc in ((6,7) if target==ARM else (0x70,0x71)),"invalid ADD/SUB overflow branch")
                 pred=("overflow",flag[1]);pol=cc in (6,0x70)
             else:
                 require(flag[0]=="shift-overflow" and cc in ((0,1) if target==ARM else (0x74,0x75)),"invalid reverse-shift overflow branch")
@@ -198,29 +198,29 @@ def machine_paths(actual,target):
     walk(0,initial,None,(),(),None,(),());require(visited==set(ins),"unaccounted machine instructions")
     return paths
 
-def expected_paths(kind):
-    first,second=KINDS[kind];paths=set()
+def expected_paths(kind,kinds_table=KINDS):
+    first,second=kinds_table[kind];paths=set()
     def evaluate(op,l,r,guards,arith):
         if op in ("shl","shr"):
             pred=("invalid",r);paths.add((guards+((pred,True),),arith,1,()));guards+=((pred,False),)
         expr=(op,l,r);arith+=(expr,)
-        if op in ("shl","add"):
+        if op in ("shl","add","sub"):
             pred=("overflow",expr);paths.add((guards+((pred,True),),arith,1,()));guards+=((pred,False),)
         return expr,guards,arith
     v,g,a=evaluate(first,A,B,(),())
     v,g,a=evaluate(second,v,C,g,a);paths.add((g,a,0,(v,)))
     return paths
 
-def check(ir,obj,name,target):
-    report={"profile":PROFILES.get(target,"unsupported"),"target":target,"scope":SCOPE,"symbol":("_dur8_" if target==ARM else "dur8_")+str(name),"status":"UNVERIFIED"}
+def check(ir,obj,name,target,kinds_table=KINDS,arm_codes=ARM_CODES,x64_codes=X64_CODES,profiles=PROFILES,scope=SCOPE):
+    report={"profile":profiles.get(target,"unsupported"),"target":target,"scope":scope,"symbol":("_dur8_" if target==ARM else "dur8_")+str(name),"status":"UNVERIFIED"}
     offset=None
     try:
         require(type(obj) is bytes and len(obj)<=sentinel.MAX_OBJECT,"invalid object")
-        entries,kinds=parse(ir,name,target);kind=kinds[name];_,code,span=entries[name]
+        entries,kinds=parse(ir,name,target,kinds_table,arm_codes,x64_codes);kind=kinds[name];_,code,span=entries[name]
         report.update(ir_sha256=hashlib.sha256(ir).hexdigest(),object_sha256=hashlib.sha256(obj).hexdigest())
         if target==ARM:actual,offset=macho.selected_bytes(obj,entries,name);size=arm.verify(actual,code)
         else:actual,offset=elf.function_bytes(obj,entries,name);size=elf.verify(actual,code)
-        paths=machine_paths(actual,target);require(paths==expected_paths(kind),"decoded machine/source ordered shift paths differ")
+        paths=machine_paths(actual,target);require(paths==expected_paths(kind,kinds_table),"decoded machine/source ordered shift paths differ")
         report.update(status="VERIFIED_LEAF",proof_kind="checked-"+kind,source_span=span,object_offset=offset,checked_bytes=size,
                       symbolic_path_count=len(paths),failure_path_count=len(paths)-1,success_path_count=1,
                       trap_status=1,trap_store_count=0,original_abi_pointer_provenance=True)

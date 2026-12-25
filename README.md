@@ -218,3 +218,5 @@ Phase70: [lexical blocks, pinned Go source-project import, native signed varint 
 Phase71: [checked array_get, bounded Kotlin source import, native HMAC-SHA256 and selected conditional machine validation](docs/GENESIS-PHASE71-EVIDENCE.md).
 
 Phase72: [guard-proved finite dynamic range, bounded C# source-only import and native HTTP frame parser](docs/GENESIS-PHASE72-EVIDENCE.md). [Measured Phase71 checked kernel benchmarks](docs/benchmarks/GENESIS-PHASE71-CHECKED-PAIR-LINUX-X64.md).
+
+Phase73: [checked direct local scalar loans, restricted Swift source import and pinned storage reads](docs/GENESIS-PHASE73-EVIDENCE.md). Experimental; not full lifetimes or arbitrary source migration.

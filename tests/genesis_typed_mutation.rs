@@ -107,6 +107,12 @@ fn refuse_joins_loops_aliasing_aggregate_mutation_and_bad_types() {
         run("int main(){mut int x=1;{mut int y=2;y=42;x=y;}return x;}"),
         vm::Outcome::Value(vm::Value::Int(42))
     );
+    // Phase73 admits a direct, original-checker-validated exclusive loan.
+    // The conflict below is still rejected, rather than broadly disabling alias checks.
+    assert_eq!(
+        run("int main(){mut int x=1;mut ref int p=mut ref x;*p=42;return x;}"),
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
     for s in [
         "int main(){int x=1;x=2;return x;}",
         "int main(){mut int x=1;x=true;return x;}",
@@ -120,7 +126,7 @@ fn refuse_joins_loops_aliasing_aggregate_mutation_and_bad_types() {
         "int main(){mut int x=1;int[1] a=[42];x=a[0];return x;}",
         "struct R{int a;} int main(){mut int x=1;R r=R{a:42};x=r.a;return x;}",
         "T id<T>(T a){return a;} int main(){mut int x=1;x=id::<int>(42);return x;}",
-        "int main(){mut int x=1;mut ref int p=mut ref x;*p=42;return x;}",
+        "int main(){mut int x=1;mut ref int p=mut ref x;x=42;return *p;}",
         "int main(){mut int x=1;if(true){return x;}else{x=42;return x;}}",
         "int main(){mut bool x=false;x=true&&false;if(x){return 1;}else{return 42;}}",
     ] {

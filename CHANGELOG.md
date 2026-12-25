@@ -4,6 +4,16 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase73 (locally qualified checkpoint)
+
+- Core: direct local shared/exclusive scalar loans, checked before erasure by original ownership analysis.
+- Morph: bounded Swift source-only import and actual Swift native differential tests.
+- SDK: read-only local file verification against caller-pinned SHA-256, with real special-file refusal controls.
+- Studio: Swift source-only import, without automatic execution or metadata recovery.
+- Scoped checked shift/subtraction machine validation; exact 366 Sentinel, 370 Rust and 198 Studio tests passed. Native platform CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE73-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase72 (locally qualified checkpoint)
 
 - Core: checked finite guarded dynamic range with explicit user fallback.

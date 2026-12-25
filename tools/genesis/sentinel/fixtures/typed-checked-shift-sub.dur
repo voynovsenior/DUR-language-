@@ -1,0 +1,5 @@
+int subshl(int a,int b,int c){return (a-b)<<c;}
+int subshr(int a,int b,int c){return (a-b)>>c;}
+int shlsub(int a,int b,int c){return (a<<b)-c;}
+int shrsub(int a,int b,int c){return (a>>b)-c;}
+int main(){return 0;}

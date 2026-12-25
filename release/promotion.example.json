@@ -1,0 +1,23 @@
+{
+  "phase": 54,
+  "target_sha": "REPLACE_WITH_EXACT_QUALIFIED_COMMIT_SHA",
+  "gates": {
+    "frontend.yml": 0,
+    "genesis-phase54.yml": 0,
+    "genesis-studio-preview.yml": 0,
+    "genesis-cli-installer.yml": 0,
+    "2.1.5-provider-aarch64.yml": 0,
+    "2.1.5-provider-macos-arm64.yml": 0,
+    "2.1.5-provider-macos-x64.yml": 0,
+    "2.1.5-provider-msvc-x64.yml": 0,
+    "2.1.5-provider-native-arm64.yml": 0
+  },
+  "artifacts": {
+    "genesis-cli-installer-preview-macOS-arm64": 0,
+    "genesis-cli-installer-preview-Windows-x64": 0,
+    "genesis-studio-preview-macOS-arm64": 0,
+    "genesis-studio-preview-Windows-x64": 0,
+    "genesis-studio-installer-preview-macOS-arm64": 0,
+    "genesis-studio-installer-preview-Windows-x64": 0
+  }
+}

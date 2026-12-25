@@ -1,0 +1,23 @@
+{
+  "phase": 50,
+  "target_sha": "3d311a4a0f1c49cbdebc79c92237c0f88e052e19",
+  "gates": {
+    "frontend.yml": 51768634975,
+    "genesis-phase50.yml": 51768635051,
+    "genesis-studio-preview.yml": 51768634954,
+    "genesis-cli-installer.yml": 51768636027,
+    "2.1.5-provider-aarch64.yml": 51768634968,
+    "2.1.5-provider-macos-arm64.yml": 51768635037,
+    "2.1.5-provider-macos-x64.yml": 51768634980,
+    "2.1.5-provider-msvc-x64.yml": 51768635557,
+    "2.1.5-provider-native-arm64.yml": 51768634961
+  },
+  "artifacts": {
+    "genesis-cli-installer-preview-macOS-arm64": 17843169835,
+    "genesis-cli-installer-preview-Windows-x64": 17842470011,
+    "genesis-studio-preview-macOS-arm64": 17842765581,
+    "genesis-studio-preview-Windows-x64": 17841882182,
+    "genesis-studio-installer-preview-macOS-arm64": 17842955827,
+    "genesis-studio-installer-preview-Windows-x64": 17841328911
+  }
+}

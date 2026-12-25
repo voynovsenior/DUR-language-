@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -41,6 +41,8 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
     assert.equal(path.basename(a[1]),'buffer.dur');assert.equal(path.basename(b[2]),'buffer.dur');
     assert.equal(a.length,4);assert.equal(b.length,5);
   }
+  const js=await core.morphPreview(fixture,'typed:javascript',typedSource);
+  const a=JSON.parse(js.stdout);assert.deepEqual([a[0],a[1],...a.slice(3)],['typed','convert','--to','javascript']);assert.equal(path.basename(a[2]),'buffer.dur');
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -73,4 +75,20 @@ test('actual typed refusal does not auto-fallback, legacy remains intact',
     const repaired=await core.morphPreview(genesis,'typed:'+lang,typedSource);
     assert.equal(repaired.ok,true,repaired.stderr);
   }
+});
+
+test('actual typed JavaScript export equals CLI and Node checked BigInt execution; no JS import', {skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-js-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur'),output=path.join(dir,'output.mjs');
+  const actual=await core.morphPreview(genesis,'typed:javascript',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  await fs.writeFile(source,typedSource);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','javascript'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/export function dur_fn_main\(\)/);assert.match(actual.stdout,/BigInt/);
+  await fs.writeFile(output,actual.stdout);assert.equal(execFileSync(process.execPath,[output],{encoding:'utf8'}),'42\n');
+  const overflow=await core.morphPreview(genesis,'typed:javascript','int main(){return 9223372036854775807+1;}');
+  assert.equal(overflow.ok,true,overflow.stderr);await fs.writeFile(output,overflow.stdout);
+  const trap=require('node:child_process').spawnSync(process.execPath,[output],{encoding:'utf8'});
+  assert.equal(trap.status,1);assert.equal(trap.stdout,'');assert.equal(trap.stderr,'DUR: arithmetic trap\n');
+  const invalid=await core.morphPreview(genesis,'typed:javascript','int main(){return unknown;}');assert.equal(invalid.ok,false);assert.equal(invalid.stdout,'');
+  assert.throws(()=>core.importChoice('source','javascript'));assert.throws(()=>core.importChoice('metadata','javascript'));
 });

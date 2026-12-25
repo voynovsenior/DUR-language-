@@ -1,0 +1,23 @@
+{
+  "candidate_sha256": "84717e675813b471f8db0e99c08f37167bb679cb9ffa20da5337e28907863d97",
+  "dur_sha256": "d521212b917591473ef5b98b30cc764fa08d92efd3ef254d9593ac56654a4f35",
+  "reference_sha256": "02c521b5d79809cf88af548d545b41ed6126755489b2dc903d7e4fe521ea5267",
+  "node_version": "v24.24.0",
+  "counts": {
+    "capabilities_exact_except_new_export": 1,
+    "prior_wire_exact": 18,
+    "prior_exports_exact": 72,
+    "deterministic_same_export": 16,
+    "boundary_refusals": 20,
+    "original_node": 761,
+    "original_vm": 3044,
+    "no_write_import_refusal": 8,
+    "no_clobber": 2,
+    "old_target_refused": 2,
+    "mutant_node": 761,
+    "expected_changes": 315,
+    "mutant_vm": 3044
+  },
+  "proof": false,
+  "unexpected": 0
+}

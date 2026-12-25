@@ -1,0 +1,26 @@
+{
+  "cases": 3342,
+  "compiler_sha256": "a270b50098b7cd4e51ec649b5f10d6030483fb25865d6badedc3f31ed2de2c5c",
+  "counts": {
+    "ERR 100": 8,
+    "ERR 101": 5,
+    "ERR 102": 5,
+    "ERR 11": 1112,
+    "i64": 553,
+    "int8_clamp": 553,
+    "relu_i64": 553,
+    "relu_int8_clamp": 553
+  },
+  "direct_api_and_authority_checks": 3,
+  "native_sha256": "0453190370744c8de20a8eb689948fb4185a2a53d25b5edae533f634741f7492",
+  "output_scalars": 12776,
+  "passed": true,
+  "profile": "native-dur-next-qint8-bias-activation",
+  "source_sha256": {
+    "quantized_bias.dur": "5798bbb19dbd30e39cf8a5282e3965695b856116e86b12fe054a6322d203bb85",
+    "quantized_bias_checks.dur": "9668497803d1d96e820f1e0540cac4219355695334e9b97de7e50b510d87ae92",
+    "quantized_bias_demo.dur": "7ea2c19e12fb60f98be4918c12ca859b1acb32dea485d4588da713ef343a3848",
+    "quantized_matvec.dur": "09352131139c3bf1e3a3147a280f95aad0deb84405bea460b513ab28276bb56c",
+    "tensor.dur": "3a54fe76c38eda0f5f54e0e026046f4997f6c54e374b492290719857117963ad"
+  }
+}

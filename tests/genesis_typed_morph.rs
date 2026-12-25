@@ -52,7 +52,10 @@ fn typed_exports_and_refusal() {
             assert!(rendered.contains(marker));
             assert!(rendered.contains("DUR: arithmetic trap"));
         }
-        assert!(emit(&module, "javascript").is_err());
+        let js = emit(&module, "javascript").unwrap();
+        assert_eq!(js, emit(&module, "js").unwrap());
+        assert!(js.contains("export function dur_fn_main()"));
+        assert!(emit(&module, "kotlin").is_err());
     }
     let module =
         lower("bool f(bool x){return x;} int main(){if(f(true)){return 42;}else{return 0;}}")
@@ -67,7 +70,7 @@ fn typed_exports_and_refusal() {
     }
     let mut invalid = module;
     invalid.functions[0].ops = vec![Op::Const(1), Op::Ret];
-    for target in ["c", "rust", "python", "go"] {
+    for target in ["c", "rust", "python", "go", "javascript"] {
         assert!(emit(&invalid, target).is_err());
     }
 }

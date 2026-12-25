@@ -9,6 +9,7 @@ enum Target {
     Rust,
     Python,
     Go,
+    Javascript,
 }
 impl Target {
     fn ty(self, t: ScalarType) -> &'static str {
@@ -18,6 +19,7 @@ impl Target {
             (Self::Rust, ScalarType::Int) => "i64",
             (Self::Go, ScalarType::Int) => "int64",
             (Self::Python, ScalarType::Int) => "int",
+            (Self::Javascript, ScalarType::Int) => "bigint",
             (_, ScalarType::Bool) => "bool",
         }
     }
@@ -30,6 +32,7 @@ impl Target {
             Self::Rust => format!("{n}i64"),
             Self::Go => format!("int64({n})"),
             Self::Python => n.to_string(),
+            Self::Javascript => format!("{n}n"),
         }
     }
     fn boolean(self, b: bool) -> &'static str {
@@ -46,6 +49,7 @@ impl Target {
             Self::Rust => format!("let {name}: {} = {expr};", self.ty(ty)),
             Self::Python => format!("{name} = {expr}"),
             Self::Go => format!("var {name} {} = {expr}; _ = {name}", self.ty(ty)),
+            Self::Javascript => format!("const {name} = {expr};"),
         }
     }
     fn signature(self, f: &super::genesis_typed::Function) -> String {
@@ -58,6 +62,7 @@ impl Target {
                 match self {
                     Self::C => format!("{} {p}", self.ty(*t)),
                     Self::Go => format!("{p} {}", self.ty(*t)),
+                    Self::Javascript => p,
                     _ => format!("{p}: {}", self.ty(*t)),
                 }
             })
@@ -72,6 +77,7 @@ impl Target {
             Self::Rust => format!("fn {name}({args}) -> {ret}"),
             Self::Python => format!("def {name}({args}) -> {ret}"),
             Self::Go => format!("func {name}({args}) {ret}"),
+            Self::Javascript => format!("export function {name}({args})"),
         }
     }
 }
@@ -224,6 +230,55 @@ const GO_TAKE: &str = r#"
 func durTake(v int64, ok bool) int64 { if !ok { fmt.Fprintln(os.Stderr, "DUR: arithmetic trap"); os.Exit(1) }; return v }
 "#;
 
+// Node ESM is both an importable module and a standalone entrypoint.
+// BigInt, never JS Number, holds every DUR i64, including input and output.
+const JS_HELPERS: &str = r#"// DUR Genesis typed scalar export: checked BigInt i64 and bool (Node ESM).
+import process from 'node:process';
+import { pathToFileURL } from 'node:url';
+const durMin = -9223372036854775808n;
+const durMax = 9223372036854775807n;
+export class DurTrap extends RangeError {
+    constructor(kind) {
+        super('DUR: arithmetic trap');
+        this.name = 'DurTrap';
+        this.kind = kind;
+    }
+}
+function durChecked(value) {
+    if (value < durMin || value > durMax) throw new DurTrap('overflow');
+    return value;
+}
+function durIntArg(value) {
+    if (typeof value !== 'bigint') throw new TypeError('DUR: exact bigint required');
+    if (value < durMin || value > durMax) throw new RangeError('DUR: bigint argument outside i64');
+}
+function durBoolArg(value) {
+    if (typeof value !== 'boolean') throw new TypeError('DUR: exact bool required');
+}
+function durDivCheck(a, b) {
+    if (b === 0n) throw new DurTrap('division_by_zero');
+    if (a === durMin && b === -1n) throw new DurTrap('overflow');
+}
+function durDiv(a, b) { durDivCheck(a,b); return a / b; }
+function durRem(a, b) { durDivCheck(a,b); return a % b; }
+function durShiftCheck(b) {
+    if (b < 0n || b > 63n) throw new DurTrap('invalid_shift');
+}
+function durShl(a, b) { durShiftCheck(b); return durChecked(a << b); }
+function durShr(a, b) { durShiftCheck(b); return a >> b; }
+"#;
+const JS_ENTRY: &str = r#"
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    try {
+        console.log(dur_fn_main().toString());
+    } catch (error) {
+        if (!(error instanceof DurTrap)) throw error;
+        console.error('DUR: arithmetic trap');
+        process.exitCode = 1;
+    }
+}
+"#;
+
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     module.validate()?;
     let t = match target {
@@ -231,6 +286,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         "rust" => Target::Rust,
         "python" => Target::Python,
         "go" => Target::Go,
+        "javascript" | "js" => Target::Javascript,
         _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
     };
     let mut out = match t {
@@ -238,6 +294,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Rust => RUST_HELPERS.to_owned(),
         Target::Python => PY_HELPERS.to_owned(),
         Target::Go => format!("{GO_HELPERS}{GO_TAKE}"),
+        Target::Javascript => JS_HELPERS.to_owned(),
     };
     if t == Target::C {
         for f in &module.functions {
@@ -255,6 +312,9 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         let mut stack = Vec::<(String, ScalarType)>::new();
         let mut locals = std::collections::BTreeMap::<usize, ScalarType>::new();
         let mut layout = BranchLayout::default();
+        if t == Target::Javascript {
+            writeln!(out,"    if (arguments.length !== {}) throw new TypeError('DUR: wrong argument count');",f.params.len()).unwrap();
+        }
         for (p, ty) in &f.params {
             let p = ident("dur_arg_", p);
             match t {
@@ -266,6 +326,16 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         "dur_checked"
                     } else {
                         "dur_bool"
+                    }
+                )
+                .unwrap(),
+                Target::Javascript => writeln!(
+                    out,
+                    "    {}({p});",
+                    if *ty == ScalarType::Int {
+                        "durIntArg"
+                    } else {
+                        "durBoolArg"
                     }
                 )
                 .unwrap(),
@@ -332,7 +402,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         out,
                         "{indent}{}",
                         match t {
-                            Target::C => format!("if ({v}) {{"),
+                            Target::C | Target::Javascript => format!("if ({v}) {{"),
                             Target::Python => format!("if {v}:"),
                             _ => format!("if {v} {{"),
                         }
@@ -346,7 +416,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     writeln!(
                         out,
                         "{indent}return {v}{}",
-                        if matches!(t, Target::C | Target::Rust) {
+                        if matches!(t, Target::C | Target::Rust | Target::Javascript) {
                             ";"
                         } else {
                             ""
@@ -369,7 +439,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             Target::C => format!("dur_from_bits(~(uint64_t)({v}))"),
                             Target::Rust => format!("!({v})"),
                             Target::Go => format!("^({v})"),
-                            Target::Python => format!("~({v})"),
+                            Target::Python | Target::Javascript => format!("~({v})"),
                         },
                         ScalarType::Int,
                     )
@@ -408,6 +478,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         Op::BitAnd => "&",
                         Op::BitOr => "|",
                         Op::BitXor => "^",
+                        Op::Eq if t == Target::Javascript => "===",
+                        Op::Ne if t == Target::Javascript => "!==",
                         Op::Eq => "==",
                         Op::Ne => "!=",
                         Op::Lt => "<",
@@ -451,6 +523,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Rust=>"\nfn main() { println!(\"{}\", dur_fn_main()); }\n",
         Target::Go=>"\nfunc main() { fmt.Println(dur_fn_main()) }\n",
         Target::Python=>"\nif __name__ == '__main__':\n    import sys\n    try:\n        print(dur_fn_main())\n    except DurTrap:\n        print('DUR: arithmetic trap', file=sys.stderr)\n        sys.exit(1)\n",
+        Target::Javascript=>JS_ENTRY,
     });
     Ok(out)
 }
@@ -480,6 +553,22 @@ fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
                 format!("dur_take(({a}).checked_{name}({}))", b.unwrap_or(""))
             }
         }
+        Target::Javascript => match name {
+            "neg" => format!("durChecked(-({a}))"),
+            "add" | "sub" | "mul" => {
+                let sym = match name {
+                    "add" => "+",
+                    "sub" => "-",
+                    _ => "*",
+                };
+                format!("durChecked(({a}) {sym} ({}))", b.unwrap())
+            }
+            "div" => format!("durDiv({args})"),
+            "rem" => format!("durRem({args})"),
+            "shl" => format!("durShl({args})"),
+            "shr" => format!("durShr({args})"),
+            _ => unreachable!("typed arithmetic name"),
+        },
         Target::Python => match name {
             "neg" => format!("dur_checked(-({a}))"),
             "add" | "sub" | "mul" => {

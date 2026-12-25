@@ -1556,6 +1556,17 @@ app.whenReady().then(async()=>{
           await expect('typedgate','bool','fn ');
           target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
           await expect('typedgate','bool','def ');
+          if(document.querySelector('#morphJsOption').disabled)throw Error('Typed JavaScript unavailable');
+          target.value='javascript';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('export function dur_fn_main()','BigInt','DurTrap','typedgate');
+          editor.value='int main(){return unknown;}';editor.dispatchEvent(new Event('input',{bubbles:true}));
+          for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
+          if(status.className!=='error'||code.textContent)throw Error('JavaScript invalid source exposed stale output');
+          editor.value='bool typedgate(bool b){return !b;} int main(){if(typedgate(false)){return 42;}else{return 0;}}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('export function dur_fn_main()','DurTrap');
+          profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(!document.querySelector('#morphJsOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy JS not explicitly refused');
+          target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
           profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
           for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
           if(status.className!=='error'||code.textContent)throw Error('Legacy profile silently admitted typed source');
@@ -1687,7 +1698,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-registry-inventory' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-javascript-morph' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

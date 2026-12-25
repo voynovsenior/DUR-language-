@@ -1,0 +1,34 @@
+module quantized_bias;
+import tensor;
+import quantized_matvec;
+
+// Bias is a signed i64 per row, in raw accumulator units.
+// First check raw dot+bias, then multiply by numerator with checked i64 semantics.
+// Division by positive denominator truncates toward zero. ReLU is explicit.
+pub pure Result<IntVec,int> biased_i64(Bytes weights,int rows,int cols,Bytes activation,IntVec bias,int numerator,int denominator,bool relu) {
+    if(numerator<0 || denominator<=0) { return Result<IntVec,int>::Err(101); }
+    IntVec dots=quantized_matvec.raw(weights,rows,cols,activation)?;
+    if(vec_len(bias)!=rows) { return Result<IntVec,int>::Err(100); }
+    mut IntVec result=vec_new();
+    for(int row in 0..rows) {
+        int biased=tensor.checked_add(vec_get(dots,row),vec_get(bias,row))?;
+        int product=tensor.checked_multiply(biased,numerator)?;
+        mut int value=product/denominator;
+        if(relu && value<0) { value=0; }
+        result=vec_push(result,value);
+    }
+    return Result<IntVec,int>::Ok(result);
+}
+// Signed int8 output only via this explicit entry point. Clamp after all checked
+// arithmetic; encode two's-complement low byte. Error yields no partial vector.
+pub pure Result<Bytes,int> biased_int8(Bytes weights,int rows,int cols,Bytes activation,IntVec bias,int numerator,int denominator,bool relu) {
+    IntVec values=biased_i64(weights,rows,cols,activation,bias,numerator,denominator,relu)?;
+    mut Bytes output=bytes_from_hex("");
+    for(int row in 0..rows) {
+        mut int v=vec_get(values,row);
+        if(v< -128) { v= -128; }
+        if(v>127) { v=127; }
+        output=bytes_concat(output,bytes_slice(i64_to_le(v),0,1));
+    }
+    return Result<Bytes,int>::Ok(output);
+}

@@ -1,0 +1,28 @@
+int add(int a,int b){return a+b;}
+int sub(int a,int b){return a-b;}
+int mul(int a,int b){return a*b;}
+int divi(int a,int b){return a/b;}
+int remi(int a,int b){return a%b;}
+int band(int a,int b){return a&b;}
+int bor(int a,int b){return a|b;}
+int bxor(int a,int b){return a^b;}
+int bnot(int a){return ~a;}
+int shl(int a,int b){return a<<b;}
+int shr(int a,int b){return a>>b;}
+int neg(int a){return -a;}
+bool eq(int a,int b){return a==b;}
+bool ne(int a,int b){return a!=b;}
+bool lt(int a,int b){return a<b;}
+bool le(int a,int b){return a<=b;}
+bool gt(int a,int b){return a>b;}
+bool ge(int a,int b){return a>=b;}
+bool beq(bool a,bool b){return a==b;}
+bool bne(bool a,bool b){return a!=b;}
+bool bnotbool(bool a){return !a;}
+bool lazyand(bool flag,int d){return flag && 1/d>0;}
+bool lazyor(bool flag,int d){return flag || 1/d>0;}
+int pick(bool flag,int a,int b){if(flag){return add(a,b);}else{return divi(a,b);}}
+int eager(int a,int b){return pick(true,add(a,1),divi(1,b));}
+int unused(int a){int ignored=a+1;return 42;}
+int mixed(bool flag,int seed){mut int x=seed;for(int i in -1..2){x^=i;}if(flag){x^=13;}else{x&=-9;}for(int j in 1..3){x^=j;}return x;}
+int main(){return add(20,22);}

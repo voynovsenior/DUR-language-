@@ -1,0 +1,17 @@
+{
+  "candidate_sha256": "84717e675813b471f8db0e99c08f37167bb679cb9ffa20da5337e28907863d97",
+  "baseline_sha256": "02c521b5d79809cf88af548d545b41ed6126755489b2dc903d7e4fe521ea5267",
+  "node_version": "v24.24.0",
+  "vectors_per_variant": 2865,
+  "native_node_observations": 5730,
+  "vm_observations": 5730,
+  "legacy_exact_wire": 18,
+  "legacy_exact_exports": 72,
+  "negative_import_refusals": 4,
+  "trap_kinds": {
+    "overflow": 428,
+    "division_by_zero": 90,
+    "invalid_shift": 404
+  },
+  "intended_mutations": 90
+}

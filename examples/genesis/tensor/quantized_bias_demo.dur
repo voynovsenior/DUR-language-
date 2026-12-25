@@ -1,0 +1,51 @@
+module quantized_bias_demo scoped;
+import quantized_bias;
+pure string render(IntVec data) {
+    mut string out=text_concat("I64 ",int_to_decimal_text(vec_len(data)));
+    for(int i in 0..vec_len(data)) { out=text_concat(text_concat(out,"\n"),int_to_decimal_text(vec_get(data,i))); }
+    return out;
+}
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<23 || length>1239) { return Result<string,int>::Err(102); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44514231"))) { return Result<string,int>::Err(102); }
+    int mode=bytes_get(data,4);
+    int rows=bytes_get(data,5);
+    int cols=bytes_get(data,6);
+    if(rows<1 || rows>16 || cols<1 || cols>64) { return Result<string,int>::Err(100); }
+    int a_start=23+rows*cols;
+    int b_start=a_start+cols;
+    if(length!=b_start+rows*8) { return Result<string,int>::Err(100); }
+    int numerator=i64_from_le(bytes_slice(data,7,15));
+    int denominator=i64_from_le(bytes_slice(data,15,23));
+    Bytes weights=bytes_slice(data,23,a_start);
+    Bytes activation=bytes_slice(data,a_start,b_start);
+    mut IntVec bias=vec_new();
+    for(int row in 0..rows) {
+        int start=b_start+row*8;
+        bias=vec_push(bias,i64_from_le(bytes_slice(data,start,start+8)));
+    }
+    if(mode==1 || mode==2) {
+        IntVec values=quantized_bias.biased_i64(weights,rows,cols,activation,bias,numerator,denominator,mode==2)?;
+        return Result<string,int>::Ok(render(values));
+    }
+    if(mode==3 || mode==4) {
+        Bytes values=quantized_bias.biased_int8(weights,rows,cols,activation,bias,numerator,denominator,mode==4)?;
+        return Result<string,int>::Ok(text_concat("I8 ",bytes_to_hex(values)));
+    }
+    return Result<string,int>::Err(102);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"quantized.dqb");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

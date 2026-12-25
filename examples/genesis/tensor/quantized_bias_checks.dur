@@ -1,0 +1,24 @@
+module quantized_bias_checks scoped;
+import quantized_bias;
+int main() {
+    Bytes w=bytes_from_hex("0101");
+    Bytes a=bytes_from_hex("01");
+    IntVec bias=vec_push(vec_push(vec_new(),-200),200);
+    match(quantized_bias.biased_int8(w,2,1,a,bias,1,1,false)) {
+        Result::Ok(value) => { if(!bytes_eq(value,bytes_from_hex("807f"))) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match(quantized_bias.biased_int8(w,2,1,a,bias,1,1,true)) {
+        Result::Ok(value) => { if(!bytes_eq(value,bytes_from_hex("007f"))) { return 2; } },
+        Result::Err(code) => { return code; }
+    }
+    match(quantized_bias.biased_i64(w,2,1,a,vec_new(),1,1,false)) {
+        Result::Ok(value) => { return 3; },
+        Result::Err(code) => { if(code!=100) { return 4; } }
+    }
+    match(quantized_bias.biased_int8(w,2,1,a,vec_push(bias,1),1,1,false)) {
+        Result::Ok(value) => { return 5; },
+        Result::Err(code) => { if(code!=100) { return 6; } }
+    }
+    return 42;
+}

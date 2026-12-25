@@ -51,6 +51,7 @@ const MORPH_TARGETS = new Map([
   ['python',{typed:false,lang:'python'}],['go',{typed:false,lang:'go'}],
   ['typed:c',{typed:true,lang:'c'}],['typed:rust',{typed:true,lang:'rust'}],
   ['typed:python',{typed:true,lang:'python'}],['typed:go',{typed:true,lang:'go'}],
+  ['typed:javascript',{typed:true,lang:'javascript'}],
 ]);
 async function morphPreview(binary, target, text) {
   validateText(text);

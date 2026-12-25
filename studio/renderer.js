@@ -104,7 +104,17 @@
         'Экспорт недоступен: '+String(value.stderr||'ошибка преобразования').slice(0,4096);
     }
   });
-  function refreshMorph(){if(morphOpen&&active)morphScheduler.refresh((morphProfile.value==='typed'?'typed:':'')+morphTarget.value,active.text);}
+  function refreshMorph(){
+    const typed=morphProfile.value==='typed';
+    $('#morphJsOption').disabled=!typed;
+    if(!morphOpen||!active)return;
+    if(!typed&&morphTarget.value==='javascript'){
+      morphScheduler.stop();morphCode.textContent='';morphStatus.className='error';
+      morphStatus.textContent='JavaScript доступен только в Typed IR8; выбери профиль или язык.';
+      return;
+    }
+    morphScheduler.refresh((typed?'typed:':'')+morphTarget.value,active.text);
+  }
   function setMorph(open){
     morphOpen=open;morphPanel.hidden=!open;
     $('#morphToggle').setAttribute('aria-expanded',String(open));

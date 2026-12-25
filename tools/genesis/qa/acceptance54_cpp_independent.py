@@ -73,7 +73,7 @@ BAD=[
  'dur_fn_blend(std::uint64_t{1},I64{2})','dur_fn_blend(I64{1})','dur_fn_blend(I64{1},I64{2},I64{3})',
  'dur_fn_blend({1},I64{2})','dur_fn_blend(Convertible{},I64{2})',
  'dur_fn_guarded(I64{1},I64{1},I64{2})','dur_fn_guarded(Convertible{},I64{1},I64{2})']
-def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False,allow_parallel_jobs_delta=False,allow_ts_import_delta=False,allow_task_flow_delta=False,allow_project_morph_delta=False):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False,allow_parallel_jobs_delta=False,allow_ts_import_delta=False,allow_task_flow_delta=False,allow_project_morph_delta=False,allow_async_source_delta=False,allow_project_morph_verify_delta=False,allow_scalar_match_delta=False):
     names=json.loads(previous)['export']
     if allow_generic_two_scalar_delta:
         old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
@@ -125,6 +125,21 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
         new=b'"project_manager":true,"project_morph":"pinned typed DURPROJECT2/3 flat declaration-unit C11/Rust export; checked artifact, editable target modules, provenance; no dependencies, execution or proof","project_inventory":true'
         assert previous.count(old)==1 and new not in previous and b'"project_morph"' not in previous
         previous=previous.replace(old,new,1)
+    if allow_async_source_delta:
+        old=b'"metadata_import":["c","rust","python","go"]'
+        new=b'"async_source":"bounded structured async flow source with typed named futures, explicit spawn and await dependencies; no general language async or detached tasks",'+old
+        assert previous.count(old)==1 and new not in previous and b'"async_source"' not in previous
+        previous=previous.replace(old,new,1)
+    if allow_project_morph_verify_delta:
+        old=b'"project_morph":"pinned typed DURPROJECT2/3 flat declaration-unit C11/Rust export; checked artifact, editable target modules, provenance; no dependencies, execution or proof",'
+        new=old+b'"project_morph_verify":"regenerate pinned typed C11/Rust project; exact directory membership and bytes including metadata; read-only, no execution or proof",'
+        assert previous.count(old)==1 and new not in previous and b'"project_morph_verify"' not in previous
+        previous=previous.replace(old,new,1)
+    if allow_scalar_match_delta:
+        old=b'"metadata_import":["c","rust","python","go"]'
+        new=b'"scalar_match":"existing exhaustive Bool match; bounded root terminal signed i64 literals with mandatory final default and single scrutinee evaluation",'+old
+        assert previous.count(old)==1 and new not in previous and b'"scalar_match"' not in previous
+        previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
     assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
     assert len(names)==len(set(names))
@@ -135,7 +150,7 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False,allow_parallel_jobs_delta=False,allow_ts_import_delta=False,allow_task_flow_delta=False,allow_project_morph_delta=False):
+def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False,allow_parallel_jobs_delta=False,allow_ts_import_delta=False,allow_task_flow_delta=False,allow_project_morph_delta=False,allow_async_source_delta=False,allow_project_morph_verify_delta=False,allow_scalar_match_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
     pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
@@ -148,11 +163,11 @@ def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False,new_export=N
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_cpp:
-            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta,allow_parallel_jobs_delta,allow_ts_import_delta,allow_task_flow_delta,allow_project_morph_delta)
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta,allow_parallel_jobs_delta,allow_ts_import_delta,allow_task_flow_delta,allow_project_morph_delta,allow_async_source_delta,allow_project_morph_verify_delta,allow_scalar_match_delta)
             assert 'cpp' in old_targets and typed(exe,'capabilities')==expected
         else:
             assert new_export is None
-            expected,old_targets=exact_capability_append(previous,'cpp',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta,allow_parallel_jobs_delta,allow_ts_import_delta,allow_task_flow_delta,allow_project_morph_delta)
+            expected,old_targets=exact_capability_append(previous,'cpp',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta,allow_parallel_jobs_delta,allow_ts_import_delta,allow_task_flow_delta,allow_project_morph_delta,allow_async_source_delta,allow_project_morph_verify_delta,allow_scalar_match_delta)
             assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -210,4 +225,4 @@ def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False,new_export=N
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','cxx','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-cpp',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');p.add_argument('--allow-static-trait-dispatch-delta',action='store_true');p.add_argument('--allow-java-import-delta',action='store_true');p.add_argument('--allow-two-trait-methods-delta',action='store_true');p.add_argument('--allow-parallel-jobs-delta',action='store_true');p.add_argument('--allow-ts-import-delta',action='store_true');p.add_argument('--allow-task-flow-delta',action='store_true');p.add_argument('--allow-project-morph-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cxx.resolve(),u.examples_dir.resolve(),u.reference_supports_cpp,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta,u.allow_static_trait_dispatch_delta,u.allow_java_import_delta,u.allow_two_trait_methods_delta,u.allow_parallel_jobs_delta,u.allow_ts_import_delta,u.allow_task_flow_delta,u.allow_project_morph_delta),indent=2)+'\n')
+    p.add_argument('--reference-supports-cpp',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');p.add_argument('--allow-static-trait-dispatch-delta',action='store_true');p.add_argument('--allow-java-import-delta',action='store_true');p.add_argument('--allow-two-trait-methods-delta',action='store_true');p.add_argument('--allow-parallel-jobs-delta',action='store_true');p.add_argument('--allow-ts-import-delta',action='store_true');p.add_argument('--allow-task-flow-delta',action='store_true');p.add_argument('--allow-project-morph-delta',action='store_true');p.add_argument('--allow-async-source-delta',action='store_true');p.add_argument('--allow-project-morph-verify-delta',action='store_true');p.add_argument('--allow-scalar-match-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cxx.resolve(),u.examples_dir.resolve(),u.reference_supports_cpp,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta,u.allow_static_trait_dispatch_delta,u.allow_java_import_delta,u.allow_two_trait_methods_delta,u.allow_parallel_jobs_delta,u.allow_ts_import_delta,u.allow_task_flow_delta,u.allow_project_morph_delta,u.allow_async_source_delta,u.allow_project_morph_verify_delta,u.allow_scalar_match_delta),indent=2)+'\n')

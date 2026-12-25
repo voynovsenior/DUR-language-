@@ -1,6 +1,10 @@
 // A real editable project with exact existing scalar emission, explicit
 // declaration-unit mapping, deterministic metadata and no execution.
-fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) -> R<String> {
+struct MorphArtifactSet {
+    files: Vec<(String, Vec<u8>)>,
+    report: String,
+}
+fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<MorphArtifactSet> {
     if !matches!(target, "c" | "rust") {
         return Err("Typed Morph project: only c and rust supported".into());
     }
@@ -226,6 +230,10 @@ fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) ->
         outputs.join(",")
     ) + "\n";
     files.push(("morph.json".into(), report.as_bytes().to_vec()));
+    Ok(MorphArtifactSet { files, report })
+}
+fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) -> R<String> {
+    let MorphArtifactSet { files, report } = typed_project_morph_artifacts(root, target, pin)?;
     // Never replace an existing target. Roll back only entries created here.
     fs::create_dir(output).map_err(|e| fs_err("create new Morph project", output, e))?;
     let mut created = Vec::new();
@@ -249,4 +257,60 @@ fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) ->
         created.push(name);
     }
     Ok(report)
+}
+
+/// Recompute the entire canonical target from independently pinned original
+/// source/build bytes. Do not trust target metadata or use it to choose paths.
+fn typed_project_verify_morph(root: &Path, target: &str, pin: &str, exported: &Path) -> R<String> {
+    let MorphArtifactSet { files, report } = typed_project_morph_artifacts(root, target, pin)?;
+    root_directory(exported)?;
+    let expected: std::collections::BTreeSet<&str> =
+        files.iter().map(|(name, _)| name.as_str()).collect();
+    if expected.len() != files.len() {
+        return Err("Typed Morph project: duplicate expected output basename".into());
+    }
+    let mut actual = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(exported).map_err(|e| fs_err("list Morph project", exported, e))? {
+        let entry = entry.map_err(|e| fs_err("read Morph member", exported, e))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "Typed Morph project: non-UTF8 target member")?;
+        if actual.len() >= expected.len()
+            || !expected.contains(name.as_str())
+            || !actual.insert(name)
+        {
+            return Err("Typed Morph project: unexpected target member; require exact unbuilt exported directory".into());
+        }
+    }
+    if actual.len() != expected.len() {
+        return Err("Typed Morph project: missing target member".into());
+    }
+    let mut total = 0usize;
+    let mut members = Vec::new();
+    for (name, bytes) in &files {
+        let observed = read_regular(&exported.join(name), bytes.len())?;
+        if observed != *bytes {
+            return Err(format!(
+                "Typed Morph project: target member {name} differs from regenerated pinned output"
+            ));
+        }
+        total = total
+            .checked_add(bytes.len())
+            .ok_or("Typed Morph project: verified size overflow")?;
+        members.push(format!(
+            r#"{{"file":"{name}","sha256":"{}","bytes":{}}}"#,
+            digest(bytes),
+            bytes.len()
+        ));
+    }
+    let export_report = report
+        .strip_suffix('\n')
+        .ok_or("Typed Morph project: invalid export report framing")?;
+    Ok(format!(
+        r#"{{"profile":"genesis-typed-project-morph-verified-v1","target":"{target}","lock_sha256":"{pin}","morph_manifest_sha256":"{}","verified":true,"exact_membership":true,"executed":false,"proof":false,"wrote_files":false,"scope":"regenerated exact target bytes; not authentication or semantic equivalence proof","file_count":{},"total_bytes":{total},"members":[{}],"export":{export_report}}}"#,
+        digest(report.as_bytes()),
+        members.len(),
+        members.join(",")
+    ) + "\n")
 }

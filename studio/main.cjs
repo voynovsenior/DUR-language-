@@ -394,8 +394,19 @@ handle('verifyProjectPinned',async (...args)=>{
   finally{testBusy=false;}
 });
 const registry=require('./registry_core.cjs');
-const {convertProject}=require('./project_morph_core.cjs');
-let smokeMorphParents=null;
+const {convertProject,verifyProjectMorph}=require('./project_morph_core.cjs');
+let smokeMorphParents=null,smokeMorphVerifySelections=null;
+handle('verifyMorphProject',async(...args)=>{
+  if(args.length!==3||args[0]!=='typed'||!['c','rust'].includes(args[1])||!validProjectPin(args[2],'1'))throw Error('Недопустимая проверка проекта.');
+  const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Совпадение не подтверждено.'});
+  const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
+  invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
+  const current=async()=>!dirty&&version===dirtyVersion&&epoch===inventoryEpoch&&await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  try{if(!await current())return fail();const picked=smokeMorphVerifySelections!==null?(smokeMorphVerifySelections.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title:'Неизменённая папка экспорта',properties:['openDirectory']});
+    if(picked.canceled)return fail('cancelled');if(picked.filePaths?.length!==1||!await current())return fail();
+    const exported=await registry.identity(await fs.realpath(picked.filePaths[0]),'root');return await verifyProjectMorph(genesisBin,selected.root,exported,args[1],args[2],current);
+  }catch{return fail();}finally{testBusy=false;}
+});
 handle('exportMorphProject',async(...args)=>{
   if(args.length!==4||args[0]!=='typed'||!['c','rust'].includes(args[1])||!validProjectPin(args[2],'1')||!registry.validRestoreName(args[3]))throw Error('Недопустимый экспорт проекта.');
   const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Экспорт не подтверждён.'});
@@ -1634,6 +1645,8 @@ async function smokeProjectMorph(){
     const {execFileSync}=require('node:child_process');for(const mode of ['lock','build'])execFileSync(genesisBin,['typed','project',mode,src],{timeout:10000,windowsHide:true});
     const pin=createHash('sha256').update(await fs.readFile(path.join(src,'dur.lock'))).digest('hex');
     const originals=await Promise.all((await fs.readdir(src)).map(async file=>[file,await fs.readFile(path.join(src,file))]));
+    const tampered=path.join(temp,'tampered');execFileSync(genesisBin,['typed','project','convert',src,'--to','rust','--lock-sha256',pin,'--into',tampered],{timeout:10000,windowsHide:true});await fs.appendFile(path.join(tampered,'README.md'),'edited');const changed=await fs.readFile(path.join(tampered,'README.md'));
+    smokeMorphVerifySelections=[{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:false,filePaths:[tampered]},{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:true,filePaths:[]}];
     smokeSelections=[{canceled:false,filePaths:[src]}];smokeMorphParents=[{canceled:false,filePaths:[out]},{canceled:false,filePaths:[out]},{canceled:false,filePaths:[out]}];
     await win.webContents.executeJavaScript(`(async()=>{
       const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
@@ -1648,12 +1661,20 @@ async function smokeProjectMorph(){
       if(!results.textContent.includes('dur_project.h')||!results.textContent.includes('util.dur')||!results.textContent.includes('Без запуска'))throw Error('Morph C provenance');
       change(target,'rust','change');change(name,'native-rust');button.click();await wait(()=>!button.disabled&&status.className==='ok','Morph Rust');
       if(!results.textContent.includes('Cargo.toml')||!results.textContent.includes('source.durir'))throw Error('Morph Rust provenance');
+      const verifyMorph=by('dpmMorphVerify');if(verifyMorph.disabled)throw Error('Morph verification unavailable');
+      verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.className==='ok'&&status.textContent.includes('Точное совпадение'),'Morph verify original');
+      if(!results.textContent.includes('morph.json')||!results.textContent.includes('Только чтение')||!results.textContent.includes('Не доказательство'))throw Error('Morph verification receipt missing');
+      verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.className==='error','Morph verify edited');if(results.textContent)throw Error('Morph verification stale receipt');
+      change(pin,'0'.repeat(64));verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.className==='error','Morph verify wrong pin');if(results.textContent)throw Error('Morph wrong pin stale receipt');
+      change(pin,${JSON.stringify(pin)});verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.textContent.includes('отменена'),'Morph verify cancel');
       toggle.click();
     })()`);
-    if(smokeSelections.length||smokeMorphParents.length||(await fs.readdir(out)).sort().join(',')!=='native-c,native-rust')throw Error('Project Morph created unexpected folder');
+    if(smokeSelections.length||smokeMorphParents.length||smokeMorphVerifySelections.length||(await fs.readdir(out)).sort().join(',')!=='native-c,native-rust')throw Error('Project Morph created unexpected folder');
     for(const [file,bytes] of originals)if(!(await fs.readFile(path.join(src,file))).equals(bytes))throw Error('Project Morph modified input');
+    if(!(await fs.readFile(path.join(tampered,'README.md'))).equals(changed))throw Error('Morph verification modified edited file');
+    console.log('Project Morph verify: exact Rust contents and manifest; edited/wrong pin refused; cancellation; read-only');
     console.log('Project Morph: pinned C11/Rust multi-source exports, source and output digests, wrong pin denied, no execution');
-  }finally{smokeSelections=null;smokeMorphParents=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
+  }finally{smokeSelections=null;smokeMorphParents=null;smokeMorphVerifySelections=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
 async function smokeProjectFormat(){
   const temp=await pickerFixtureDir('dur-format-smoke-'),original=[];
@@ -2154,7 +2175,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-project-morph' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-project-morph-verify' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

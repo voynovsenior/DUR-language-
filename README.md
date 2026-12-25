@@ -204,3 +204,5 @@ Genesis Phase63 preview: all **13 requested editable checked scalar target expor
 Genesis Phase64 preview: actual bounded independent pure VM jobs on up to eight scoped host threads, restricted TypeScript source-only import, actual non-writing DPM fmt-check, and conditional relational preconditions. [Evidence](docs/GENESIS-PHASE64-EVIDENCE.md). No general async or language-wide race freedom claim.
 
 Phase65 checkpoint: [locked multi-source C/Rust project Morph, task DAG, cache and module contracts](docs/GENESIS-PHASE65-EVIDENCE.md). [Full brief status in Russian](docs/GENESIS-REQUIREMENTS-STATUS-RU.md).
+
+Phase66: [structured async source, exact Morph project verification, pinned local dependency audit and Sentinel receipt recheck](docs/GENESIS-PHASE66-EVIDENCE.md).

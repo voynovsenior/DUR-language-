@@ -1214,6 +1214,62 @@ fn typed_cache_artifact(root: &Path, cache: &Path, expected: &str, restore: bool
 
 include!("genesis_project_morph.inc");
 
+/// A closed, independently pinned list of local package inputs. This is
+/// verification/audit only: no dependency linking or transitive resolution.
+fn typed_audit_dependencies(root: &Path, registry: &Path, lock_pin: &str, deps_pin: &str, budget: &str) -> R<String> {
+    const DEPS_FILE: &str = "dur.deps";
+    const MAX_DEPS_BYTES: usize = 4096;
+    const MAX_DEPS: usize = 8;
+    const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+    let fuel = typed_pin_budget(lock_pin, budget)?;
+    typed_pin(deps_pin)?;
+    let state = typed_locked(root)?;
+    if digest(state.lock.as_bytes()) != lock_pin {
+        return Err("DPM audit: independently pinned project lock mismatch".into());
+    }
+    let raw = read_regular(&root.join(DEPS_FILE), MAX_DEPS_BYTES)?;
+    if digest(&raw) != deps_pin {
+        return Err("DPM audit: independently pinned dependency list mismatch".into());
+    }
+    let text = std::str::from_utf8(&raw).map_err(|_| "DPM audit: dependency list must be UTF-8 ASCII")?;
+    if !text.ends_with('\n') { return Err("DPM audit: dependency list needs final LF".into()); }
+    let mut lines = text.split_terminator('\n');
+    if lines.next() != Some("DURDEPS 1") || lines.next() != Some(format!("project-lock {lock_pin}").as_str()) {
+        return Err("DPM audit: dependency list format or project lock binding mismatch".into());
+    }
+    let mut entries = Vec::new();
+    let mut previous = None;
+    let mut seen_pins = std::collections::BTreeSet::new();
+    for line in lines {
+        if entries.len() == MAX_DEPS { return Err("DPM audit: dependency count limit (8)".into()); }
+        let fields: Vec<_> = line.split(' ').collect();
+        let ["package", name, version, pin] = fields.as_slice() else { return Err("DPM audit: malformed package row".into()); };
+        if !portable_slug(name) || !version_ok(version) || previous.is_some_and(|p| p >= *name) {
+            return Err("DPM audit: noncanonical package identity, duplicate name or order".into());
+        }
+        typed_pin(pin)?;
+        if !seen_pins.insert(*pin) { return Err("DPM audit: duplicate package pin".into()); }
+        previous = Some(*name);
+        entries.push((*name, *version, *pin));
+    }
+    root_directory(registry)?;
+    let mut total_bytes = 0usize;
+    let mut reports = Vec::new();
+    for (name, version, pin) in entries {
+        let input = read_regular(&registry.join(format!("{pin}.durpkg")), MAX_PACKAGE.min(MAX_TOTAL_BYTES - total_bytes))?;
+        total_bytes += input.len();
+        let (package, plan) = package_admit(&input, pin, fuel)?;
+        if package.name != name || package.version != version {
+            return Err(format!("DPM audit: package identity mismatch for {name} {version}"));
+        }
+        reports.push(format!(r#"{{"name":"{name}","version":"{version}","package_sha256":"{pin}","lock_sha256":"{}","ir_sha256":"{}","package_bytes":{},"max_fuel":{},"max_live_scalar_slots":{},"verified":true}}"#,
+            digest(package.lock.as_bytes()),digest(package.ir.as_bytes()),input.len(),plan.max_fuel,plan.max_live_scalar_slots));
+    }
+    Ok(format!(r#"{{"profile":"genesis-typed-local-dependency-audit-v1","project":"{}","version":"{}","project_lock_sha256":"{lock_pin}","deps_sha256":"{deps_pin}","dependency_count":{},"total_package_bytes":{total_bytes},"budget_per_package":{fuel},"dependencies":[{}],"scope":"explicit pinned local package inputs only","linked":false,"resolved_transitively":false,"signature_verified":false,"vulnerability_audit":false,"executed":false,"wrote_files":false}}"#,
+        state.name,state.version,reports.len(),reports.join(","))+"\n")
+}
+
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {
@@ -1246,8 +1302,10 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["registry","restore",dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots,"--into",output]=>registry_restore(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),&normalized_root(output)?),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget]=>registry_access(&normalized_root(dir)?,sha,budget,None,*op=="run-verified"),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_access(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),*op=="run-verified"),
+        ["project","audit",dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget]=>typed_audit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget),
         ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
         ["project","convert",dir,"--to",target @ ("c"|"rust"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
+        ["project","verify-morph",dir,"--to",target @ ("c"|"rust"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
@@ -1257,7 +1315,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

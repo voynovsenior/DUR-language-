@@ -10,6 +10,7 @@ import sentinel
 import sentinel_typed_report as typed
 import sentinel_typed_l4_report as l4
 import sentinel_typed_precondition as conditional
+import sentinel_module_contract as module
 
 PROFILE="dur3-sentinel-receipt-recheck-v1"
 SCOPE=("Recompute exact scoped Sentinel report with independently provided trusted compiler pin, "
@@ -36,7 +37,7 @@ def parse_receipt(raw):
     require(isinstance(raw,bytes) and 0<len(raw)<=MAX_RECEIPT,"receipt size bound")
     doc=json.loads(raw.decode("utf-8"),object_pairs_hook=distinct_pairs,parse_constant=reject_constant)
     require(isinstance(doc,dict),"receipt root must be object")
-    require(doc.get("profile") in (typed.PROFILE,l4.PROFILE,conditional.REPORT),"unknown receipt profile")
+    require(doc.get("profile") in (typed.PROFILE,l4.PROFILE,conditional.REPORT,module.PROFILE),"unknown receipt profile")
     require(doc.get("certified") is False and "certificate" in doc and doc["certificate"] is None,
             "receipt falsely claims certification or lacks explicit scope")
     # Canonicalization rejects nonfinite floats (including parsing 1e999).
@@ -46,7 +47,42 @@ def parse_receipt(raw):
 def canonical(doc):
     return json.dumps(doc,sort_keys=True,ensure_ascii=True,allow_nan=False,separators=(",",":")).encode("ascii")
 
+def module_coverage(report,compiler_sha256):
+    # Check recomputed coverage and authority, not metadata from alleged receipt.
+    statuses=("VERIFIED","FAILED","UNKNOWN","UNSUPPORTED")
+    coverage=report.get("coverage");rows=report.get("functions");inventory=report.get("inventory",[])
+    require(type(coverage) is dict and set(coverage)==set(statuses)|{"total","not_run"} and
+            all(type(v) is int and v>=0 for v in coverage.values()),"invalid module coverage counts")
+    require(type(inventory) is list and all(type(n) is str and sentinel.ir5_name_ok(n,True) for n in inventory) and
+            inventory==sorted(set(inventory)) and len(inventory)<=module.calls.MAX_FUNCTIONS+1 and
+            type(rows) is list and coverage["total"]==len(inventory) and coverage["not_run"]==len(inventory)-len(rows),
+            "invalid module inventory or incomplete count")
+    require(report.get("status") in statuses,"invalid module status")
+    counts=dict.fromkeys(statuses,0);requested={"L3.module":report["status"]}
+    for index,row in enumerate(rows):
+        require(type(row) is dict and index<len(inventory) and row.get("function")==inventory[index] and row.get("status") in statuses,
+                "invalid module function row")
+        st=row["status"];counts[st]+=1;requested["L3.function:"+row["function"]]=st
+        if st in ("VERIFIED","FAILED"):
+            require(row.get("precondition_status")=="sat" and row.get("z3_sha256")==module.pin.Z3_SHA256 and
+                    row.get("z3_version")==module.pin.Z3_VERSION and type(row.get("query_sha256")) is str and
+                    typed.HEX.fullmatch(row["query_sha256"]) and type(row.get("contract_sha256")) is str and
+                    typed.HEX.fullmatch(row["contract_sha256"]),"module function proof authority inconclusive")
+            require(report.get("z3_sha256")==module.pin.Z3_SHA256 and report.get("z3_version")==module.pin.Z3_VERSION,
+                    "module solver authority inconclusive")
+            if st=="FAILED":require(row.get("vm_sha256")==compiler_sha256,"module counterexample VM authority inconclusive")
+    require(all(counts[k]==coverage[k] for k in statuses),"module coverage count mismatch")
+    complete=coverage["total"]>0 and coverage["not_run"]==0 and counts["UNKNOWN"]==0 and counts["UNSUPPORTED"]==0
+    if complete:
+        require(report["status"]==("FAILED" if counts["FAILED"] else "VERIFIED"),"module aggregate status mismatch")
+        require(report.get("actual_z3_sha256")==module.pin.Z3_SHA256,"module actual solver identity inconclusive")
+    else:
+        require(report["status"]!="VERIFIED","incomplete module falsely reports complete verification")
+    return requested,complete
+
 def summarize_requested(report,mode,machine_profile):
+    if mode=="module-contract":
+        return module_coverage(report,report.get("compiler_sha256"))[0]
     if mode in CONDITIONAL_MODES:
         expected="L3" if mode=="conditional-contract" else "L4"
         require(report.get("level")==expected,"unexpected conditional proof level")
@@ -59,7 +95,7 @@ def summarize_requested(report,mode,machine_profile):
     return statuses
 
 def recheck(receipt_path,before,*,mode,compiler=None,compiler_sha256=None,function="main",budget=65536,
-            after=None,z3_library=None,l4_profile=None,timeout=2000,object_path=None,machine_profile=None,spec_path=None):
+            after=None,z3_library=None,l4_profile=None,timeout=2000,object_path=None,machine_profile=None,spec_path=None,manifest_path=None):
     report={"profile":PROFILE,"scope":SCOPE,"status":"UNKNOWN","certified":False,"certificate":None}
     try:
         # Receipt is always data; paths, pins, profile names and execution
@@ -69,10 +105,15 @@ def recheck(receipt_path,before,*,mode,compiler=None,compiler_sha256=None,functi
         alleged=parse_receipt(raw);normalized=canonical(alleged)
         report["receipt_canonical_sha256"]=digest(normalized)
         require(len(normalized)<=MAX_RECEIPT,"canonical receipt exceeds size bound")
-        require(mode in ("typed","l4") or mode in CONDITIONAL_MODES,"explicit recheck mode required")
-        expected=typed.PROFILE if mode=="typed" else l4.PROFILE if mode=="l4" else conditional.REPORT
+        require(mode in ("typed","l4","module-contract") or mode in CONDITIONAL_MODES,"explicit recheck mode required")
+        expected=typed.PROFILE if mode=="typed" else l4.PROFILE if mode=="l4" else module.PROFILE if mode=="module-contract" else conditional.REPORT
         require(alleged["profile"]==expected,"receipt mode mismatch")
-        if mode=="typed":
+        require(mode=="module-contract" or manifest_path is None,"manifest requires explicit module-contract mode")
+        if mode=="module-contract":
+            require(manifest_path is not None and z3_library is not None,"module recheck requires explicit manifest and solver paths")
+            require(after is None and spec_path is None and l4_profile is None and object_path is None and machine_profile is None and
+                    budget==65536 and function=="main","function-only or legacy parameters incompatible with module replay")
+        elif mode=="typed":
             require(after is None and l4_profile is None and z3_library is None and spec_path is None,"L4/conditional parameters require their own recheck mode")
         elif mode=="l4":
             require(after is not None and l4_profile in l4.PROFILES and spec_path is None,"L4 recheck requires explicit second input and known profile")
@@ -85,7 +126,14 @@ def recheck(receipt_path,before,*,mode,compiler=None,compiler_sha256=None,functi
                     "legacy L4/L5/Shield parameters not supported for conditional replay")
         require(compiler is not None and isinstance(compiler_sha256,str) and typed.HEX.fullmatch(compiler_sha256),
                 "explicit trusted compiler path and SHA-256 required")
-        if mode=="typed":
+        if mode=="module-contract":
+            manifest=sentinel.read_bounded(Path(manifest_path),module.MAX_MANIFEST,"explicit module manifest")
+            solver=sentinel.read_bounded(Path(z3_library),module.pin.MAX_LIBRARY,"solver")
+            require(digest(solver)==module.pin.Z3_SHA256,"Z3 pin mismatch; not loaded")
+            with tempfile.TemporaryDirectory(prefix="dur-module-recheck-") as directory:
+                lib=Path(directory)/"solver.so";lib.write_bytes(solver);lib.chmod(0o400)
+                observed=module.inspect(before,manifest,compiler=compiler,compiler_sha256=compiler_sha256,z3_library=lib,timeout=timeout)
+        elif mode=="typed":
             observed=typed.inspect_report(before,compiler=compiler,compiler_sha256=compiler_sha256,function=function,budget=budget,
                                            object_path=object_path,machine_profile=machine_profile)
         elif mode=="l4":
@@ -107,6 +155,19 @@ def recheck(receipt_path,before,*,mode,compiler=None,compiler_sha256=None,functi
         report.update(recomputed_canonical_sha256=digest(actual),recomputed=observed,
                       requested_statuses=summarize_requested(observed,mode,machine_profile))
         # Unavailable trust is not proof of receipt tampering.
+        if mode=="module-contract":
+            if observed.get("compiler_sha256")!=compiler_sha256 or observed.get("input",{}).get("admission")!="VERIFIED":
+                report["reason"]="Compiler authority or admission inconclusive; receipt cannot be replayed"
+                return report
+            requested,complete=module_coverage(observed,compiler_sha256)
+            if actual==normalized:
+                report.update(status="MATCHED" if complete else "MATCHED_INCONCLUSIVE",
+                              reason="Exact replay of module outcomes only" if complete else "Exact replay of incomplete/inconclusive module checks")
+            elif complete:
+                report.update(status="MISMATCH",reason="Recomputed module receipt differs; no proof or tamper attribution")
+            else:
+                report["reason"]="Module coverage incomplete or inconclusive; exact replay unavailable"
+            return report
         if mode in CONDITIONAL_MODES:
             admitted=observed.get("before",{}).get("admission")=="VERIFIED"
             if mode=="conditional-equiv":admitted=admitted and observed.get("after",{}).get("admission")=="VERIFIED"
@@ -136,13 +197,13 @@ def recheck(receipt_path,before,*,mode,compiler=None,compiler_sha256=None,functi
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("receipt",type=Path);p.add_argument("before",type=Path)
-    p.add_argument("--mode",choices=("typed","l4","conditional-contract","conditional-equiv"),required=True);p.add_argument("--compiler",type=Path);p.add_argument("--compiler-sha256")
+    p.add_argument("--mode",choices=("typed","l4","conditional-contract","conditional-equiv","module-contract"),required=True);p.add_argument("--compiler",type=Path);p.add_argument("--compiler-sha256")
     p.add_argument("--function",default="main");p.add_argument("--budget",type=int,default=65536);p.add_argument("--after",type=Path)
     p.add_argument("--l4-profile");p.add_argument("--z3-library",type=Path);p.add_argument("--timeout-ms",type=int,default=2000)
-    p.add_argument("--spec",type=Path);p.add_argument("--object",type=Path);p.add_argument("--machine-profile")
+    p.add_argument("--spec",type=Path);p.add_argument("--manifest",type=Path);p.add_argument("--object",type=Path);p.add_argument("--machine-profile")
     a=p.parse_args()
     r=recheck(a.receipt,a.before,mode=a.mode,compiler=a.compiler,compiler_sha256=a.compiler_sha256,function=a.function,budget=a.budget,
-              after=a.after,z3_library=a.z3_library,l4_profile=a.l4_profile,timeout=a.timeout_ms,object_path=a.object,machine_profile=a.machine_profile,spec_path=a.spec)
+              after=a.after,z3_library=a.z3_library,l4_profile=a.l4_profile,timeout=a.timeout_ms,object_path=a.object,machine_profile=a.machine_profile,spec_path=a.spec,manifest_path=a.manifest)
     print(json.dumps(r,sort_keys=True))
     return {"MATCHED":0,"MISMATCH":3}.get(r["status"],2)
 

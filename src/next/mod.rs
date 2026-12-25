@@ -50,6 +50,7 @@ pub mod genesis_typed;
 pub mod genesis_typed_vm;
 pub mod genesis_typed_parallel;
 pub mod genesis_typed_flow;
+pub mod genesis_typed_async;
 pub mod genesis_typed_aux;
 pub mod genesis_typed_morph;
 mod genesis_typed_wat;

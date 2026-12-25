@@ -7,7 +7,7 @@ from acceptance46_registry import snap
 from acceptance53_js_independent import exact_capability_append
 
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,cc,rustc,allow_task_flow_delta=False):
+def qualify(exe,dur,ref,cc,rustc,allow_task_flow_delta=False,reference_supports_project_morph=False,allow_async_source_delta=False,allow_project_morph_verify_delta=False,allow_scalar_match_delta=False):
  counts=collections.Counter();pins=[digest(x)for x in (exe,dur,ref)]
  with tempfile.TemporaryDirectory() as td:
   root=Path(td)
@@ -16,7 +16,7 @@ def qualify(exe,dur,ref,cc,rustc,allow_task_flow_delta=False):
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_task_flow_delta=allow_task_flow_delta,allow_project_morph_delta=True);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_task_flow_delta=allow_task_flow_delta,allow_project_morph_delta=not reference_supports_project_morph,allow_async_source_delta=allow_async_source_delta,allow_project_morph_verify_delta=allow_project_morph_verify_delta,allow_scalar_match_delta=allow_scalar_match_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   for version in (2,3):
    for variant in (0,1):
     p=root/f'p{version}-{variant}';p.mkdir();manifest=p/'dur.project';src=p/'main.dur';util=p/'math-util.dur';x=40 if variant==0 else 41;want=x^3
@@ -31,9 +31,12 @@ def qualify(exe,dur,ref,cc,rustc,allow_task_flow_delta=False):
      for target in ('c','rust'):
       dest=root/f'out{version}-{variant}-{b.name}-{target}'
       args=['project','convert',p,'--to',target,'--lock-sha256',pin,'--into',dest]
-      call(ref,*args,reject=True);assert not dest.exists();counts['prior_project_export_refused']+=1
+      if reference_supports_project_morph:
+       old_dest=root/(dest.name+'-old');old_code=call(ref,*args[:-1],old_dest);assert snap(p)==frozen
+      else:call(ref,*args,reject=True);assert not dest.exists();counts['prior_project_export_refused']+=1
       call(b,*args[:-4], '--lock-sha256','0'*64,'--into',dest,reject=True);assert not dest.exists() and snap(p)==frozen;counts['wrong_pin_no_write']+=1
       code=call(b,*args);assert (dest/'morph.json').read_bytes()==code and snap(p)==frozen
+      if reference_supports_project_morph:assert code==old_code and {f.name:f.read_bytes()for f in dest.iterdir()}=={f.name:f.read_bytes()for f in old_dest.iterdir()};counts['prior_project_morph_exact']+=1
       report=json.loads(code);assert report['target']==target and report['manifest_format']==version and report['locked'] is True and report['built_ir_verified'] is True and report['executed'] is False and report['proof'] is False and report['original_source_included'] is False
       assert report['manifest_sha256']==digest(manifest) and report['lock_sha256']==pin and report['ir_sha256']==digest(artifact)
       assert (dest/'source.dur.project').read_bytes()==manifest.read_bytes() and (dest/'source.dur.lock').read_bytes()==lock.read_bytes() and (dest/'source.durir').read_bytes()==artifact.read_bytes();counts['provenance_exact']+=1
@@ -68,4 +71,4 @@ def qualify(exe,dur,ref,cc,rustc,allow_task_flow_delta=False):
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','rustc','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--cc',default='cc');p.add_argument('--allow-task-flow-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.allow_task_flow_delta),indent=2)+'\n')
+ p.add_argument('--cc',default='cc');p.add_argument('--allow-task-flow-delta',action='store_true');p.add_argument('--reference-supports-project-morph',action='store_true');p.add_argument('--allow-async-source-delta',action='store_true');p.add_argument('--allow-project-morph-verify-delta',action='store_true');p.add_argument('--allow-scalar-match-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.allow_task_flow_delta,u.reference_supports_project_morph,u.allow_async_source_delta,u.allow_project_morph_verify_delta,u.allow_scalar_match_delta),indent=2)+'\n')

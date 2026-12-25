@@ -40,4 +40,37 @@ async function convertProject(binary,root,parent,name,target,pin,current){
     return {ok:true,status:'exported',report:r,stderr:'',profile:'typed',destination:name};
   }catch{return fail();}
 }
-module.exports={convertProject,validateReport};
+async function snapshotTarget(dir){
+  if(!await same(dir,'root'))throw Error('directory');
+  const entries=await fs.readdir(dir.file);if(entries.length<1||entries.length>24)throw Error('entries');
+  const out=[];let total=0;
+  for(const file of entries.sort()){
+    if(!/^[-a-zA-Z0-9_.]{1,128}$/.test(file)||['.','..'].includes(file))throw Error('filename');
+    const b=await readFile(path.join(dir.file,file),limit+reportLimit-total);total+=b.length;
+    if(total>limit+reportLimit)throw Error('size');out.push({file,sha256:digest(b),bytes:b.length});
+  }
+  if(!await same(dir,'root'))throw Error('directory');return out;
+}
+function validateVerification(raw,expected,target,pin,observed){
+  if(Buffer.byteLength(raw)>reportLimit*2)throw Error('size');const r=JSON.parse(raw);
+  if(JSON.stringify(r)+'\n'!==raw||Object.keys(r).join(',')!=='profile,target,lock_sha256,morph_manifest_sha256,verified,exact_membership,executed,proof,wrote_files,scope,file_count,total_bytes,members,export'||r.profile!=='genesis-typed-project-morph-verified-v1'||r.target!==target||r.lock_sha256!==pin||!sha(r.morph_manifest_sha256)||r.verified!==true||r.exact_membership!==true||r.executed!==false||r.proof!==false||r.wrote_files!==false||r.scope!=='regenerated exact target bytes; not authentication or semantic equivalence proof'||!Array.isArray(r.members)||r.file_count!==r.members.length||r.file_count!==observed.length||!Number.isSafeInteger(r.total_bytes)||r.total_bytes<0||r.total_bytes>limit+reportLimit)throw Error('verification');
+  const nested=JSON.stringify(r.export)+'\n',exp=validateReport(nested,expected,target,pin);
+  const m={file:'morph.json',sha256:digest(Buffer.from(nested)),bytes:Buffer.byteLength(nested)};
+  if(m.sha256!==r.morph_manifest_sha256||JSON.stringify(r.members)!==JSON.stringify([...exp.outputs,m])||r.total_bytes!==r.members.reduce((n,e)=>n+e.bytes,0)||JSON.stringify([...r.members].sort((a,b)=>a.file<b.file?-1:a.file>b.file?1:0))!==JSON.stringify(observed))throw Error('membership');
+  return r;
+}
+async function verifyProjectMorph(binary,root,exported,target,pin,current){
+  const fail=()=>({ok:false,status:'error',report:null,stderr:'Совпадение не подтверждено. Проверь pin и неизменённую папку экспорта без результатов сборки.',profile:'typed'});
+  if(!sha(pin)||!['c','rust'].includes(target))return fail();
+  try{const source=await identity(root,'root'),exe=path.resolve(binary);if(!(await fs.lstat(exe)).isFile()||await fs.realpath(exe)!==exe||!await same(exported,'root')||source.file===exported.file||!await current())return fail();
+    const before=await runProjectInventory(exe,root);if(!before.ok||before.report.lock_sha256!==pin||digest(await readFile(path.join(root,'project.durir'),limit))!==before.report.ir_sha256||!await current())return fail();
+    const original=await snapshotTarget(exported);if(!await current())return fail();
+    const c=await new Promise(resolve=>execFile(exe,['typed','project','verify-morph',root,'--to',target,'--lock-sha256',pin,'--target-dir',exported.file],{cwd:path.dirname(exe),encoding:'buffer',shell:false,windowsHide:true,timeout:30000,maxBuffer:reportLimit*2},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    if(c.error||c.stderr.length||!await current()||!await same(source,'root'))return fail();
+    const r=validateVerification(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(c.stdout),before.report,target,pin,original);
+    if(JSON.stringify(await snapshotTarget(exported))!==JSON.stringify(original))return fail();
+    const after=await runProjectInventory(exe,root);if(!after.ok||JSON.stringify(after.report)!==JSON.stringify(before.report)||digest(await readFile(path.join(root,'project.durir'),limit))!==r.export.ir_sha256||!await current())return fail();
+    return {ok:true,status:'verified',report:r,stderr:'',profile:'typed',destination:path.basename(exported.file).slice(0,128)};
+  }catch{return fail();}
+}
+module.exports={convertProject,validateReport,verifyProjectMorph,validateVerification,snapshotTarget};

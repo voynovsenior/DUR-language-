@@ -25,7 +25,7 @@
     }
     return {equal:locked===editor,removed,added,rows};
   }
-  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, format, morphControls,morphTarget,morphName,morphExport, createLock, verifyControls,pinInput,budgetInput,verify, packageControls,packagePick,packageName,packagePin,packageBudget,packageRun, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, format, morphControls,morphTarget,morphName,morphExport,morphVerify, createLock, verifyControls,pinInput,budgetInput,verify, packageControls,packagePick,packageName,packagePin,packageBudget,packageRun, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
     let packageToken=null,packageLabel='';
     let receipt=null,previewButtons=[],previewBox=null,diffBox=null,verifyResult=false;
@@ -74,7 +74,7 @@
       if(verifyControls)verifyControls.hidden=profile!=='typed';
       if(packageControls)packageControls.hidden=profile!=='typed';
       if(morphControls)morphControls.hidden=profile!=='typed';
-      if(morphName){morphName.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';morphTarget.disabled=morphName.disabled;morphExport.disabled=morphName.disabled||!validMorph();}
+      if(morphName){morphName.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';morphTarget.disabled=morphName.disabled;morphExport.disabled=morphName.disabled||!validMorph();if(morphVerify)morphVerify.disabled=morphName.disabled||!/^[a-f0-9]{64}$/.test(pinInput?.value||'')||!['c','rust'].includes(morphTarget.value);}
       if(packagePick)packagePick.disabled=!!busy||!visible||dirty||profile!=='typed';
       if(packageName)packageName.textContent=packageLabel||'Пакет не выбран';
       if(packagePin)packagePin.disabled=!!busy||!visible||dirty||profile!=='typed'||!packageToken;
@@ -369,6 +369,21 @@
       }catch{if(visible&&request===revision)setStatus('Экспорт не подтверждён. Проверь новую папку.','error');}
       finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
     }
+    async function verifyMorph(){
+      if(!visible||busy||dirty||!selected||profile!=='typed'||morphVerify.disabled)return;
+      clear();busy='morph';const request=++revision,pin=pinInput.value,target=morphTarget.value;
+      setStatus('Выбери папку неизменённого экспорта…');sync();
+      try{const r=await api.verifyMorphProject('typed',target,pin);if(!visible||request!==revision||dirty)return;
+        const p=r?.report;
+        if(r?.ok!==true||r.status!=='verified'||p?.profile!=='genesis-typed-project-morph-verified-v1'||p.lock_sha256!==pin||p.target!==target||p.verified!==true||p.exact_membership!==true||p.executed!==false||p.proof!==false||p.wrote_files!==false||p.file_count!==p.members?.length){setStatus(r?.status==='cancelled'?'Проверка отменена.':clipped(r?.stderr||'Совпадение не подтверждено.'),r?.status==='cancelled'?'':'error');status.scrollIntoView?.({block:'start'});return;}
+        verifyResult=true;setStatus('Точное совпадение · '+(target==='c'?'C11':'Rust')+' · '+p.file_count+' файлов','ok');
+        results.append(make('p','dpm-verify-scope','Только чтение · Все байты и состав совпали · Без запуска · Не доказательство эквивалентности и не аутентификация'));
+        results.append(make('div','dpm-report-heading',clipped(r.destination)+' · '+p.total_bytes+' байт'));
+        for(const [label,value] of [['Lock SHA-256',p.lock_sha256],['Morph manifest SHA-256',p.morph_manifest_sha256],...p.members.map(x=>['Проверен · '+x.file+' · '+x.bytes+' Б',x.sha256])]){const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','dpm-verify-value',value));results.append(row);}
+        status.scrollIntoView?.({block:'start'});
+      }catch{if(visible&&request===revision)setStatus('Совпадение не подтверждено.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
     async function showDocumentation(){
       if(!visible||busy||dirty||!selected||profile!=='typed')return;
       clear();busy='doc';const request=++revision;setStatus('Компилятор проверяет lock и формирует справочник…');sync();
@@ -418,6 +433,7 @@
       }catch{if(visible&&request===revision)setStatus('Запуск не подтверждён.','error');}
       finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
     }
+    if(morphVerify)morphVerify.onclick=verifyMorph;
     if(morphExport){morphExport.onclick=exportMorph;morphName.oninput=pinChanged;morphTarget.onchange=pinChanged;}
     if(packagePick)packagePick.onclick=choosePackage;
     if(packageRun)packageRun.onclick=executePackage;

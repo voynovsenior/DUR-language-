@@ -95,6 +95,17 @@ fn schedule(
     Ok(waves)
 }
 
+/// Validate the entire graph and chosen caps without starting workers.
+pub fn validate(
+    module: &Module,
+    tasks: &[Task],
+    workers: usize,
+    fuel: u64,
+    slots: usize,
+) -> Result<(), String> {
+    schedule(module, tasks, workers, fuel, slots).map(|_| ())
+}
+
 /// Deterministically await each prior dependency wave. A predecessor trap or
 /// cancellation prevents the dependent task from executing at all. The lowest
 /// failing direct predecessor index is reported, not wall-clock failure order.

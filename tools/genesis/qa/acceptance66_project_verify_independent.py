@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Independent read-only pinned Morph project regeneration verification, not authentication or proof."""
+import argparse,collections,hashlib,json,shutil,tempfile,subprocess
+from pathlib import Path
+from acceptance46_registry import snap
+from acceptance53_js_independent import exact_capability_append
+
+def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
+def qualify(exe,dur,ref,allow_async_source_delta=False):
+ counts=collections.Counter();pins=[digest(x)for x in(exe,dur,ref)]
+ with tempfile.TemporaryDirectory()as td:
+  root=Path(td)
+  def call(b,*args,reject=False):
+   p=subprocess.run([b,'typed',*args],cwd=root,capture_output=True,timeout=60)
+   if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   return p.stdout
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_async_source_delta=allow_async_source_delta,allow_project_morph_verify_delta=True);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  for version in (2,3):
+   p=root/f'p{version}';p.mkdir();manifest=p/'dur.project';src=p/'main.dur';util=p/'math-util.dur';module='int f(int x){mut int y=x;if(x>0){y^=3;}else{y^=1;}return y;}\n';entry='int main(){return f(41);}\n'
+   manifest.write_text(f'DURPROJECT {version}\nname morphqa\nversion 0.1.0\nprofile typed\nentry main.dur\n'+('module math-util.dur\n'if version==3 else ''));src.write_text(entry if version==3 else module+entry)
+   if version==3:util.write_text(module)
+   for op in ('lock','build'):call(ref,'project',op,p)
+   lock=p/'dur.lock';artifact=p/'project.durir';pin=digest(lock);frozen=snap(p)
+   for target in ('c','rust'):
+    out=root/f'out{version}-{target}';old_report=call(ref,'project','convert',p,'--to',target,'--lock-sha256',pin,'--into',out);old_bytes={f.name:f.read_bytes()for f in out.iterdir()};assert (out/'morph.json').read_bytes()==old_report
+    args=['project','verify-morph',p,'--to',target,'--lock-sha256',pin,'--target-dir',out];before=snap(root);call(ref,*args,reject=True);assert snap(root)==before;counts['prior_verify_refused']+=1
+    def verify(b):
+     before=snap(root);raw=call(b,*args);assert snap(root)==before;report=json.loads(raw);assert report['target']==target and report['lock_sha256']==pin and report['morph_manifest_sha256']==digest(out/'morph.json')
+     assert report['verified'] is True and report['exact_membership'] is True and report['executed'] is False and report['proof'] is False and report['wrote_files'] is False
+     assert report['export']==json.loads(old_report) and report['file_count']==len(old_bytes) and report['total_bytes']==sum(map(len,old_bytes.values()));assert {m['file']for m in report['members']}==set(old_bytes)
+     for m in report['members']:f=out/m['file'];assert m['bytes']==f.stat().st_size and m['sha256']==digest(f);counts['member_hash_recomputed']+=1
+     counts['read_only_verified']+=1;return raw
+    assert verify(exe)==verify(dur);counts['both_cli_exact']+=1
+    # Candidate converter must still produce exact prior bytes, not just matching metadata.
+    duplicate=root/(out.name+'-current');report=call(exe,'project','convert',p,'--to',target,'--lock-sha256',pin,'--into',duplicate);assert report==old_report and {f.name:f.read_bytes()for f in duplicate.iterdir()}==old_bytes;counts['prior_export_bytes_exact']+=1
+    def refuse(label,override=None):
+     before=snap(root)
+     for b in (exe,dur):call(b,*(args if override is None else override),reject=True);assert snap(root)==before;counts[label]+=1
+    refuse('bad_pin_no_write',args[:-4]+['--lock-sha256','0'*64,'--target-dir',out])
+    member=next(f for f in old_bytes if f.startswith('unit_00_'));f=out/member;meta=out/'morph.json';original=f.read_bytes();changed=original.replace(b'41',b'40',1);assert changed!=original and len(changed)==len(original);f.write_bytes(changed);refuse('same_size_code_tamper_no_write')
+    # Attacker updates the claimed member digest consistently; canonical regeneration still rejects.
+    forged=json.loads(old_report)
+    for row in forged['outputs']:
+     if row['file']==member:row['sha256']=digest(f)
+    meta.write_text(json.dumps(forged,separators=(',',':'))+'\n');refuse('repinned_metadata_tamper_no_write');f.write_bytes(original);meta.write_bytes(old_report)
+    meta.write_bytes(old_report+b'\n');refuse('metadata_noncanonical_no_write');meta.write_bytes(old_report)
+    f.unlink();refuse('missing_member_no_write');f.write_bytes(original)
+    extra=out/'dur-program';extra.write_bytes(b'not an executable');refuse('extra_build_product_no_write');extra.unlink();extra.mkdir();refuse('extra_directory_no_write');extra.rmdir()
+    backing=root/(out.name+'-backing');backing.write_bytes(original);f.unlink();f.symlink_to(backing);refuse('symlink_member_no_write');f.unlink();f.write_bytes(original)
+    alias=root/(out.name+'-link');alias.symlink_to(out,target_is_directory=True);refuse('symlink_target_no_write',args[:-1]+[alias]);alias.unlink()
+    before_src=src.read_bytes();src.write_bytes(before_src+b'\n');refuse('stale_source_no_write');src.write_bytes(before_src)
+    before_ir=artifact.read_bytes();artifact.write_bytes(before_ir+b'\n');refuse('tampered_artifact_no_write');artifact.write_bytes(before_ir)
+    before_lock=lock.read_bytes();lock.write_bytes(before_lock+b'\n');refuse('tampered_lock_no_write');lock.write_bytes(before_lock)
+    assert {f.name:f.read_bytes()for f in out.iterdir()}==old_bytes;assert verify(exe)==verify(dur);counts['restored_exact']+=1
+ assert [digest(x)for x in(exe,dur,ref)]==pins
+ return dict(candidate_sha256=pins[0],dur_sha256=pins[1],reference_sha256=pins[2],counts=dict(counts),proof=False,unexpected=0)
+if __name__=='__main__':
+ p=argparse.ArgumentParser()
+ for n in ('dur','genesis','reference','report'):p.add_argument('--'+n,type=Path,required=True)
+ p.add_argument('--allow-async-source-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.allow_async_source_delta),indent=2)+'\n')

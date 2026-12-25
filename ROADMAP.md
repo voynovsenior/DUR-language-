@@ -22,3 +22,5 @@ Phase42: [tested C root mutation, standard math, constant bytecode, x64 Bool L5 
 Phase43: [tested native components, scoped Sentinel report, Python writes, DVI1 and Studio](docs/GENESIS-PHASE43-EVIDENCE.md). No full compiler or correctness certificate claim.
 
 Phase44: [logical scalar resource budgeting, conditional C, sorted table, typed return and ARM64 Bool profile](docs/GENESIS-PHASE44-EVIDENCE.md). No OS memory claim.
+
+Phase45: [tested ranges, DPM budget, L4 evidence and Studio](docs/GENESIS-PHASE45-EVIDENCE.md). Native GUI CI remains a release gate.

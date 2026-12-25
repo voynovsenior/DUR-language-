@@ -681,7 +681,22 @@ fn typed_pin_budget(expected: &str, budget: &str) -> R<u64> {
     }
     Ok(budget)
 }
-fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool) -> R<String> {
+// A caller-supplied logical live-value cap; not an allocator/OS memory bound.
+fn parsed_slot_budget(raw: &str) -> R<usize> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("DPM typed: slot budget must be unsigned decimal".into());
+    }
+    raw.parse::<usize>().map_err(|_| "DPM typed: invalid slot budget".into())
+}
+fn optional_slot_fields(report: String, cap: Option<usize>, bound: usize, peak: Option<usize>) -> R<String> {
+    let Some(cap) = cap else { return Ok(report); };
+    let mut out = report.strip_suffix("}\n").ok_or("DPM typed: invalid report framing")?.to_owned();
+    out.push_str(&format!(",\"slot_budget\":{cap},\"max_live_scalar_slots\":{bound}"));
+    if let Some(peak)=peak { out.push_str(&format!(",\"peak_live_scalar_slots\":{peak}")); }
+    out.push_str("}\n");
+    Ok(out)
+}
+fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool, slots: Option<usize>) -> R<String> {
     let budget = typed_pin_budget(expected,budget)?;
     let state = typed_locked(root)?;
     let lock_sha = digest(state.lock.as_bytes());
@@ -696,19 +711,24 @@ fn typed_verified_project(root: &Path, expected: &str, budget: &str, run: bool) 
     }
     let plan = super::genesis_typed_aux::plan(&state.module, "main")?;
     plan.require_budget(budget)?;
+    if let Some(cap)=slots{plan.require_slot_budget(cap)?;}
     let artifact_sha = digest(&artifact);
     let mut report = format!(r#"{{"profile":"genesis-typed-project-verified-v1","project":"{}","version":"{}","manifest_format":{},"lock_sha256":"{}","ir_sha256":"{}","artifact_verified":true,"scope":"pure typed IR; not authentication or OS isolation","function":"main","budget":{},"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"executed":{}"#,
         state.name, state.version, state.manifest_format, lock_sha, artifact_sha, budget,
         plan.max_fuel, plan.max_call_depth, plan.max_frame_stack, plan.max_frame_locals,run);
+    let mut peak=None;
     if run {
-        let outcome = genesis_typed_vm::execute(&state.module, "main", &[], budget, 0)?;
+        let outcome = if let Some(cap)=slots {
+            let bounded=genesis_typed_vm::execute_with_slot_budget(&state.module,"main",&[],budget,cap)?;
+            peak=Some(bounded.peak_slots); bounded.report
+        } else {genesis_typed_vm::execute(&state.module, "main", &[], budget, 0)?};
         if outcome.fuel_used > plan.max_fuel || outcome.fuel_used > budget {
             return Err("DPM typed: VM exceeded verified resource envelope".into());
         }
         report.push_str(&format!(",{},\"fuel_used\":{}", typed_outcome_json(&outcome.outcome,true)?,outcome.fuel_used));
     }
     report.push_str("}\n");
-    Ok(report)
+    optional_slot_fields(report,slots,plan.max_live_scalar_slots,peak)
 }
 
 // A portable package is uncompressed with no path records or scripts:
@@ -802,29 +822,35 @@ fn package_load_verified(path: &Path,pin: &str,budget: &str) -> R<(TypedSnapshot
     Ok((state,plan,budget))
 }
 
-fn package_run_verified(path: &Path, pin: &str, budget: &str) -> R<String> {
+fn package_run_verified(path: &Path, pin: &str, budget: &str, slots: Option<usize>) -> R<String> {
     let (state, plan, budget) = package_load_verified(path, pin, budget)?;
-    let outcome = genesis_typed_vm::execute(&state.module, "main", &[], budget, 0)?;
+    let (outcome,peak)=if let Some(cap)=slots {
+        plan.require_slot_budget(cap)?;
+        let bounded=genesis_typed_vm::execute_with_slot_budget(&state.module,"main",&[],budget,cap)?;
+        (bounded.report,Some(bounded.peak_slots))
+    } else {(genesis_typed_vm::execute(&state.module,"main",&[],budget,0)?,None)};
     if outcome.fuel_used > plan.max_fuel || outcome.fuel_used > budget {
         return Err("DPM package: VM exceeded verified resource envelope".into());
     }
-    Ok(format!(
+    let report=format!(
         r#"{{"profile":"genesis-typed-package-run-v1","project":"{}","version":"{}","package_sha256":"{pin}","lock_sha256":"{}","ir_sha256":"{}","signature_verified":false,"scope":"pure typed IR; not authentication or OS isolation","budget":{budget},"max_fuel":{},"max_call_depth":{},"max_frame_stack":{},"max_frame_locals":{},"executed":true,{},"fuel_used":{}}}"#,
         state.name, state.version, digest(state.lock.as_bytes()), digest(state.ir.as_bytes()),
         plan.max_fuel, plan.max_call_depth, plan.max_frame_stack, plan.max_frame_locals,
         typed_outcome_json(&outcome.outcome, true)?, outcome.fuel_used
-    ) + "\n")
+    ) + "\n";
+    optional_slot_fields(report,slots,plan.max_live_scalar_slots,peak)
 }
 
-fn package_verify(path: &Path,pin: &str,budget: &str,output_root: Option<&Path>) -> R<String> {
+fn package_verify(path: &Path,pin: &str,budget: &str,output_root: Option<&Path>,slots: Option<usize>) -> R<String> {
     let (state,plan,budget) = package_load_verified(path,pin,budget)?;
+    if let Some(cap)=slots{plan.require_slot_budget(cap)?;}
     if let Some(root)=output_root {
         root_directory(root)?;
         // Fixed basename, verified canonical generated IR; never extract any
         // source path from package bytes. Publication cannot clobber.
         write_new(root,ARTIFACT,state.ir.as_bytes())?;
     }
-    Ok(package_report(&state,pin,budget,&plan,if output_root.is_some(){"imported-ir"}else{"verified"}))
+    optional_slot_fields(package_report(&state,pin,budget,&plan,if output_root.is_some(){"imported-ir"}else{"verified"}),slots,plan.max_live_scalar_slots,None)
 }
 
 fn typed_initialize(root: &Path) -> R<String> {
@@ -955,11 +981,14 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("OK typed project {} {} ({}; locked; no machine certification)\n",
                 state.name,state.version,state.ir.lines().next().ok_or("DPM typed: missing IR header")?))
         }
-        ["project",op @ ("verify"|"run-verified"),dir,"--lock-sha256",sha,"--budget",budget]=>typed_verified_project(&normalized_root(dir)?,sha,budget,*op=="run-verified"),
+        ["project",op @ ("verify"|"run-verified"),dir,"--lock-sha256",sha,"--budget",budget]=>typed_verified_project(&normalized_root(dir)?,sha,budget,*op=="run-verified",None),
+        ["project",op @ ("verify"|"run-verified"),dir,"--lock-sha256",sha,"--budget",budget,"--slot-budget",slots]=>typed_verified_project(&normalized_root(dir)?,sha,budget,*op=="run-verified",Some(parsed_slot_budget(slots)?)),
         ["project","pack",dir,"--lock-sha256",sha,"--budget",budget]=>package_export(&normalized_root(dir)?,sha,budget),
-        ["package","run-verified",file,"--sha256",sha,"--budget",budget]=>package_run_verified(&normalized_root(file)?,sha,budget),
-        ["package","verify",file,"--sha256",sha,"--budget",budget]=>package_verify(&normalized_root(file)?,sha,budget,None),
-        ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?)),
+        ["package","run-verified",file,"--sha256",sha,"--budget",budget]=>package_run_verified(&normalized_root(file)?,sha,budget,None),
+        ["package","run-verified",file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>package_run_verified(&normalized_root(file)?,sha,budget,Some(parsed_slot_budget(slots)?)),
+        ["package","verify",file,"--sha256",sha,"--budget",budget]=>package_verify(&normalized_root(file)?,sha,budget,None,None),
+        ["package","verify",file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>package_verify(&normalized_root(file)?,sha,budget,None,Some(parsed_slot_budget(slots)?)),
+        ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?),None),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{

@@ -1,0 +1,2 @@
+int f(int x,int y,bool enabled){if(!enabled){return x;}else{return x/y;}}
+int main(){return 0;}

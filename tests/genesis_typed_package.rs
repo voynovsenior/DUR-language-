@@ -180,3 +180,41 @@ fn pinned_direct_package_execution_cli_outcome_and_refusals() {
     assert!(!out.contains(r#""value":"#));
     assert_eq!(snapshot(&f.0),before);
 }
+
+#[test]
+fn pinned_project_and_package_enforce_logical_slot_budget_without_writes() {
+    let f=Fixture::new(true);
+    fs::write(f.0.join("main.dur"),b"int main(){return helper(12);}").unwrap();
+    fs::write(f.0.join("util.dur"),b"int leaf(int a,int b){int x=a+b;return x*2;} int helper(int a){int saved=a+1;return saved+leaf(saved,2);}").unwrap();
+    let lock=f.build();f.pack(&lock,"100").unwrap();
+    let pin=sha(&fs::read(f.path()).unwrap());
+    let snapshot=||{let mut files=fs::read_dir(&f.0).unwrap().map(|e|{let p=e.unwrap().path();(p.clone(),fs::read(p).unwrap())}).collect::<Vec<_>>();files.sort();files};
+    let before=snapshot();
+    let package_path=f.path();
+    for (kind,path,key,hash) in [("project",f.0.to_str().unwrap(),"--lock-sha256",&lock),("package",package_path.to_str().unwrap(),"--sha256",&pin)] {
+        let verify=typed_command(&[kind,"verify",path,key,hash,"--budget","100","--slot-budget","8"]).unwrap();
+        assert!(verify.contains("\"max_live_scalar_slots\":8") && verify.contains("\"executed\":false"),"{verify}");
+        assert!(!verify.contains("peak_live_scalar_slots"));
+        let run=typed_command(&[kind,"run-verified",path,key,hash,"--budget","100","--slot-budget","8"]).unwrap();
+        assert!(run.contains("\"peak_live_scalar_slots\":8") && run.contains("\"executed\":true") && run.contains("43"),"{run}");
+        let old=typed_command(&[kind,"run-verified",path,key,hash,"--budget","100"]).unwrap();
+        assert!(!old.contains("slot_budget"));
+        assert_eq!(run.replace(",\"slot_budget\":8,\"max_live_scalar_slots\":8,\"peak_live_scalar_slots\":8",""),old);
+        for op in ["verify","run-verified"] {
+            for cap in ["0","7","-1","+8","184467440737095516160"] {
+                assert!(typed_command(&[kind,op,path,key,hash,"--budget","100","--slot-budget",cap]).is_err());
+            }
+            assert!(typed_command(&[kind,op,path,key,&"0".repeat(64),"--budget","100","--slot-budget","8"]).is_err());
+            assert!(typed_command(&[kind,op,path,key,hash,"--budget","1","--slot-budget","8"]).is_err());
+        }
+        for executable in [env!("CARGO_BIN_EXE_dur-genesis"),env!("CARGO_BIN_EXE_dur")] {
+            let good=Command::new(executable).args(["typed",kind,"run-verified",path,key,hash,"--budget","100","--slot-budget","8"]).output().unwrap();
+            assert!(good.status.success(),"{}",String::from_utf8_lossy(&good.stderr));
+            assert_eq!(String::from_utf8(good.stdout).unwrap(),run);
+            let bad=Command::new(executable).args(["typed",kind,"run-verified",path,key,hash,"--budget","100","--slot-budget","7"]).output().unwrap();
+            assert!(!bad.status.success() && bad.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&bad.stderr).contains("static live scalar slot bound"));
+        }
+        assert_eq!(snapshot(),before);
+    }
+}

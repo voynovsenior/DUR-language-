@@ -13,6 +13,9 @@
 //! agreement with IR8, just as a binary expression does.
 //! Bounded nonterminal root if/else writes use independent pre-branch
 //! witnesses and retain only equal known i64 facts in the continuation.
+//! Bounded builtin range loops use canonical literal bounds, a fresh
+//! nonescaping induction name and assignment-only bodies. Each actual
+//! iteration is analyzed with its own exact induction witness.
 //! Explicit immutable root tuple literals and scalar literal-index projections
 //! are admitted with the same bounded shape as Genesis tuple flattening.
 use super::genesis_typed::{lower, ScalarType};
@@ -874,6 +877,131 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn root_range(
+        &mut self,
+        scope: &mut BTreeMap<&'a str, Binding>,
+        scalar_roots: &BTreeSet<&'a str>,
+        assigned: &mut BTreeSet<&'a str>,
+    ) -> R<()> {
+        let header = self.at;
+        let mut e = Expr::new(self.line(4)?, scope, &self.functions);
+        e.need("for")?;
+        let index = e.name()?;
+        if index == "range" || scope.contains_key(index) || self.functions.contains_key(index) {
+            return Err(e.error("range requires a fresh induction name"));
+        }
+        e.need("in")?;
+        e.need("range")?;
+        e.need("(")?;
+        let negative = e.eat("-");
+        let first = e
+            .decimal(negative)?
+            .known
+            .ok_or("range literal witness missing")?;
+        let (start, end) = if e.eat(",") {
+            let negative = e.eat("-");
+            let second = e
+                .decimal(negative)?
+                .known
+                .ok_or("range literal witness missing")?;
+            (first, second)
+        } else {
+            (0, first)
+        };
+        e.need(")")?;
+        e.need(":")?;
+        e.end()?;
+        let count = (i128::from(end) - i128::from(start)).max(0);
+        if count > 32 {
+            return Err(e.error("range iteration count exceeds 32"));
+        }
+        // Python resolves range at runtime and binds a for-target in the
+        // whole function, unlike DUR's local induction variable. Refuse all
+        // other module occurrences of the name range and any use/rebinding
+        // of this induction name outside the exact body in its function.
+        if self.lines.iter().any(|line| {
+            let occurrences = line.words.iter().filter(|w| **w == "range").count();
+            occurrences != 0
+                && !(occurrences == 1
+                    && line.indent == 4
+                    && line.words.first() == Some(&"for")
+                    && line.words.get(2) == Some(&"in")
+                    && line.words.get(3) == Some(&"range"))
+        }) {
+            return Err(e.error("builtin range must not be shadowed or otherwise used"));
+        }
+        let body_start = header + 1;
+        let mut body_end = body_start;
+        while self.lines.get(body_end).is_some_and(|l| l.indent > 4) {
+            if !self.is_assignment(body_end, 8) {
+                return Err("typed Python range body requires only root scalar assignments at indentation 8".into());
+            }
+            body_end += 1;
+        }
+        if !(1..=16).contains(&(body_end - body_start)) {
+            return Err("typed Python range body requires 1..16 root assignments".into());
+        }
+        let function_start = (0..header)
+            .rev()
+            .find(|&at| self.lines[at].indent == 0)
+            .ok_or("typed Python range function header missing")?;
+        let function_end = (body_end..self.lines.len())
+            .find(|&at| self.lines[at].indent == 0)
+            .unwrap_or(self.lines.len());
+        if (function_start..header)
+            .chain(body_end..function_end)
+            .any(|at| self.lines[at].words.contains(&index))
+        {
+            return Err(
+                "typed Python range induction must not escape or shadow other function uses".into(),
+            );
+        }
+        self.append(&format!("    for(int {index} in {start}..{end}) {{\n"))?;
+        let body_out = self.out.len();
+        let initial_scope = scope.clone();
+        let mut body_text = None;
+        for offset in 0..count.max(1) {
+            // Empty ranges still require syntax/type checking, but no facts
+            // from the speculative iteration may reach the continuation.
+            let known = if count == 0 {
+                None
+            } else {
+                Some(
+                    i64::try_from(i128::from(start) + offset)
+                        .map_err(|_| "typed Python induction overflow")?,
+                )
+            };
+            scope.insert(
+                index,
+                Binding::Scalar(ScalarBinding {
+                    ty: ScalarType::Int,
+                    known,
+                }),
+            );
+            self.at = body_start;
+            self.out.truncate(body_out);
+            while self.at < body_end {
+                self.assignment(8, scope, scalar_roots, assigned)?;
+            }
+            if self.at != body_end {
+                return Err("typed Python invalid range body boundary".into());
+            }
+            let emitted = &self.out[body_out..];
+            if body_text.as_deref().is_some_and(|text| text != emitted) {
+                return Err("typed Python inconsistent range rendering".into());
+            }
+            if body_text.is_none() {
+                body_text = Some(emitted.to_owned());
+            }
+        }
+        scope.remove(index);
+        if count == 0 {
+            *scope = initial_scope;
+        }
+        self.append("    }\n")?;
+        Ok(())
+    }
+
     fn function(&mut self) -> R<()> {
         let mut scope = BTreeMap::new();
         let mut e = Expr::new(self.line(0)?, &scope, &self.functions);
@@ -929,11 +1057,20 @@ impl<'a> Parser<'a> {
         let mut scalar_roots = BTreeSet::new();
         let mut assigned = BTreeSet::new();
         let mut declarations = Vec::new();
+        let mut has_range = false;
         while self
             .lines
             .get(self.at)
             .is_some_and(|l| l.indent == 4 && l.words[0] != "return")
         {
+            if self.lines[self.at].words[0] == "for" {
+                if has_range {
+                    return Err("typed Python only one root range per function".into());
+                }
+                self.root_range(&mut scope, &scalar_roots, &mut assigned)?;
+                has_range = true;
+                continue;
+            }
             if self.lines[self.at].words[0] == "if" {
                 if self.root_join(&mut scope, &scalar_roots, &mut assigned)? {
                     continue;

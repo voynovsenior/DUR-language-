@@ -1,0 +1,230 @@
+{
+  "binary_sha256": "72eae343f33ab59785ed4273c7ff45ffc8b3315e29f43e0b7ea4114df88ea8e3",
+  "reference_sha256": "d38981c9731f216ed153f46b37f55a7c57706f7df60031a3365bf9e378d7aba0",
+  "observations": {
+    "False-two-original-O0": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-original-O2": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-source": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-wire": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-recovered": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-native-c": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-native-rust": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-native-go": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-two-native-python": {
+      "tested": 61,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "True-two-original-O0": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-original-O2": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-source": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-wire": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-recovered": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-native-c": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-native-rust": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-native-go": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "True-two-native-python": {
+      "tested": 61,
+      "mismatches": 18,
+      "expected_mismatches": 18,
+      "unexpected": []
+    },
+    "False-three-original-O0": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-original-O2": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-source": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-wire": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-recovered": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-native-c": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-native-rust": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-native-go": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "False-three-native-python": {
+      "tested": 73,
+      "mismatches": 0,
+      "expected_mismatches": 0,
+      "unexpected": []
+    },
+    "True-three-original-O0": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-original-O2": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-source": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-wire": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-recovered": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-native-c": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-native-rust": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-native-go": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    },
+    "True-three-native-python": {
+      "tested": 73,
+      "mismatches": 36,
+      "expected_mismatches": 36,
+      "unexpected": []
+    }
+  },
+  "counts": {
+    "exact-prior-source": 2,
+    "exact-prior-wire": 2,
+    "prior-join-exact-source-and-wire": 4,
+    "recovery": 4,
+    "refusal": 9
+  },
+  "proof": false
+}

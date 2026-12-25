@@ -1,0 +1,33 @@
+module fixed_milli;
+
+// Signed raw tick domain [-1e9,1e9], scale 1000.
+// Error 60 invalid input; 61 result outside domain; 62 division by zero.
+// All intermediates fit signed i64 (absolute largest product 1e18).
+pure bool valid(int raw) {
+    return raw >= -1000000000 && raw <= 1000000000;
+}
+pure Result<int,int> bounded(int raw) {
+    if (!valid(raw)) { return Result<int,int>::Err(61); }
+    return Result<int,int>::Ok(raw);
+}
+pub pure Result<int,int> from_integer(int units) {
+    if (units < -1000000 || units > 1000000) { return Result<int,int>::Err(60); }
+    return Result<int,int>::Ok(units * 1000);
+}
+pub pure Result<int,int> add(int a,int b) {
+    if (!valid(a) || !valid(b)) { return Result<int,int>::Err(60); }
+    return bounded(a+b);
+}
+pub pure Result<int,int> sub(int a,int b) {
+    if (!valid(a) || !valid(b)) { return Result<int,int>::Err(60); }
+    return bounded(a-b);
+}
+pub pure Result<int,int> mul(int a,int b) {
+    if (!valid(a) || !valid(b)) { return Result<int,int>::Err(60); }
+    return bounded((a*b)/1000);
+}
+pub pure Result<int,int> div(int a,int b) {
+    if (!valid(a) || !valid(b)) { return Result<int,int>::Err(60); }
+    if (b == 0) { return Result<int,int>::Err(62); }
+    return bounded((a*1000)/b);
+}

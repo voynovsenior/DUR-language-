@@ -8,7 +8,7 @@
   const bracketNav=window.bindBracketNav({source,button:$('#bracketNav'),status:$('#bracketStatus'),doc:document});
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
-  let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false,timeOpen=false,diagnosticOpen=false;
+  let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false,timeOpen=false,diagnosticOpen=false,sentinelOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
     pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),documentation:$('#dpmDocumentation'),createLock:$('#dpmCreateLock'),verifyControls:$('#dpmVerifyControls'),packageControls:$('#dpmPackageControls'),packagePick:$('#dpmPackagePick'),packageName:$('#dpmPackageName'),packagePin:$('#dpmPackagePin'),packageBudget:$('#dpmPackageBudget'),packageRun:$('#dpmPackageRun'),pinInput:$('#dpmPin'),budgetInput:$('#dpmBudget'),verify:$('#dpmVerify'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults'),getEditorSnapshot:()=>active?{name:active.name,text:source.value}:null});
@@ -39,30 +39,38 @@
       if(Number.isFinite(lineHeight))source.scrollTop=Math.max(0,line*lineHeight-source.clientHeight/3);
       syncScroll();position();return true;
     }});
+  const sentinel=window.createSentinelPanel({api,panel:$('#sentinelPanel'),toggle:$('#sentinelToggle'),pick:$('#sentinelPick'),status:$('#sentinelStatus'),summary:$('#sentinelSummary'),raw:$('#sentinelRaw'),doc:document});
+  function closeSentinel(){if(sentinelOpen){sentinelOpen=false;sentinel.close();}}
+  $('#sentinelToggle').onclick=()=>{
+    if(sentinelOpen){closeSentinel();return;}
+    closeDiagnostic();closeTime();closeInspect();closeImport();if(morphOpen)setMorph(false);
+    if(dpmOpen){dpmOpen=false;dpm.close();}
+    sentinelOpen=true;sentinel.open();
+  };
   function closeDiagnostic(){if(diagnosticOpen){diagnosticOpen=false;diagnostic.close();}}
   $('#diagnosticToggle').onclick=()=>{
-    if(diagnosticOpen){closeDiagnostic();return;}
+    if(diagnosticOpen){closeDiagnostic();return;}closeSentinel();
     closeTime();closeInspect();closeImport();if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     diagnosticOpen=true;diagnostic.open();
   };
   function closeTime(){if(timeOpen){timeOpen=false;timePanel.close();}}
   $('#timeToggle').onclick=()=>{
-    if(timeOpen){closeTime();return;}
+    if(timeOpen){closeTime();return;}closeSentinel();
     closeDiagnostic();closeInspect();closeImport();if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     timeOpen=true;timePanel.open();
   };
   function closeInspect(){if(inspectOpen){inspectOpen=false;inspector.close();}}
   $('#inspectToggle').onclick=()=>{
-    if(inspectOpen){closeInspect();return;}
+    if(inspectOpen){closeInspect();return;}closeSentinel();
     closeDiagnostic();closeTime();closeImport();if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     inspectOpen=true;inspector.open();
   };
   function closeImport(){if(importOpen){importOpen=false;importer.close();}}
   $('#importToggle').onclick=()=>{
-    if(importOpen){closeImport();return;}
+    if(importOpen){closeImport();return;}closeSentinel();
     closeDiagnostic();closeTime();closeInspect();
     if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
@@ -87,13 +95,13 @@
     if(open)refreshMorph();else morphScheduler.stop();
   }
   $('#morphToggle').onclick=()=>{
-    if(!morphOpen){closeDiagnostic();closeTime();closeInspect();closeImport();}
+    if(!morphOpen){closeSentinel();closeDiagnostic();closeTime();closeInspect();closeImport();}
     if(!morphOpen&&dpmOpen){dpmOpen=false;dpm.close();}
     setMorph(!morphOpen);
   };
   $('#dpmToggle').onclick=()=>{
     dpmOpen=!dpmOpen;
-    if(dpmOpen){closeDiagnostic();closeTime();closeInspect();closeImport();}
+    if(dpmOpen){closeSentinel();closeDiagnostic();closeTime();closeInspect();closeImport();}
     if(dpmOpen){if(morphOpen)setMorph(false);dpm.open();}
     else dpm.close();
   };

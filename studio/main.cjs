@@ -6,6 +6,7 @@ const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
 const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, runPinnedPackage, PACKAGE_LIMIT, recordTypedTimeline, diagnoseTyped } = require('./core.cjs');
+const { pickerFixtureDir } = require('./smoke_temp.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
 let page, canonicalIndex;
@@ -62,6 +63,21 @@ handle('dirty', value => {
   dirty = next;
 });
 handle('confirmDrop', discarded);
+const {validateSentinelReport,MAX_REPORT}=require('./sentinel_report.cjs');
+let sentinelPicking=false,smokeSentinelSelections=null;
+handle('openSentinelReport',async (...args)=>{
+  if(args.length)throw Error('Недопустимый запрос отчёта.');
+  if(sentinelPicking)return {ok:false};
+  sentinelPicking=true;
+  try{
+    const picked=smokeSentinelSelections!==null?(smokeSentinelSelections.shift()||{canceled:true}):
+      await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'Sentinel JSON',extensions:['json']}]});
+    if(picked.canceled)return {ok:false,canceled:true};
+    if(picked.filePaths?.length!==1)return {ok:false};
+    const file=picked.filePaths[0],bytes=await readImportSnapshot(file,'json',MAX_REPORT);
+    return {ok:true,name:path.basename(file).slice(0,128),report:validateSentinelReport(bytes)};
+  }catch{return {ok:false};}finally{sentinelPicking=false;}
+});
 handle('forget', id => { if(typeof id==='string') docs.delete(id); });
 handle('openFile', async () => {
   const {canceled,filePaths} = await dialog.showOpenDialog(win,{properties:['openFile'], filters});
@@ -854,7 +870,7 @@ async function smokeLiveDiagnostics(){
 }
 // Local editor search, exercised using the same installed UI and real textarea.
 async function smokePinnedPackage(){
-  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'studio-package-smoke-'));
+  const temp=await pickerFixtureDir('studio-package-smoke-');
   const child=require('node:child_process'),hash=x=>createHash('sha256').update(x).digest('hex');
   const cli=args=>child.execFileSync(genesisBin,args,{encoding:'utf8',timeout:10000,maxBuffer:16384,windowsHide:true});
   const fixtures=[];
@@ -889,6 +905,36 @@ async function smokePinnedPackage(){
     })()`);
     for(const f of fixtures)if(await snap(f.root)!==f.before)throw Error('Package run modified fixture');
   }finally{smokePackageSelections=null;packageSelection=null;packageEpoch++;await fs.rm(temp,{recursive:true,force:true});}
+}
+async function smokeSentinelViewer(){
+  const temp=await pickerFixtureDir('studio-sentinel-viewer-');
+  const good=path.join(temp,'recorded-sentinel.json'),bad=path.join(temp,'invalid-sentinel.json');
+  try{
+    const fixture=await fs.readFile(path.join(__dirname,'fixtures','sentinel-l4-report.json'));
+    const sha=createHash('sha256').update(fixture).digest('hex');
+    if(sha!=='25dbfc4dd79c73d5f62000d234e2c41db9ee76d1d20cd4e2c48465716dea168b')throw Error('Recorded Sentinel fixture changed');
+    await fs.writeFile(good,fixture,{flag:'wx'});
+    await fs.writeFile(bad,fixture.toString('utf8').replace('"certified": false','"certified": true'),{flag:'wx'});
+    smokeSentinelSelections=[{canceled:false,filePaths:[good]},{canceled:false,filePaths:[bad]},{canceled:true}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('sentinelToggle'),pick=by('sentinelPick'),panel=by('sentinelPanel'),
+        status=by('sentinelStatus'),summary=by('sentinelSummary'),raw=by('sentinelRaw'),editor=by('source'),before=editor.value;
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,50));}throw Error(label+': '+status.textContent);};
+      toggle.click();if(panel.hidden||summary.textContent||raw.textContent||pick.disabled)throw Error('Sentinel loaded without picker');
+      pick.click();await wait(()=>!pick.disabled&&summary.querySelectorAll('.sentinel-row').length===6,'Actual Sentinel receipt');
+      const rows=Array.from(summary.querySelectorAll('.sentinel-row strong')).map(n=>n.textContent);
+      const expected=['L1 · В файле: VERIFIED','L2 · В файле: UNSUPPORTED','L3 · В файле: UNSUPPORTED',
+        'L4 · В файле: VERIFIED','L5 · В файле: UNSUPPORTED','Shield · В файле: VERIFIED'];
+      if(JSON.stringify(rows)!==JSON.stringify(expected)||!summary.textContent.includes(${JSON.stringify(sha)})||
+         !status.textContent.includes('НЕ проверены')||raw.textContent!==${JSON.stringify(fixture.toString('utf8'))}||raw.children.length||editor.value!==before)
+        throw Error('Imported receipt display mismatch');
+      pick.click();await wait(()=>!pick.disabled&&status.textContent.includes('Не удалось'),'Invalid receipt refused');
+      if(summary.textContent||raw.textContent)throw Error('Old report remained after refusal');
+      pick.click();await wait(()=>!pick.disabled&&status.textContent==='Выбор отменён.','Cancel receipt');
+      toggle.click();if(!panel.hidden||summary.textContent||raw.textContent||editor.value!==before)throw Error('Viewer retained state or edited buffer');
+    })()`);
+    if(!(await fs.readFile(good)).equals(fixture))throw Error('Viewer changed report');
+  }finally{smokeSentinelSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
 async function smokeEditorIndent(){
   await win.webContents.executeJavaScript(`(async()=>{
@@ -1492,9 +1538,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-editor-indent' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-sentinel-viewer' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

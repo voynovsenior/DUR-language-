@@ -92,7 +92,7 @@ class PreviewPackaging(unittest.TestCase):
 
     def test_ui_gate_refuses_legacy_only_or_missing_marker(self):
         for observed,code,ok in (("ok",0,False),("",0,False),("ok:genesis-ir7",0,False),("ok:genesis-logical",0,False),("ok:genesis-bool",0,False),("ok:genesis-dpm",0,False),("ok:genesis-go",0,False),("ok:genesis-ir8",1,False),
-                                 ("ok:genesis-ir8",0,False),("ok:genesis-ir8-run",1,False),("ok:genesis-ir8-run",0,False),("ok:genesis-typed-dpm",1,False),("ok:genesis-typed-dpm",0,False),("ok:genesis-typed-import",1,False),("ok:genesis-typed-import",0,False),("ok:genesis-ir8-inspect",1,False),("ok:genesis-ir8-inspect",0,False),("ok:genesis-ir8-save",1,False),("ok:genesis-ir8-save",0,False),("ok:genesis-ir8-spans",1,False),("ok:genesis-ir8-spans",0,False),("ok:genesis-dpm-inventory",1,False),("ok:genesis-dpm-inventory",0,False),("ok:genesis-dpm-preview",1,False),("ok:genesis-dpm-preview",0,False),("ok:genesis-dpm-diff",1,False),("ok:genesis-dpm-diff",0,False),("ok:genesis-dpm-lock",1,False),("ok:genesis-dpm-lock",0,False),("ok:genesis-dpm-pin",1,False),("ok:genesis-dpm-pin",0,False),("ok:genesis-time-machine",1,False),("ok:genesis-time-machine",0,False),("ok:genesis-live-diagnostics",1,False),("ok:genesis-live-diagnostics",0,False),("ok:genesis-editor-find",1,False),("ok:genesis-editor-find",0,False),("ok:genesis-project-doc",1,False),("ok:genesis-project-doc",0,False),("ok:genesis-pinned-package",1,False),("ok:genesis-pinned-package",0,False),("ok:genesis-editor-goto",1,False),("ok:genesis-editor-goto",0,False),("ok:genesis-editor-bracket",1,False),("ok:genesis-editor-bracket",0,False),("ok:genesis-editor-indent",1,False),("ok:genesis-editor-indent",0,True)):
+                                 ("ok:genesis-ir8",0,False),("ok:genesis-ir8-run",1,False),("ok:genesis-ir8-run",0,False),("ok:genesis-typed-dpm",1,False),("ok:genesis-typed-dpm",0,False),("ok:genesis-typed-import",1,False),("ok:genesis-typed-import",0,False),("ok:genesis-ir8-inspect",1,False),("ok:genesis-ir8-inspect",0,False),("ok:genesis-ir8-save",1,False),("ok:genesis-ir8-save",0,False),("ok:genesis-ir8-spans",1,False),("ok:genesis-ir8-spans",0,False),("ok:genesis-dpm-inventory",1,False),("ok:genesis-dpm-inventory",0,False),("ok:genesis-dpm-preview",1,False),("ok:genesis-dpm-preview",0,False),("ok:genesis-dpm-diff",1,False),("ok:genesis-dpm-diff",0,False),("ok:genesis-dpm-lock",1,False),("ok:genesis-dpm-lock",0,False),("ok:genesis-dpm-pin",1,False),("ok:genesis-dpm-pin",0,False),("ok:genesis-time-machine",1,False),("ok:genesis-time-machine",0,False),("ok:genesis-live-diagnostics",1,False),("ok:genesis-live-diagnostics",0,False),("ok:genesis-editor-find",1,False),("ok:genesis-editor-find",0,False),("ok:genesis-project-doc",1,False),("ok:genesis-project-doc",0,False),("ok:genesis-pinned-package",1,False),("ok:genesis-pinned-package",0,False),("ok:genesis-editor-goto",1,False),("ok:genesis-editor-goto",0,False),("ok:genesis-editor-bracket",1,False),("ok:genesis-editor-bracket",0,False),("ok:genesis-editor-indent",1,False),("ok:genesis-editor-indent",0,False),("ok:genesis-sentinel-viewer",1,False),("ok:genesis-sentinel-viewer",0,True)):
             with self.subTest(observed=observed,code=code):
                 work=Path(tempfile.mkdtemp(dir=self.root))
                 def fake(argv,**kw):
@@ -107,6 +107,15 @@ class PreviewPackaging(unittest.TestCase):
                     if ok: p.ui_smoke(work/"app",work,work)
                     else:
                         with self.assertRaises(RuntimeError): p.ui_smoke(work/"app",work,work)
+
+    def test_failed_process_does_not_hide_renderer_failure_marker(self):
+        def fail(argv, **kwargs):
+            Path(kwargs["env"]["DUR_STUDIO_SMOKE_RESULT"]).write_text("failure: Package picker")
+            return subprocess.CompletedProcess(argv, 1)
+        log=io.StringIO()
+        with mock.patch.object(p.subprocess,"run",side_effect=fail), contextlib.redirect_stdout(log):
+            with self.assertRaises(RuntimeError): p.ui_smoke(self.root/"app",self.root,self.root)
+        self.assertIn("process=exit 1; marker=failure: Package picker",log.getvalue())
 
     def test_extracted_compiler_hash_mismatch_fails_before_ui(self):
         stage=self.root/p.DISPLAY

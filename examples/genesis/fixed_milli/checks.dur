@@ -1,0 +1,36 @@
+module fixed_milli_checks scoped;
+import fixed_milli;
+int main() {
+    match (fixed_milli.from_integer(1000000)) {
+        Result::Ok(value) => { if (value != 1000000000) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match (fixed_milli.add(1000000000,1)) {
+        Result::Ok(value) => { return 2; },
+        Result::Err(code) => { if (code != 61) { return 3; } }
+    }
+    match (fixed_milli.sub(-1000000000,1)) {
+        Result::Ok(value) => { return 4; },
+        Result::Err(code) => { if (code != 61) { return 5; } }
+    }
+    match (fixed_milli.div(1000000001,0)) {
+        Result::Ok(value) => { return 6; },
+        Result::Err(code) => { if (code != 60) { return 7; } }
+    }
+    match (fixed_milli.div(0,0)) {
+        Result::Ok(value) => { return 8; },
+        Result::Err(code) => { if (code != 62) { return 9; } }
+    }
+    match (fixed_milli.mul(-1,500)) {
+        Result::Ok(value) => { if (value != 0) { return 10; } },
+        Result::Err(code) => { return code; }
+    }
+    match (fixed_milli.div(-1000,3000)) {
+        Result::Ok(value) => { if (value != -333) { return 11; } },
+        Result::Err(code) => { return code; }
+    }
+    match (fixed_milli.mul(2000,21)) {
+        Result::Ok(value) => { return value; },
+        Result::Err(code) => { return code; }
+    }
+}

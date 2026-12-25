@@ -128,10 +128,13 @@ def qualify(binary,reference,rustc,go,cc,reference_supports_python_joins=False):
                 wd=root/f'{label}-{mut}';wd.mkdir()
                 text=program.replace(old,new) if mut else program
                 p=wd/'original.py';p.write_text(text)
-                if not reference_supports_python_joins:typed('import-source',p,'--from','python',exe=reference,reject=True);count('prior-join-refusal')
+                if not reference_supports_python_joins:
+                    typed('import-source',p,'--from','python',exe=reference,reject=True);count('prior-join-refusal')
                 out=wd/'source.dur';out.write_bytes(typed('import-source',p,'--from','python'))
                 ir=wd/'source.durir';ir.write_bytes(typed('ir',out));assert typed('ir',ir)==ir.read_bytes()
-                if reference_supports_python_joins:assert typed('import-source',p,'--from','python',exe=reference)==out.read_bytes() and typed('ir',out,exe=reference)==ir.read_bytes();count('prior-join-source-wire')
+                if reference_supports_python_joins:
+                    assert out.read_bytes()==typed('import-source',p,'--from','python',exe=reference);count('exact-prior-join-source')
+                    assert ir.read_bytes()==typed('ir',out,exe=reference);count('exact-prior-join-wire')
                 rec=wd/'recovered.dur';typed('recover',ir,'--out',rec);assert a.structural(typed('ir',rec))==a.structural(ir.read_bytes());count('recovery')
                 expect=[calc(x,mut) for x in rs];orig=[x.result for x in rs]
                 native=pyqa.native_observations(wd,text,'python',[(r.name,r.args,v) for r,v in zip(rs,expect)],go)

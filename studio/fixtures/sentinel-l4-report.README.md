@@ -1,0 +1,2 @@
+Recorded actual fixture (read-only import smoke; not a new verification or certificate).
+Generated using Phase45 tools/genesis/sentinel/sentinel_typed_l4_report.py, the Phase43 compiler SHA-256 98ebd9c267fe6275e6a0bab537df4658c5e7b9747204bf9335b2e9fc52fa3bc3, function f, terminal-tree, pinned Z3 7accc397d4ac387468b09489bdaff9d82bfac4ca6a7e339b8fbb2167edf9c1c0. The report file SHA-256 is 25dbfc4dd79c73d5f62000d234e2c41db9ee76d1d20cd4e2c48465716dea168b. L4 only solver-relative; L5 not requested. Viewer does not verify the imported receipt.

@@ -1,0 +1,22 @@
+module typed_binding_checks scoped;
+import typed_binding_ir;
+pure IntVec pair(IntVec v,int op,int arg) { return vec_push(vec_push(v,op),arg); }
+int main() {
+    IntVec empty=vec_new();
+    IntVec iv=pair(empty,1,1);
+    IntVec bv=pair(empty,5,1);
+    if (!text_eq(typed_binding_ir.inspect(empty),"ERR IR length")) { return 1; }
+    if (!text_eq(typed_binding_ir.inspect(pair(pair(empty,5,2),15,0)),"ERR IR literal")) { return 2; }
+    if (!text_eq(typed_binding_ir.inspect(pair(pair(empty,12,0),15,0)),"ERR IR load")) { return 3; }
+    if (!text_eq(typed_binding_ir.inspect(pair(pair(iv,14,0),15,0)),"ERR type 1")) { return 4; }
+    if (!text_eq(typed_binding_ir.inspect(pair(pair(bv,13,0),15,0)),"ERR type 1")) { return 5; }
+    if (!text_eq(typed_binding_ir.inspect(pair(pair(iv,13,1),15,0)),"ERR IR bind")) { return 6; }
+    IntVec bound=pair(bv,14,0);
+    IntVec mismatch=pair(pair(pair(bound,12,0),1,1),6,0);
+    if (!text_eq(typed_binding_ir.inspect(pair(mismatch,15,0)),"ERR type 4")) { return 7; }
+    if (!text_eq(typed_binding_ir.inspect(pair(pair(bound,12,1),15,0)),"ERR IR load")) { return 8; }
+    if (!text_eq(typed_binding_ir.inspect(pair(pair(iv,15,0),1,1)),"ERR IR return")) { return 9; }
+    IntVec good=pair(pair(bound,12,0),15,0);
+    if (!text_eq(typed_binding_ir.inspect(good),"TYPED-BIND-IR-v1\nPUSH_BOOL true\nBIND_BOOL 0\nLOAD_BOOL 0\nRETURN_BOOL\nRESULT BOOL true")) { return 10; }
+    return 0;
+}

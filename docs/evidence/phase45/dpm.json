@@ -1,0 +1,18 @@
+{
+  "candidate_sha256": "72eae343f33ab59785ed4273c7ff45ffc8b3315e29f43e0b7ea4114df88ea8e3",
+  "dur_sha256": "07471fdfc2025212563d2a75850dea4c942e9d06c6035c80554bb4357b6767a9",
+  "reference_sha256": "d38981c9731f216ed153f46b37f55a7c57706f7df60031a3365bf9e378d7aba0",
+  "counts": {
+    "legacy_byte_exact": 16,
+    "bounded_verify": 24,
+    "invalid_or_low_cap": 112,
+    "wrong_pin": 16,
+    "low_fuel": 16,
+    "duplicate_option": 16,
+    "original_snapshot_unchanged": 8,
+    "bounded_run-verified": 24,
+    "malformed_repinned": 8,
+    "malformed_snapshot_unchanged": 2
+  },
+  "proof": false
+}

@@ -1,0 +1,32 @@
+module fixed_milli_demo scoped;
+import fixed_milli;
+pure Result<int,int> calculate(Bytes data) {
+    if (bytes_len(data) != 21) { return Result<int,int>::Err(63); }
+    if (!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44464d31"))) { return Result<int,int>::Err(63); }
+    int mode=bytes_get(data,4);
+    int a=i64_from_le(bytes_slice(data,5,13));
+    int b=i64_from_le(bytes_slice(data,13,21));
+    if (mode == 1) {
+        if (b != 0) { return Result<int,int>::Err(63); }
+        return fixed_milli.from_integer(a);
+    }
+    if (mode == 2) { return fixed_milli.add(a,b); }
+    if (mode == 3) { return fixed_milli.sub(a,b); }
+    if (mode == 4) { return fixed_milli.mul(a,b); }
+    if (mode == 5) { return fixed_milli.div(a,b); }
+    return Result<int,int>::Err(63);
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"fixed.dfm");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(text_concat("OK ",int_to_decimal_text(value))); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

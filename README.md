@@ -170,3 +170,5 @@ Genesis Phase42 local preview: checked C mutation, signed integer math, DUR-writ
 Genesis Phase43 local preview: conditional Python Morph, unified scoped Sentinel report, DVI1 integer wire, native DUR immutable bindings and multiline Studio indentation. [Evidence](docs/GENESIS-PHASE43-EVIDENCE.md).
 
 Genesis Phase44 local preview: actual Shield slot-budget admission and VM monitor; C conditional writes, sorted table, typed returns and ARM64 Boolean machine verification. [Evidence](docs/GENESIS-PHASE44-EVIDENCE.md).
+
+Genesis Phase45 local preview: checked Python literal ranges, pinned package/project logical resource budget, scoped L4 reports, native typed binding and actual Sentinel viewer. [Evidence](docs/GENESIS-PHASE45-EVIDENCE.md).

@@ -88,7 +88,7 @@ def main():
         assert changed>0
         summary["mutant_expected_changes"]=changed
         for f in sorted((root/"examples/genesis/import").glob("typed*.py")):
-            if f.name=="typed_python_joins.py":continue
+            if f.name in ("typed_python_joins.py","typed_python_ranges.py"):continue
             old=d/"old.dur";new=d/"new.dur";oldir=d/"old.ir";newir=d/"new.ir"
             call(base,"typed","import-source",f,"--from","python","--out",old)
             call(candidate,"typed","import-source",f,"--from","python","--out",new)

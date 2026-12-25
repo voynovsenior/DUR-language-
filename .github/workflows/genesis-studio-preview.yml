@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase71 native installers and checked Kotlin source import preview
+name: DUR Studio Genesis phase72 native installers and checked C# source import preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase71]
+    branches: [dev/dur-3.0-genesis-phase72]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase71'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase72'
     strategy:
       fail-fast: false
       matrix:
@@ -63,11 +63,37 @@ jobs:
           cargo fetch --locked --target "$EXPECTED_RUST_HOST"
           if [ "$GENESIS_VARIANT" = Windows-x64 ]; then
             # Portable tests only; avoid Unix-only C/Python child invocations.
-            cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_ir --test genesis_ir4 --test genesis_ir5 --test genesis_ir6 --test genesis_ir7 --test genesis_typed --test genesis_typed_lazy_return --test genesis_typed_loop --test genesis_typed_enum --test genesis_typed_vm --test genesis_typed_aux --test genesis_typed_llvm --test genesis_typed_project --test genesis_typed_project_multi --test genesis_typed_project_inventory --test genesis_typed_tuple --test genesis_typed_import_c --test genesis_typed_import_rust --test genesis_typed_import_python --test genesis_typed_import_go --test genesis_typed_generic --test genesis_typed_metadata_import --test genesis_logic --test genesis_bool_condition --test genesis_aux_ir7 --test genesis_import_c --test genesis_import_c_ir6 --test genesis_import_rust --test genesis_llvm --test genesis_llvm_ir4 --test genesis_llvm_ir5 --test genesis_llvm_ir6 --test genesis_llvm_ir7 --test genesis_morph_import --test genesis_recover --test genesis_recover_ir4 --test genesis_recover_ir5 --test genesis_shield --test genesis_vm --test genesis_vm_ir4
+            cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_ir --test genesis_ir4 --test genesis_ir5 --test genesis_ir6 --test genesis_ir7 --test genesis_typed --test genesis_typed_lazy_return --test genesis_typed_loop --test genesis_typed_enum --test genesis_typed_vm --test genesis_typed_aux --test genesis_typed_llvm --test genesis_typed_project --test genesis_typed_project_multi --test genesis_typed_project_inventory --test genesis_typed_tuple --test genesis_typed_array_get --test genesis_typed_guarded_range --test genesis_typed_import_c --test genesis_typed_import_rust --test genesis_typed_import_python --test genesis_typed_import_go --test genesis_typed_generic --test genesis_typed_metadata_import --test genesis_logic --test genesis_bool_condition --test genesis_aux_ir7 --test genesis_import_c --test genesis_import_c_ir6 --test genesis_import_rust --test genesis_llvm --test genesis_llvm_ir4 --test genesis_llvm_ir5 --test genesis_llvm_ir6 --test genesis_llvm_ir7 --test genesis_morph_import --test genesis_recover --test genesis_recover_ir4 --test genesis_recover_ir5 --test genesis_shield --test genesis_vm --test genesis_vm_ir4
           else
             cargo test --locked --offline --test 'genesis_*' --target "$EXPECTED_RUST_HOST"
           fi
           cargo build --locked --offline --release --target "$EXPECTED_RUST_HOST" --bin dur --bin dur-genesis
+      # The Trinity verifier hashes and privately copies the Node executable.
+      # Use the official self-contained Apple Silicon distribution, rather than a
+      # runner-image/Homebrew executable whose loader may depend on its old path.
+      # Published digest: https://nodejs.org/en/blog/release/v24.24.0
+      - name: Pin official macOS ARM64 Node and qualify executable relocation
+        if: matrix.variant == 'macOS-arm64'
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/dur-node-XXXXXX")"
+          archive=node-v24.24.0-darwin-arm64.tar.xz
+          curl --fail --show-error --silent --location --retry 3 --connect-timeout 20 --max-time 180 "https://nodejs.org/dist/v24.24.0/$archive" --output "$root/$archive"
+          (cd "$root"; printf '%s  %s\n' b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960 "$archive" | shasum -a 256 -c -)
+          tar -xJf "$root/$archive" -C "$root"
+          bin="$root/node-v24.24.0-darwin-arm64/bin"
+          test "$("$bin/node" --version)" = v24.24.0
+          test "$("$bin/node" -p process.arch)" = arm64
+          otool -L "$bin/node"
+          shasum -a 256 "$bin/node"
+          mkdir "$root/relocated"
+          # Exactly the verifier's copied-executable permission and minimal env.
+          cp "$bin/node" "$root/relocated/node"
+          chmod 500 "$root/relocated/node"
+          cmp "$bin/node" "$root/relocated/node"
+          printf '%s\n' "import fs from 'node:fs'; if (!fs.existsSync('probe.mjs')) process.exit(1); console.log(42n.toString());" > "$root/relocated/probe.mjs"
+          (cd "$root/relocated"; test "$(env -i LANG=C LC_ALL=C HOME="$root/relocated" "$root/relocated/node" probe.mjs)" = 42)
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
       - name: Run existing, typed IR8 Run/Check, Live Morph, legacy and typed DPM Node tests
         run: |
           set -euo pipefail

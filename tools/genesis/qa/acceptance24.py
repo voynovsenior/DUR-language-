@@ -322,11 +322,12 @@ GO_BAD_MAIN=[('bool_main','func main() bool { return true }'),
              ('missing_main','func f(a bool) bool { return a }')]
 
 
-def exact_source_inventory(caps,js=False,java=False,ts=False,kotlin=False,older_reference=False):
+def exact_source_inventory(caps,js=False,java=False,ts=False,kotlin=False,csharp=False,older_reference=False):
     if java and not js:raise AssertionError('Java source import was introduced after JavaScript')
     if ts and not java:raise AssertionError('TypeScript source import was introduced after Java')
     if kotlin and not ts:raise AssertionError('Kotlin source import was introduced after TypeScript')
-    expected=['c','rust','python','go']+(['javascript'] if js else [])+(['java'] if java else [])+(['typescript'] if ts else [])+(['kotlin'] if kotlin else [])
+    if csharp and not kotlin:raise AssertionError('C# source import was introduced after Kotlin')
+    expected=['c','rust','python','go']+(['javascript'] if js else [])+(['java'] if java else [])+(['typescript'] if ts else [])+(['kotlin'] if kotlin else [])+(['csharp'] if csharp else [])
     inventory=caps.get('source_import_languages',[])
     if older_reference and not js and not java:
         inventory_ok=inventory in (['c','rust'],expected)
@@ -335,14 +336,16 @@ def exact_source_inventory(caps,js=False,java=False,ts=False,kotlin=False,older_
     java_description='one public final class of public static primitive long/boolean methods; explicit locals, static checked L-suffixed arithmetic, signed bitwise, root scalar writes/joins; no Java objects, coercion or metadata import'
     ts_description='explicit bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary TypeScript or metadata import'
     kotlin_description='explicit Kotlin Long/Boolean top-level functions, scalar locals, statically checked L-suffixed arithmetic, signed infix bitwise, root scalar writes/joins; no coercion, shifts, arbitrary Kotlin or metadata import'
+    csharp_description='explicit C# public static scalar methods in one static class, long/bool locals, statically checked L-suffixed arithmetic, signed bitwise, root scalar writes/joins; no coercion, shifts, arbitrary C# or metadata import'
     return (inventory_ok and (caps.get('source_import_javascript')==js_description if js else 'source_import_javascript' not in caps)
             and (caps.get('source_import_java')==java_description if java else 'source_import_java' not in caps)
             and (caps.get('source_import_typescript')==ts_description if ts else 'source_import_typescript' not in caps)
             and (caps.get('source_import_kotlin')==kotlin_description if kotlin else 'source_import_kotlin' not in caps)
+            and (caps.get('source_import_csharp')==csharp_description if csharp else 'source_import_csharp' not in caps)
             and (caps.get('metadata_import')==['c','rust','python','go'] if js or java else True))
 
 
-def qualify(binary,reference,go,candidate_supports_js_import=False,candidate_supports_java_import=False,reference_supports_js_import=False,reference_supports_java_import=False,candidate_supports_ts_import=False,reference_supports_ts_import=False,candidate_supports_kotlin_import=False,reference_supports_kotlin_import=False):
+def qualify(binary,reference,go,candidate_supports_js_import=False,candidate_supports_java_import=False,reference_supports_js_import=False,reference_supports_java_import=False,candidate_supports_ts_import=False,reference_supports_ts_import=False,candidate_supports_kotlin_import=False,reference_supports_kotlin_import=False,candidate_supports_csharp_import=False,reference_supports_csharp_import=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={}
     def check(ok,category,detail):
@@ -357,9 +360,9 @@ def qualify(binary,reference,go,candidate_supports_js_import=False,candidate_sup
             for a in args:flags.extend(['--arg',str(a).lower()])
             return value(json.loads(typed('run',path,*flags)))
         caps=json.loads(typed('capabilities'));oldcaps=json.loads(typed('capabilities',exe=reference))
-        check(caps.get('source_import') is True and exact_source_inventory(caps,candidate_supports_js_import,candidate_supports_java_import,candidate_supports_ts_import,candidate_supports_kotlin_import) and caps.get('machine_certification') is False,'boundary','new restricted language inventory')
+        check(caps.get('source_import') is True and exact_source_inventory(caps,candidate_supports_js_import,candidate_supports_java_import,candidate_supports_ts_import,candidate_supports_kotlin_import,candidate_supports_csharp_import) and caps.get('machine_certification') is False,'boundary','new restricted language inventory')
         oldlangs=set(oldcaps.get('source_import_languages',[]))
-        check(exact_source_inventory(oldcaps,reference_supports_js_import,reference_supports_java_import,reference_supports_ts_import,reference_supports_kotlin_import,older_reference=True),'boundary','exact ordered reference source-only inventory')
+        check(exact_source_inventory(oldcaps,reference_supports_js_import,reference_supports_java_import,reference_supports_ts_import,reference_supports_kotlin_import,reference_supports_csharp_import,older_reference=True),'boundary','exact ordered reference source-only inventory')
         for lang,text in [('python',PYTHON),('go',GO)]:
             rows=cases(lang)
             for mutation in (False,True):
@@ -468,8 +471,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
     p.add_argument('--go',required=True);p.add_argument('--report',type=Path)
     for side in ('candidate','reference'):
-        for lang in ('js','java','ts','kotlin'):p.add_argument('--'+side+'-supports-'+lang+'-import',action='store_true')
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.go,args.candidate_supports_js_import,args.candidate_supports_java_import,args.reference_supports_js_import,args.reference_supports_java_import,args.candidate_supports_ts_import,args.reference_supports_ts_import,args.candidate_supports_kotlin_import,args.reference_supports_kotlin_import);output=json.dumps(result,sort_keys=True,indent=2)+'\n'
+        for lang in ('js','java','ts','kotlin','csharp'):p.add_argument('--'+side+'-supports-'+lang+'-import',action='store_true')
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.go,args.candidate_supports_js_import,args.candidate_supports_java_import,args.reference_supports_js_import,args.reference_supports_java_import,args.candidate_supports_ts_import,args.reference_supports_ts_import,args.candidate_supports_kotlin_import,args.reference_supports_kotlin_import,args.candidate_supports_csharp_import,args.reference_supports_csharp_import);output=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(output)
     print(output,end='')

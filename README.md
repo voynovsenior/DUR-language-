@@ -216,3 +216,5 @@ Phase69: [local standard sums, Go native project Trinity, UTC calendar and indep
 Phase70: [lexical blocks, pinned Go source-project import, native signed varint and checked-neg L5](docs/GENESIS-PHASE70-EVIDENCE.md).
 
 Phase71: [checked array_get, bounded Kotlin source import, native HMAC-SHA256 and selected conditional machine validation](docs/GENESIS-PHASE71-EVIDENCE.md).
+
+Phase72: [guard-proved finite dynamic range, bounded C# source-only import and native HTTP frame parser](docs/GENESIS-PHASE72-EVIDENCE.md). [Measured Phase71 checked kernel benchmarks](docs/benchmarks/GENESIS-PHASE71-CHECKED-PAIR-LINUX-X64.md).

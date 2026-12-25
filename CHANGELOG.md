@@ -1,0 +1,43 @@
+# DUR changelog
+
+This file records experimental Genesis development checkpoints, not Stable releases.
+Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
+The existing DUR 2.1.5 baseline remains separate.
+
+## 3.0.0-dev — Phase72 (locally qualified checkpoint)
+
+- Core: checked finite guarded dynamic range with explicit user fallback.
+- Morph: bounded C# source-only import, actual Roslyn/CoreCLR comparison; no arbitrary C# or metadata import.
+- SDK: strict bounded HTTP/1.1 framing (offline parser, not a network stack).
+- Sentinel: four new checked add/shift machine-validation shapes, scoped to selected ARM64/x86-64 objects.
+- Studio: C# source-only import with read-only recovered source; no automatic execution.
+- CI: exact capability-delta checks, portable native guarded-range/array tests, pinned official macOS ARM64 Node probe for executable relocation.
+- Benchmark: retain actual Phase71 checked-kernel comparative data.
+
+[Evidence and limitations](docs/GENESIS-PHASE72-EVIDENCE.md).
+
+## 3.0.0-dev — Phase71
+
+[Published checkpoint ea4b1d7](https://github.com/voynovsenior/DUR-language-/commit/ea4b1d778dcd0d825700cd36390124a70b85c546).
+
+- Bounded checked array_get with explicit Option on out-of-bound access.
+- Bounded Kotlin source-only import; actual native syntax separator regression corrected.
+- Native DUR HMAC-SHA256 with RFC4231 vectors.
+- Scoped conditional checked add/sub machine validation; no universal certificate.
+- Studio Kotlin import and refusal checks.
+
+[Evidence and limitations](docs/GENESIS-PHASE71-EVIDENCE.md).
+
+## 3.0.0-dev — Phase70
+
+[Published checkpoint 04bcbe9](https://github.com/voynovsenior/DUR-language-/commit/04bcbe94526de833a54e629b2dcf32bd19ab07ca).
+
+- Bounded lexical scalar scopes; pinned Go source-only multi-file project import.
+- Native DUR signed varint; selected checked-neg machine validation.
+- Corrected Go native Trinity reproducibility using trimpath, with actual repeated whole receipts.
+- Strict conditional host lint remediation; native platform verification remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE70-EVIDENCE.md).
+
+Earlier experimental checkpoints are documented in [PROGRESS.md](PROGRESS.md) and
+the linked evidence files. [Phase50 verified prerelease assets](https://github.com/voynovsenior/DUR-language-/releases/tag/genesis-v3.0.0-dev-phase50) remain the published downloadable preview; later commits are not Stable.

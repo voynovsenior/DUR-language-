@@ -20,7 +20,7 @@ def oracle(n,aa,mut):
  if n=='main':return (42^(23 if mut else 19))^7
  raise AssertionError(n)
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,java,kotlinc,archive,allow_checked_array_get_delta=False,reference_supports_kotlin_import=False,host_java21=False):
+def qualify(exe,dur,ref,java,kotlinc,archive,allow_checked_array_get_delta=False,reference_supports_kotlin_import=False,host_java21=False,allow_guarded_dynamic_range_delta=False,allow_csharp_import_delta=False):
  pins=[digest(f)for f in(exe,dur,ref,java,kotlinc,archive)];assert pins[4]=='90750c977cc043dd2b05c69dd4e052c10377554925dd5a155e74ef732be28c7d' and pins[5]=='a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714'
  assert b'kotlinc-jvm 2.2.21' in subprocess.check_output([kotlinc,'-version'],stderr=subprocess.STDOUT)
  jroot=java.parent.parent;std=kotlinc.parent.parent/'lib/kotlin-stdlib.jar';assert digest(std)=='6558a3d233da56a20934b32159f9db5f86ed5816ef098f78a2c223dc6abb79dd';assert subprocess.check_output([java,'-m','jdk.compiler/com.sun.tools.javac.Main','-version'],stderr=subprocess.STDOUT).startswith(b'javac 21')
@@ -38,7 +38,7 @@ def qualify(exe,dur,ref,java,kotlinc,archive,allow_checked_array_get_delta=False
    if reject:assert p.returncode and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_checked_array_get_delta=allow_checked_array_get_delta,allow_kotlin_import_delta=not reference_supports_kotlin_import);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_checked_array_get_delta=allow_checked_array_get_delta,allow_kotlin_import_delta=not reference_supports_kotlin_import,allow_guarded_dynamic_range_delta=allow_guarded_dynamic_range_delta,allow_csharp_import_delta=allow_csharp_import_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   for mut in (False,True):
    wd=root/str(mut);wd.mkdir();f=wd/'Original.kt';f.write_text(SOURCE.replace('xor 19L','xor 23L').replace('else {x=x or b;}\n return','else {x=x or b;}; return')if mut else SOURCE);before=snap(wd);out=wd/'imported.dur'
    if reference_supports_kotlin_import:prior=call(ref,'import-source',f,'--from','kotlin')
@@ -86,4 +86,4 @@ def qualify(exe,dur,ref,java,kotlinc,archive,allow_checked_array_get_delta=False
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','java','kotlinc','archive','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--host-java21',action='store_true');p.add_argument('--allow-checked-array-get-delta',action='store_true');p.add_argument('--reference-supports-kotlin-import',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.kotlinc.resolve(),u.archive.resolve(),u.allow_checked_array_get_delta,u.reference_supports_kotlin_import,u.host_java21),indent=2)+'\n')
+ p.add_argument('--allow-guarded-dynamic-range-delta',action='store_true');p.add_argument('--allow-csharp-import-delta',action='store_true');p.add_argument('--host-java21',action='store_true');p.add_argument('--allow-checked-array-get-delta',action='store_true');p.add_argument('--reference-supports-kotlin-import',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.kotlinc.resolve(),u.archive.resolve(),u.allow_checked_array_get_delta,u.reference_supports_kotlin_import,u.host_java21,u.allow_guarded_dynamic_range_delta,u.allow_csharp_import_delta),indent=2)+'\n')

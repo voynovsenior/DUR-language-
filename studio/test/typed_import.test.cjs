@@ -15,7 +15,7 @@ const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}e
 const recovered='int main(){return 42;}\n';
 async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
 test('strict import enums, byte limits and metadata required before subprocess',async()=>{
-  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['source','ts'],['source','kt']])assert.throws(()=>core.importChoice(m,l));
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>core.importChoice(m,l));
   for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
     ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
     await assert.rejects(()=>core.importTyped('unused',...args));
@@ -62,9 +62,9 @@ test('preload permits only exact mode/language no paths or flags',()=>{
   vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
     assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
   }});
-  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');publicApi.importTypedFiles('source','kotlin');
-  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['source','ts'],['source','kt']])assert.throws(()=>publicApi.importTypedFiles(...args));
-  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript'],['dur:importTypedFiles','source','kotlin']]);
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');publicApi.importTypedFiles('source','kotlin');publicApi.importTypedFiles('source','csharp');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript'],['dur:importTypedFiles','source','kotlin'],['dur:importTypedFiles','source','csharp']]);
 });
 test('import panel read-only and stale or malformed result discarded',async()=>{
   const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
@@ -210,4 +210,28 @@ test('provisioned Kotlin2.2.21 native fixture and recovered DUR VM both return42
  const text='fun bits(a:Long):Long { return a xor 1L; }\nfun main():Long { return bits(43L); }\n',source=path.join(dir,'Scalar.kt'),driver=path.join(dir,'Driver.kt'),jar=path.join(dir,'program.jar');await fs.writeFile(source,text);await fs.writeFile(driver,'fun main(args:Array<String>) { if(args.size!=0) throw IllegalArgumentException(); println(main()) }\n');
  const {spawnSync}=require('node:child_process'),v=spawnSync(tool,['-version'],{encoding:'utf8',env});assert.equal(v.status,0);assert.match(v.stdout+v.stderr,/kotlinc-jvm 2\.2\.21/);execFileSync(tool,['-Werror','-jvm-target','21','-include-runtime',source,driver,'-d',jar],{env,timeout:120000});assert.equal(execFileSync(java,['-cp',jar,'DriverKt'],{encoding:'utf8'}),'42\n');
  const recovered=await core.importTyped(binary,'source','kotlin',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
+});
+
+test('C# source-only mode disables metadata, preserves other modes and never executes',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+ const obj=Object.fromEntries(['panel','toggle','mode','language','csharpOption','start','status','output','hint'].map(n=>[n,make()]));obj.mode.value='source';obj.language.value='csharp';const calls=[];
+ const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return {ok:true,status:'imported',mode:'source',language:'csharp',stdout:recovered,stderr:'',elapsed:0};}}});
+ panel.open();assert.equal(obj.start.disabled,false);assert.match(obj.hint.textContent,/long\/bool/);await panel.run();assert.equal(obj.output.textContent,recovered);
+ obj.mode.value='metadata';obj.mode.onchange();assert.equal(obj.csharpOption.disabled,true);assert.equal(obj.start.disabled,true);assert.equal(obj.output.textContent,'');assert.equal(obj.status.className,'error');await panel.run();assert.deepEqual(calls,[['source','csharp']]);obj.mode.value='source';obj.mode.onchange();assert.equal(obj.csharpOption.disabled,false);
+});
+test('actual scalar C# source recovery VM42; generated C#, coercive source, import and metadata refused',{skip:!bin},async()=>{
+ const binary=path.resolve(bin),source='public static class ScalarProgram {\n public static long bits(long a) { return a ^ 1L; }\n public static long main() { return bits(43L); }\n}\n';
+ const r=await core.importTyped(binary,'source','csharp',Buffer.from(source));assert.equal(r.ok,true,r.stderr);assert.match(r.stdout,/int bits/);assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+ const generated=await core.morphPreview(binary,'typed:csharp','int main(){return 42;}');for(const rejected of [generated.stdout,'public static class ScalarProgram { public static long main(){return 42;} }','public static class ScalarProgram { public static long main()=>42L; }','namespace bad { public static class ScalarProgram { public static long main(){return 42L;} } }','//comment\npublic static class ScalarProgram { public static long main(){return 42L;} }']){const bad=await core.importTyped(binary,'source','csharp',Buffer.from(rejected));assert.equal(bad.ok,false);assert.equal(bad.stdout,'');}
+ await assert.rejects(()=>core.importTyped(binary,'metadata','csharp',Buffer.from(source),Buffer.from('IR8')));
+});
+
+test('provisioned .NET10.0.405 native C# source fixture and recovered DUR VM both return42',{skip:!bin||!process.env.DUR_DOTNET_PATH},async t=>{
+ const dir=await temp(t),binary=path.resolve(bin),tool=path.resolve(process.env.DUR_DOTNET_PATH),root=path.dirname(tool),csc=path.join(root,'sdk/10.0.405/Roslyn/bincore/csc.dll'),ref=path.join(root,'packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0');
+ assert.equal(execFileSync(tool,['--version'],{encoding:'utf8'}).trim(),'10.0.405');
+ const text=await fs.readFile(path.join(__dirname,'../fixtures/scalar-csharp.cs'),'utf8'),source=path.join(dir,'ScalarProgram.cs'),driver=path.join(dir,'Driver.cs'),out=path.join(dir,'Driver.dll');await fs.writeFile(source,text);await fs.writeFile(driver,'public static class Driver { public static void Main() { System.Console.WriteLine(ScalarProgram.main()); } }');
+ const refs=(await fs.readdir(ref)).filter(x=>x.endsWith('.dll')).sort().map(x=>'-reference:'+path.join(ref,x));assert.ok(refs.length>10);
+ await fs.writeFile(path.join(dir,'Driver.runtimeconfig.json'),JSON.stringify({runtimeOptions:{tfm:'net10.0',framework:{name:'Microsoft.NETCore.App',version:'10.0.16'}}}));
+ execFileSync(tool,[csc,'-nologo','-noconfig','-nostdlib+','-warnaserror+','-nullable:enable','-target:exe',...refs,'-main:Driver','-out:'+out,source,driver],{cwd:dir,timeout:120000,stdio:'pipe'});assert.equal(execFileSync(tool,[out],{encoding:'utf8',timeout:10000}),'42\n');
+ const recovered=await core.importTyped(binary,'source','csharp',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
 });

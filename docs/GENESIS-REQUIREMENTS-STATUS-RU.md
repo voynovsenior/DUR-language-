@@ -50,3 +50,24 @@
 - Std: actual native DUR canonical Base64/Base64URL and bounded Gregorian UTC calendar↔Unix seconds, strict text validation, checked add/diff; no locale/current clock/leap seconds.
 - Studio: проверенные real packaged Linux UI для project Morph Go/C/Rust, exact verification, local dependency plan/audit, и typed Option/Result example with explicit VM check/run/IR, no automatic execution. Полный IDE/LSP/профилировщик и текущие Mac/Windows installers всё ещё квалифицируются отдельно.
 - Первичная source branch и Windows preview fast-forwarded к Phase62 после exact CI; Phase63–68 — отдельные staged source checkpoints. Phase69 местная проверка не заменяет GitHub/native release gates. DUROS 20–36 отложены по указанию владельца, текущий фокус только Genesis.
+
+## Дополнение Phase66–72 (25 декабря 2026)
+
+Точный опубликованный Phase71:
+[ea4b1d7](https://github.com/voynovsenior/DUR-language-/commit/ea4b1d778dcd0d825700cd36390124a70b85c546).
+Phase72 локально квалифицирован отдельно; CI ещё должен подтвердить платформы. Никакая строка не отменяет ограничения основного аудита.
+
+| Раздел | Новая реальная работа |
+|---|---|
+| Core | Ограниченный структурированный spawn/await; scalar match, чистые comptime-вызовы, локальные Option/Result, лексические блоки, безопасный array_get, guard-proved finite range. Не общая асинхронность и не произвольные динамические циклы. |
+| Turbo | Измерения точной Phase71 на Linux x64, два checked-ядра и 112 млн вызовов: [данные и методика](benchmarks/GENESIS-PHASE71-CHECKED-PAIR-LINUX-X64.md). Не рейтинг языков, M5 не измерен. |
+| Shield | Закреплённые локальные зависимости, проверка SHA-256 и явные ресурсные ограничения профиля. Полная OS sandbox и общий borrow checker ещё не реализованы в новом IR. |
+| Morph | C/Rust/Go locked-project export; проверяемый импорт Go project; ограниченный импорт Kotlin и C# дополнительно к семи прежним языкам; 13 ограниченных экспортов. |
+| Sentinel | Реальные независимые ARM64/x64 leaf-профили checked neg, conditional add/sub и checked shift composition. SMT-модульная эквивалентность и replay receipt, не произвольный машинный код. |
+| Trinity | Локальные native C/Rust/Go project receipts, pinned tools; детерминированность Go исправлена реальным повтором сборок. Совпадение тестов не доказательство. |
+| SDK/std | Base64, UTC, signed varint, HMAC-SHA256 и строгий HTTP frame parser; сетевой сервер и полноценная стандартная библиотека не готовы. |
+| Studio | Реальный Linux Electron GUI для task flow, project Morph, status receipt, Option/Result, source import Go/Kotlin/C#; Phase72 194 Node и 21 packaging теста. |
+| CI и выпуск | Главная ветка Genesis удерживается на прошедшей основные CI Phase65; поздние отдельные checkpoints и native provider CI не означают завершение Stable. Mac Studio Phase66 отказал, подготовлена проверяемая CI-поставка Node, потребуется подтверждение native runner. |
+| DUROS | Сохранена отдельная Linux-first ветка; работа отложена по прямому указанию пользователя до основного DUR. |
+
+[Phase70](GENESIS-PHASE70-EVIDENCE.md) · [Phase71](GENESIS-PHASE71-EVIDENCE.md) · [Phase72](GENESIS-PHASE72-EVIDENCE.md).

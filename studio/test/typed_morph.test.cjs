@@ -253,14 +253,15 @@ test('provisioned Kotlin 2.2.21/JVM compiles actual preview and executes Long/Bo
   assert.equal(execFileSync(java,['-cp',jar,'FixtureKt'],{encoding:'utf8',timeout:10000}),'fixture-ok\n');
 });
 
-test('actual C#/.NET typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+test('actual C#/.NET typed preview matches exact CLI; generated export refused by source-only import, metadata unavailable',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-csharp-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:csharp',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','csharp'],{encoding:'utf8'}));
   assert.match(actual.stdout,/typed C# export/);assert.match(actual.stdout,/public static class DurProgram/);assert.match(actual.stdout,/public static long dur_fn_main\(\)/);assert.match(actual.stdout,/DurTrap/);assert.match(actual.stdout,/exact long required/);
   const refused=await core.morphPreview(genesis,'typed:csharp','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  for(const lang of ['csharp','cs']){assert.throws(()=>core.importChoice('source',lang));assert.throws(()=>core.importChoice('metadata',lang));}
+  assert.equal(core.importChoice('source','csharp').extension,'cs');assert.throws(()=>core.importChoice('source','cs'));for(const lang of ['csharp','cs'])assert.throws(()=>core.importChoice('metadata',lang));
+  const generatedRefusal=await core.importTyped(genesis,'source','csharp',Buffer.from(actual.stdout));assert.equal(generatedRefusal.ok,false);assert.equal(generatedRefusal.stdout,'');
 });
 test('provisioned .NET10.0.405 Roslyn compiles actual preview offline and executes exact boxed long/bool and checked traps',{skip:!genesis||!process.env.DUR_DOTNET_PATH},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-csharp-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

@@ -72,3 +72,5 @@ Phase69: [bounded local Option/Result, Linux native Go project differential, can
 Phase70: [bounded lexical blocks, Go source-project import, signed SLEB/ZigZag and scoped checked-neg machine validation](docs/GENESIS-PHASE70-EVIDENCE.md).
 
 Phase71: [safe optional dynamic local index, Kotlin source-only primitive import, HMAC-SHA256 and scoped L5 selected arithmetic](docs/GENESIS-PHASE71-EVIDENCE.md).
+
+Phase72: [bounded guarded dynamic range, C# source-only primitive import and strict HTTP/1.1 framing](docs/GENESIS-PHASE72-EVIDENCE.md).

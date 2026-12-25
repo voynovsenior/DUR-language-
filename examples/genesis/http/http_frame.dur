@@ -1,0 +1,131 @@
+module http_frame;
+// One complete bounded HTTP/1.1 message, not a streaming parser or proxy.
+pure bool token(int b) {
+    return (b>=48 && b<=57) || (b>=65 && b<=90) || (b>=97 && b<=122) || b==33 || b==35 || b==36 || b==37 || b==38 || b==39 || b==42 || b==43 || b==45 || b==46 || b==94 || b==95 || b==96 || b==124 || b==126;
+}
+pure bool alpha_num(int b) { return (b>=48 && b<=57) || (b>=65 && b<=90) || (b>=97 && b<=122); }
+pure bool ci_equal(Bytes data,int start,int stop,Bytes lower) {
+    int n=bytes_len(lower);
+    if(stop-start!=n) { return false; }
+    for(int i in 0..n) {
+        mut int b=bytes_get(data,start+i);
+        if(b>=65 && b<=90) { b=b+32; }
+        if(b!=bytes_get(lower,i)) { return false; }
+    }
+    return true;
+}
+pure Result<int,int> end_line(Bytes data,int start) {
+    int length=bytes_len(data);
+    for(int at in start..length) {
+        if(at-start>512) { return Result<int,int>::Err(200); }
+        int b=bytes_get(data,at);
+        if(b==13) {
+            if(at+1<length) { if(bytes_get(data,at+1)==10) { return Result<int,int>::Ok(at); } }
+            return Result<int,int>::Err(201);
+        }
+        if(b<32 || b>126) { return Result<int,int>::Err(201); }
+    }
+    return Result<int,int>::Err(201);
+}
+pure int method_code(Bytes method) {
+    if(bytes_eq(method,bytes_from_utf8("GET"))) { return 1; }
+    if(bytes_eq(method,bytes_from_utf8("POST"))) { return 2; }
+    if(bytes_eq(method,bytes_from_utf8("PUT"))) { return 3; }
+    if(bytes_eq(method,bytes_from_utf8("PATCH"))) { return 4; }
+    if(bytes_eq(method,bytes_from_utf8("DELETE"))) { return 5; }
+    if(bytes_eq(method,bytes_from_utf8("OPTIONS"))) { return 6; }
+    return 0;
+}
+pure Result<int,int> decimal_length(Bytes data,int start,int stop) {
+    if(start==stop || stop-start>4) { return Result<int,int>::Err(202); }
+    if(stop-start>1 && bytes_get(data,start)==48) { return Result<int,int>::Err(202); }
+    mut int value=0;
+    for(int i in start..stop) {
+        int b=bytes_get(data,i);
+        if(b<48 || b>57) { return Result<int,int>::Err(202); }
+        value=value*10+b-48;
+    }
+    if(value>1024) { return Result<int,int>::Err(202); }
+    return Result<int,int>::Ok(value);
+}
+// Returned IntVec: kind(1=request;2=response), method code/status, target start,
+// target length (both zero for response), body start, body length, header count.
+// Request target is opaque origin-form; no URL decoding or host validation.
+pub pure Result<IntVec,int> parse(Bytes data) {
+    int length=bytes_len(data);
+    if(length<4 || length>4096) { return Result<IntVec,int>::Err(200); }
+    int first=end_line(data,0)?;
+    mut int kind=1;
+    mut int code=0;
+    mut int target_start=0;
+    mut int target_length=0;
+    if(first>=9 && bytes_eq(bytes_slice(data,0,9),bytes_from_utf8("HTTP/1.1 "))) {
+        kind=2;
+        if(first<13 || bytes_get(data,12)!=32) { return Result<IntVec,int>::Err(201); }
+        for(int i in 9..12) {
+            int b=bytes_get(data,i);
+            if(b<48 || b>57) { return Result<IntVec,int>::Err(201); }
+            code=code*10+b-48;
+        }
+        if(code<200 || code>599 || code==204 || code==205 || code==304) { return Result<IntVec,int>::Err(203); }
+    } else {
+        mut int a=0;
+        mut int b=0;
+        for(int i in 0..first) { if(bytes_get(data,i)==32) { a=i; break; } }
+        if(a==0) { return Result<IntVec,int>::Err(201); }
+        code=method_code(bytes_slice(data,0,a));
+        if(code==0) { return Result<IntVec,int>::Err(203); }
+        for(int i in a+1..first) { if(bytes_get(data,i)==32) { b=i; break; } }
+        if(b<=a+1 || first-b!=9) { return Result<IntVec,int>::Err(201); }
+        if(!bytes_eq(bytes_slice(data,b+1,first),bytes_from_utf8("HTTP/1.1"))) { return Result<IntVec,int>::Err(201); }
+        if(bytes_get(data,a+1)!=47) { return Result<IntVec,int>::Err(203); }
+        for(int i in a+1..b) { if(bytes_get(data,i)==35 || bytes_get(data,i)==92) { return Result<IntVec,int>::Err(203); } }
+        target_start=a+1;
+        target_length=b-a-1;
+    }
+    mut int at=first+2;
+    mut int headers=0;
+    mut int body_length=0;
+    mut bool have_length=false;
+    mut bool have_host=false;
+    mut bool ended=false;
+    for(int row in 0..33) {
+        int stop=end_line(data,at)?;
+        if(stop==at) { at=stop+2; ended=true; break; }
+        if(headers==32) { return Result<IntVec,int>::Err(200); }
+        mut int colon=at;
+        for(int i in at..stop) {
+            int b=bytes_get(data,i);
+            if(b==58) { colon=i; break; }
+            if(!token(b)) { return Result<IntVec,int>::Err(201); }
+        }
+        if(colon==at) { return Result<IntVec,int>::Err(201); }
+        mut int begin=colon+1;
+        mut int finish=stop;
+        for(int i in begin..stop) { if(bytes_get(data,i)!=32) { break; } begin=begin+1; }
+        for(int i in begin..stop) { if(bytes_get(data,finish-1)!=32) { break; } finish=finish-1; }
+        if(ci_equal(data,at,colon,bytes_from_utf8("transfer-encoding")) || ci_equal(data,at,colon,bytes_from_utf8("trailer")) || ci_equal(data,at,colon,bytes_from_utf8("upgrade"))) { return Result<IntVec,int>::Err(203); }
+        if(ci_equal(data,at,colon,bytes_from_utf8("content-length"))) {
+            if(have_length) { return Result<IntVec,int>::Err(202); }
+            body_length=decimal_length(data,begin,finish)?;
+            have_length=true;
+        }
+        if(ci_equal(data,at,colon,bytes_from_utf8("host"))) {
+            if(kind!=1 || have_host || begin==finish) { return Result<IntVec,int>::Err(204); }
+            for(int i in begin..finish) {
+                int b=bytes_get(data,i);
+                if(!alpha_num(b) && b!=45 && b!=46 && b!=58 && b!=91 && b!=93) { return Result<IntVec,int>::Err(204); }
+            }
+            have_host=true;
+        }
+        at=stop+2;
+        headers=headers+1;
+    }
+    if(!ended) { return Result<IntVec,int>::Err(200); }
+    if(kind==1 && !have_host) { return Result<IntVec,int>::Err(204); }
+    if(kind==2 && !have_length) { return Result<IntVec,int>::Err(202); }
+    if(length-at!=body_length) { return Result<IntVec,int>::Err(202); }
+    mut IntVec result=vec_new();
+    result=vec_push(result,kind);result=vec_push(result,code);result=vec_push(result,target_start);result=vec_push(result,target_length);result=vec_push(result,at);result=vec_push(result,body_length);result=vec_push(result,headers);
+    return Result<IntVec,int>::Ok(result);
+}

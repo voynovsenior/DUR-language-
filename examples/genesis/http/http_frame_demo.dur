@@ -1,0 +1,21 @@
+module http_frame_demo scoped;
+import http_frame;
+pure Result<string,int> calculate(Bytes data) {
+    IntVec fields=http_frame.parse(data)?;
+    mut string out="HTTP";
+    for(int i in 0..vec_len(fields)) { out=text_concat(text_concat(out," "),int_to_decimal_text(vec_get(fields,i))); }
+    return Result<string,int>::Ok(out);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"frame.http");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            match(calculate(bytes_result_or(loaded,bytes_from_hex("")))) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

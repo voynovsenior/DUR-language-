@@ -704,7 +704,7 @@ handle('importTypedFiles',async (...args)=>{
       const bytes=await readImportSnapshot(picked.filePaths[0],actual,limit);
       return withName?{bytes,name:path.basename(picked.filePaths[0])}:bytes;
     }
-    const selected=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':language==='java'?'Примитивный Java (.java)':language==='typescript'?'Типизированный TypeScript (.ts/.mts)':language==='kotlin'?'Скалярный Kotlin (.kt)':'Исходный файл '+language,choice.sourceLimit,language==='java');
+    const selected=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':language==='java'?'Примитивный Java (.java)':language==='typescript'?'Типизированный TypeScript (.ts/.mts)':language==='kotlin'?'Скалярный Kotlin (.kt)':language==='csharp'?'Скалярный C# (.cs)':'Исходный файл '+language,choice.sourceLimit,language==='java');
     if(selected===null)return result('cancelled');
     if(language==='java')return await importTyped(genesisBin,mode,language,selected.bytes,null,selected.name);
     const source=selected;
@@ -1148,6 +1148,35 @@ async function smokeScalarKotlinImport(){
     for(const text of recovered){const r=await executeTyped(genesisBin,'run',text);if(!r.ok||r.value?.int!=='42')throw Error('Recovered Kotlin VM mismatch');}
     for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Kotlin import modified source');if((await fs.readdir(temp)).length!==original.length)throw Error('Kotlin import added files');
     console.log('Scalar Kotlin .kt import: read-only actual source recovery VM42; metadata/generated/.kts/coercion refusal and cancellation');
+  }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
+}
+// Real restricted Csharp source-only import; selected .cs is never executed.
+async function smokeScalarCsharpImport(){
+  const temp=await pickerFixtureDir('dur-csharp-import-smoke-');
+  const source=await load(path.join(__dirname,'fixtures','scalar-csharp.cs')),original=[];
+  async function put(name,text){const file=path.join(temp,name);await fs.writeFile(file,text,{flag:'wx',mode:0o600});original.push([file,text]);return {canceled:false,filePaths:[file]};}
+  try{
+    const generated=await morphPreview(genesisBin,'typed:csharp','int main(){return 42;}');if(!generated.ok)throw Error('Csharp generated fixture failed');
+    smokeImportSelections=[await put('Scalar.cs',source),await put('DurProgram.cs',generated.stdout),await put('wrong.csx',source),await put('Coercion.cs','public static class ScalarProgram { public static long main() { return 42; } }'),{canceled:true,filePaths:[]}];
+    const recovered=await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('importToggle'),panel=by('importPanel'),mode=by('importMode'),lang=by('importLanguage'),option=by('importCsharpOption'),start=by('importStart'),status=by('importStatus'),code=by('importCode'),editor=by('source');
+      const original=editor.value,tabs=by('tabs').textContent,values=[];
+      const choose=(e,v)=>{e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}));};
+      async function run(expected){start.click();for(let i=0;i<200&&start.disabled;i++)await new Promise(r=>setTimeout(r,50));
+        if(start.disabled||status.className!==expected)throw Error('Scalar Csharp result mismatch: '+status.textContent);
+        if(expected==='ok'){if(!code.textContent.includes('int bits')||!code.textContent.includes('43'))throw Error('Recovered Csharp source missing');values.push(code.textContent);}
+        else if(code.textContent)throw Error('Csharp failure retained stale source');
+        if(editor.value!==original||by('tabs').textContent!==tabs)throw Error('Csharp import modified editor');
+      }
+      toggle.click();choose(mode,'source');choose(lang,'csharp');if(option.disabled||start.disabled||!by('importHint').textContent.includes('long/bool'))throw Error('Scalar Csharp source unavailable');
+      await run('ok');choose(mode,'metadata');if(!option.disabled||!start.disabled||code.textContent||status.className!=='error')throw Error('Csharp metadata must be explicitly unavailable');
+      choose(mode,'source');choose(lang,'csharp');await run('error');await run('error');await run('error');await run('');if(!status.textContent.includes('отменён'))throw Error('Csharp picker cancellation not reported');
+      toggle.click();if(!panel.hidden||code.textContent)throw Error('Csharp import panel not cleared');return values;
+    })()`);
+    if(!Array.isArray(recovered)||recovered.length!==1||smokeImportSelections.length)throw Error('Csharp picker sequence incomplete');
+    for(const text of recovered){const r=await executeTyped(genesisBin,'run',text);if(!r.ok||r.value?.int!=='42')throw Error('Recovered Csharp VM mismatch');}
+    for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Csharp import modified source');if((await fs.readdir(temp)).length!==original.length)throw Error('Csharp import added files');
+    console.log('Scalar Csharp .cs import: read-only actual source recovery VM42; metadata/generated/.csx/coercion refusal and cancellation');
   }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
 // Smoke only: save actual inspection output through the real renderer and
@@ -2304,9 +2333,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();phase='exercise pinned Go source project import';await smokeGoProjectImport();phase='exercise scalar Kotlin source-only import';await smokeScalarKotlinImport();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();phase='exercise pinned Go source project import';await smokeGoProjectImport();phase='exercise scalar Kotlin source-only import';await smokeScalarKotlinImport();phase='exercise scalar C# source-only import';await smokeScalarCsharpImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-kotlin-source-import' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-csharp-source-import' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

@@ -112,3 +112,10 @@ test('actual main native chooser admits .kt only for Kotlin source mode, metadat
  assert.equal((await h.invoke('source','kotlin')).ok,true);assert.equal((await h.invoke('source','kotlin')).status,'error');assert.equal((await h.invoke('source','kotlin')).status,'error');assert.equal((await h.invoke('source','kotlin')).status,'cancelled');
  assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar kotlin\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'kotlin');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['kt']);
 });
+
+test('actual main native chooser admits .cs only for C# source mode, metadata blocked before dialog',async t=>{
+ const h=await harness(t),dir=path.dirname(h.source),kt=path.join(dir,'source.cs'),kts=path.join(dir,'source.csx');await fs.writeFile(kt,'scalar csharp\n');await fs.writeFile(kts,'script\n');
+ await assert.rejects(h.invoke('metadata','csharp'));assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);h.queue.push(h.pick(kt),h.pick(kts),h.pick(h.wrong),h.cancel);
+ assert.equal((await h.invoke('source','csharp')).ok,true);assert.equal((await h.invoke('source','csharp')).status,'error');assert.equal((await h.invoke('source','csharp')).status,'error');assert.equal((await h.invoke('source','csharp')).status,'cancelled');
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar csharp\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'csharp');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['cs']);
+});

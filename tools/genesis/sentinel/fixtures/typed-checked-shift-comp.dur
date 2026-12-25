@@ -1,0 +1,5 @@
+int addshl(int a,int b,int c){return (a+b)<<c;}
+int addshr(int a,int b,int c){return (a+b)>>c;}
+int shladd(int a,int b,int c){return (a<<b)+c;}
+int shradd(int a,int b,int c){return (a>>b)+c;}
+int main(){return 0;}

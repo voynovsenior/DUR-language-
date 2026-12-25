@@ -12,7 +12,7 @@ test('actual native Trinity source/vectors/pin; VM and Node values and arithmeti
  const call=(p=pin)=>core.runTrinity(bin,source,vectors,node,p,()=>true);
  const r=await call();
  if(process.platform==='win32'){assert.equal(r.ok,false);assert.match(r.message,/Windows/);return;}
- assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.report.status,'MATCHED_TESTS');assert.equal(r.report.proof,false);assert.equal(r.report.matched,3);
+ assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.report.status,'MATCHED_TESTS',JSON.stringify(r.report));assert.equal(r.report.proof,false);assert.equal(r.report.matched,3);
  assert.deepEqual(r.report.observations.map(x=>x.vm),[['i64','42'],['i64','42'],['trap','overflow']]);assert.deepEqual(r.report.observations.map(x=>x.vm),r.report.observations.map(x=>x.node));
  const refusal=await call('0'.repeat(64));assert.equal(refusal.ok,true,JSON.stringify(refusal));assert.equal(refusal.report.status,'UNSUPPORTED');assert.equal(refusal.report.observations.length,0);
  const parse=(v,code=0)=>core.validateReport(JSON.stringify(v),code,Buffer.from(source),vectors,pin);

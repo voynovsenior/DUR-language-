@@ -1,0 +1,165 @@
+module typed_trace_meter_vm;
+import typed_entry_bytecode;
+
+// Independent wire executor. All structural/type validity is established by
+// CIB5's wire decoder before execution; never call the source IR inspector.
+pure Result<int,int> arithmetic(int op,int x,int y) {
+    int hi=9223372036854775807;
+    int lo=-9223372036854775807-1;
+    if (op==2) {
+        if (x>=0 && y>hi-x) { return Result<int,int>::Err(1); }
+        if (x<0 && y<lo-x) { return Result<int,int>::Err(1); }
+        return Result<int,int>::Ok(x+y);
+    }
+    if (op==3) {
+        if (y<0 && x>hi+y) { return Result<int,int>::Err(1); }
+        if (y>0 && x<lo+y) { return Result<int,int>::Err(1); }
+        return Result<int,int>::Ok(x-y);
+    }
+    if (x==0 || y==0) { return Result<int,int>::Ok(0); }
+    if (y>0) {
+        if (x>hi/y || x<lo/y) { return Result<int,int>::Err(1); }
+    } else {
+        if (x>0 && y<lo/x) { return Result<int,int>::Err(1); }
+        if (x<0 && y<hi/x) { return Result<int,int>::Err(1); }
+    }
+    return Result<int,int>::Ok(x*y);
+}
+pure int comparison(int op,int x,int y) {
+    if ((op==6 && x==y) || (op==7 && x!=y) ||
+        (op==8 && x<y) || (op==9 && x<=y) ||
+        (op==10 && x>y) || (op==11 && x>=y)) { return 1; }
+    return 0;
+}
+pure IntVec record(IntVec history,int pc,int op,int arg,IntVec values,IntVec kinds,int depth,IntVec locals,IntVec local_types) {
+    mut IntVec out=vec_push(vec_push(vec_push(vec_push(history,pc),op),arg),depth);
+    for (int j in 0..depth) {
+        out=vec_push(vec_push(out,vec_get(kinds,j)),vec_get(values,j));
+    }
+    out=vec_push(out,vec_len(locals));
+    for (int j in 0..vec_len(locals)) {
+        out=vec_push(vec_push(out,vec_get(local_types,j)),vec_get(locals,j));
+    }
+    return out;
+}
+pure IntVec finish(int status,int value,int spent,IntVec history) {
+    mut IntVec out=vec_push(vec_push(vec_push(vec_new(),status),value),spent);
+    for (int j in 0..vec_len(history)) { out=vec_push(out,vec_get(history,j)); }
+    return out;
+}
+pure Result<IntVec,string> evaluate(IntVec ir,IntVec arguments,int budget) {
+    int count=vec_len(ir)/2;
+    mut int else_pc=-1;
+    mut int end_pc=-1;
+    for (int j in 0..count) {
+        if (vec_get(ir,j*2)==17) { else_pc=j; }
+        if (vec_get(ir,j*2)==18) { end_pc=j; }
+    }
+    mut IntVec values=vec_new();
+    mut IntVec kinds=vec_new();
+    mut IntVec locals=vec_new();
+    mut IntVec local_types=vec_new();
+    mut int pc=0;
+    mut int depth=0;
+    mut IntVec history=vec_new();
+    for (int tick in 0..count) {
+        if (pc>=count) { return Result<IntVec,string>::Err("ERR IR return"); }
+        if (tick>=budget) { return Result<IntVec,string>::Ok(finish(4,pc,tick,history)); }
+        int op=vec_get(ir,pc*2);
+        int arg=vec_get(ir,pc*2+1);
+        history=record(history,pc,op,arg,values,kinds,depth,locals,local_types);
+        if (op==16) {
+            depth=0;
+            if (vec_get(values,0)==0) { pc=else_pc+1; } else { pc+=1; }
+            continue;
+        }
+        if (op==17) { pc=end_pc+1; continue; }
+        if (op==18) { pc+=1; continue; }
+        if (op==15) {
+            int value=vec_get(values,0);
+            return Result<IntVec,string>::Ok(finish(vec_get(kinds,0),value,tick+1,history));
+        }
+        if (op==1 || op==5 || op==12) {
+            mut int value=arg;
+            mut int kind=1;
+            if (op==5) { kind=2; }
+            if (op==12) { value=vec_get(locals,arg); kind=vec_get(local_types,arg); }
+            if (depth>=vec_len(values)) {
+                values=vec_push(values,value); kinds=vec_push(kinds,kind);
+            } else {
+                values=vec_set(values,depth,value); kinds=vec_set(kinds,depth,kind);
+            }
+            depth+=1;
+        } else if (op==19 || op==20) {
+            int value=vec_get(values,depth-1);
+            if (op==19) {
+                if (value==(-9223372036854775807-1)) { return Result<IntVec,string>::Ok(finish(3,pc,tick+1,history)); }
+                values=vec_set(values,depth-1,0-value);
+            } else {
+                values=vec_set(values,depth-1,1-value);
+            }
+        } else if (op==21 || op==22) {
+            locals=vec_push(locals,vec_get(arguments,arg));
+            local_types=vec_push(local_types,op-20);
+        } else if (op==13 || op==14) {
+            locals=vec_push(locals,vec_get(values,0));
+            local_types=vec_push(local_types,op-12);
+            depth=0;
+        } else {
+            int x=vec_get(values,depth-2); int y=vec_get(values,depth-1);
+            if (op<=4) {
+                match (arithmetic(op,x,y)) {
+                    Result::Err(code) => { return Result<IntVec,string>::Ok(finish(3,pc,tick+1,history)); },
+                    Result::Ok(value) => { values=vec_set(values,depth-2,value); kinds=vec_set(kinds,depth-2,1); }
+                }
+            } else {
+                values=vec_set(values,depth-2,comparison(op,x,y));
+                kinds=vec_set(kinds,depth-2,2);
+            }
+            depth-=1;
+        }
+        pc+=1;
+    }
+    return Result<IntVec,string>::Err("ERR IR return");
+}
+pure Result<IntVec,string> decode_arguments(IntVec ir,Bytes wire) {
+    int size=bytes_len(wire);
+    if (size<5 || size>41) { return Result<IntVec,string>::Err("ERR args length"); }
+    if (!bytes_eq(bytes_slice(wire,0,4),bytes_from_utf8("CIA5"))) { return Result<IntVec,string>::Err("ERR args magic"); }
+    mut int count=0;
+    for (int i in 0..vec_len(ir)/2) {
+        int op=vec_get(ir,i*2);
+        if (op!=21 && op!=22) { break; }
+        count+=1;
+    }
+    if (bytes_get(wire,4)!=count) { return Result<IntVec,string>::Err("ERR args count"); }
+    mut IntVec values=vec_new();
+    mut int pos=5;
+    for (int i in 0..count) {
+        if (pos>=size) { return Result<IntVec,string>::Err("ERR args truncated"); }
+        int tag=bytes_get(wire,pos); pos+=1;
+        if (tag!=vec_get(ir,i*2)-20) { return Result<IntVec,string>::Err("ERR args type"); }
+        if (tag==1) {
+            if (size-pos<8) { return Result<IntVec,string>::Err("ERR args truncated"); }
+            values=vec_push(values,i64_from_le(bytes_slice(wire,pos,pos+8)));pos+=8;
+        } else {
+            if (pos>=size) { return Result<IntVec,string>::Err("ERR args truncated"); }
+            int v=bytes_get(wire,pos);pos+=1;
+            if (v!=0 && v!=1) { return Result<IntVec,string>::Err("ERR args bool"); }
+            values=vec_push(values,v);
+        }
+    }
+    if (pos!=size) { return Result<IntVec,string>::Err("ERR args trailing"); }
+    return Result<IntVec,string>::Ok(values);
+}
+pub pure Result<IntVec,string> run_wire(Bytes wire,Bytes invocation,int budget) {
+    match (typed_entry_bytecode.decode(wire)) {
+        Result::Err(message) => { return Result<IntVec,string>::Err(message); },
+        Result::Ok(ir) => {
+            match (decode_arguments(ir,invocation)) {
+                Result::Err(message) => { return Result<IntVec,string>::Err(message); },
+                Result::Ok(values) => { return evaluate(ir,values,budget); }
+            }
+        }
+    }
+}

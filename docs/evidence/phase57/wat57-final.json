@@ -1,0 +1,26 @@
+{
+  "candidate_sha256": "a5069be971f74cbdc5cc0db73613457158d704dd5cb31bb6de98687afb148d43",
+  "dur_sha256": "281114d85941b768b5607a795f2fec5399cdbde6c1618b74c6d7adadd5e345f1",
+  "reference_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+  "node_version": "v24.24.0",
+  "wabt_archive_sha256": "a10d4f4b15b91de8ab2ccb4700ef12185736f0bc96ee809e53ab17f7ea743fd2",
+  "counts": {
+    "capabilities_exact_except_new_export": 1,
+    "prior_wire_exact": 19,
+    "prior_exports_exact": 152,
+    "deterministic_same_export": 16,
+    "compiled_validated_wasm": 2,
+    "original_wasm": 761,
+    "raw_bool_refusals": 6,
+    "host_conversion_scope_checks": 4,
+    "original_vm": 3044,
+    "no_write_import_refusal": 8,
+    "no_clobber": 2,
+    "old_target_refused": 2,
+    "mutant_wasm": 761,
+    "expected_changes": 315,
+    "mutant_vm": 3044
+  },
+  "proof": false,
+  "unexpected": 0
+}

@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -46,6 +46,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   const cpp=await core.morphPreview(fixture,'typed:cpp',typedSource);const c=JSON.parse(cpp.stdout);assert.deepEqual([c[0],c[1],...c.slice(3)],['typed','convert','--to','cpp']);
   const ts=await core.morphPreview(fixture,'typed:typescript',typedSource);const tsArgs=JSON.parse(ts.stdout);assert.deepEqual([tsArgs[0],tsArgs[1],...tsArgs.slice(3)],['typed','convert','--to','typescript']);
   const java=await core.morphPreview(fixture,'typed:java',typedSource);const javaArgs=JSON.parse(java.stdout);assert.deepEqual([javaArgs[0],javaArgs[1],...javaArgs.slice(3)],['typed','convert','--to','java']);
+  const wat=await core.morphPreview(fixture,'typed:wat',typedSource);const watArgs=JSON.parse(wat.stdout);assert.deepEqual([watArgs[0],watArgs[1],...watArgs.slice(3)],['typed','convert','--to','wat']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -169,4 +170,32 @@ test('native JVM javac module compiles Java fixtures with checked result and tra
       assert.equal(spawnSync(java,['-cp',folder,'Driver'],{encoding:'utf8',timeout:15000}).status,0);
     }
   }
+});
+
+test('actual typed WAT text export exactly matches CLI and no Wasm/WAT import',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-wat-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:wat',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','wat'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/typed WebAssembly text/);assert.match(actual.stdout,/\(module/);assert.match(actual.stdout,/dur_fn_main/);assert.match(actual.stdout,/dur_last_trap/);
+  const refused=await core.morphPreview(genesis,'typed:wat','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  for(const lang of ['wat','wasm']){assert.throws(()=>core.importChoice('source',lang));assert.throws(()=>core.importChoice('metadata',lang));}
+});
+test('provisioned WABT1.0.39 converts emitted WAT externally; Node executes real i64/Bool and checked traps',{skip:!genesis||!process.env.DUR_WAT2WASM_PATH},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-wat-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const tool=path.resolve(process.env.DUR_WAT2WASM_PATH);
+  const sha=require('node:crypto').createHash('sha256').update(await fs.readFile(tool)).digest('hex');
+  assert.equal(sha,'03a9d82d25f372d735eb8c8a27373012d3e7a072a4258f3f5a3a4bd004e4a703');
+  assert.equal(execFileSync(process.execPath,[tool,'--version'],{encoding:'utf8'}).trim(),'1.0.39');
+  const actual=await core.morphPreview(genesis,'typed:wat','int add(int a,int b){return a+b;} bool flip(bool b){return !b;} int main(){return add(41,1);}');
+  assert.equal(actual.ok,true,actual.stderr);
+  const file=path.join(dir,'module.wat'),compiled=path.join(dir,'module.wasm');await fs.writeFile(file,actual.stdout);
+  execFileSync(process.execPath,[tool,file,'-o',compiled],{encoding:'utf8',timeout:30000});
+  const mod=await WebAssembly.compile(await fs.readFile(compiled));assert.deepEqual(WebAssembly.Module.imports(mod),[]);
+  const e=(await WebAssembly.instantiate(mod)).exports;
+  assert.equal(e.dur_fn_main(),42n);assert.equal(e.dur_last_trap(),0);
+  assert.equal(e.dur_fn_flip(0),1);assert.equal(e.dur_last_trap(),0);
+  assert.throws(()=>e.dur_fn_flip(2),WebAssembly.RuntimeError);assert.equal(e.dur_last_trap(),4);
+  assert.throws(()=>e.dur_fn_add(9223372036854775807n,1n),WebAssembly.RuntimeError);assert.equal(e.dur_last_trap(),1);
+  assert.equal(e.dur_fn_add(41n,1n),42n);assert.equal(e.dur_last_trap(),0);
 });

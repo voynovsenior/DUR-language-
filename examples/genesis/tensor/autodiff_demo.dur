@@ -1,0 +1,24 @@
+module autodiff_demo scoped;
+import autodiff;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<13 || length>195) { return Result<string,int>::Err(111); }
+    if(!bytes_eq(bytes_slice(data,0,5),bytes_from_hex("4455414631"))) { return Result<string,int>::Err(111); }
+    int x=i64_from_le(bytes_slice(data,5,13));
+    IntVec out=autodiff.evaluate(bytes_slice(data,13,length),x)?;
+    return Result<string,int>::Ok(text_concat(text_concat(text_concat("VALUE ",int_to_decimal_text(vec_get(out,0))),"\nDERIVATIVE "),int_to_decimal_text(vec_get(out,1))));
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"autodiff.duaf");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

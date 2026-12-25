@@ -1599,6 +1599,17 @@ app.whenReady().then(async()=>{
           editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('public final class DurProgram','dur_fn_main');
           profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
           if(!document.querySelector('#morphJavaOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy Java not explicitly refused');
+          profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(document.querySelector('#morphWatOption').disabled)throw Error('Typed WAT unavailable');
+          target.value='wat';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typed WebAssembly text','(module','dur_last_trap','dur_fn_main');
+          editor.value='int main(){return unknown;}';editor.dispatchEvent(new Event('input',{bubbles:true}));
+          for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
+          if(status.className!=='error'||code.textContent)throw Error('WAT invalid source exposed stale output');
+          editor.value='bool typedgate(bool b){return !b;} int main(){if(typedgate(false)){return 42;}else{return 0;}}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('typed WebAssembly text','dur_fn_main');
+          profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(!document.querySelector('#morphWatOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy WAT not explicitly refused');
           target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
           profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
           for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
@@ -1731,7 +1742,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-java-morph' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-wat-morph' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

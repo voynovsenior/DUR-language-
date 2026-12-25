@@ -1,13 +1,13 @@
 name: DUR Genesis native CLI installer preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase56]
+    branches: [dev/dur-3.0-genesis-phase57]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase56'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase57'
     strategy:
       fail-fast: false
       matrix:

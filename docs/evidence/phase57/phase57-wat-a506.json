@@ -1,0 +1,21 @@
+{
+  "candidate_sha256": "a5069be971f74cbdc5cc0db73613457158d704dd5cb31bb6de98687afb148d43",
+  "baseline_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+  "node_version": "v24.24.0",
+  "wabt_version": "1.0.39",
+  "wat2wasm_sha256": "03a9d82d25f372d735eb8c8a27373012d3e7a072a4258f3f5a3a4bd004e4a703",
+  "wasm_compiles": 2,
+  "invalid_bool_traps": 4,
+  "vectors_per_variant": 4021,
+  "native_webassembly_observations": 8042,
+  "vm_observations": 8042,
+  "legacy_exact_wire": 19,
+  "legacy_exact_exports": 152,
+  "negative_import_refusals": 4,
+  "trap_kinds": {
+    "overflow": 798,
+    "division_by_zero": 90,
+    "invalid_shift": 404
+  },
+  "intended_mutations": 90
+}

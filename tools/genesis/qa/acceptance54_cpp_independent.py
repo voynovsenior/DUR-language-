@@ -72,7 +72,19 @@ BAD=[
  'dur_fn_blend(std::uint64_t{1},I64{2})','dur_fn_blend(I64{1})','dur_fn_blend(I64{1},I64{2},I64{3})',
  'dur_fn_blend({1},I64{2})','dur_fn_blend(Convertible{},I64{2})',
  'dur_fn_guarded(I64{1},I64{1},I64{2})','dur_fn_guarded(Convertible{},I64{1},I64{2})']
-def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False):
+def exact_capability_append(previous,new_export):
+    names=json.loads(previous)['export']
+    known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
+    assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
+    assert len(names)==len(set(names))
+    old=b'"export":'+json.dumps(names,separators=(',',':'),ensure_ascii=True).encode('ascii')
+    assert previous.count(old)==1
+    if new_export is None:return previous,names
+    assert new_export in known and new_export not in names
+    new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
+    return previous.replace(old,new,1),names
+
+def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False,new_export=None):
     counts=collections.Counter();rng=random.Random(53441)
     edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
     pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
@@ -85,10 +97,12 @@ def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False):
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_cpp:
-            expected=previous.replace(b'"export":["c","rust","python","go","javascript","cpp"]',b'"export":["c","rust","python","go","javascript","cpp","typescript"]')
-            assert typed(exe,'capabilities') in (previous,expected)
+            expected,old_targets=exact_capability_append(previous,new_export)
+            assert 'cpp' in old_targets and typed(exe,'capabilities')==expected
         else:
-            assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript"]',b'"export":["c","rust","python","go","javascript","cpp"]')
+            assert new_export is None
+            expected,old_targets=exact_capability_append(previous,'cpp')
+            assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
         counts['capabilities_exact_except_new_export']+=1
@@ -96,7 +110,7 @@ def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False):
             old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
             if old.returncode:continue
             assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
-            for lang in ('c','rust','go','python','javascript','cpp') if reference_supports_cpp else ('c','rust','go','python','javascript'):
+            for lang in old_targets:
                 assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
                 counts['prior_exports_exact']+=1
         for mut in (False,True):
@@ -143,4 +157,4 @@ def qualify(exe,other,ref,cxx,examples,reference_supports_cpp=False):
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','cxx','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-cpp',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cxx.resolve(),u.examples_dir.resolve(),u.reference_supports_cpp),indent=2)+'\n')
+    p.add_argument('--reference-supports-cpp',action='store_true');p.add_argument('--new-export');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cxx.resolve(),u.examples_dir.resolve(),u.reference_supports_cpp,u.new_export),indent=2)+'\n')

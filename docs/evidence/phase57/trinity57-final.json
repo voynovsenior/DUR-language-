@@ -1,0 +1,516 @@
+{
+  "genesis_sha256": "a5069be971f74cbdc5cc0db73613457158d704dd5cb31bb6de98687afb148d43",
+  "dur_sha256": "281114d85941b768b5607a795f2fec5399cdbde6c1618b74c6d7adadd5e345f1",
+  "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+  "counts": {
+    "actual_observations": 36,
+    "invalid_no_write": 20,
+    "wrong_pin_not_executed": 2,
+    "symlink_input_refused": 2,
+    "out_refused": 2,
+    "maximum_vector_admitted": 128
+  },
+  "proof": false,
+  "receipts": [
+    {
+      "profile": "genesis-trinity-native-js-v1",
+      "scope": "finite selected tests only; not mathematical equivalence or OS isolation",
+      "proof": false,
+      "status": "MATCHED_TESTS",
+      "source_sha256": "a9ec21c60972dd2a7b10e3f0018b1b94a8af83791103c8dc010ee146ba038276",
+      "vectors_sha256": "6e7e8bfa6b3ee4cf6a0e9a29fc6a2e833ad03a1ce9041b5e769ce76ea9823878",
+      "ir_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+      "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+      "javascript_sha256": "efb096b9dcb4b8fa80f18a84c1318f054bccef91286a4400614b8a2178c28ca0",
+      "vector_count": 9,
+      "matched": 9,
+      "observations": [
+        {
+          "index": 0,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "0"
+          ],
+          "node": [
+            "i64",
+            "0"
+          ]
+        },
+        {
+          "index": 1,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "3"
+          ],
+          "node": [
+            "i64",
+            "3"
+          ]
+        },
+        {
+          "index": 2,
+          "function": "add",
+          "vm": [
+            "i64",
+            "9007199254740995"
+          ],
+          "node": [
+            "i64",
+            "9007199254740995"
+          ]
+        },
+        {
+          "index": 3,
+          "function": "add",
+          "vm": [
+            "trap",
+            "overflow"
+          ],
+          "node": [
+            "trap",
+            "overflow"
+          ]
+        },
+        {
+          "index": 4,
+          "function": "divi",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 5,
+          "function": "left",
+          "vm": [
+            "trap",
+            "invalid_shift"
+          ],
+          "node": [
+            "trap",
+            "invalid_shift"
+          ]
+        },
+        {
+          "index": 6,
+          "function": "lazy",
+          "vm": [
+            "bool",
+            true
+          ],
+          "node": [
+            "bool",
+            true
+          ]
+        },
+        {
+          "index": 7,
+          "function": "lazy",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 8,
+          "function": "main",
+          "vm": [
+            "i64",
+            "42"
+          ],
+          "node": [
+            "i64",
+            "42"
+          ]
+        }
+      ],
+      "mismatches": [],
+      "reason": null
+    },
+    {
+      "profile": "genesis-trinity-native-js-v1",
+      "scope": "finite selected tests only; not mathematical equivalence or OS isolation",
+      "proof": false,
+      "status": "MATCHED_TESTS",
+      "source_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+      "vectors_sha256": "6e7e8bfa6b3ee4cf6a0e9a29fc6a2e833ad03a1ce9041b5e769ce76ea9823878",
+      "ir_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+      "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+      "javascript_sha256": "efb096b9dcb4b8fa80f18a84c1318f054bccef91286a4400614b8a2178c28ca0",
+      "vector_count": 9,
+      "matched": 9,
+      "observations": [
+        {
+          "index": 0,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "0"
+          ],
+          "node": [
+            "i64",
+            "0"
+          ]
+        },
+        {
+          "index": 1,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "3"
+          ],
+          "node": [
+            "i64",
+            "3"
+          ]
+        },
+        {
+          "index": 2,
+          "function": "add",
+          "vm": [
+            "i64",
+            "9007199254740995"
+          ],
+          "node": [
+            "i64",
+            "9007199254740995"
+          ]
+        },
+        {
+          "index": 3,
+          "function": "add",
+          "vm": [
+            "trap",
+            "overflow"
+          ],
+          "node": [
+            "trap",
+            "overflow"
+          ]
+        },
+        {
+          "index": 4,
+          "function": "divi",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 5,
+          "function": "left",
+          "vm": [
+            "trap",
+            "invalid_shift"
+          ],
+          "node": [
+            "trap",
+            "invalid_shift"
+          ]
+        },
+        {
+          "index": 6,
+          "function": "lazy",
+          "vm": [
+            "bool",
+            true
+          ],
+          "node": [
+            "bool",
+            true
+          ]
+        },
+        {
+          "index": 7,
+          "function": "lazy",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 8,
+          "function": "main",
+          "vm": [
+            "i64",
+            "42"
+          ],
+          "node": [
+            "i64",
+            "42"
+          ]
+        }
+      ],
+      "mismatches": [],
+      "reason": null
+    },
+    {
+      "profile": "genesis-trinity-native-js-v1",
+      "scope": "finite selected tests only; not mathematical equivalence or OS isolation",
+      "proof": false,
+      "status": "MATCHED_TESTS",
+      "source_sha256": "a9ec21c60972dd2a7b10e3f0018b1b94a8af83791103c8dc010ee146ba038276",
+      "vectors_sha256": "6e7e8bfa6b3ee4cf6a0e9a29fc6a2e833ad03a1ce9041b5e769ce76ea9823878",
+      "ir_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+      "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+      "javascript_sha256": "efb096b9dcb4b8fa80f18a84c1318f054bccef91286a4400614b8a2178c28ca0",
+      "vector_count": 9,
+      "matched": 9,
+      "observations": [
+        {
+          "index": 0,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "0"
+          ],
+          "node": [
+            "i64",
+            "0"
+          ]
+        },
+        {
+          "index": 1,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "3"
+          ],
+          "node": [
+            "i64",
+            "3"
+          ]
+        },
+        {
+          "index": 2,
+          "function": "add",
+          "vm": [
+            "i64",
+            "9007199254740995"
+          ],
+          "node": [
+            "i64",
+            "9007199254740995"
+          ]
+        },
+        {
+          "index": 3,
+          "function": "add",
+          "vm": [
+            "trap",
+            "overflow"
+          ],
+          "node": [
+            "trap",
+            "overflow"
+          ]
+        },
+        {
+          "index": 4,
+          "function": "divi",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 5,
+          "function": "left",
+          "vm": [
+            "trap",
+            "invalid_shift"
+          ],
+          "node": [
+            "trap",
+            "invalid_shift"
+          ]
+        },
+        {
+          "index": 6,
+          "function": "lazy",
+          "vm": [
+            "bool",
+            true
+          ],
+          "node": [
+            "bool",
+            true
+          ]
+        },
+        {
+          "index": 7,
+          "function": "lazy",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 8,
+          "function": "main",
+          "vm": [
+            "i64",
+            "42"
+          ],
+          "node": [
+            "i64",
+            "42"
+          ]
+        }
+      ],
+      "mismatches": [],
+      "reason": null
+    },
+    {
+      "profile": "genesis-trinity-native-js-v1",
+      "scope": "finite selected tests only; not mathematical equivalence or OS isolation",
+      "proof": false,
+      "status": "MATCHED_TESTS",
+      "source_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+      "vectors_sha256": "6e7e8bfa6b3ee4cf6a0e9a29fc6a2e833ad03a1ce9041b5e769ce76ea9823878",
+      "ir_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+      "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+      "javascript_sha256": "efb096b9dcb4b8fa80f18a84c1318f054bccef91286a4400614b8a2178c28ca0",
+      "vector_count": 9,
+      "matched": 9,
+      "observations": [
+        {
+          "index": 0,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "0"
+          ],
+          "node": [
+            "i64",
+            "0"
+          ]
+        },
+        {
+          "index": 1,
+          "function": "foo_bar",
+          "vm": [
+            "i64",
+            "3"
+          ],
+          "node": [
+            "i64",
+            "3"
+          ]
+        },
+        {
+          "index": 2,
+          "function": "add",
+          "vm": [
+            "i64",
+            "9007199254740995"
+          ],
+          "node": [
+            "i64",
+            "9007199254740995"
+          ]
+        },
+        {
+          "index": 3,
+          "function": "add",
+          "vm": [
+            "trap",
+            "overflow"
+          ],
+          "node": [
+            "trap",
+            "overflow"
+          ]
+        },
+        {
+          "index": 4,
+          "function": "divi",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 5,
+          "function": "left",
+          "vm": [
+            "trap",
+            "invalid_shift"
+          ],
+          "node": [
+            "trap",
+            "invalid_shift"
+          ]
+        },
+        {
+          "index": 6,
+          "function": "lazy",
+          "vm": [
+            "bool",
+            true
+          ],
+          "node": [
+            "bool",
+            true
+          ]
+        },
+        {
+          "index": 7,
+          "function": "lazy",
+          "vm": [
+            "trap",
+            "division_by_zero"
+          ],
+          "node": [
+            "trap",
+            "division_by_zero"
+          ]
+        },
+        {
+          "index": 8,
+          "function": "main",
+          "vm": [
+            "i64",
+            "42"
+          ],
+          "node": [
+            "i64",
+            "42"
+          ]
+        }
+      ],
+      "mismatches": [],
+      "reason": null
+    }
+  ]
+}

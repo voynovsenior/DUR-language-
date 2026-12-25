@@ -65,7 +65,19 @@ const cases=[
  [()=>m.dur_fn_guarded(0n,1n,2n),'TypeError'],[()=>m.dur_fn_guarded(Object(false),1n,2n),'TypeError']];
 for(const [f,want] of cases){try{f();throw Error('accepted invalid input');}catch(e){if(e.name!==want)throw e;console.log(want);}}
 """
-def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False):
+def exact_capability_append(previous,new_export):
+    names=json.loads(previous)['export']
+    known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
+    assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
+    assert len(names)==len(set(names))
+    old=b'"export":'+json.dumps(names,separators=(',',':'),ensure_ascii=True).encode('ascii')
+    assert previous.count(old)==1
+    if new_export is None:return previous,names
+    assert new_export in known and new_export not in names
+    new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
+    return previous.replace(old,new,1),names
+
+def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False,new_export=None):
     counts=collections.Counter();rng=random.Random(53441)
     checks={archive:'10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3',tsc:'8d5fa5bd883fec0979fc2004f1fe1d99aef40570155d550eadc0b03b55513bf0',tsc.parent.parent/'lib/tsc.js':'2cffde0b8c6760dfb0b5b0382bbb7e00ba6a8b2d981b9205b256a700a481d983',tsc.parent.parent/'lib/_tsc.js':'e8f349eabd48486bdb2bf9dc1a00c89d58297270c54b745838879e2859194419'}
     assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
@@ -83,10 +95,12 @@ def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False)
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_ts:
-            expected=previous.replace(b'"export":["c","rust","python","go","javascript","cpp","typescript"]',b'"export":["c","rust","python","go","javascript","cpp","typescript","java"]')
-            assert typed(exe,'capabilities') in (previous,expected)
+            expected,old_targets=exact_capability_append(previous,new_export)
+            assert 'typescript' in old_targets and typed(exe,'capabilities')==expected
         else:
-            assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp"]',b'"export":["c","rust","python","go","javascript","cpp","typescript"]')
+            assert new_export is None
+            expected,old_targets=exact_capability_append(previous,'typescript')
+            assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
         counts['capabilities_exact_except_new_export']+=1
@@ -94,7 +108,7 @@ def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False)
             old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
             if old.returncode:continue
             assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
-            for lang in ('c','rust','go','python','javascript','cpp','typescript') if reference_supports_ts else ('c','rust','go','python','javascript','cpp'):
+            for lang in old_targets:
                 assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
                 counts['prior_exports_exact']+=1
         for mut in (False,True):
@@ -154,4 +168,4 @@ def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False)
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','node','tsc','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-ts',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.tsc.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_ts),indent=2)+'\n')
+    p.add_argument('--reference-supports-ts',action='store_true');p.add_argument('--new-export');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.tsc.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_ts,u.new_export),indent=2)+'\n')

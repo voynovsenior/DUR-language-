@@ -1,0 +1,34 @@
+{
+  "candidate_sha256": "a5069be971f74cbdc5cc0db73613457158d704dd5cb31bb6de98687afb148d43",
+  "dur_sha256": "281114d85941b768b5607a795f2fec5399cdbde6c1618b74c6d7adadd5e345f1",
+  "reference_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+  "java_version": "openjdk 21.0.13.1 2026-11-17",
+  "java_modules_sha256": "04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac",
+  "jdk_pin_mode": "exact-local-debian",
+  "jdk_observed_sha256": {
+    "bin/java": "4b384afb65f3d79edb5b8d0a089e7d50073c954e7a0b2775fc4c47ca50355d70",
+    "lib/modules": "04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac",
+    "lib/server/libjvm.so": "62f54c53f8befe1cb98609dbca52fd70088f86656ccbcbb8d76328af1b7e6eea",
+    "release": "7c62f38a96da5ad023e5884844cf1b64b05d01b346065ae234d3b330995a7a11"
+  },
+  "counts": {
+    "capabilities_exact_except_new_export": 1,
+    "prior_wire_exact": 19,
+    "prior_exports_exact": 152,
+    "deterministic_same_export": 8,
+    "boundary_compile_fail": 20,
+    "null_rejected": 2,
+    "original_java_default": 761,
+    "original_java_Xint": 761,
+    "original_vm": 3044,
+    "no_write_import_refusal": 4,
+    "no_clobber": 2,
+    "prior_java_exact": 2,
+    "mutant_java_default": 761,
+    "expected_changes": 378,
+    "mutant_java_Xint": 761,
+    "mutant_vm": 3044
+  },
+  "proof": false,
+  "unexpected": 0
+}

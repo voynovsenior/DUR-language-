@@ -1,0 +1,6 @@
+int muladd(int a,int b,int c){return (a*b)+c;}
+int mulsub(int a,int b,int c){return (a*b)-c;}
+int addmul(int a,int b,int c){return (a+b)*c;}
+int submul(int a,int b,int c){return (a-b)*c;}
+int mulmul(int a,int b,int c){return (a*b)*c;}
+int main(){return 0;}

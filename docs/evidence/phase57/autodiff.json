@@ -1,0 +1,20 @@
+{
+  "authority_checks": 2,
+  "cases": 1783,
+  "compiler_sha256": "1a5edc55b2e1bfd72cacb2ded47ceab4d7570a883d47d065d350865c829ead8d",
+  "counts": {
+    "ERR 11": 467,
+    "ERR 110": 12,
+    "ERR 111": 5,
+    "value_derivative": 1299
+  },
+  "native_sha256": "723e6f44fe9364783f7dbe16e30d5b59ef19ef8efe1b7c583747be8212e02dad",
+  "nonzero_derivative_cases": 999,
+  "passed": true,
+  "profile": "native-dur-next-exact-polynomial-autodiff",
+  "source_sha256": {
+    "autodiff.dur": "2550adc98d1f46681ee8f6301e87c90a63cfeb4c0f5789af19489a6c6eaadf18",
+    "autodiff_demo.dur": "f2e48052ce3065124321d372cd3bfee90864b9921f37557c0ced6b0d1035e27a",
+    "tensor.dur": "3a54fe76c38eda0f5f54e0e026046f4997f6c54e374b492290719857117963ad"
+  }
+}

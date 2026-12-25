@@ -35,7 +35,7 @@ def oracle(n,x,mut):
         else:v &= ~(1<<bit)
     return v-(1<<64) if v>=LIMIT else v
 
-def qualify(exe,old,cc,rustc,go,prior_ranges=False):
+def qualify(exe,old,cc,rustc,go,prior_ranges=False,reference_supports_c_mixed=False,examples_dir=None):
     counts=collections.Counter();rng=random.Random(71392)
     seeds=[-LIMIT,LIMIT-1,-1,0,1,42]+[rng.randint(-LIMIT,LIMIT-1) for i in range(8)]
     spec=[(f'case{i}',(x,),i,x) for i in range(len(BOUNDS)) for x in seeds]+[('main',(),5,42)]
@@ -80,10 +80,43 @@ def qualify(exe,old,cc,rustc,go,prior_ranges=False):
             p=root/'bad.c';p.write_text(prior_c.HEAD+f'int64_t main(void){{int64_t x=INT64_C(9223372036854775805);{code}return x;}}\n')
             dst=root/'unexpected.dur';checked_invoke([exe,'typed','import-source',p,'--from','c','--out',dst],root,reject=True);assert not dst.exists();counts['refused_no_write']+=1
         # Older code including terminal/conditional writes must be byte-identical.
-        for p in sorted((Path(__file__).resolve().parents[3]/'examples/genesis/import').glob('typed*.c')):
-            if p.name=='typed_c_ranges.c':continue
-            outputs=[checked_invoke([b,'typed','import-source',p,'--from','c'],root) for b in (exe,old)];assert outputs[0]==outputs[1]
-            f=root/'old.dur';f.write_bytes(outputs[0]);assert checked_invoke([exe,'typed','ir',f],root)==checked_invoke([old,'typed','ir',f],root)
+        paths=examples_dir or Path(__file__).resolve().parents[3]/'examples/genesis/import'
+        for p in sorted(paths.glob('typed*.c')):
+            if p.name=='typed_c_ranges.c' and not prior_ranges:continue
+            output=checked_invoke([exe,'typed','import-source',p,'--from','c'],root)
+            f=root/'old.dur';f.write_bytes(output);wire=checked_invoke([exe,'typed','ir',f],root)
+            if p.name=='typed_c_range_joins.c':
+                # Phase52 deliberately adds this single new fixture. On a
+                # pre-mixed reference, only the exact old multiple-loop
+                # refusal is allowed; candidate must actually execute it.
+                # All other examples remain strictly byte-exact.
+                old_result=subprocess.run([old,'typed','import-source',p,'--from','c'],cwd=root,capture_output=True,timeout=30)
+                if old_result.returncode:
+                    assert not reference_supports_c_mixed and old_result.stdout==b'' and old_result.stderr==b'DUR Genesis: typed C admits one range per function\n',old_result
+                    counts['known_pre_mixed_fixture_refusal']+=1
+                else:
+                    assert not old_result.stderr and old_result.stdout==output
+                    assert checked_invoke([old,'typed','ir',f],root)==wire
+                    counts['prior_source_wire_byte_exact']+=1
+                cases=[a.Case('main',(),42),a.Case('empty',(),42),a.Case('edge',(),LIMIT-2)]
+                for seed in (-LIMIT,-1,0,42,LIMIT-1):
+                    for flag in (False,True):
+                        x=seed
+                        for i in range(-2,3):x^=i
+                        if flag:x^=20
+                        for j in range(1,3):x^=j
+                        cases.append(a.Case('sample',(seed,flag),x))
+                want=[r.result for r in cases]
+                w=root/'mixed-example.durir';w.write_bytes(wire)
+                recovered=root/'mixed-recovered.dur';recovered.write_bytes(checked_invoke([exe,'typed','recover',w],root))
+                assert a.structural(checked_invoke([exe,'typed','ir',recovered],root))==a.structural(wire)
+                for route in (f,w,recovered):
+                    assert [a.value(a.vm(exe,route,r)) for r in cases]==want;counts['mixed_fixture_execution_checks']+=len(cases)
+                for opt in ('O0','O2'):
+                    assert prior_c.native(root,p.read_text(),cases,cc,opt)==want;counts['mixed_fixture_execution_checks']+=len(cases)
+                continue
+            assert output==checked_invoke([old,'typed','import-source',p,'--from','c'],root)
+            assert wire==checked_invoke([old,'typed','ir',f],root)
             counts['prior_source_wire_byte_exact']+=1
     return {'candidate_sha256':a.sha(exe.read_bytes()),'reference_sha256':a.sha(old.read_bytes()),'counts':dict(counts),'unexpected':0,'proof':False}
 
@@ -91,5 +124,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--reference-supports-c-ranges',action='store_true');p.add_argument('--cc',default='cc');u=p.parse_args()
-    u.report.write_text(json.dumps(qualify(u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc,u.go,u.reference_supports_c_ranges),indent=2)+'\n')
+    p.add_argument('--reference-supports-c-ranges',action='store_true');p.add_argument('--reference-supports-c-mixed',action='store_true');p.add_argument('--examples-dir',type=Path);p.add_argument('--cc',default='cc');u=p.parse_args()
+    u.report.write_text(json.dumps(qualify(u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc,u.go,u.reference_supports_c_ranges,u.reference_supports_c_mixed,u.examples_dir.resolve() if u.examples_dir else None),indent=2)+'\n')

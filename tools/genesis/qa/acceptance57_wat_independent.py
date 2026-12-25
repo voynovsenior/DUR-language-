@@ -1,0 +1,157 @@
+"""Independent actual WABT WAT compile and Node Wasm qualification."""
+import argparse,collections,itertools,json,random,subprocess,tempfile
+from pathlib import Path
+import acceptance32 as a
+from acceptance34 import checked_invoke
+from acceptance46_registry import snap
+MIN=-(1<<63);MAX=(1<<63)-1
+SOURCE='''int blend(int a,int b){return (a^b)&-1;}
+int ordering(int a,int b){int x=a+1;return x+(1/b);}
+int remshift(int a,int b){int x=a%b;return x<<b;}
+bool guarded(bool flag,int a,int b){return flag && (a/b)>1;}
+bool guardor(bool flag,int a,int b){return flag || (a<<b)==0;}
+int choose(bool flag,int a,int b){if(flag){return -a;}else{return a-b;}}
+int right(int a,int b){return a>>b;}
+int mixed(int a,bool b){mut int x=a;for(int i in -3..2){x^=i;}if(b){x|=16;}else{x&=-8;}for(int j in 1..4){x^=j;}return x;}
+int main(){return blend(42,0);}
+'''
+class Trap(Exception):pass
+def chk(n):
+    if not MIN<=n<=MAX:raise Trap('overflow')
+    return n
+def quotient(x,y):
+    if y==0:raise Trap('division_by_zero')
+    if x==MIN and y==-1:raise Trap('overflow')
+    r=abs(x)//abs(y)
+    return r if (x<0)==(y<0) else -r
+def shift(x,y,left):
+    if not 0<=y<=63:raise Trap('invalid_shift')
+    return chk(x<<y) if left else x>>y
+def oracle(name,ar,mut):
+    try:
+        if name=='blend':x,y=ar;return (x|y if mut else x^y)&-1
+        if name=='ordering':x,y=ar;return chk(chk(x+1)+quotient(1,y))
+        if name=='remshift':x,y=ar;return shift(x-quotient(x,y)*y,y,True)
+        if name=='guarded':b,x,y=ar;return b and quotient(x,y)>1
+        if name=='guardor':b,x,y=ar;return b or shift(x,y,True)==0
+        if name=='choose':b,x,y=ar;return chk(-x) if b else chk(x-y)
+        if name=='right':x,y=ar;return shift(x,y,False)
+        if name=='mixed':
+            x,b=ar
+            for i in range(-3,2):x^=i
+            x=x|16 if b else x&-8
+            for j in range(1,4):x^=j
+            return x
+        if name=='main':return 42
+        assert False,name
+    except Trap as e:return str(e)
+DRIVER=r"""
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const raw=fs.readFileSync('./module.wasm');
+assert(WebAssembly.validate(raw));
+const module=await WebAssembly.compile(raw);
+assert.deepEqual(WebAssembly.Module.imports(module),[]);
+assert(WebAssembly.Module.exports(module).every(e=>e.kind==='function'));
+const {exports:d}=await WebAssembly.instantiate(module);
+const kinds={1:'overflow',2:'division_by_zero',3:'invalid_shift'};
+for(const row of JSON.parse(fs.readFileSync(process.argv[2],'utf8'))){
+ const args=row.args.map(v=>typeof v==='string'?BigInt(v):(v?1:0));
+ try {
+  const x=d['dur_fn_'+row.name](...args);assert.equal(d.dur_last_trap(),0);
+  if(['guarded','guardor'].includes(row.name)){assert(x===0||x===1);console.log(JSON.stringify(['bool',x===1]));}
+  else {assert.equal(typeof x,'bigint');console.log(JSON.stringify(['int',x.toString()]));}
+ }catch(e){if(!(e instanceof WebAssembly.RuntimeError))throw e;assert(kinds[d.dur_last_trap()]);console.log(JSON.stringify(['trap',kinds[d.dur_last_trap()]]));}
+}
+for(const bad of [2,-1,2147483647]){
+ assert.throws(()=>d.dur_fn_guarded(bad,1n,1n),WebAssembly.RuntimeError);
+ assert.equal(d.dur_last_trap(),4);assert.equal(d.dur_fn_main(),42n);assert.equal(d.dur_last_trap(),0);
+}
+assert.throws(()=>d.dur_fn_ordering(1n,0n),WebAssembly.RuntimeError);
+assert.equal(d.dur_last_trap(),2);assert.throws(()=>d.dur_fn_blend(1,2n),TypeError);assert.equal(d.dur_last_trap(),2);
+assert.equal(d.dur_fn_blend(1n<<64n,1n),1n);assert.equal(d.dur_last_trap(),0);
+"""
+def exact_capability_append(previous,new_export):
+    names=json.loads(previous)['export']
+    known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
+    assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
+    assert len(names)==len(set(names))
+    old=b'"export":'+json.dumps(names,separators=(',',':'),ensure_ascii=True).encode('ascii')
+    assert previous.count(old)==1
+    if new_export is None:return previous,names
+    assert new_export in known and new_export not in names
+    new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
+    return previous.replace(old,new,1),names
+
+def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supports_wat=False,new_export=None):
+    counts=collections.Counter();rng=random.Random(53441)
+    checks={archive:'a10d4f4b15b91de8ab2ccb4700ef12185736f0bc96ee809e53ab17f7ea743fd2',wat2wasm:'03a9d82d25f372d735eb8c8a27373012d3e7a072a4258f3f5a3a4bd004e4a703',validate:'ebf60c773058e955401dab4bb12a7413e3483091266f8a94bab7120446c62098'}
+    assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
+
+    edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
+    pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
+    # Independently sample all cross-profile cases; edge stress focuses trap ordering.
+    rows=[(name,p) for p in pairs[::2] for name in ('blend','ordering','remshift','right')]
+    rows += [(name,(flag,*p)) for p in pairs[::3] for flag in (False,True) for name in ('guarded','guardor','choose')]
+    rows += [('mixed',(x,f)) for x,f in itertools.product(edge,(False,True))]+[('main',())]
+    with tempfile.TemporaryDirectory() as d:
+        wd=Path(d)
+        def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
+        previous=typed(ref,'capabilities')
+        if reference_supports_wat:
+            expected,old_targets=exact_capability_append(previous,new_export)
+            assert 'wat' in old_targets and typed(exe,'capabilities')==expected
+        else:
+            assert new_export is None
+            expected,old_targets=exact_capability_append(previous,'wat')
+            assert typed(exe,'capabilities')==expected
+        assert typed(other,'capabilities')==typed(exe,'capabilities')
+        assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
+        counts['capabilities_exact_except_new_export']+=1
+        for p in sorted(examples.glob('typed*.dur')):
+            old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
+            if old.returncode:continue
+            assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
+            for lang in old_targets:
+                assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
+                counts['prior_exports_exact']+=1
+        for mut in (False,True):
+            root=wd/str(mut);root.mkdir();src=root/'source.dur';src.write_text(SOURCE.replace('return (a^b)&-1','return (a|b)&-1') if mut else SOURCE)
+            wire=root/'source.durir';wire.write_bytes(typed(exe,'ir',src));assert typed(ref,'ir',src)==wire.read_bytes()
+            js=root/'module.wat';js.write_bytes(typed(exe,'convert',wire,'--to','wat'))
+            for binary in (exe,other):
+                for f in (src,wire):
+                    for alias in ('wat','webassembly'):
+                        assert typed(binary,'convert',f,'--to',alias)==js.read_bytes();counts['deterministic_same_export']+=1
+            recovered=root/'recovered.dur';recovered.write_bytes(typed(exe,'recover',wire));assert a.structural(typed(exe,'ir',recovered))==a.structural(wire.read_bytes())
+            wasm=root/'module.wasm'
+            checked_invoke([node,wat2wasm,js,'-o',wasm],root);checked_invoke([node,validate,wasm],root)
+            assert wasm.read_bytes().startswith(b'\x00asm\x01\x00\x00\x00');counts['compiled_validated_wasm']+=1
+            (root/'driver.mjs').write_text(DRIVER)
+            inputs=root/'inputs.json';inputs.write_text(json.dumps([{'name':name,'args':[v if type(v) is bool else str(v) for v in ar]} for name,ar in rows]))
+            wants=[oracle(name,ar,mut) for name,ar in rows];baseline=[oracle(name,ar,False) for name,ar in rows]
+            delta=sum(not a.same(x,y) for x,y in zip(wants,baseline));assert (delta>0)==mut
+            def check(label,actual):
+                assert len(actual)==len(wants) and all(a.same(x,y) for x,y in zip(actual,wants)),(label,[(x,y) for x,y in zip(actual,wants) if not a.same(x,y)][:10])
+                counts[('mutant_' if mut else 'original_')+label]+=len(wants)
+                if mut:counts['expected_changes']+=delta
+            vals=[json.loads(line) for line in checked_invoke([node,root/'driver.mjs',inputs],root).splitlines()]
+            check('wasm',[int(v) if k=='int' else v for k,v in vals]);counts['raw_bool_refusals']+=3;counts['host_conversion_scope_checks']+=2
+            # exact source/wire/recovered VM and original reference VM as independent oracle check
+            for b,f in ((exe,src),(exe,wire),(exe,recovered),(ref,src)):
+                check('vm',[a.value(a.vm(b,f,a.Case(n,ar,w))) for (n,ar),w in zip(rows,wants)])
+            for language in ('wat','webassembly'):
+                for mode in ('import-source','import'):
+                    dest=root/'bad.dur';args=[mode,js,'--from',language,*(['--ir',wire] if mode=='import' else []),'--out',dest]
+                    before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
+            # Existing destination must not be overwritten; old export intentionally refuses.
+            before=snap(root);typed(exe,'convert',wire,'--to','wat','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
+            if reference_supports_wat:
+                assert typed(ref,'convert',wire,'--to','wat')==js.read_bytes();counts['prior_wat_exact']+=1
+            else:
+                typed(ref,'convert',wire,'--to','wat','--out',root/'old.wat',reject=True);assert not (root/'old.wat').exists();counts['old_target_refused']+=1
+    return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'node_version':subprocess.check_output([node,'--version']).decode().strip(),'wabt_archive_sha256':checks[archive],'counts':dict(counts),'proof':False,'unexpected':0}
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    for flag in ('dur','genesis','reference','report','node','wat2wasm','validate','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
+    p.add_argument('--reference-supports-wat',action='store_true');p.add_argument('--new-export');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.wat2wasm.resolve(),u.validate.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_wat,u.new_export),indent=2)+'\n')

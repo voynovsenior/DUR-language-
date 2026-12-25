@@ -543,6 +543,9 @@ fn java_wrapper(f: &super::genesis_typed::Function) -> String {
 }
 
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
+    if matches!(target, "wat" | "webassembly") {
+        return super::genesis_typed_wat::emit(module);
+    }
     module.validate()?;
     let t = match target {
         "c" => Target::C,

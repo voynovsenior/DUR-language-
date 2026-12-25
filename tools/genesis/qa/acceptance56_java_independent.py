@@ -72,7 +72,19 @@ BAD=[
  'DurProgram.dur_fn_blend((Number)1L,2L)','DurProgram.dur_fn_blend(1L)','DurProgram.dur_fn_blend(1L,2L,3L)',
  'DurProgram.dur_fn_blend("1",2L)','DurProgram.dur_fn_blend((Object)1L,2L)',
  'DurProgram.dur_fn_guarded(1L,1L,2L)','DurProgram.dur_fn_guarded(1,1L,2L)']
-def qualify(exe,other,ref,java,examples,host_java21=False):
+def exact_capability_append(previous,new_export):
+    names=json.loads(previous)['export']
+    known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
+    assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
+    assert len(names)==len(set(names))
+    old=b'"export":'+json.dumps(names,separators=(',',':'),ensure_ascii=True).encode('ascii')
+    assert previous.count(old)==1
+    if new_export is None:return previous,names
+    assert new_export in known and new_export not in names
+    new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
+    return previous.replace(old,new,1),names
+
+def qualify(exe,other,ref,java,examples,host_java21=False,reference_supports_java=False,new_export=None):
     counts=collections.Counter();rng=random.Random(53441)
     jroot=java.parent.parent
     pins={java:'4b384afb65f3d79edb5b8d0a089e7d50073c954e7a0b2775fc4c47ca50355d70',jroot/'lib/modules':'04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac',jroot/'lib/server/libjvm.so':'62f54c53f8befe1cb98609dbca52fd70088f86656ccbcbb8d76328af1b7e6eea',jroot/'release':'7c62f38a96da5ad023e5884844cf1b64b05d01b346065ae234d3b330995a7a11'}
@@ -94,7 +106,13 @@ def qualify(exe,other,ref,java,examples,host_java21=False):
         wd=Path(d)
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
-        assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp","typescript"]',b'"export":["c","rust","python","go","javascript","cpp","typescript","java"]')
+        if reference_supports_java:
+            expected,old_targets=exact_capability_append(previous,new_export)
+            assert 'java' in old_targets and typed(exe,'capabilities')==expected
+        else:
+            assert new_export is None
+            expected,old_targets=exact_capability_append(previous,'java')
+            assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
         counts['capabilities_exact_except_new_export']+=1
@@ -102,7 +120,7 @@ def qualify(exe,other,ref,java,examples,host_java21=False):
             old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
             if old.returncode:continue
             assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
-            for lang in ('c','rust','go','python','javascript','cpp','typescript'):
+            for lang in old_targets:
                 assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
                 counts['prior_exports_exact']+=1
         for mut in (False,True):
@@ -141,9 +159,12 @@ def qualify(exe,other,ref,java,examples,host_java21=False):
                     before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
             # Existing destination must not be overwritten; old export intentionally refuses.
             before=snap(root);typed(exe,'convert',wire,'--to','java','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
-            typed(ref,'convert',wire,'--to','java','--out',root/'old.java',reject=True);assert not (root/'old.java').exists();counts['old_target_refused']+=1
+            if reference_supports_java:
+                assert typed(ref,'convert',wire,'--to','java')==js.read_bytes();counts['prior_java_exact']+=1
+            else:
+                typed(ref,'convert',wire,'--to','java','--out',root/'old.java',reject=True);assert not (root/'old.java').exists();counts['old_target_refused']+=1
     return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'java_version':subprocess.check_output([java,'--version']).decode().splitlines()[0],'java_modules_sha256':observed['lib/modules'],'jdk_pin_mode':'host-java21-observed' if host_java21 else 'exact-local-debian','jdk_observed_sha256':observed,'counts':dict(counts),'proof':False,'unexpected':0}
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','java','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--host-java21',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.examples_dir.resolve(),u.host_java21),indent=2)+'\n')
+    p.add_argument('--host-java21',action='store_true');p.add_argument('--reference-supports-java',action='store_true');p.add_argument('--new-export');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.examples_dir.resolve(),u.host_java21,u.reference_supports_java,u.new_export),indent=2)+'\n')

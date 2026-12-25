@@ -42,3 +42,5 @@ The requested long-term Genesis capabilities (full ownership/borrow/effect seman
 Phase55: [pinned TypeScript, DURQ1 model, CIB8 and actual tri-bitwise Sentinel](docs/GENESIS-PHASE55-EVIDENCE.md); no Stable claim.
 
 Phase56: [Java export, reusable Trinity, measured native benchmark, CIF8 meter, batch inference and ordered arithmetic model](docs/GENESIS-PHASE56-EVIDENCE.md); no Stable claim.
+
+Phase57: [actual WAT, native Trinity vectors, checked multiply, autodiff and graph Time Machine](docs/GENESIS-PHASE57-EVIDENCE.md). Historical C CI correction and forward exact export capability validation are separate from compiler changes.

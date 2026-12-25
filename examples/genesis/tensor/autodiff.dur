@@ -1,0 +1,67 @@
+module autodiff;
+import tensor;
+
+// Checked signed i64 subtraction, without negating INT64_MIN.
+pure Result<int,int> checked_subtract(int a,int b) {
+    if(b>0) { if(a<(-9223372036854775807-1)+b) { return Result<int,int>::Err(11); } }
+    if(b<0) { if(a>9223372036854775807+b) { return Result<int,int>::Err(11); } }
+    return Result<int,int>::Ok(a-b);
+}
+// Tape DUAD1 + count byte + fixed 11-byte records. A complete structural
+// validation precedes arithmetic; references only point to earlier nodes.
+pure Result<int,int> validate(Bytes tape) {
+    int length=bytes_len(tape);
+    if(length<17 || length>182) { return Result<int,int>::Err(110); }
+    if(!bytes_eq(bytes_slice(tape,0,5),bytes_from_hex("4455414431"))) { return Result<int,int>::Err(110); }
+    int count=bytes_get(tape,5);
+    if(count<1 || count>16 || length!=6+count*11) { return Result<int,int>::Err(110); }
+    for(int i in 0..count) {
+        int p=6+i*11;
+        int op=bytes_get(tape,p);
+        int a=bytes_get(tape,p+1);
+        int b=bytes_get(tape,p+2);
+        int literal=i64_from_le(bytes_slice(tape,p+3,p+11));
+        if(op==1 || op==2) {
+            if(a!=0 || b!=0) { return Result<int,int>::Err(110); }
+            if(op==1 && literal!=0) { return Result<int,int>::Err(110); }
+        } else if(op>=3 && op<=5) {
+            if(a>=i || b>=i || literal!=0) { return Result<int,int>::Err(110); }
+        } else { return Result<int,int>::Err(110); }
+    }
+    return Result<int,int>::Ok(count);
+}
+// Forward derivative of the mathematical polynomial in one scalar x, evaluated
+// at an integer point. Both value and derivative, every intermediate checked.
+// Output [value, derivative]; no approximations, scaling or fixed-point claim.
+pub pure Result<IntVec,int> evaluate(Bytes tape,int x) {
+    int count=validate(tape)?;
+    mut IntVec values=vec_new();
+    mut IntVec gradients=vec_new();
+    for(int i in 0..count) {
+        int p=6+i*11;
+        int op=bytes_get(tape,p);
+        mut int value=0;
+        mut int derivative=0;
+        if(op==1) { value=x; derivative=1; }
+        else if(op==2) { value=i64_from_le(bytes_slice(tape,p+3,p+11)); }
+        else {
+            int a=bytes_get(tape,p+1);
+            int b=bytes_get(tape,p+2);
+            int av=vec_get(values,a);
+            int bv=vec_get(values,b);
+            int ad=vec_get(gradients,a);
+            int bd=vec_get(gradients,b);
+            if(op==3) { value=tensor.checked_add(av,bv)?; derivative=tensor.checked_add(ad,bd)?; }
+            else if(op==4) { value=checked_subtract(av,bv)?; derivative=checked_subtract(ad,bd)?; }
+            else {
+                value=tensor.checked_multiply(av,bv)?;
+                int left=tensor.checked_multiply(ad,bv)?;
+                int right=tensor.checked_multiply(av,bd)?;
+                derivative=tensor.checked_add(left,right)?;
+            }
+        }
+        values=vec_push(values,value);
+        gradients=vec_push(gradients,derivative);
+    }
+    return Result<IntVec,int>::Ok(vec_push(vec_push(vec_new(),vec_get(values,count-1)),vec_get(gradients,count-1)));
+}

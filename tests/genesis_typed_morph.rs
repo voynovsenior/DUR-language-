@@ -63,6 +63,9 @@ fn typed_exports_and_refusal() {
         assert!(ts.contains("export function dur_fn_main(): bigint"));
         let java = emit(&module, "java").unwrap();
         assert!(java.contains("public static long dur_fn_main()"));
+        let wat = emit(&module, "wat").unwrap();
+        assert_eq!(wat, emit(&module, "webassembly").unwrap());
+        assert!(wat.contains("(func (export \"dur_fn_main\") (result i64)"));
         assert!(emit(&module, "kotlin").is_err());
     }
     let module =

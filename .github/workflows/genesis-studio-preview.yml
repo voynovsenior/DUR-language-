@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase56 native installers and Java preview
+name: DUR Studio Genesis phase57 native installers and WAT preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase56]
+    branches: [dev/dur-3.0-genesis-phase57]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase56'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase57'
     strategy:
       fail-fast: false
       matrix:

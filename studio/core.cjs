@@ -599,6 +599,75 @@ async function executeTyped(binary, mode, text) {
   } finally {await fs.rm(dir,{recursive:true,force:true});}
 }
 
+// Explicit selected main() pure typed IR8 static envelope and optional VM run.
+// The slot budget counts logical scalar values, NOT process memory bytes.
+function validShieldBudget(v){return typeof v==='string'&&/^[1-9][0-9]{0,4}$/.test(v)&&Number(v)<=65536;}
+function validateShieldSlots(raw,fuel,slots){
+  const fail=()=>{throw Error('Invalid Shield slot report');};
+  if(!validShieldBudget(fuel)||!validShieldBudget(slots)||typeof raw!=='string'||Buffer.byteLength(raw)>16384)fail();
+  let r;try{r=JSON.parse(raw);}catch{fail();}
+  const fields=['profile','scope','function','effects','capabilities','max_fuel','max_call_depth','max_frame_stack','max_frame_locals','budget','slot_budget','max_live_scalar_slots'];
+  if(!exactFields(r,fields)||raw!==JSON.stringify(r)+'\n'||r.profile!=='genesis-typed-shield-v1'||
+     r.scope!=='admitted pure typed scalar IR; not OS isolation'||r.function!=='main'||
+     !Array.isArray(r.effects)||r.effects.length||!Array.isArray(r.capabilities)||r.capabilities.length||
+     r.budget!==Number(fuel)||r.slot_budget!==Number(slots)||!inRange(r.max_fuel,1,r.budget)||
+     !inRange(r.max_call_depth,1,32)||!inRange(r.max_frame_stack,1,4096)||!inRange(r.max_frame_locals,0,4096)||
+     !inRange(r.max_live_scalar_slots,1,r.slot_budget))fail();
+  return r;
+}
+function validateShieldRun(raw,plan,sourceBytes){
+  const fail=()=>{throw Error('Invalid Shield VM report');};
+  if(typeof raw!=='string'||Buffer.byteLength(raw)>16384)fail();
+  let r;try{r=JSON.parse(raw);}catch{fail();}
+  const fields=['profile','outcome',r?.outcome==='returned'?'value':'trap','fuel_used','trace_truncated','trace','slot_budget','static_live_scalar_slots','peak_live_scalar_slots'];
+  if(!exactFields(r,fields)||raw!==JSON.stringify(r)+'\n'||r.profile!=='genesis-typed-vm-v1'||
+     r.slot_budget!==plan.slot_budget||r.static_live_scalar_slots!==plan.max_live_scalar_slots||
+     !inRange(r.peak_live_scalar_slots,1,r.static_live_scalar_slots)||!inRange(r.fuel_used,1,plan.max_fuel)||
+     r.trace_truncated!==false||!Array.isArray(r.trace)||r.trace.length)fail();
+  if(r.outcome==='returned'){if(!exactFields(r.value,['int'])||!signedI64(r.value.int))fail();}
+  else if(r.outcome==='trapped'){
+    const t=r.trap;
+    if(!exactFields(t,['kind','function','pc','span'])||!['overflow','division_by_zero','invalid_shift'].includes(t.kind)||
+       !identifier(t.function)||!inRange(t.pc,0,4095)||!Array.isArray(t.span)||t.span.length!==2||
+       !inRange(t.span[0],0,sourceBytes-1)||!inRange(t.span[1],1,sourceBytes)||t.span[0]>=t.span[1])fail();
+  }else fail();
+  return r;
+}
+async function runTypedShield(binary,mode,text,fuel,slots,stillCurrent){
+  const started=Date.now(),failed=message=>({ok:false,status:'error',plan:null,run:null,message,elapsed:Date.now()-started});
+  if(!['check','run'].includes(mode)||!validShieldBudget(fuel)||!validShieldBudget(slots)||typeof stillCurrent!=='function'||
+     typeof binary!=='string'||!binary)return failed('Некорректный запрос Shield.');
+  validateText(text);
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dur-shield-slots-'));
+  try{
+    const source=path.join(dir,'buffer.dur');await fs.writeFile(source,text,{flag:'wx',mode:0o600});
+    const invoke=args=>new Promise(resolve=>execFile(path.resolve(binary),args,{
+      cwd:dir,timeout:10000,maxBuffer:16384,windowsHide:true,encoding:'buffer',shell:false
+    },(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    const decode=x=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(x);
+    if(!await stillCurrent())return failed('Снимок устарел.');
+    const shield=await invoke(['typed','shield',source,'--function','main','--budget',fuel,'--slot-budget',slots]);
+    if(!await stillCurrent())return failed('Снимок устарел.');
+    if(shield.error||shield.stderr.length||shield.stdout.length>16384){
+      if(shield.error?.code===1&&!shield.error.killed&&!shield.error.signal&&!shield.stdout.length){
+        const m=/^DUR Genesis: Shield: static (fuel|live scalar slot) bound ([0-9]{1,16}) exceeds budget ([0-9]{1,5})\r?\n$/.exec(decode(shield.stderr));
+        if(m&&m[3]===(m[1]==='fuel'?fuel:slots)&&BigInt(m[2])>BigInt(m[3]))
+          return failed((m[1]==='fuel'?'Верхняя граница fuel: ':'Верхняя граница логических слотов: ')+m[2]+' > '+m[3]+'. VM не запущена.');
+      }
+      return failed('Shield не подтвердил снимок. VM не запущена.');
+    }
+    const plan=validateShieldSlots(decode(shield.stdout),fuel,slots);
+    if(mode==='check')return {ok:true,status:'checked',plan,run:null,message:'',elapsed:Date.now()-started};
+    if(!await stillCurrent())return failed('Снимок устарел.');
+    const vm=await invoke(['typed','run',source,'--function','main','--fuel',fuel,'--slot-budget',slots]);
+    if(!await stillCurrent())return failed('Снимок устарел.');
+    if(vm.error||vm.stderr.length||vm.stdout.length>16384)return failed('VM не вернула подтверждённый результат.');
+    const run=validateShieldRun(decode(vm.stdout),plan,Buffer.byteLength(text,'utf8'));
+    return {ok:true,status:run.outcome,plan,run,message:'',elapsed:Date.now()-started};
+  }catch{return failed('Не удалось получить подтверждённый результат Shield/VM.');}
+  finally{await fs.rm(dir,{recursive:true,force:true});}
+}
+
 function classifyProjectTestResult(exitCode, stdout, stderr, profile='legacy') {
   const err = typeof stderr === 'string' ? stderr.slice(0,4096) : '';
   try {
@@ -971,4 +1040,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, validateProjectDoc, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validatePackageRun, runPinnedPackage, PACKAGE_LIMIT, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, validateProjectDoc, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validatePackageRun, runPinnedPackage, PACKAGE_LIMIT, validShieldBudget, validateShieldSlots, validateShieldRun, runTypedShield, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };

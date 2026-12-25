@@ -10,6 +10,9 @@
 //! translated expression still evaluates every original local and operation.
 //! Bounded nonterminal root if/else writes use independent incoming
 //! witnesses and retain only equal known i64 values in the continuation.
+//! Bounded canonical for headers use explicit int64 signed literal bounds
+//! and a fresh scoped induction. Each selected iteration has its own exact
+//! witness; unsafe wrapping arithmetic is refused before DUR lowering.
 //! Division/remainder must also match IR8 signed trap boundaries; shifts
 //! require a known count in 0..63 and exact representable left result.
 use super::genesis_typed::{self, ScalarType};
@@ -124,7 +127,7 @@ fn name_ok(name: &str) -> bool {
 fn inserts_semicolon(text: &str) -> bool {
     matches!(
         text,
-        ")" | "}" | "return" | "break" | "continue" | "fallthrough"
+        ")" | "}" | "++" | "return" | "break" | "continue" | "fallthrough"
     ) || (text.as_bytes().first().is_some_and(|&b| word(b)) && !KEYWORDS.contains(&text))
 }
 
@@ -173,9 +176,9 @@ fn lex(source: &str) -> R<Vec<Token<'_>>> {
                     at += 1;
                 }
             }
-            _ if matches!(bytes.get(at..at + 2), Some(b"++" | b"--" | b"//" | b"/*")) => {
+            _ if matches!(bytes.get(at..at + 2), Some(b"--" | b"//" | b"/*")) => {
                 return Err(format!(
-                    "Typed Go import at byte {start}: increment/decrement/comments unsupported"
+                    "Typed Go import at byte {start}: decrement/comments unsupported"
                 ));
             }
             _ if matches!(bytes.get(at..at + 3), Some(b"<<=" | b">>=" | b"&^=")) => {
@@ -184,7 +187,9 @@ fn lex(source: &str) -> R<Vec<Token<'_>>> {
             _ if matches!(
                 bytes.get(at..at + 2),
                 Some(
-                    b"=="
+                    b":="
+                        | b"++"
+                        | b"=="
                         | b"!="
                         | b"&&"
                         | b"||"
@@ -836,6 +841,100 @@ impl<'a> Parser<'a> {
         self.need("}")
     }
 
+    fn typed_range_literal(&mut self) -> R<i64> {
+        self.need("int64")?;
+        self.need("(")?;
+        let negative = self.eat("-");
+        let value = self
+            .decimal(negative)?
+            .known
+            .ok_or_else(|| self.error("range literal witness missing"))?;
+        self.need(")")?;
+        Ok(value)
+    }
+
+    fn root_range(&mut self, out: &mut String, assigned: &mut BTreeSet<&'a str>) -> R<()> {
+        self.need("for")?;
+        let index = self.name()?;
+        if self.scope.contains_key(index) || self.funcs.contains_key(index) {
+            return Err(self.error("range requires a fresh scoped induction name"));
+        }
+        self.need(":=")?;
+        let start = self.typed_range_literal()?;
+        self.need(";")?;
+        self.need(index)?;
+        self.need("<")?;
+        let end = self.typed_range_literal()?;
+        self.need(";")?;
+        self.need(index)?;
+        self.need("++")?;
+        self.need("{")?;
+        let count = (i128::from(end) - i128::from(start)).max(0);
+        if count > 32 {
+            return Err(self.error("range iteration count exceeds 32"));
+        }
+        // Every selected Go post-increment begins below end<=i64::MAX,
+        // so the canonical i++ cannot wrap. No other write to index is
+        // admitted by assignment, since index is not a root local.
+        self.scope.insert(index, ScalarType::Int);
+        self.all_names.insert(index);
+        let incoming = self.known_locals.clone();
+        let body_start = self.at;
+        writeln!(out, "    for(int {index} in {start}..{end}) {{").unwrap();
+        let body_out = out.len();
+        let mut body_text = None;
+        let mut body_end = None;
+        for offset in 0..count.max(1) {
+            if count == 0 {
+                self.known_locals.remove(index);
+            } else {
+                let value = i64::try_from(i128::from(start) + offset)
+                    .map_err(|_| self.error("range induction overflow"))?;
+                self.known_locals.insert(index, value);
+            }
+            self.at = body_start;
+            out.truncate(body_out);
+            let mut statements = 0;
+            while self.is_assignment() {
+                statements += 1;
+                if statements > 16 {
+                    return Err(self.error("range body exceeds 16 assignments"));
+                }
+                self.assignment(out, "        ", assigned)?;
+            }
+            if statements == 0 {
+                return Err(self.error("range body requires root scalar assignments"));
+            }
+            self.need("}")?;
+            if body_end.is_some_and(|end| end != self.at) {
+                return Err(self.error("inconsistent range body token boundary"));
+            }
+            body_end = Some(self.at);
+            let emitted = &out[body_out..];
+            if body_text.as_deref().is_some_and(|text| text != emitted) {
+                return Err(self.error("inconsistent range body rendering"));
+            }
+            if body_text.is_none() {
+                body_text = Some(emitted.to_owned());
+            }
+        }
+        self.scope.remove(index);
+        self.known_locals.remove(index);
+        // Go requires lexical usage of declared locals. The scoped
+        // induction's reads must not falsely count as usage of a later
+        // same-named root declaration.
+        self.used.remove(index);
+        if count == 0 {
+            self.known_locals = incoming;
+        }
+        self.statement_end()?;
+        writeln!(out, "    }}").unwrap();
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated function exceeds limit"));
+        }
+        Ok(())
+    }
+
     fn function(&mut self) -> R<String> {
         self.need("func")?;
         self.scope.clear();
@@ -894,7 +993,16 @@ impl<'a> Parser<'a> {
         let mut out = format!("{} {name}({}) {{\n", type_name(ret), decl.join(", "));
         let mut declarations = Vec::new();
         let mut assigned = BTreeSet::new();
+        let mut has_range = false;
         loop {
+            if self.peek() == "for" {
+                if has_range {
+                    return Err(self.error("only one root literal range per function"));
+                }
+                self.root_range(&mut out, &mut assigned)?;
+                has_range = true;
+                continue;
+            }
             if !self.eat("var") {
                 if self.root_join(&mut out, &mut assigned)? {
                     continue;

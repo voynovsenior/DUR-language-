@@ -1,0 +1,25 @@
+{
+  "candidate_sha256": "7b77c86c36f85473d34298f933d6d05182efb5bf7740ab002e30bc9453aec741",
+  "reference_sha256": "72eae343f33ab59785ed4273c7ff45ffc8b3315e29f43e0b7ea4114df88ea8e3",
+  "counts": {
+    "prior_range_source_wire_exact": 2,
+    "structural_recovery": 2,
+    "original_cpython": 113,
+    "original_vm": 339,
+    "original_reexport_c": 113,
+    "original_reexport_rust": 113,
+    "original_reexport_go": 113,
+    "original_reexport_python": 113,
+    "mutant_cpython": 113,
+    "expected_changed_observations": 640,
+    "mutant_vm": 339,
+    "mutant_reexport_c": 113,
+    "mutant_reexport_rust": 113,
+    "mutant_reexport_go": 113,
+    "mutant_reexport_python": 113,
+    "refused_no_write": 7,
+    "prior_source_wire_byte_exact": 6
+  },
+  "unexpected": 0,
+  "proof": false
+}

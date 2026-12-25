@@ -556,3 +556,9 @@ Exact parent `d87a3365335f39209c1741b5f1f2e68c9b9fe9db`, exact Genesis SHA `67a9
 ## Phase 45 — literal Python ranges, DPM slot caps, scoped L4, typed bindings and Sentinel viewer
 
 Parent `1f9087ef8f517a134cd6704dfa622b53ba1e144d`; post-quota/cloud restoration actual compiler SHA `72eae343f33ab59785ed4273c7ff45ffc8b3315e29f43e0b7ea4114df88ea8e3`. Fresh 281 focused+2 lib+1 slot guard+13 external, strict Clippy. Independent new Python range904 control and904 mutant with640 intended changes, no unexpected, prior C1206/486 and Python1072/432; actual verified DPM 24 verify+24 runs, cap/pin/fuel/format/no-write controls. Native fixed_milli2793+3, selfhost typed binding1699+10. Sentinel212/212 actual solver/LLVM; Studio135+6 actual bundled Linux with aliased temp fixture, remote Mac/Win still needed. [Evidence](docs/GENESIS-PHASE45-EVIDENCE.md). No blanket proof or Stable claim.
+
+## Phase 46 — native object CLI, Go range, scoped receipt recheck, integrity SDK, CIB2 and Shield panel
+
+Exact parent `fd6da964f972a0cbae36e8be71242cf8a8babda0`; final Genesis SHA `7b77c86c36f85473d34298f933d6d05182efb5bf7740ab002e30bc9453aec741`. 282 focused+2 lib+1 slot guard+2 bin+14 external, strict Clippy. Actual pinned LLVM object CLI28 checks, x64 linked ABI calls 42/7/overflow, ARM64 ELF/Mach-O header scope only. Go and prior Python each904 control+904 mutant, 640 intended changes each, 0 unexpected; native integrity3412+3, CIB2 1335 groups; DPM capped/uncapped exact prior receipts, no writes. Real Studio138+6 bundled aliased-TMPDIR GUI correct. [Evidence](docs/GENESIS-PHASE46-EVIDENCE.md). No blanket native proof or Stable claim.
+
+Final Sentinel218/218 with actual solver and machine profiles; Linux preview226/package unit26.

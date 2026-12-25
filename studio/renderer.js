@@ -8,7 +8,7 @@
   const bracketNav=window.bindBracketNav({source,button:$('#bracketNav'),status:$('#bracketStatus'),doc:document});
   const api=window.studio, docs=[];
   const sample='// Первый проект на DUR\nint main() {\n    int answer = 6 * 7;\n    return answer;\n}\n';
-  let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false,timeOpen=false,diagnosticOpen=false,sentinelOpen=false;
+  let active, project, counter=1, morphOpen=false, dpmOpen=false, importOpen=false, inspectOpen=false,timeOpen=false,diagnosticOpen=false,sentinelOpen=false,shieldOpen=false;
   const dpm=window.createDpmPanel({api,document,panel:$('#dpmPanel'),toggle:$('#dpmToggle'),
     pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),documentation:$('#dpmDocumentation'),createLock:$('#dpmCreateLock'),verifyControls:$('#dpmVerifyControls'),packageControls:$('#dpmPackageControls'),packagePick:$('#dpmPackagePick'),packageName:$('#dpmPackageName'),packagePin:$('#dpmPackagePin'),packageBudget:$('#dpmPackageBudget'),packageRun:$('#dpmPackageRun'),pinInput:$('#dpmPin'),budgetInput:$('#dpmBudget'),verify:$('#dpmVerify'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults'),getEditorSnapshot:()=>active?{name:active.name,text:source.value}:null});
@@ -39,38 +39,46 @@
       if(Number.isFinite(lineHeight))source.scrollTop=Math.max(0,line*lineHeight-source.clientHeight/3);
       syncScroll();position();return true;
     }});
+  const shield=window.createShieldPanel({api,panel:$('#shieldPanel'),toggle:$('#shieldToggle'),check:$('#shieldCheck'),run:$('#shieldRun'),fuel:$('#shieldFuel'),slots:$('#shieldSlots'),status:$('#shieldStatus'),results:$('#shieldResults'),getActive:()=>active,doc:document});
+  function closeShield(){if(shieldOpen){shieldOpen=false;shield.close();}}
+  $('#shieldToggle').onclick=()=>{
+    if(shieldOpen){closeShield();return;}
+    closeSentinel();closeDiagnostic();closeTime();closeInspect();closeImport();if(morphOpen)setMorph(false);
+    if(dpmOpen){dpmOpen=false;dpm.close();}
+    shieldOpen=true;shield.open();
+  };
   const sentinel=window.createSentinelPanel({api,panel:$('#sentinelPanel'),toggle:$('#sentinelToggle'),pick:$('#sentinelPick'),status:$('#sentinelStatus'),summary:$('#sentinelSummary'),raw:$('#sentinelRaw'),doc:document});
   function closeSentinel(){if(sentinelOpen){sentinelOpen=false;sentinel.close();}}
   $('#sentinelToggle').onclick=()=>{
-    if(sentinelOpen){closeSentinel();return;}
+    if(sentinelOpen){closeSentinel();return;}closeShield();
     closeDiagnostic();closeTime();closeInspect();closeImport();if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     sentinelOpen=true;sentinel.open();
   };
   function closeDiagnostic(){if(diagnosticOpen){diagnosticOpen=false;diagnostic.close();}}
   $('#diagnosticToggle').onclick=()=>{
-    if(diagnosticOpen){closeDiagnostic();return;}closeSentinel();
+    if(diagnosticOpen){closeDiagnostic();return;}closeShield();closeSentinel();
     closeTime();closeInspect();closeImport();if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     diagnosticOpen=true;diagnostic.open();
   };
   function closeTime(){if(timeOpen){timeOpen=false;timePanel.close();}}
   $('#timeToggle').onclick=()=>{
-    if(timeOpen){closeTime();return;}closeSentinel();
+    if(timeOpen){closeTime();return;}closeShield();closeSentinel();
     closeDiagnostic();closeInspect();closeImport();if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     timeOpen=true;timePanel.open();
   };
   function closeInspect(){if(inspectOpen){inspectOpen=false;inspector.close();}}
   $('#inspectToggle').onclick=()=>{
-    if(inspectOpen){closeInspect();return;}closeSentinel();
+    if(inspectOpen){closeInspect();return;}closeShield();closeSentinel();
     closeDiagnostic();closeTime();closeImport();if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
     inspectOpen=true;inspector.open();
   };
   function closeImport(){if(importOpen){importOpen=false;importer.close();}}
   $('#importToggle').onclick=()=>{
-    if(importOpen){closeImport();return;}closeSentinel();
+    if(importOpen){closeImport();return;}closeShield();closeSentinel();
     closeDiagnostic();closeTime();closeInspect();
     if(morphOpen)setMorph(false);
     if(dpmOpen){dpmOpen=false;dpm.close();}
@@ -95,13 +103,13 @@
     if(open)refreshMorph();else morphScheduler.stop();
   }
   $('#morphToggle').onclick=()=>{
-    if(!morphOpen){closeSentinel();closeDiagnostic();closeTime();closeInspect();closeImport();}
+    if(!morphOpen){closeShield();closeSentinel();closeDiagnostic();closeTime();closeInspect();closeImport();}
     if(!morphOpen&&dpmOpen){dpmOpen=false;dpm.close();}
     setMorph(!morphOpen);
   };
   $('#dpmToggle').onclick=()=>{
     dpmOpen=!dpmOpen;
-    if(dpmOpen){closeSentinel();closeDiagnostic();closeTime();closeInspect();closeImport();}
+    if(dpmOpen){closeShield();closeSentinel();closeDiagnostic();closeTime();closeInspect();closeImport();}
     if(dpmOpen){if(morphOpen)setMorph(false);dpm.open();}
     else dpm.close();
   };
@@ -141,7 +149,7 @@
   }
   function select(d){
     if(active){active.cursor=source.selectionStart;active.top=source.scrollTop;active.left=source.scrollLeft;}
-    active=d;bracketNav.clear();goto.invalidate();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();source.value=d.text;finder.refresh();source.setSelectionRange(d.cursor,d.cursor);paint();
+    active=d;shield.invalidate();bracketNav.clear();goto.invalidate();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();source.value=d.text;finder.refresh();source.setSelectionRange(d.cursor,d.cursor);paint();
     source.scrollTop=d.top;source.scrollLeft=d.left;syncScroll();tabs();tree();syncDirty();source.focus();refreshMorph();diagnostic.refresh();
   }
   function current(doc){if(!doc)return;let d=docs.find(x=>x.id===doc.id);if(!d){d=draft(doc.name,doc.content,doc.content,doc.id);docs.push(d);} select(d);}
@@ -159,7 +167,7 @@
     if(!project.files.length) panel.append(el('div','treehint','В этой папке пока нет файлов .dur.'));
     if(project.truncated)panel.append(el('div','treehint','Показана часть проекта. Остальные файлы можно открыть отдельно.'));
   }
-  async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);diagnostic.refresh();}
+  async function save(){const d=active;if(!d)return;const snap=d.text,result=await api.saveFile(d.id,d.name,snap);if(!result)return;d.id=result.id;d.name=result.name;d.saved=snap;shield.invalidate();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();if(project)project=await api.refreshProject();tabs();tree();syncDirty();state('Сохранено: '+d.name);diagnostic.refresh();}
   function add(){const d=draft('untitled-'+(counter++)+'.dur');docs.push(d);select(d);}
   const execution=window.createExecutionPanel({api,profile:$('#executionProfile'),check:$('#check'),run:$('#run'),
     task:$('#task'),state,log,report,getActive:()=>active});
@@ -168,7 +176,7 @@
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
   $('#clear').onclick=()=>consoleBox.replaceChildren();
-  source.addEventListener('input',()=>{active.text=source.value;bracketNav.clear();goto.invalidate();finder.refresh();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();diagnostic.refresh();});
+  source.addEventListener('input',()=>{active.text=source.value;shield.invalidate();bracketNav.clear();goto.invalidate();finder.refresh();dpm.invalidateComparison();inspector.invalidate();timePanel.invalidate();paint();tabs();syncDirty();state(dirty(active)?'Изменено: '+active.name:'Готово');refreshMorph();diagnostic.refresh();});
   source.addEventListener('scroll',syncScroll);document.addEventListener('selectionchange',position);
   window.bindEditorIndent({source,doc:document});
   document.addEventListener('keydown',guard(async e=>{

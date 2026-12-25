@@ -29,7 +29,7 @@ def oracle(n,x,mut):
         else:v &= ~(1<<bit)
     return v-(1<<64) if v>=LIMIT else v
 
-def qualify(exe,old,cc,rustc,go):
+def qualify(exe,old,cc,rustc,go,prior_ranges=False):
     counts=collections.Counter();rng=random.Random(71392)
     seeds=[-LIMIT,LIMIT-1,-1,0,1,42]+[rng.randint(-LIMIT,LIMIT-1) for i in range(8)]
     spec=[(f'case{i}',(x,),i,x) for i in range(len(BOUNDS)) for x in seeds]+[('main',(),5,42)]
@@ -39,9 +39,13 @@ def qualify(exe,old,cc,rustc,go):
             wd=root/str(mut);wd.mkdir()
             source=program(mut);p=wd/'original.py';p.write_text(source)
             def typed(binary,*args,reject=False):return checked_invoke([binary,'typed',*args],wd,reject=reject)
-            typed(old,'import-source',p,'--from','python',reject=True);counts['prior_refusals']+=1
+            if not prior_ranges:
+                typed(old,'import-source',p,'--from','python',reject=True);counts['prior_refusals']+=1
             dur=wd/'source.dur';dur.write_bytes(typed(exe,'import-source',p,'--from','python'))
             ir=wd/'source.durir';ir.write_bytes(typed(exe,'ir',dur));assert typed(exe,'ir',ir)==ir.read_bytes()
+            if prior_ranges:
+                assert typed(old,'import-source',p,'--from','python')==dur.read_bytes()
+                assert typed(old,'ir',dur)==ir.read_bytes();counts['prior_range_source_wire_exact']+=1
             rec=wd/'recovered.dur';rec.write_bytes(typed(exe,'recover',ir))
             assert a.structural(typed(exe,'ir',rec))==a.structural(ir.read_bytes());counts['structural_recovery']+=1
             rows=[a.Case(name,args,oracle(n,x,mut)) for name,args,n,x in spec]
@@ -80,5 +84,5 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
     for flag in ('rustc','go'):p.add_argument('--'+flag,required=True)
-    p.add_argument('--cc',default='cc');u=p.parse_args()
-    u.report.write_text(json.dumps(qualify(u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc,u.go),indent=2)+'\n')
+    p.add_argument('--reference-supports-python-ranges',action='store_true');p.add_argument('--cc',default='cc');u=p.parse_args()
+    u.report.write_text(json.dumps(qualify(u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc,u.go,u.reference_supports_python_ranges),indent=2)+'\n')

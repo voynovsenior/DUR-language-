@@ -53,6 +53,12 @@ api.runPinnedPackage=(...args)=>{
     typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1])||typeof args[2]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[2])||Number(args[2])>65536)throw Error('Недопустимые аргументы пакета.');
   return ipcRenderer.invoke('dur:runPinnedPackage',...args);
 };
+api.invalidateShield=(...args)=>{if(args.length)throw Error('Некорректный запрос Shield.');return ipcRenderer.invoke('dur:invalidateShield');};
+api.runShield=(...args)=>{
+  if(args.length!==4||!['check','run'].includes(args[0])||typeof args[1]!=='string'||
+     !args.slice(2).every(v=>typeof v==='string'&&/^[1-9][0-9]{0,4}$/.test(v)&&Number(v)<=65536))throw Error('Некорректный запрос Shield.');
+  return ipcRenderer.invoke('dur:runShield',...args);
+};
 api.openSentinelReport=(...args)=>{
   if(args.length)throw Error('Недопустимый запрос отчёта.');
   return ipcRenderer.invoke('dur:openSentinelReport');

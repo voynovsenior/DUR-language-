@@ -1,0 +1,49 @@
+module integrity_checks scoped;
+import integrity_sdk;
+int main() {
+    Bytes zeros=bytes_from_hex("0000000000000000000000000000000000000000000000000000000000000000");
+    Bytes known=bytes_from_hex("1d449ba50dfed7df5e99f4f089c0c2df5a7d98a344b48ea623532e14c6c23433");
+    Bytes known_head=bytes_from_hex("4b270f805e77b48f75148e97818ef493ecfbb4bc45a8be374cf96f784ae8862d");
+    Bytes payload=bytes_from_utf8("abc");
+    match (integrity_sdk.payload_commitment(zeros,payload)) {
+        Result::Ok(value) => { if (!bytes_eq(value,known)) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match (integrity_sdk.record_head(42,zeros,known)) {
+        Result::Ok(value) => { if (!bytes_eq(value,known_head)) { return 2; } },
+        Result::Err(code) => { return code; }
+    }
+    match (integrity_sdk.verify_payload(known,zeros,bytes_from_utf8("abx"))) {
+        Result::Ok(value) => { if (value) { return 3; } },
+        Result::Err(code) => { return code; }
+    }
+    match (integrity_sdk.verify_head(known_head,43,zeros,known)) {
+        Result::Ok(value) => { if (value) { return 4; } },
+        Result::Err(code) => { return code; }
+    }
+    match (integrity_sdk.payload_commitment(bytes_from_hex("00"),payload)) {
+        Result::Ok(value) => { return 5; },
+        Result::Err(code) => { if (code != 70) { return 6; } }
+    }
+    match (integrity_sdk.record_head(42,bytes_from_hex(""),known)) {
+        Result::Ok(value) => { return 7; },
+        Result::Err(code) => { if (code != 70) { return 8; } }
+    }
+    match (integrity_sdk.record_head(42,zeros,bytes_from_hex("00"))) {
+        Result::Ok(value) => { return 9; },
+        Result::Err(code) => { if (code != 70) { return 10; } }
+    }
+    match (integrity_sdk.verify_head(bytes_from_hex(""),42,zeros,known)) {
+        Result::Ok(value) => { return 11; },
+        Result::Err(code) => { if (code != 70) { return 12; } }
+    }
+    match (integrity_sdk.verify_payload(bytes_from_hex("00"),zeros,payload)) {
+        Result::Ok(value) => { return 13; },
+        Result::Err(code) => { if (code != 70) { return 14; } }
+    }
+    match (integrity_sdk.record_head(-1,zeros,known)) {
+        Result::Ok(value) => { return 15; },
+        Result::Err(code) => { if (code != 72) { return 16; } }
+    }
+    return 42;
+}

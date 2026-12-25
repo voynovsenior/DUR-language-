@@ -24,3 +24,5 @@ Phase43: [tested native components, scoped Sentinel report, Python writes, DVI1 
 Phase44: [logical scalar resource budgeting, conditional C, sorted table, typed return and ARM64 Bool profile](docs/GENESIS-PHASE44-EVIDENCE.md). No OS memory claim.
 
 Phase45: [tested ranges, DPM budget, L4 evidence and Studio](docs/GENESIS-PHASE45-EVIDENCE.md). Native GUI CI remains a release gate.
+
+Phase46: [native-object build path, integrity SDK, bounded Go loops, typed bytecode and Shield](docs/GENESIS-PHASE46-EVIDENCE.md). Native targets and proof scope remain explicit.

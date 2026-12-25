@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, runPinnedPackage, PACKAGE_LIMIT, recordTypedTimeline, diagnoseTyped } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, runPinnedPackage, PACKAGE_LIMIT, recordTypedTimeline, diagnoseTyped, validShieldBudget, runTypedShield } = require('./core.cjs');
 const { pickerFixtureDir } = require('./smoke_temp.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
@@ -464,6 +464,18 @@ handle('diagnoseTyped',async (...args)=>{
   }catch{return fail('Не удалось проверить IR8.');}
   finally{inspectBusy=false;}
 });
+let shieldEpoch=0;
+handle('invalidateShield',(...args)=>{if(args.length)throw Error('Некорректный запрос Shield.');shieldEpoch++;});
+handle('runShield',async (...args)=>{
+  if(args.length!==4||!['check','run'].includes(args[0])||typeof args[1]!=='string'||!validShieldBudget(args[2])||!validShieldBudget(args[3]))throw Error('Некорректный запрос Shield.');
+  validateText(args[1]);
+  const fail=message=>({ok:false,status:'error',plan:null,run:null,message,elapsed:0});
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return fail('Компилятор занят.');
+  const epoch=++shieldEpoch;inspectBusy=true;
+  const current=()=>epoch===shieldEpoch;
+  try{const r=await runTypedShield(genesisBin,...args,current);return current()?r:fail('Снимок устарел.');}
+  catch{return fail('Не удалось получить результат Shield.');}finally{inspectBusy=false;}
+});
 handle('execute', async (...args) => {
   if (args.length!==2 && args.length!==3) throw Error('Недопустимые аргументы запуска.');
   const [mode,content]=args;
@@ -905,6 +917,32 @@ async function smokePinnedPackage(){
     })()`);
     for(const f of fixtures)if(await snap(f.root)!==f.before)throw Error('Package run modified fixture');
   }finally{smokePackageSelections=null;packageSelection=null;packageEpoch++;await fs.rm(temp,{recursive:true,force:true});}
+}
+async function smokeShieldSlots(){
+  const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id),editor=by('source'),toggle=by('shieldToggle'),panel=by('shieldPanel'),
+      check=by('shieldCheck'),run=by('shieldRun'),fuel=by('shieldFuel'),slots=by('shieldSlots'),results=by('shieldResults'),status=by('shieldStatus');
+    const set=(el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));};
+    const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,50));}throw Error(label+': '+status.textContent);};
+    const values=()=>Array.from(results.querySelectorAll('.shield-row code')).map(x=>x.textContent);
+    set(editor,${JSON.stringify(program)});toggle.click();if(panel.hidden||results.textContent)throw Error('Shield ran on open');
+    set(fuel,'100');set(slots,'20');if(results.textContent)throw Error('Shield ran on input');
+    check.click();await wait(()=>!check.disabled&&status.className==='ok','Shield static slots');
+    if(!status.textContent.includes('Код не запускался')||values()[1]!=='9 / 100'||values()[2]!=='4 / 20'||values().length!==6)throw Error('Static slot report mismatch');
+    run.click();await wait(()=>!run.disabled&&status.className==='ok','Explicit bounded VM run');
+    if(status.textContent!=='VM вернула: 42'||values().slice(-3).join(',')!=='9,4,42')throw Error('VM peak/return mismatch');
+    set(slots,'1');if(results.textContent)throw Error('Stale slots result');
+    run.click();await wait(()=>!run.disabled&&status.className==='error','Slot refusal');
+    if(!status.textContent.includes('4 > 1')||results.textContent)throw Error('Slot refusal mismatch');
+    set(slots,'20');set(fuel,'1');check.click();await wait(()=>!check.disabled&&status.className==='error','Fuel refusal');
+    if(!status.textContent.includes('9 > 1')||results.textContent)throw Error('Fuel refusal mismatch');
+    set(fuel,'100');set(editor,'int main(){return 1/0;}');run.click();
+    await wait(()=>!run.disabled&&status.textContent==='VM trap: division_by_zero','Actual bounded trap');
+    if(values().at(-1)!=='division_by_zero')throw Error('Trap report mismatch');
+    toggle.click();if(!panel.hidden||results.textContent)throw Error('Shield retained closed results');
+    set(editor,${JSON.stringify(SAMPLE)});await window.studio.dirty(false);
+  })()`);
 }
 async function smokeSentinelViewer(){
   const temp=await pickerFixtureDir('studio-sentinel-viewer-');
@@ -1538,9 +1576,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-sentinel-viewer' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-shield-slots' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

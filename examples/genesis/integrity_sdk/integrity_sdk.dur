@@ -1,0 +1,34 @@
+module integrity_sdk;
+
+// Error 70: invalid hash/salt length; error 71: payload exceeds limit;
+// error 72: negative sequence. Salt is caller-controlled, never generated here.
+pub pure Result<Bytes,int> payload_commitment(Bytes salt,Bytes payload) {
+    if (bytes_len(salt) != 32) { return Result<Bytes,int>::Err(70); }
+    int length=bytes_len(payload);
+    if (length < 0 || length > 256) { return Result<Bytes,int>::Err(71); }
+    Bytes domain=bytes_from_utf8("DUR-INTEGRITY-PAYLOAD-V1");
+    Bytes prefix=bytes_concat(bytes_concat(domain,salt),i64_to_le(length));
+    return Result<Bytes,int>::Ok(sha256(bytes_concat(prefix,payload)));
+}
+
+pub pure Result<bool,int> verify_payload(Bytes expected,Bytes salt,Bytes payload) {
+    if (bytes_len(expected) != 32) { return Result<bool,int>::Err(70); }
+    Bytes actual=payload_commitment(salt,payload)?;
+    return Result<bool,int>::Ok(bytes_eq(expected,actual));
+}
+
+// Only the payload commitment enters the record, never raw payload or salt.
+// The caller separately controls trusted sequence/previous/root digest.
+pub pure Result<Bytes,int> record_head(int sequence,Bytes previous,Bytes commitment) {
+    if (bytes_len(previous) != 32 || bytes_len(commitment) != 32) { return Result<Bytes,int>::Err(70); }
+    if (sequence < 0) { return Result<Bytes,int>::Err(72); }
+    Bytes domain=bytes_from_utf8("DUR-INTEGRITY-RECORD-V1");
+    Bytes prefix=bytes_concat(domain,i64_to_le(sequence));
+    return Result<Bytes,int>::Ok(sha256(bytes_concat(bytes_concat(prefix,previous),commitment)));
+}
+
+pub pure Result<bool,int> verify_head(Bytes expected,int sequence,Bytes previous,Bytes commitment) {
+    if (bytes_len(expected) != 32) { return Result<bool,int>::Err(70); }
+    Bytes actual=record_head(sequence,previous,commitment)?;
+    return Result<bool,int>::Ok(bytes_eq(expected,actual));
+}

@@ -1,0 +1,49 @@
+module integrity_demo scoped;
+import integrity_sdk;
+pure string verdict(bool equal) {
+    if (equal) { return "MATCH"; }
+    return "MISMATCH";
+}
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if (length < 5 || length > 326) { return Result<string,int>::Err(73); }
+    if (!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44494331"))) { return Result<string,int>::Err(73); }
+    int mode=bytes_get(data,4);
+    if (mode == 1) {
+        if (length < 37) { return Result<string,int>::Err(73); }
+        Bytes commitment=integrity_sdk.payload_commitment(bytes_slice(data,5,37),bytes_slice(data,37,length))?;
+        return Result<string,int>::Ok(text_concat("HASH ",bytes_to_hex(commitment)));
+    }
+    if (mode == 2) {
+        if (length < 69) { return Result<string,int>::Err(73); }
+        bool equal=integrity_sdk.verify_payload(bytes_slice(data,5,37),bytes_slice(data,37,69),bytes_slice(data,69,length))?;
+        return Result<string,int>::Ok(verdict(equal));
+    }
+    if (mode == 3) {
+        if (length != 77) { return Result<string,int>::Err(73); }
+        int sequence=i64_from_le(bytes_slice(data,5,13));
+        Bytes head=integrity_sdk.record_head(sequence,bytes_slice(data,13,45),bytes_slice(data,45,77))?;
+        return Result<string,int>::Ok(text_concat("HASH ",bytes_to_hex(head)));
+    }
+    if (mode == 4) {
+        if (length != 109) { return Result<string,int>::Err(73); }
+        int sequence=i64_from_le(bytes_slice(data,37,45));
+        bool equal=integrity_sdk.verify_head(bytes_slice(data,5,37),sequence,bytes_slice(data,45,77),bytes_slice(data,77,109))?;
+        return Result<string,int>::Ok(verdict(equal));
+    }
+    return Result<string,int>::Err(73);
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"integrity.dic");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

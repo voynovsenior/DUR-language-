@@ -1,0 +1,89 @@
+module typed_binding_bytecode;
+
+pure Bytes u8(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pure string type_error(int i) { return text_concat("ERR type ",int_to_decimal_text(i)); }
+// Independent wire-side type/slot validation. No arithmetic or source execution.
+pure string validate(IntVec ir) {
+    int length=vec_len(ir);
+    if (length<4 || length>146 || length%2!=0) { return "ERR IR length"; }
+    mut int depth=0;
+    mut IntVec stack=vec_new();
+    mut IntVec slots=vec_new();
+    mut bool returned=false;
+    for (int i in 0..length/2) {
+        int op=vec_get(ir,i*2); int arg=vec_get(ir,i*2+1);
+        if (op==1 || op==5 || op==12) {
+            if (depth>=32) { return "ERR IR stack"; }
+            mut int ty=1;
+            if (op==1) {
+                if (arg<0 || arg>999999999) { return "ERR IR literal"; }
+            } else if (op==5) {
+                if (arg!=0 && arg!=1) { return "ERR IR literal"; }
+                ty=2;
+            } else {
+                if (arg<0 || arg>=vec_len(slots)) { return "ERR IR load"; }
+                ty=vec_get(slots,arg);
+            }
+            if (depth==vec_len(stack)) { stack=vec_push(stack,ty); }
+            else { stack=vec_set(stack,depth,ty); }
+            depth+=1;
+        } else if (op>=2 && op<=11) {
+            if (arg!=0 || depth<2) { return "ERR IR arithmetic"; }
+            int left=vec_get(stack,depth-2); int right=vec_get(stack,depth-1);
+            if (left!=right || ((op!=6 && op!=7) && left!=1)) { return type_error(i); }
+            mut int ty=2;
+            if (op<=4) { ty=1; }
+            stack=vec_set(stack,depth-2,ty);depth-=1;
+        } else if (op==13 || op==14) {
+            if (arg!=vec_len(slots) || arg>=8 || depth!=1) { return "ERR IR bind"; }
+            int ty=op-12;
+            if (vec_get(stack,0)!=ty) { return type_error(i); }
+            slots=vec_push(slots,ty);depth=0;
+        } else if (op==15) {
+            if (arg!=0 || depth!=1 || i!=length/2-1) { return "ERR IR return"; }
+            returned=true;
+        } else { return "ERR IR opcode"; }
+    }
+    if (!returned) { return "ERR IR return"; }
+    return "";
+}
+pub pure Result<Bytes,string> encode(IntVec ir) {
+    string error=validate(ir);
+    if (!text_eq(error,"")) { return Result<Bytes,string>::Err(error); }
+    int length=vec_len(ir);
+    mut Bytes out=bytes_concat(bytes_from_utf8("CIB2"),u8(length/2));
+    for (int i in 0..length/2) {
+        int op=vec_get(ir,i*2);int arg=vec_get(ir,i*2+1);
+        out=bytes_concat(out,u8(op));
+        if (op==1) { out=bytes_concat(out,i64_to_le(arg)); }
+        else if (op==5 || (op>=12 && op<=14)) { out=bytes_concat(out,u8(arg)); }
+    }
+    return Result<Bytes,string>::Ok(out);
+}
+pub pure Result<IntVec,string> decode(Bytes wire) {
+    int size=bytes_len(wire);
+    if (size<5 || size>662) { return Result<IntVec,string>::Err("ERR wire length"); }
+    if (!bytes_eq(bytes_slice(wire,0,4),bytes_from_utf8("CIB2"))) { return Result<IntVec,string>::Err("ERR wire magic"); }
+    int count=bytes_get(wire,4);
+    if (count<2 || count>73) { return Result<IntVec,string>::Err("ERR wire count"); }
+    mut IntVec ir=vec_new();
+    mut int pos=5;
+    for (int i in 0..count) {
+        if (pos>=size) { return Result<IntVec,string>::Err("ERR wire truncated"); }
+        int op=bytes_get(wire,pos);pos+=1;
+        mut int val=0;
+        if (op<1 || op>15) { return Result<IntVec,string>::Err("ERR wire opcode"); }
+        if (op==1) {
+            if (size-pos<8) { return Result<IntVec,string>::Err("ERR wire truncated"); }
+            val=i64_from_le(bytes_slice(wire,pos,pos+8));pos+=8;
+        } else if (op==5 || (op>=12 && op<=14)) {
+            if (pos>=size) { return Result<IntVec,string>::Err("ERR wire truncated"); }
+            val=bytes_get(wire,pos);pos+=1;
+        }
+        ir=vec_push(vec_push(ir,op),val);
+    }
+    if (pos!=size) { return Result<IntVec,string>::Err("ERR wire trailing"); }
+    string error=validate(ir);
+    if (!text_eq(error,"")) { return Result<IntVec,string>::Err(error); }
+    return Result<IntVec,string>::Ok(ir);
+}

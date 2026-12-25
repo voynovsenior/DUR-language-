@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase45 Sentinel receipt viewer preview
+name: DUR Studio Genesis phase46 Shield logical slots preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase45]
+    branches: [dev/dur-3.0-genesis-phase46]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase45'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase46'
     strategy:
       fail-fast: false
       matrix:

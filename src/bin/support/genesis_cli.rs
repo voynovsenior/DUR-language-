@@ -1,4 +1,6 @@
 //! The opt-in Genesis CLI is deliberately separate from established DUR VM and native profiles.
+#[path = "genesis_object.rs"]
+mod genesis_object;
 use durc::next::{
     genesis, genesis_go, genesis_import_c, genesis_import_python, genesis_import_rust,
     genesis_llvm, genesis_morph, genesis_morph_import, genesis_project, genesis_chain, genesis_python,
@@ -11,7 +13,7 @@ use std::{
     io::{self, Read, Write},
 };
 
-const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N | --slot-budget N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed import TARGET --from c|rust|python|go --ir INPUT.durir | typed import-source TARGET --from c|rust|python|go | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed shield INPUT [--function NAME] [--budget N] [--slot-budget N] | typed new DIR | typed project lock|check|inventory|doc|build|run|test DIR | typed project verify|run-verified DIR --lock-sha256 HEX --budget N [--slot-budget N] | typed project pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N [--slot-budget N] | typed package import FILE --sha256 HEX --budget N --into DIR | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
+const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N | --slot-budget N] | typed convert INPUT --to c|rust|python|go | typed recover INPUT.durir | typed import TARGET --from c|rust|python|go --ir INPUT.durir | typed import-source TARGET --from c|rust|python|go | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed object INPUT --target arm64-macos|arm64-linux|x86_64-linux --llc ABSOLUTE_PATH --llc-sha256 HEX --out NEW.o | typed shield INPUT [--function NAME] [--budget N] [--slot-budget N] | typed new DIR | typed project lock|check|inventory|doc|build|run|test DIR | typed project verify|run-verified DIR --lock-sha256 HEX --budget N [--slot-budget N] | typed project pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N [--slot-budget N] | typed package import FILE --sha256 HEX --budget N --into DIR | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
 
 pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run|test DIR | dur-genesis test DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python|go [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version | dur-genesis typed --help | dur-genesis chain (init|batch|replay|verify)";
 
@@ -335,6 +337,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         x => (x, None),
     };
     let text = match argv {
+        ["typed","object",input,"--target",target @ ("arm64-macos"|"arm64-linux"|"x86_64-linux"),"--llc",llc,"--llc-sha256",pin] => {
+            let dest=out.ok_or("Turbo object: --out NEW.o required")?;
+            let llvm=genesis_typed_llvm::emit(&load_typed(input)?,target)?;
+            let receipt=genesis_object::emit(&llvm,target,std::path::Path::new(llc),pin,std::path::Path::new(dest))?;
+            output(&receipt,None)?; return Ok(());
+        },
         ["chain", rest @ ..] if out.is_none() => genesis_chain::command(rest)?,
         ["typed","project","test",dir] if out.is_none() => {
             let report=genesis_project::typed_test_project(dir)?;

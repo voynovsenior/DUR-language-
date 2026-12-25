@@ -8,7 +8,7 @@ def snap(root):
     return {str(p.relative_to(root)):(p.stat().st_mode,p.stat().st_mtime_ns,sha(p) if p.is_file() else None)
             for p in (root,*root.rglob('*'))}
 
-def qualify(dur, genesis, ref):
+def qualify(dur, genesis, ref, prior_slots=False):
     stats=collections.Counter()
     def invoke(exe,*args,ok=True):
         p=subprocess.run([exe,'typed',*map(str,args)],capture_output=True,timeout=30)
@@ -38,6 +38,8 @@ def qualify(dur, genesis, ref):
                             now=invoke(exe,*args,'--slot-budget',cap)
                             extra=f',"slot_budget":{cap},"max_live_scalar_slots":8'+(',"peak_live_scalar_slots":8' if run else '')
                             assert now==baseline[:-2]+extra.encode()+b'}\n'
+                            if prior_slots:
+                                assert invoke(ref,*args,'--slot-budget',cap)==now;stats['legacy_bounded_byte_exact']+=1
                             v=json.loads(now);assert v['executed'] is run and v['slot_budget']==cap
                             if run:assert v['value']=={'int':'43'} and v['peak_live_scalar_slots']==8
                             else:assert 'peak_live_scalar_slots' not in v and 'value' not in v
@@ -57,4 +59,4 @@ def qualify(dur, genesis, ref):
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report'):p.add_argument('--'+flag,type=Path,required=True)
-    a=p.parse_args();a.report.write_text(json.dumps(qualify(a.dur.resolve(),a.genesis.resolve(),a.reference.resolve()),indent=2)+'\n')
+    p.add_argument('--reference-supports-slots',action='store_true');a=p.parse_args();a.report.write_text(json.dumps(qualify(a.dur.resolve(),a.genesis.resolve(),a.reference.resolve(),a.reference_supports_slots),indent=2)+'\n')

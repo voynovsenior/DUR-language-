@@ -172,3 +172,5 @@ Genesis Phase43 local preview: conditional Python Morph, unified scoped Sentinel
 Genesis Phase44 local preview: actual Shield slot-budget admission and VM monitor; C conditional writes, sorted table, typed returns and ARM64 Boolean machine verification. [Evidence](docs/GENESIS-PHASE44-EVIDENCE.md).
 
 Genesis Phase45 local preview: checked Python literal ranges, pinned package/project logical resource budget, scoped L4 reports, native typed binding and actual Sentinel viewer. [Evidence](docs/GENESIS-PHASE45-EVIDENCE.md).
+
+Genesis Phase46 local preview: actual pinned native object CLI, Go typed literal ranges, integrity SDK, CIB2, scoped Sentinel receipts and actual Shield panel. [Evidence](docs/GENESIS-PHASE46-EVIDENCE.md).

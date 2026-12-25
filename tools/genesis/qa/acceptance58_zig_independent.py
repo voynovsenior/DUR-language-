@@ -1,0 +1,146 @@
+"""Independent actual Zig strict Debug and ReleaseFast exporter qualification."""
+import argparse,collections,itertools,json,random,subprocess,tempfile
+from pathlib import Path
+import acceptance32 as a
+from acceptance34 import checked_invoke
+from acceptance46_registry import snap
+MIN=-(1<<63);MAX=(1<<63)-1
+SOURCE='''int blend(int a,int b){return (a^b)&-1;}
+int ordering(int a,int b){int x=a+1;return x+(1/b);}
+int remshift(int a,int b){int x=a%b;return x<<b;}
+bool guarded(bool flag,int a,int b){return flag && (a/b)>1;}
+bool guardor(bool flag,int a,int b){return flag || (a<<b)==0;}
+int choose(bool flag,int a,int b){if(flag){return -a;}else{return a-b;}}
+int right(int a,int b){return a>>b;}
+int mixed(int a,bool b){mut int x=a;for(int i in -3..2){x^=i;}if(b){x|=16;}else{x&=-8;}for(int j in 1..4){x^=j;}return x;}
+int main(){return blend(42,0);}
+'''
+class Trap(Exception):pass
+def chk(n):
+    if not MIN<=n<=MAX:raise Trap('overflow')
+    return n
+def quotient(x,y):
+    if y==0:raise Trap('division_by_zero')
+    if x==MIN and y==-1:raise Trap('overflow')
+    r=abs(x)//abs(y)
+    return r if (x<0)==(y<0) else -r
+def shift(x,y,left):
+    if not 0<=y<=63:raise Trap('invalid_shift')
+    return chk(x<<y) if left else x>>y
+def oracle(name,ar,mut):
+    try:
+        if name=='blend':x,y=ar;return (x|y if mut else x^y)&-1
+        if name=='ordering':x,y=ar;return chk(chk(x+1)+quotient(1,y))
+        if name=='remshift':x,y=ar;return shift(x-quotient(x,y)*y,y,True)
+        if name=='guarded':b,x,y=ar;return b and quotient(x,y)>1
+        if name=='guardor':b,x,y=ar;return b or shift(x,y,True)==0
+        if name=='choose':b,x,y=ar;return chk(-x) if b else chk(x-y)
+        if name=='right':x,y=ar;return shift(x,y,False)
+        if name=='mixed':
+            x,b=ar
+            for i in range(-3,2):x^=i
+            x=x|16 if b else x&-8
+            for j in range(1,4):x^=j
+            return x
+        if name=='main':return 42
+        assert False,name
+    except Trap as e:return str(e)
+HEADER=r"""const d = @import("module.zig");
+const std = @import("std");
+fn report(result: anytype) !void {
+    const w=std.io.getStdOut().writer();
+    const v=result catch |e| {try w.print("t:{s}\n", .{@errorName(e)});return;};
+    if (@TypeOf(v)==bool) {
+        try w.print("b:{s}\n", .{if(v) "true" else "false"});
+    } else {
+        comptime {if(@TypeOf(v)!=i64) @compileError("wrong return type");}
+        try w.print("i:{d}\n", .{v});
+    }
+}
+"""
+def atom(v):
+    if type(v) is bool:return str(v).lower()
+    return '@as(i64,'+str(v)+')'
+def driver(rows):
+    return HEADER+'\npub fn main() !void {\n'+''.join('try report(d.dur_fn_'+name+'('+','.join(map(atom,ar))+'));\n' for name,ar in rows)+'}\n'
+def parse(s):
+    k,v=s.split(':',1)
+    if k=='i':return int(v)
+    if k=='b':assert v in ('true','false');return v=='true'
+    assert k=='t';return {'Overflow':'overflow','DivisionByZero':'division_by_zero','InvalidShift':'invalid_shift'}[v]
+BAD=[
+ 'd.dur_fn_blend(1,@as(i64,2))','d.dur_fn_blend(true,@as(i64,2))',
+ 'd.dur_fn_blend(@as(i32,1),@as(i64,2))','d.dur_fn_blend(@as(u64,1),@as(i64,2))',
+ 'd.dur_fn_blend(@as(i64,1))','d.dur_fn_blend(@as(i64,1),@as(i64,2),@as(i64,3))',
+ 'd.dur_fn_blend(@as(f64,1),@as(i64,2))','d.dur_fn_guarded(@as(i64,1),@as(i64,1),@as(i64,2))',
+ 'd.dur_fn_guarded(0,@as(i64,1),@as(i64,2))','d.dur_fn_guarded(@as(u1,1),@as(i64,1),@as(i64,2))']
+def qualify(exe,other,ref,zig,archive,cache,examples):
+    counts=collections.Counter();rng=random.Random(53441)
+    checks={archive:'24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c',zig:'9df4f1d2eaa7c6ee7649d0e13853ad40deed5d94e643e9ff2a2bab52ffd9feee'}
+    assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
+    assert subprocess.check_output([zig,'version']).strip()==b'0.14.1'
+
+    edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
+    pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
+    # Independently sample all cross-profile cases; edge stress focuses trap ordering.
+    rows=[(name,p) for p in pairs[::2] for name in ('blend','ordering','remshift','right')]
+    rows += [(name,(flag,*p)) for p in pairs[::3] for flag in (False,True) for name in ('guarded','guardor','choose')]
+    rows += [('mixed',(x,f)) for x,f in itertools.product(edge,(False,True))]+[('main',())]
+    with tempfile.TemporaryDirectory() as d:
+        wd=Path(d)
+        def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
+        previous=typed(ref,'capabilities')
+        assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp","typescript","java","wat"]',b'"export":["c","rust","python","go","javascript","cpp","typescript","java","wat","zig"]')
+        assert typed(other,'capabilities')==typed(exe,'capabilities')
+        assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
+        counts['capabilities_exact_except_new_export']+=1
+        for p in sorted(examples.glob('typed*.dur')):
+            old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
+            if old.returncode:continue
+            assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
+            for lang in ('c','rust','go','python','javascript','cpp','typescript','java','wat'):
+                assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
+                counts['prior_exports_exact']+=1
+        for mut in (False,True):
+            root=wd/str(mut);root.mkdir();src=root/'source.dur';src.write_text(SOURCE.replace('return (a^b)&-1','return (a|b)&-1') if mut else SOURCE)
+            wire=root/'source.durir';wire.write_bytes(typed(exe,'ir',src));assert typed(ref,'ir',src)==wire.read_bytes()
+            js=root/'module.zig';js.write_bytes(typed(exe,'convert',wire,'--to','zig'))
+            for binary in (exe,other):
+                for f in (src,wire):
+                    for alias in ('zig',):
+                        assert typed(binary,'convert',f,'--to',alias)==js.read_bytes();counts['deterministic_same_export']+=1
+            recovered=root/'recovered.dur';recovered.write_bytes(typed(exe,'recover',wire));assert a.structural(typed(exe,'ir',recovered))==a.structural(wire.read_bytes())
+            def build(f,out,mode):return [zig,'build-exe',f,'-O',mode,'--cache-dir',wd/'cache','--global-cache-dir',cache,'-femit-bin='+str(out)]
+            standalone=root/'standalone';checked_invoke(build(js,standalone,'ReleaseFast'),root)
+            assert checked_invoke([standalone],root)==b'42\n'
+            for bad in BAD:
+                f=root/'bad.zig';f.write_text('const d=@import("module.zig"); pub fn main() !void { _=try '+bad+'; }\n')
+                dest=root/'bad-bin';tried=subprocess.run(build(f,dest,'ReleaseFast'),capture_output=True,timeout=120)
+                assert tried.returncode!=0 and not dest.exists() and (b'DUR: exact' in tried.stderr or b'argument(s)' in tried.stderr),tried.stderr[:2000]
+                counts['boundary_compile_fail']+=1
+            (root/'driver.zig').write_text(driver(rows))
+            wants=[oracle(name,ar,mut) for name,ar in rows];baseline=[oracle(name,ar,False) for name,ar in rows]
+            delta=sum(not a.same(x,y) for x,y in zip(wants,baseline));assert (delta>0)==mut
+            def check(label,actual):
+                assert len(actual)==len(wants) and all(a.same(x,y) for x,y in zip(actual,wants)),(label,[(x,y) for x,y in zip(actual,wants) if not a.same(x,y)][:10])
+                counts[('mutant_' if mut else 'original_')+label]+=len(wants)
+                if mut:counts['expected_changes']+=delta
+            for mode in ('Debug','ReleaseFast'):
+                native=root/('native-'+mode)
+                checked_invoke(build(root/'driver.zig',native,mode),root)
+                check('zig_'+mode,[parse(v) for v in checked_invoke([native],root).decode().splitlines()])
+            # exact source/wire/recovered VM and original reference VM as independent oracle check
+            for b,f in ((exe,src),(exe,wire),(exe,recovered),(ref,src)):
+                check('vm',[a.value(a.vm(b,f,a.Case(n,ar,w))) for (n,ar),w in zip(rows,wants)])
+            for language in ('zig',):
+                for mode in ('import-source','import'):
+                    dest=root/'bad.dur';args=[mode,js,'--from',language,*(['--ir',wire] if mode=='import' else []),'--out',dest]
+                    before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
+            # Existing destination must not be overwritten; old export intentionally refuses.
+            before=snap(root);typed(exe,'convert',wire,'--to','zig','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
+            typed(ref,'convert',wire,'--to','zig','--out',root/'old.zig',reject=True);assert not (root/'old.zig').exists();counts['old_target_refused']+=1
+    return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'zig_version':'0.14.1','zig_archive_sha256':checks[archive],'zig_sha256':checks[zig],'counts':dict(counts),'proof':False,'unexpected':0}
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    for flag in ('dur','genesis','reference','report','zig','archive','cache','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
+    u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.zig.resolve(),u.archive.resolve(),u.cache.resolve(),u.examples_dir.resolve()),indent=2)+'\n')

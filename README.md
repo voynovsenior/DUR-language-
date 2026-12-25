@@ -188,3 +188,5 @@ Genesis Phase44 local preview: actual Shield slot-budget admission and VM monito
 Genesis Phase45 local preview: checked Python literal ranges, pinned package/project logical resource budget, scoped L4 reports, native typed binding and actual Sentinel viewer. [Evidence](docs/GENESIS-PHASE45-EVIDENCE.md).
 
 Genesis Phase46 local preview: actual pinned native object CLI, Go typed literal ranges, integrity SDK, CIB2, scoped Sentinel receipts and actual Shield panel. [Evidence](docs/GENESIS-PHASE46-EVIDENCE.md).
+
+Genesis Phase58 preview: checked Zig 0.14 export, native Trinity Studio panel, multivariate integer polynomial gradient, deterministic graph resource admission and narrow ordered machine-code proof. [Evidence](docs/GENESIS-PHASE58-EVIDENCE.md). The [Phase50 verified experimental prerelease](https://github.com/voynovsenior/DUR-language-/releases/tag/genesis-v3.0.0-dev-phase50) offers Mac ARM64 and Windows x64 compiler/Studio installers; it is not Stable.

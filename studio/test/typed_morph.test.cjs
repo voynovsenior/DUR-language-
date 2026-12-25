@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','zig','typed:Zig','typed:zig --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -47,6 +47,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   const ts=await core.morphPreview(fixture,'typed:typescript',typedSource);const tsArgs=JSON.parse(ts.stdout);assert.deepEqual([tsArgs[0],tsArgs[1],...tsArgs.slice(3)],['typed','convert','--to','typescript']);
   const java=await core.morphPreview(fixture,'typed:java',typedSource);const javaArgs=JSON.parse(java.stdout);assert.deepEqual([javaArgs[0],javaArgs[1],...javaArgs.slice(3)],['typed','convert','--to','java']);
   const wat=await core.morphPreview(fixture,'typed:wat',typedSource);const watArgs=JSON.parse(wat.stdout);assert.deepEqual([watArgs[0],watArgs[1],...watArgs.slice(3)],['typed','convert','--to','wat']);
+  const zig=await core.morphPreview(fixture,'typed:zig',typedSource);const zigArgs=JSON.parse(zig.stdout);assert.deepEqual([zigArgs[0],zigArgs[1],...zigArgs.slice(3)],['typed','convert','--to','zig']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -198,4 +199,24 @@ test('provisioned WABT1.0.39 converts emitted WAT externally; Node executes real
   assert.throws(()=>e.dur_fn_flip(2),WebAssembly.RuntimeError);assert.equal(e.dur_last_trap(),4);
   assert.throws(()=>e.dur_fn_add(9223372036854775807n,1n),WebAssembly.RuntimeError);assert.equal(e.dur_last_trap(),1);
   assert.equal(e.dur_fn_add(41n,1n),42n);assert.equal(e.dur_last_trap(),0);
+});
+
+test('actual Zig typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-zig-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:zig',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','zig'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/typed Zig export/);assert.match(actual.stdout,/pub const DurError/);assert.match(actual.stdout,/pub fn dur_fn_main\(\)/);assert.match(actual.stdout,/@compileError/);
+  const refused=await core.morphPreview(genesis,'typed:zig','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  assert.throws(()=>core.importChoice('source','zig'));assert.throws(()=>core.importChoice('metadata','zig'));
+});
+test('provisioned Zig 0.14.1 compiles actual preview and executes typed wrappers with checked traps',{skip:!genesis||!process.env.DUR_ZIG_PATH},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-zig-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const tool=path.resolve(process.env.DUR_ZIG_PATH);
+  assert.equal(execFileSync(tool,['version'],{encoding:'utf8'}).trim(),'0.14.1');
+  const actual=await core.morphPreview(genesis,'typed:zig','int add(int a,int b){return a+b;} bool flip(bool b){return !b;} int main(){return add(41,1);}');
+  assert.equal(actual.ok,true,actual.stderr);
+  await fs.writeFile(path.join(dir,'dur_program.zig'),actual.stdout);
+  await fs.writeFile(path.join(dir,'check.zig'),'const std=@import("std"); const dur=@import("dur_program.zig"); test "checked DUR" {try std.testing.expectEqual(@as(i64,42),try dur.dur_fn_main()); try std.testing.expectEqual(true,try dur.dur_fn_flip(false));try std.testing.expectError(error.Overflow,dur.dur_fn_add(@as(i64,9223372036854775807),@as(i64,1)));}');
+  execFileSync(tool,['test','check.zig','-O','ReleaseSafe','--cache-dir',path.join(dir,'cache'),'--global-cache-dir',process.env.DUR_ZIG_CACHE||path.join(dir,'global')],{cwd:dir,timeout:120000,stdio:'pipe'});
 });

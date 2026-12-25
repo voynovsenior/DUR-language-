@@ -522,6 +522,32 @@ handle('diagnoseTyped',async (...args)=>{
   }catch{return fail('Не удалось проверить IR8.');}
   finally{inspectBusy=false;}
 });
+const trinity=require('./trinity_core.cjs');
+let trinityEpoch=0,trinityVectors=null,trinityNode=null,smokeTrinitySelections=null;
+handle('trinitySupported',(...args)=>{if(args.length)throw Error('Некорректный запрос Trinity.');return process.platform!=='win32';});
+handle('invalidateTrinity',(...args)=>{if(args.length)throw Error('Некорректный запрос Trinity.');trinityEpoch++;});
+handle('pickTrinity',async(...args)=>{
+  if(args.length!==1||!['vectors','node'].includes(args[0]))throw Error('Некорректный выбор Trinity.');
+  if(process.platform==='win32'||busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return {selected:false};
+  const kind=args[0],epoch=++trinityEpoch;inspectBusy=true;
+  try{
+    const choice=smokeTrinitySelections!==null?(smokeTrinitySelections.shift()||{canceled:true}):await dialog.showOpenDialog(win,{properties:['openFile'],...(kind==='vectors'?{filters:[{name:'DURVECTORS',extensions:['txt']}]}:{})});
+    if(choice.canceled)return {selected:false,canceled:true};
+    if(choice.filePaths?.length!==1||epoch!==trinityEpoch)return {selected:false};
+    const file=choice.filePaths[0];
+    if(kind==='vectors'){const bytes=await readImportSnapshot(file,'txt',65536);trinity.validateVectors(bytes);if(epoch!==trinityEpoch)return {selected:false};trinityVectors=bytes;}
+    else{const canonical=await fs.realpath(file),m=await fs.lstat(canonical);if(!m.isFile()||m.size<1||m.size>256*1024*1024||epoch!==trinityEpoch)return {selected:false};trinityNode=canonical;}
+    return {selected:true,name:path.basename(file).slice(0,128)};
+  }catch{return {selected:false};}finally{inspectBusy=false;}
+});
+handle('runTrinity',async(...args)=>{
+  if(args.length!==2||typeof args[0]!=='string'||!trinity.isPin(args[1]))throw Error('Некорректный запрос Trinity.');
+  const fail=message=>({ok:false,report:null,message});
+  if(process.platform==='win32'||!trinityVectors||!trinityNode||busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return fail('Native Trinity недоступна или компилятор занят.');
+  validateText(args[0]);const epoch=++trinityEpoch;inspectBusy=true;const current=()=>epoch===trinityEpoch;
+  try{return await trinity.runTrinity(genesisBin,args[0],trinityVectors,trinityNode,args[1],current);}
+  catch{return fail('Не удалось подтвердить отчёт Trinity.');}finally{inspectBusy=false;}
+});
 let shieldEpoch=0;
 handle('invalidateShield',(...args)=>{if(args.length)throw Error('Некорректный запрос Shield.');shieldEpoch++;});
 handle('runShield',async (...args)=>{
@@ -1026,6 +1052,38 @@ async function smokeRegistry(){
     for(const name of names)if(!(await fs.readFile(path.join(restored,name))).equals(await fs.readFile(path.join(project,name))))throw Error('Restore bytes mismatch');
     if((await fs.readdir(root)).join(',')!==pin+'.durpkg'||!(await fs.readFile(path.join(root,pin+'.durpkg'))).equals(bytes)||!(await fs.readFile(file)).equals(bytes))throw Error('Registry mutated package or unexpected file');
   }finally{smokeRegistrySelections=null;registryRoot=registryPackage=registryParent=null;registryEpoch++;await fs.rm(temp,{recursive:true,force:true});}
+}
+async function smokeTrinity(){
+  const platform=process.platform;
+  if(platform==='win32'){
+    await win.webContents.executeJavaScript(`(async()=>{const t=document.querySelector('#trinityToggle'),p=document.querySelector('#trinityPanel'),s=document.querySelector('#trinityStatus');t.click();for(let i=0;i<100&&!s.textContent.includes('недоступна');i++)await new Promise(r=>setTimeout(r,25));if(p.hidden||!s.textContent.includes('недоступна')||!document.querySelector('#trinityRun').disabled)throw Error('Windows must explicitly refuse Native Trinity');t.click();})()`);
+    console.log('Trinity UI Windows: explicitly unsupported, no Node execution');return;
+  }
+  const supplied=process.env.DUR_STUDIO_TRINITY_SMOKE_NODE;
+  if(!supplied||!path.isAbsolute(supplied))throw Error('Smoke requires a trusted local Node executable path.');
+  const node=await fs.realpath(supplied),m=await fs.lstat(node);
+  if(!m.isFile()||m.size<1||m.size>256*1024*1024)throw Error('Smoke requires a bounded real Node executable.');
+  const pin=createHash('sha256').update(await fs.readFile(node)).digest('hex');
+  const temp=await pickerFixtureDir('dur-trinity-smoke-');
+  try{
+    const vf=path.join(temp,'vectors.txt');await fs.writeFile(vf,'DURVECTORS 1\nmain\nadd 40 2\nadd 9223372036854775807 1\n',{flag:'wx'});
+    smokeTrinitySelections=[{canceled:false,filePaths:[vf]},{canceled:false,filePaths:[node]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),t=by('trinityToggle'),p=by('trinityPanel'),s=by('trinityStatus'),r=by('trinityResults'),v=by('trinityVectorsPick'),n=by('trinityNodePick'),pin=by('trinityPin'),run=by('trinityRun'),editor=by('source');
+      const set=(e,value)=>{e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));};
+      const wait=async(f,l)=>{for(let i=0;i<400;i++){if(f())return;await new Promise(x=>setTimeout(x,50));}throw Error(l+' '+s.textContent);};
+      set(editor,'int add(int a,int b){return a+b;} int main(){return add(40,2);}');
+      t.click();await wait(()=>!v.disabled,'Trinity open');if(p.hidden||!run.disabled||r.textContent)throw Error('Trinity ran on open');
+      v.click();await wait(()=>by('trinityVectorsName').textContent==='vectors.txt','vectors picker');n.click();await wait(()=>by('trinityNodeName').textContent!=='Не выбран','Node picker');
+      if(!run.disabled||pin.value||r.textContent)throw Error('Trinity automatically trusted Node or ran');
+      set(pin,'0'.repeat(64));run.click();await wait(()=>!run.disabled&&s.textContent.includes('UNSUPPORTED'),'wrong SHA refusal');
+      set(pin,${JSON.stringify(pin)});if(r.textContent)throw Error('Trinity retained prior receipt');
+      run.click();await wait(()=>!run.disabled&&s.textContent.includes('MATCHED_TESTS'),'real VM/Node comparison');
+      if(!s.textContent.includes('3 / 3')||!s.textContent.includes('не доказательство')||!r.textContent.includes('42')||!r.textContent.includes('overflow'))throw Error('Trinity receipt mismatch');
+      set(editor,'int main(){return 0;}');if(r.textContent)throw Error('Trinity stale receipt retained');t.click();if(!p.hidden)throw Error('Trinity did not close');
+    })()`);
+    console.log('Trinity UI Unix: actual VM/Node 3/3 vectors, wrong SHA rejected, finite tests not proof');
+  }finally{smokeTrinitySelections=null;trinityVectors=trinityNode=null;trinityEpoch++;await fs.rm(temp,{recursive:true,force:true});}
 }
 async function smokeShieldSlots(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
@@ -1610,6 +1668,18 @@ app.whenReady().then(async()=>{
           editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('typed WebAssembly text','dur_fn_main');
           profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
           if(!document.querySelector('#morphWatOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy WAT not explicitly refused');
+          profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(document.querySelector('#morphZigOption').disabled)throw Error('Typed Zig unavailable');
+          target.value='zig';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typed Zig export','pub const DurError','pub fn dur_fn_main()','@compileError');
+          editor.value='int main(){return unknown;}';editor.dispatchEvent(new Event('input',{bubbles:true}));
+          for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
+          if(status.className!=='error'||code.textContent)throw Error('Zig invalid source exposed stale output');
+          editor.value='bool typedgate(bool b){return !b;} int main(){if(typedgate(false)){return 42;}else{return 0;}}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('typed Zig export','dur_fn_main');
+          profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(!document.querySelector('#morphZigOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy Zig not explicitly refused');
+
           target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
           profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
           for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
@@ -1740,9 +1810,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-wat-morph' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-zig-morph-trinity' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

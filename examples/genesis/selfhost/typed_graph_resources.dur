@@ -1,0 +1,80 @@
+module typed_graph_resources;
+import typed_graph_bundle;
+import typed_entry_bytecode;
+import typed_graph_meter;
+
+// Sound upper bound on the charged path length and maximum simultaneously
+// occupied callee operand/local logical cells. Existing validator restricts
+// the function to one terminal IF/ELSE or straight-line execution.
+pure Result<IntVec,string> helper_bound(Bytes wire) {
+    match (typed_entry_bytecode.decode(wire)) {
+        Result::Err(message) => { return Result<IntVec,string>::Err(message); },
+        Result::Ok(ir) => {
+            int count=vec_len(ir)/2;
+            mut int depth=0;mut int locals=0;mut int peak=0;
+            mut int iff=-1;mut int els=-1;mut int endpos=-1;
+            for (int i in 0..count) {
+                int op=vec_get(ir,i*2);
+                if (op==1 || op==5 || op==12) { depth+=1; }
+                else if (op>=2 && op<=11) { depth-=1; }
+                else if (op==19 || op==20 || op==15) { }
+                else if (op==21 || op==22) { locals+=1; }
+                else if (op==13 || op==14) { locals+=1;depth=0; }
+                else if (op==16) { iff=i;depth=0; }
+                else if (op==17) { els=i;depth=0; }
+                else if (op==18) { endpos=i; }
+                else { return Result<IntVec,string>::Err("ERR resource opcode"); }
+                if (depth+locals>peak) { peak=depth+locals; }
+            }
+            mut int steps=count;
+            if (iff>=0) {
+                if (els<=iff || endpos<=els || endpos!=count-2) { return Result<IntVec,string>::Err("ERR resource control"); }
+                int yes=els+2;
+                int no=iff+endpos-els+2;
+                steps=yes;
+                if (no>yes) { steps=no; }
+            }
+            return Result<IntVec,string>::Ok(vec_push(vec_push(vec_new(),steps),peak));
+        }
+    }
+}
+pub pure Result<IntVec,string> graph_bound(Bytes bundle) {
+    match (typed_graph_bundle.validated_layout(bundle)) {
+        Result::Err(message) => { return Result<IntVec,string>::Err(message); },
+        Result::Ok(layout) => {
+            int count=bytes_get(bundle,4);
+            mut int total=0;mut int peak=count+3;
+            for (int step in 0..3) {
+                int pos=vec_get(layout,step);int target=bytes_get(bundle,pos);
+                Bytes wire=bytes_slice(bundle,vec_get(layout,3+target*2),vec_get(layout,4+target*2));
+                match (helper_bound(wire)) {
+                    Result::Err(message) => { return Result<IntVec,string>::Err(message); },
+                    Result::Ok(bound) => {
+                        total+=vec_get(bound,0);
+                        int candidate=count+step+vec_get(bound,1);
+                        if (candidate>peak) { peak=candidate; }
+                    }
+                }
+            }
+            return Result<IntVec,string>::Ok(vec_push(vec_push(vec_new(),total),peak));
+        }
+    }
+}
+pub pure string admit(Bytes bundle,Bytes args,Bytes cap) {
+    match (graph_bound(bundle)) {
+        Result::Err(message) => { return message; },
+        Result::Ok(bound) => {
+            if (bytes_len(cap)!=7) { return "ERR resource length"; }
+            if (!bytes_eq(bytes_slice(cap,0,4),bytes_from_utf8("CIR8"))) { return "ERR resource magic"; }
+            int fuel=bytes_get(cap,4)+256*bytes_get(cap,5);
+            int slots=bytes_get(cap,6);
+            if (fuel>240 || slots>47) { return "ERR resource range"; }
+            int requiredfuel=vec_get(bound,0);int requiredslots=vec_get(bound,1);
+            string header=text_concat(text_concat(text_concat("BOUND FUEL ",int_to_decimal_text(requiredfuel))," SLOTS "),int_to_decimal_text(requiredslots));
+            if (fuel<requiredfuel) { return text_concat(header,"\nREJECTED FUEL"); }
+            if (slots<requiredslots) { return text_concat(header,"\nREJECTED SLOTS"); }
+            Bytes budget=bytes_concat(bytes_from_utf8("CIF8"),bytes_slice(cap,4,6));
+            return text_concat(text_concat(header,"\nADMITTED\n"),typed_graph_meter.run_graph(bundle,args,budget));
+        }
+    }
+}

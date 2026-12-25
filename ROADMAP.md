@@ -44,3 +44,5 @@ Phase55: [pinned TypeScript, DURQ1 model, CIB8 and actual tri-bitwise Sentinel](
 Phase56: [Java export, reusable Trinity, measured native benchmark, CIF8 meter, batch inference and ordered arithmetic model](docs/GENESIS-PHASE56-EVIDENCE.md); no Stable claim.
 
 Phase57: [actual WAT, native Trinity vectors, checked multiply, autodiff and graph Time Machine](docs/GENESIS-PHASE57-EVIDENCE.md). Historical C CI correction and forward exact export capability validation are separate from compiler changes.
+
+Phase58: [Zig export; finite Trinity UI; bounded gradient and graph admission; ordered arithmetic machine proof](docs/GENESIS-PHASE58-EVIDENCE.md). Phase50 experimental prerelease has native installers. Full Core/Shield and general formal machine certification remain unimplemented; no Stable claim.

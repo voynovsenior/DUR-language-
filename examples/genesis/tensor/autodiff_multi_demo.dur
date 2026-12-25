@@ -1,0 +1,33 @@
+module autodiff_multi_demo scoped;
+import autodiff_multi;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<6 || length>221) { return Result<string,int>::Err(111); }
+    if(!bytes_eq(bytes_slice(data,0,5),bytes_from_hex("4455415831"))) { return Result<string,int>::Err(111); }
+    int d=bytes_get(data,5);
+    if(d<1 || d>4 || length<6+d*8) { return Result<string,int>::Err(111); }
+    mut IntVec x=vec_new();
+    for(int i in 0..d) {
+        int p=6+i*8;
+        x=vec_push(x,i64_from_le(bytes_slice(data,p,p+8)));
+    }
+    IntVec out=autodiff_multi.evaluate(bytes_slice(data,6+d*8,length),x)?;
+    mut string result=text_concat("VALUE ",int_to_decimal_text(vec_get(out,0)));
+    result=text_concat(text_concat(result,"\nGRADIENT "),int_to_decimal_text(d));
+    for(int k in 0..d) { result=text_concat(text_concat(result,"\n"),int_to_decimal_text(vec_get(out,k+1))); }
+    return Result<string,int>::Ok(result);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"autodiff.duax");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

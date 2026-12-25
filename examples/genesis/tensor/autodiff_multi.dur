@@ -1,0 +1,75 @@
+module autodiff_multi;
+import tensor;
+
+pure Result<int,int> checked_subtract(int a,int b) {
+    if(b>0) { if(a<(-9223372036854775807-1)+b) { return Result<int,int>::Err(11); } }
+    if(b<0) { if(a>9223372036854775807+b) { return Result<int,int>::Err(11); } }
+    return Result<int,int>::Ok(a-b);
+}
+pure Result<int,int> validate(Bytes tape) {
+    int length=bytes_len(tape);
+    if(length<18 || length>183) { return Result<int,int>::Err(110); }
+    if(!bytes_eq(bytes_slice(tape,0,5),bytes_from_hex("4455414731"))) { return Result<int,int>::Err(110); }
+    int dimension=bytes_get(tape,5);
+    int count=bytes_get(tape,6);
+    if(dimension<1 || dimension>4 || count<1 || count>16 || length!=7+count*11) { return Result<int,int>::Err(110); }
+    for(int i in 0..count) {
+        int p=7+i*11;
+        int op=bytes_get(tape,p);
+        int a=bytes_get(tape,p+1);
+        int b=bytes_get(tape,p+2);
+        int literal=i64_from_le(bytes_slice(tape,p+3,p+11));
+        if(op==1) {
+            if(a>=dimension || b!=0 || literal!=0) { return Result<int,int>::Err(110); }
+        } else if(op==2) {
+            if(a!=0 || b!=0) { return Result<int,int>::Err(110); }
+        } else if(op>=3 && op<=5) {
+            if(a>=i || b>=i || literal!=0) { return Result<int,int>::Err(110); }
+        } else { return Result<int,int>::Err(110); }
+    }
+    return Result<int,int>::Ok(count);
+}
+// Each node carries exact integer value and gradient vector. Output [value,g0,..gN].
+pub pure Result<IntVec,int> evaluate(Bytes tape,IntVec x) {
+    int count=validate(tape)?;
+    int d=bytes_get(tape,5);
+    if(vec_len(x)!=d) { return Result<IntVec,int>::Err(112); }
+    mut IntVec values=vec_new();
+    mut IntVec gradients=vec_new();
+    for(int i in 0..count) {
+        int p=7+i*11;
+        int op=bytes_get(tape,p);
+        int a=bytes_get(tape,p+1);
+        int b=bytes_get(tape,p+2);
+        mut int value=0;
+        if(op==1) { value=vec_get(x,a); }
+        else if(op==2) { value=i64_from_le(bytes_slice(tape,p+3,p+11)); }
+        else {
+            int av=vec_get(values,a);
+            int bv=vec_get(values,b);
+            if(op==3) { value=tensor.checked_add(av,bv)?; }
+            else if(op==4) { value=checked_subtract(av,bv)?; }
+            else { value=tensor.checked_multiply(av,bv)?; }
+        }
+        for(int k in 0..d) {
+            mut int g=0;
+            if(op==1) { if(k==a) { g=1; } }
+            else if(op>=3) {
+                int ad=vec_get(gradients,a*d+k);
+                int bd=vec_get(gradients,b*d+k);
+                if(op==3) { g=tensor.checked_add(ad,bd)?; }
+                else if(op==4) { g=checked_subtract(ad,bd)?; }
+                else {
+                    int left=tensor.checked_multiply(ad,vec_get(values,b))?;
+                    int right=tensor.checked_multiply(vec_get(values,a),bd)?;
+                    g=tensor.checked_add(left,right)?;
+                }
+            }
+            gradients=vec_push(gradients,g);
+        }
+        values=vec_push(values,value);
+    }
+    mut IntVec out=vec_push(vec_new(),vec_get(values,count-1));
+    for(int k in 0..d) { out=vec_push(out,vec_get(gradients,(count-1)*d+k)); }
+    return Result<IntVec,int>::Ok(out);
+}

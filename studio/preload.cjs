@@ -115,4 +115,7 @@ api.invalidateDiagnostics=(...args)=>{
   if(args.length)throw Error('Некорректный запрос диагностики.');
   return ipcRenderer.invoke('dur:invalidateDiagnostics');
 };
+for(const name of ['trinitySupported','invalidateTrinity'])api[name]=(...args)=>{if(args.length)throw Error('Некорректный запрос Trinity.');return ipcRenderer.invoke('dur:'+name);};
+api.pickTrinity=(...args)=>{if(args.length!==1||!['vectors','node'].includes(args[0]))throw Error('Некорректный выбор Trinity.');return ipcRenderer.invoke('dur:pickTrinity',args[0]);};
+api.runTrinity=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1]))throw Error('Некорректный запрос Trinity.');return ipcRenderer.invoke('dur:runTrinity',...args);};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

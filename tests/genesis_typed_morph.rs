@@ -66,6 +66,8 @@ fn typed_exports_and_refusal() {
         let wat = emit(&module, "wat").unwrap();
         assert_eq!(wat, emit(&module, "webassembly").unwrap());
         assert!(wat.contains("(func (export \"dur_fn_main\") (result i64)"));
+        let zig = emit(&module, "zig").unwrap();
+        assert!(zig.contains("pub fn dur_fn_main() DurError!i64"));
         assert!(emit(&module, "kotlin").is_err());
     }
     let module =

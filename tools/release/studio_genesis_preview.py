@@ -139,7 +139,7 @@ def docs(folder,win):
         "и экспериментальный dur-genesis (Live Morph).\n"
         "Откройте example/hello.dur и нажмите Run: 42.\n"
         "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust, Python 3 или Go. "
-        "Для example/typed.dur выберите Genesis IR8 Bool для запуска/проверки или профиль IR8 Bool в панели Live Morph и целевой язык. JavaScript/BigInt (Node ESM), TypeScript (.mts), C++17, Java (DurProgram.java) и WebAssembly (.wat) — только текстовый экспорт IR8; импорт этих языков и бинарный экспорт .wasm недоступны. "
+        "Для example/typed.dur выберите Genesis IR8 Bool для запуска/проверки или профиль IR8 Bool в панели Live Morph и целевой язык. JavaScript/BigInt (Node ESM), TypeScript (.mts), C++17, Java (DurProgram.java) WebAssembly (.wat) и Zig 0.14 (.zig) — только текстовый экспорт IR8; импорт этих языков и бинарный экспорт .wasm недоступны. "
          "Правая панель только для чтения; не запускает сгенерированный код. "
         "Панель IR8 / LLVM показывает канонический IR8 или LLVM для выбранной архитектуры, не машинный код и не доказательство корректности. Кнопка «Сохранить как…» создаёт новый .durir/.ll без перезаписи; исходник и редактор не меняются. В режиме DURIR 8 можно выбрать функцию и перейти к её терминальному диапазону только в текущем снимке редактора; это не трассировка и не карта нескольких файлов. "
         "Панель Typed Import принимает исходные C/Rust/Python/Go или точный экспорт с IR8 sidecar, показывает восстановленный DUR отдельно, не запускает и не перезаписывает код. "
@@ -279,9 +279,9 @@ def compiler_smoke(legacy,genesis,work):
         out=run([genesis,"typed","convert",typed,"--to",language],capture_output=True).stdout
         require(b"flip" in out and needle.encode() in out,"typed conversion missing expected output")
     typed_caps=json.loads(run([genesis,"typed","capabilities"],capture_output=True).stdout)
-    require(set(typed_caps.get("export",[]))==set(EXPECTED_TARGETS)|{"javascript","cpp","typescript","java","wat"} and
-            not {"javascript","cpp","typescript","java","wat","wasm"}.intersection(typed_caps.get("source_import_languages",[])),
-            "typed JS/C++/TS/Java/WAT capability is not export-only")
+    require(set(typed_caps.get("export",[]))==set(EXPECTED_TARGETS)|{"javascript","cpp","typescript","java","wat","zig"} and
+            not {"javascript","cpp","typescript","java","wat","wasm","zig"}.intersection(typed_caps.get("source_import_languages",[])),
+            "typed JS/C++/TS/Java/WAT/Zig capability is not export-only")
     js=run([genesis,"typed","convert",typed,"--to","javascript"],capture_output=True).stdout
     require(b"export function dur_fn_main()" in js and b"BigInt" in js and b"DurTrap" in js,"typed JS export missing")
     # Execute only a known bundled test fixture in CI, never arbitrary user-generated JS inside Studio.
@@ -300,6 +300,9 @@ def compiler_smoke(legacy,genesis,work):
     wat=run([genesis,"typed","convert",typed,"--to","wat"],capture_output=True).stdout
     require(b"typed WebAssembly text" in wat and b"(module" in wat and b"dur_last_trap" in wat and b"dur_fn_main" in wat,
             "typed WAT text export missing")
+    zig=run([genesis,"typed","convert",typed,"--to","zig"],capture_output=True).stdout
+    require(b"typed Zig export" in zig and b"pub const DurError" in zig and b"pub fn dur_fn_main()" in zig and b"@compileError" in zig,
+            "typed Zig text export missing")
     # External WABT assembly and actual WebAssembly execution are optional
     # development tests, not installer or Studio runtime dependencies.
 
@@ -331,7 +334,7 @@ def compiler_smoke(legacy,genesis,work):
     report=json.loads(run([genesis,"typed","project","test",project],capture_output=True).stdout)
     require(obs.get("value")=={"int":"42"} and report.get("profile")=="genesis-typed-project-test-v1"
             and report.get("passed")==1,"typed DPM package smoke failed")
-    print("Bundled typed IR8: VM42 and Bool true; C/Rust/Python/Go/JavaScript/C++17/TypeScript/Java/WAT text export, Node ESM fixture42; typed DPM run/test",flush=True)
+    print("Bundled typed IR8: VM42 and Bool true; C/Rust/Python/Go/JavaScript/C++17/TypeScript/Java/WAT/Zig text export, Node ESM fixture42; typed DPM run/test",flush=True)
 
 
 def ui_smoke(executable,folder,work):
@@ -342,6 +345,13 @@ def ui_smoke(executable,folder,work):
         env.pop(name,None)
     env.update(DUR_STUDIO_SMOKE_RESULT=str(marker),DUR_STUDIO_REQUIRE_GENESIS="1",
                ELECTRON_ENABLE_LOGGING="1",ELECTRON_LOG_FILE=str(logfile))
+    # Only the smoke entrypoint accepts this trusted CI runtime location.
+    # User sessions require an explicit native chooser and independent SHA.
+    env.pop("DUR_STUDIO_TRINITY_SMOKE_NODE",None)
+    if os.name!="nt":
+        node=shutil.which("node")
+        require(node is not None,"native Trinity smoke requires local Node")
+        env["DUR_STUDIO_TRINITY_SMOKE_NODE"]=str(Path(node).resolve())
     argv=[str(executable),f"--user-data-dir={work/'profile'}",
           "--enable-logging=file",f"--log-file={logfile}","--dur-studio-smoke"]
     try:
@@ -350,7 +360,7 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-typed-wat-morph":
+    if failure or observed!="ok:genesis-typed-zig-morph-trinity":
         print(f"Preview UI smoke: process={failure or 'exit 0'}; marker={observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
     print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator; actual read-only typed DPM v2/v3 inventory and SHA-bound source preview and exact bounded read-only editor snapshot comparison; explicit Typed DPM first-lock creation with cancellation, no overwrite and actual verified inventory; explicit independent SHA-256 pin and budget verification of existing artifact, no execution; explicit Time Machine typed VM recording and exact reversible snapshot navigation, trap and truncated prefix; opt-in typed live compiler diagnostics with actual UTF-8 byte caret and stale-result clearing; active document literal search with exact Unicode selection and stale-offset clearing; locked Typed DPM documentation with exact lock and signature display; explicit independently pinned pure typed package VM, returned and trapped outcomes; exact editor line and Unicode column navigation; lexical paired bracket navigation with comment and malformed-group refusal; real editor multiline indent and unindent with undo; imported recorded Sentinel status viewer only, no proof verification; actual Shield fuel and logical scalar slot preflight and explicitly bounded VM return/trap; content-addressed registry publish, verify, explicit VM return, wrong pin, no clobber and low-budget refusal.",flush=True)
@@ -437,7 +447,8 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-only","ui-typed-cpp17-export-only","ui-typed-typescript-export-only","ui-typed-java-export-only","ui-typed-wat-text-export-only"],
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-only","ui-typed-cpp17-export-only","ui-typed-typescript-export-only","ui-typed-java-export-only","ui-typed-wat-text-export-only","ui-typed-zig-export-only",
+                          "ui-trinity-platform-unsupported" if variant.startswith("Windows") else "ui-trinity-native-vm-node-finite-tests"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name
         pending_sum=work/checksum.name

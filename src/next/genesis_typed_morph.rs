@@ -13,6 +13,7 @@ enum Target {
     Cpp,
     Typescript,
     Java,
+    Zig,
 }
 impl Target {
     fn ty(self, t: ScalarType) -> &'static str {
@@ -20,7 +21,7 @@ impl Target {
             (Self::C, ScalarType::Int) => "int64_t",
             (Self::Cpp, ScalarType::Int) => "std::int64_t",
             (Self::C, ScalarType::Bool) => "_Bool",
-            (Self::Rust, ScalarType::Int) => "i64",
+            (Self::Rust | Self::Zig, ScalarType::Int) => "i64",
             (Self::Go, ScalarType::Int) => "int64",
             (Self::Python, ScalarType::Int) => "int",
             (Self::Javascript | Self::Typescript, ScalarType::Int) => "bigint",
@@ -41,6 +42,7 @@ impl Target {
             Self::Javascript | Self::Typescript => format!("{n}n"),
             Self::Java if n == i64::MIN => "Long.MIN_VALUE".into(),
             Self::Java => format!("{n}L"),
+            Self::Zig => format!("@as(i64, {n})"),
             Self::Cpp if n == i64::MIN => "std::int64_t{INT64_MIN}".into(),
             Self::Cpp if n < 0 => format!("std::int64_t{{-INT64_C({})}}", -n),
             Self::Cpp => format!("std::int64_t{{INT64_C({n})}}"),
@@ -63,12 +65,13 @@ impl Target {
             Self::Javascript => format!("const {name} = {expr};"),
             Self::Typescript => format!("const {name}: {} = {expr};", self.ty(ty)),
             Self::Java => format!("final {} {name} = {expr};", self.ty(ty)),
+            Self::Zig => format!("const {name}: {} = {expr};", self.ty(ty)),
             Self::Cpp => format!("[[maybe_unused]] const {} {name} = {expr};", self.ty(ty)),
         }
     }
     fn signature(self, f: &super::genesis_typed::Function) -> String {
         let name = ident(
-            if self == Self::Java {
+            if matches!(self, Self::Java | Self::Zig) {
                 "dur_impl_"
             } else {
                 "dur_fn_"
@@ -101,6 +104,7 @@ impl Target {
             Self::Javascript => format!("export function {name}({args})"),
             Self::Typescript => format!("export function {name}({args}): {ret}"),
             Self::Java => format!("private static {ret} {name}({args})"),
+            Self::Zig => format!("fn {name}({args}) DurError!{ret}"),
             Self::Cpp => format!("inline {ret} {name}({args})"),
         }
     }
@@ -542,6 +546,71 @@ fn java_wrapper(f: &super::genesis_typed::Function) -> String {
     )
 }
 
+// Zig 0.14 checked operations and exact generic-wrapper call boundary.
+// All private scalar helpers and generated functions use explicit error unions.
+const ZIG_HELPERS: &str = r#"// DUR Genesis typed Zig export: checked i64 and bool.
+const std = @import("std");
+pub const DurError = error{ Overflow, DivisionByZero, InvalidShift };
+fn dur_add(a:i64,b:i64) DurError!i64 {
+    const r=@addWithOverflow(a,b); if(r[1]!=0) return error.Overflow; return r[0];
+}
+fn dur_sub(a:i64,b:i64) DurError!i64 {
+    const r=@subWithOverflow(a,b); if(r[1]!=0) return error.Overflow; return r[0];
+}
+fn dur_mul(a:i64,b:i64) DurError!i64 {
+    const r=@mulWithOverflow(a,b); if(r[1]!=0) return error.Overflow; return r[0];
+}
+fn dur_neg(a:i64) DurError!i64 { return dur_sub(0,a); }
+fn dur_divcheck(a:i64,b:i64) DurError!void {
+    if(b==0) return error.DivisionByZero;
+    if(a==std.math.minInt(i64) and b==-1) return error.Overflow;
+}
+fn dur_div(a:i64,b:i64) DurError!i64 { try dur_divcheck(a,b); return @divTrunc(a,b); }
+fn dur_rem(a:i64,b:i64) DurError!i64 { try dur_divcheck(a,b); return @rem(a,b); }
+fn dur_shiftcount(b:i64) DurError!u6 {
+    if(b<0 or b>63) return error.InvalidShift;
+    return @intCast(b);
+}
+fn dur_shl(a:i64,b:i64) DurError!i64 {
+    const n=try dur_shiftcount(b);
+    const wide=@as(i128,a)<<n;
+    if(wide<std.math.minInt(i64) or wide>std.math.maxInt(i64)) return error.Overflow;
+    return @intCast(wide);
+}
+fn dur_shr(a:i64,b:i64) DurError!i64 { return a>>(try dur_shiftcount(b)); }
+"#;
+const ZIG_ENTRY: &str = r#"
+pub fn main() void {
+    const result = dur_fn_main() catch {
+        std.io.getStdErr().writer().writeAll("DUR: arithmetic trap\n") catch {};
+        std.process.exit(1);
+    };
+    std.io.getStdOut().writer().print("{d}\n", .{result}) catch {
+        std.process.exit(2);
+    };
+}
+"#;
+fn zig_wrapper(f: &super::genesis_typed::Function) -> String {
+    let name = ident("dur_fn_", &f.name);
+    let imp = ident("dur_impl_", &f.name);
+    let ret = Target::Zig.ty(f.ret);
+    let mut args = Vec::new();
+    let mut values = Vec::new();
+    let mut checks = String::new();
+    for (p, ty) in &f.params {
+        let p = ident("dur_arg_", p);
+        let t = Target::Zig.ty(*ty);
+        args.push(format!("{p}: anytype"));
+        writeln!(checks,"    comptime {{ if (@TypeOf({p}) != {t}) @compileError(\"DUR: exact {t} required\"); }}").unwrap();
+        values.push(p);
+    }
+    format!(
+        "pub fn {name}({}) DurError!{ret} {{\n{checks}    return {imp}({});\n}}",
+        args.join(", "),
+        values.join(", ")
+    )
+}
+
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if matches!(target, "wat" | "webassembly") {
         return super::genesis_typed_wat::emit(module);
@@ -556,6 +625,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         "cpp" | "c++" => Target::Cpp,
         "typescript" | "ts" => Target::Typescript,
         "java" => Target::Java,
+        "zig" => Target::Zig,
         _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
     };
     let mut out = match t {
@@ -567,6 +637,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Cpp => CPP_HELPERS.to_owned(),
         Target::Typescript => TS_HELPERS.to_owned(),
         Target::Java => JAVA_HELPERS.to_owned(),
+        Target::Zig => ZIG_HELPERS.to_owned(),
     };
     if t == Target::Cpp {
         out.push_str("namespace detail {\n");
@@ -591,7 +662,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         if matches!(t, Target::Javascript | Target::Typescript) {
             writeln!(out,"    if (arguments.length !== {}) throw new TypeError('DUR: wrong argument count');",f.params.len()).unwrap();
         }
-        for (p, ty) in &f.params {
+        for (arg_index, (p, ty)) in f.params.iter().enumerate() {
             let p = ident("dur_arg_", p);
             match t {
                 Target::C | Target::Cpp => writeln!(out, "    (void){p};").unwrap(),
@@ -615,6 +686,14 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     }
                 )
                 .unwrap(),
+                Target::Zig
+                    if !f
+                        .ops
+                        .iter()
+                        .any(|op| matches!(op,Op::Arg(i) if *i==arg_index)) =>
+                {
+                    writeln!(out, "    _ = {p};").unwrap()
+                }
                 _ => {}
             }
         }
@@ -649,12 +728,18 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 Op::Bind(idx) => {
                     let (v, ty) = stack.pop().ok_or_else(bad)?;
                     locals.insert(*idx, ty);
-                    writeln!(
-                        out,
-                        "{indent}{}",
-                        t.decl(&format!("dur_local_{idx}"), ty, &v)
-                    )
-                    .unwrap();
+                    if t == Target::Zig
+                        && !f.ops.iter().any(|op| matches!(op,Op::Local(i) if i==idx))
+                    {
+                        writeln!(out, "{indent}_ = {v};").unwrap();
+                    } else {
+                        writeln!(
+                            out,
+                            "{indent}{}",
+                            t.decl(&format!("dur_local_{idx}"), ty, &v)
+                        )
+                        .unwrap();
+                    }
                     continue;
                 }
                 Op::Call(idx) => {
@@ -671,9 +756,10 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         .join(", ");
                     (
                         format!(
-                            "{}({args})",
+                            "{}{}({args})",
+                            if t == Target::Zig { "try " } else { "" },
                             ident(
-                                if t == Target::Java {
+                                if matches!(t, Target::Java | Target::Zig) {
                                     "dur_impl_"
                                 } else {
                                     "dur_fn_"
@@ -694,7 +780,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             | Target::Javascript
                             | Target::Cpp
                             | Target::Typescript
-                            | Target::Java => format!("if ({v}) {{"),
+                            | Target::Java
+                            | Target::Zig => format!("if ({v}) {{"),
                             Target::Python => format!("if {v}:"),
                             _ => format!("if {v} {{"),
                         }
@@ -716,6 +803,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                                 | Target::Cpp
                                 | Target::Typescript
                                 | Target::Java
+                                | Target::Zig
                         ) {
                             ";"
                         } else {
@@ -743,7 +831,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             Target::Python
                             | Target::Javascript
                             | Target::Typescript
-                            | Target::Java => {
+                            | Target::Java
+                            | Target::Zig => {
                                 format!("~({v})")
                             }
                         },
@@ -839,6 +928,11 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             writeln!(out, "{}", java_wrapper(f)).unwrap();
         }
     }
+    if t == Target::Zig {
+        for f in &module.functions {
+            writeln!(out, "{}", zig_wrapper(f)).unwrap();
+        }
+    }
     out.push_str(match t {
         Target::C=>"\nint main(void) { int64_t v=dur_fn_main(); printf(\"%\" PRId64 \"\\n\",v); return 0; }\n",
         Target::Rust=>"\nfn main() { println!(\"{}\", dur_fn_main()); }\n",
@@ -848,6 +942,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Cpp=>CPP_ENTRY,
         Target::Typescript=>"",
         Target::Java=>JAVA_ENTRY,
+        Target::Zig=>ZIG_ENTRY,
     });
     Ok(out)
 }
@@ -866,6 +961,7 @@ fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
     match t {
         Target::C => format!("dur_take(dur_{name}({args}))"),
         Target::Cpp | Target::Java => format!("dur_{name}({args})"),
+        Target::Zig => format!("try dur_{name}({args})"),
         Target::Go => {
             let mut chars = name.chars();
             let cap = chars.next().unwrap().to_ascii_uppercase();

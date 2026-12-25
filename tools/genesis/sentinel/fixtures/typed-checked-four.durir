@@ -1,0 +1,85 @@
+DURIR 8 i64-bool-checked
+fn aaa 40 51 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+add
+arg 2
+add
+arg 3
+add
+ret
+end
+fn aas 94 105 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+add
+arg 2
+add
+arg 3
+sub
+ret
+end
+fn asa 148 159 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+add
+arg 2
+sub
+arg 3
+add
+ret
+end
+fn ass 202 213 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+add
+arg 2
+sub
+arg 3
+sub
+ret
+end
+fn main 450 451 i64
+const 0
+ret
+end
+fn saa 256 267 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+sub
+arg 2
+add
+arg 3
+add
+ret
+end
+fn sas 310 321 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+sub
+arg 2
+add
+arg 3
+sub
+ret
+end
+fn ssa 364 375 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+sub
+arg 2
+sub
+arg 3
+add
+ret
+end
+fn sss 418 429 i64 a:i64 b:i64 c:i64 d:i64
+arg 0
+arg 1
+sub
+arg 2
+sub
+arg 3
+sub
+ret
+end

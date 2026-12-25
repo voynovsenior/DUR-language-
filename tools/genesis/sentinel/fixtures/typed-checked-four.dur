@@ -1,0 +1,9 @@
+int aaa(int a,int b,int c,int d){return ((a+b)+c)+d;}
+int aas(int a,int b,int c,int d){return ((a+b)+c)-d;}
+int asa(int a,int b,int c,int d){return ((a+b)-c)+d;}
+int ass(int a,int b,int c,int d){return ((a+b)-c)-d;}
+int saa(int a,int b,int c,int d){return ((a-b)+c)+d;}
+int sas(int a,int b,int c,int d){return ((a-b)+c)-d;}
+int ssa(int a,int b,int c,int d){return ((a-b)-c)+d;}
+int sss(int a,int b,int c,int d){return ((a-b)-c)-d;}
+int main(){return 0;}

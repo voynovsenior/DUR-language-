@@ -1,0 +1,9 @@
+int scale2add(int a,int b){return a*2+b;}
+int scale2sub(int a,int b){return a*2-b;}
+int scale3add(int a,int b){return a*3+b;}
+int scale3sub(int a,int b){return a*3-b;}
+int scale7add(int a,int b){return a*7+b;}
+int scale7sub(int a,int b){return a*7-b;}
+int scale10add(int a,int b){return a*10+b;}
+int scale10sub(int a,int b){return a*10-b;}
+int main(){return 0;}

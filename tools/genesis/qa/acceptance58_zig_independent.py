@@ -4,6 +4,7 @@ from pathlib import Path
 import acceptance32 as a
 from acceptance34 import checked_invoke
 from acceptance46_registry import snap
+from expected_js_wrapper_delta import expected_export
 MIN=-(1<<63);MAX=(1<<63)-1
 SOURCE='''int blend(int a,int b){return (a^b)&-1;}
 int ordering(int a,int b){int x=a+1;return x+(1/b);}
@@ -74,7 +75,19 @@ BAD=[
  'd.dur_fn_blend(@as(i64,1))','d.dur_fn_blend(@as(i64,1),@as(i64,2),@as(i64,3))',
  'd.dur_fn_blend(@as(f64,1),@as(i64,2))','d.dur_fn_guarded(@as(i64,1),@as(i64,1),@as(i64,2))',
  'd.dur_fn_guarded(0,@as(i64,1),@as(i64,2))','d.dur_fn_guarded(@as(u1,1),@as(i64,1),@as(i64,2))']
-def qualify(exe,other,ref,zig,archive,cache,examples):
+def exact_capability_append(previous,new_export):
+    names=json.loads(previous)['export']
+    known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
+    assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
+    assert len(names)==len(set(names))
+    old=b'"export":'+json.dumps(names,separators=(',',':'),ensure_ascii=True).encode('ascii')
+    assert previous.count(old)==1
+    if new_export is None:return previous,names
+    assert new_export in known and new_export not in names
+    new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
+    return previous.replace(old,new,1),names
+
+def qualify(exe,other,ref,zig,archive,cache,examples,reference_supports_zig=False,new_export=None,allow_js_realpath_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     checks={archive:'24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c',zig:'9df4f1d2eaa7c6ee7649d0e13853ad40deed5d94e643e9ff2a2bab52ffd9feee'}
     assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
@@ -90,7 +103,13 @@ def qualify(exe,other,ref,zig,archive,cache,examples):
         wd=Path(d)
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
-        assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp","typescript","java","wat"]',b'"export":["c","rust","python","go","javascript","cpp","typescript","java","wat","zig"]')
+        if reference_supports_zig:
+            expected,old_targets=exact_capability_append(previous,new_export)
+            assert 'zig' in old_targets and typed(exe,'capabilities')==expected
+        else:
+            assert new_export is None
+            expected,old_targets=exact_capability_append(previous,'zig')
+            assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
         counts['capabilities_exact_except_new_export']+=1
@@ -98,9 +117,11 @@ def qualify(exe,other,ref,zig,archive,cache,examples):
             old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
             if old.returncode:continue
             assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
-            for lang in ('c','rust','go','python','javascript','cpp','typescript','java','wat'):
-                assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
-                counts['prior_exports_exact']+=1
+            for lang in old_targets:
+                before=typed(ref,'convert',p,'--to',lang)
+                after=expected_export(before,lang,allow_js_realpath_delta)
+                assert typed(exe,'convert',p,'--to',lang)==after
+                counts['prior_exports_exact' if after==before else 'prior_js_expected_wrapper_delta']+=1
         for mut in (False,True):
             root=wd/str(mut);root.mkdir();src=root/'source.dur';src.write_text(SOURCE.replace('return (a^b)&-1','return (a|b)&-1') if mut else SOURCE)
             wire=root/'source.durir';wire.write_bytes(typed(exe,'ir',src));assert typed(ref,'ir',src)==wire.read_bytes()
@@ -138,9 +159,12 @@ def qualify(exe,other,ref,zig,archive,cache,examples):
                     before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
             # Existing destination must not be overwritten; old export intentionally refuses.
             before=snap(root);typed(exe,'convert',wire,'--to','zig','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
-            typed(ref,'convert',wire,'--to','zig','--out',root/'old.zig',reject=True);assert not (root/'old.zig').exists();counts['old_target_refused']+=1
+            if reference_supports_zig:
+                assert typed(ref,'convert',wire,'--to','zig')==js.read_bytes();counts['prior_zig_exact']+=1
+            else:
+                typed(ref,'convert',wire,'--to','zig','--out',root/'old.zig',reject=True);assert not (root/'old.zig').exists();counts['old_target_refused']+=1
     return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'zig_version':'0.14.1','zig_archive_sha256':checks[archive],'zig_sha256':checks[zig],'counts':dict(counts),'proof':False,'unexpected':0}
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','zig','archive','cache','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.zig.resolve(),u.archive.resolve(),u.cache.resolve(),u.examples_dir.resolve()),indent=2)+'\n')
+    p.add_argument('--reference-supports-zig',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.zig.resolve(),u.archive.resolve(),u.cache.resolve(),u.examples_dir.resolve(),u.reference_supports_zig,u.new_export,u.allow_js_realpath_delta),indent=2)+'\n')

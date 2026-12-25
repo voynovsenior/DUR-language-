@@ -1,0 +1,42 @@
+module polynomial_loss_demo scoped;
+import polynomial_loss;
+pure IntVec read_values(Bytes data,int start,int count) {
+    mut IntVec result=vec_new();
+    for(int i in 0..count) {
+        int at=start+i*8;
+        result=vec_push(result,i64_from_le(bytes_slice(data,at,at+8)));
+    }
+    return result;
+}
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<8 || length>455) { return Result<string,int>::Err(114); }
+    if(!bytes_eq(bytes_slice(data,0,5),bytes_from_hex("4455414c31"))) { return Result<string,int>::Err(114); }
+    int p=bytes_get(data,5);
+    int f=bytes_get(data,6);
+    int n=bytes_get(data,7);
+    if(p<1 || p>4 || f>3 || p+f>4 || n<1 || n>8) { return Result<string,int>::Err(113); }
+    int a=8+p*8;
+    int b=a+n*f*8;
+    int c=b+n*8;
+    if(length<c) { return Result<string,int>::Err(114); }
+    IntVec out=polynomial_loss.loss_gradient(bytes_slice(data,c,length),read_values(data,8,p),f,read_values(data,a,n*f),read_values(data,b,n))?;
+    mut string result=text_concat("LOSS ",int_to_decimal_text(vec_get(out,0)));
+    result=text_concat(text_concat(result,"\nGRADIENT "),int_to_decimal_text(p));
+    for(int k in 0..p) { result=text_concat(text_concat(result,"\n"),int_to_decimal_text(vec_get(out,k+1))); }
+    return Result<string,int>::Ok(result);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"loss.dual");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

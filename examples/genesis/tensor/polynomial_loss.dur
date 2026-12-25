@@ -1,0 +1,39 @@
+module polynomial_loss;
+import tensor;
+import autodiff_multi;
+
+pure Result<int,int> checked_subtract(int a,int b) {
+    if(b>0) { if(a<(-9223372036854775807-1)+b) { return Result<int,int>::Err(11); } }
+    if(b<0) { if(a>9223372036854775807+b) { return Result<int,int>::Err(11); } }
+    return Result<int,int>::Ok(a-b);
+}
+// Exact sum of squared residuals and gradient w.r.t. shared parameter vector.
+// First P polynomial inputs are shared params; remaining F are per sample.
+// No update, optimizer, averaging, or floating point. Refuse first overflow.
+pub pure Result<IntVec,int> loss_gradient(Bytes tape,IntVec parameters,int feature_count,IntVec features,IntVec targets) {
+    int p=vec_len(parameters);
+    int samples=vec_len(targets);
+    if(p<1 || p>4 || feature_count<0 || feature_count>3 || p+feature_count>4 || samples<1 || samples>8) { return Result<IntVec,int>::Err(113); }
+    if(vec_len(features)!=samples*feature_count) { return Result<IntVec,int>::Err(113); }
+    mut int loss=0;
+    mut IntVec gradients=vec_new();
+    for(int k in 0..p) { gradients=vec_push(gradients,0); }
+    for(int row in 0..samples) {
+        mut IntVec input=parameters;
+        for(int k in 0..feature_count) { input=vec_push(input,vec_get(features,row*feature_count+k)); }
+        IntVec evaluated=autodiff_multi.evaluate(tape,input)?;
+        int residual=checked_subtract(vec_get(evaluated,0),vec_get(targets,row))?;
+        int square=tensor.checked_multiply(residual,residual)?;
+        loss=tensor.checked_add(loss,square)?;
+        int factor=tensor.checked_multiply(2,residual)?;
+        mut IntVec next=vec_new();
+        for(int k in 0..p) {
+            int term=tensor.checked_multiply(factor,vec_get(evaluated,k+1))?;
+            next=vec_push(next,tensor.checked_add(vec_get(gradients,k),term)?);
+        }
+        gradients=next;
+    }
+    mut IntVec result=vec_push(vec_new(),loss);
+    for(int k in 0..p) { result=vec_push(result,vec_get(gradients,k)); }
+    return Result<IntVec,int>::Ok(result);
+}

@@ -46,3 +46,5 @@ Phase56: [Java export, reusable Trinity, measured native benchmark, CIF8 meter, 
 Phase57: [actual WAT, native Trinity vectors, checked multiply, autodiff and graph Time Machine](docs/GENESIS-PHASE57-EVIDENCE.md). Historical C CI correction and forward exact export capability validation are separate from compiler changes.
 
 Phase58: [Zig export; finite Trinity UI; bounded gradient and graph admission; ordered arithmetic machine proof](docs/GENESIS-PHASE58-EVIDENCE.md). Phase50 experimental prerelease has native installers. Full Core/Shield and general formal machine certification remain unimplemented; no Stable claim.
+
+Phase59: [Kotlin export, JavaScript path fix, checked loss/gradient, graph evidence and affine machine validation](docs/GENESIS-PHASE59-EVIDENCE.md). Full general Core, ownership/concurrency and certification remain gated.

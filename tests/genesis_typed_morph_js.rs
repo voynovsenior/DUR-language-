@@ -81,3 +81,84 @@ fn native_esm_and_checked_argument_traps() {
     assert_eq!(r.stderr, b"DUR: arithmetic trap\n");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires actual Node and symlink-capable filesystem"]
+fn standalone_and_import_through_symlinks() {
+    use std::os::unix::fs::symlink;
+    let root = temp::reserve("typed-morph-js-symlink");
+    let real = root.join("real");
+    fs::create_dir(&real).unwrap();
+    let alias = root.join("linked-dir");
+    symlink(&real, &alias).unwrap();
+    let normal = real.join("entry.mjs");
+    fs::write(
+        &normal,
+        emit(&lower("int main(){return 42;}").unwrap(), "js").unwrap(),
+    )
+    .unwrap();
+    let direct_alias = root.join("entry-link.mjs");
+    symlink(&normal, &direct_alias).unwrap();
+    let node = std::env::var_os("DUR_NODE_PATH").unwrap_or_else(|| "node".into());
+    for path in [&normal, &alias.join("entry.mjs"), &direct_alias] {
+        for flags in [vec![], vec!["--preserve-symlinks-main"]] {
+            let r = Command::new(&node).args(flags).arg(path).output().unwrap();
+            assert!(
+                r.status.success(),
+                "{:?}: {}",
+                path,
+                String::from_utf8_lossy(&r.stderr)
+            );
+            assert_eq!(
+                r.stdout,
+                b"42
+",
+                "{:?}",
+                path
+            );
+        }
+    }
+    let trap = real.join("trap.mjs");
+    fs::write(
+        &trap,
+        emit(&lower("int main(){return 1/0;}").unwrap(), "js").unwrap(),
+    )
+    .unwrap();
+    for path in [&trap, &alias.join("trap.mjs")] {
+        let r = Command::new(&node).arg(path).output().unwrap();
+        assert_eq!(r.status.code(), Some(1));
+        assert!(r.stdout.is_empty());
+        assert_eq!(
+            r.stderr,
+            b"DUR: arithmetic trap
+"
+        );
+    }
+    let driver = root.join("driver.mjs");
+    fs::write(&driver,"import {dur_fn_main} from './linked-dir/entry.mjs'; console.log('import-only',dur_fn_main().toString());").unwrap();
+    let r = Command::new(&node).arg(driver).output().unwrap();
+    assert!(r.status.success());
+    assert_eq!(
+        r.stdout,
+        b"import-only 42
+"
+    );
+    let r = Command::new(&node)
+        .current_dir(&root)
+        .args([
+            "--input-type=module",
+            "-e",
+            "await import('./linked-dir/entry.mjs'); console.log('eval-only')",
+        ])
+        .arg(&direct_alias)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        r.stdout,
+        b"eval-only
+"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

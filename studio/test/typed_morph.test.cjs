@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','zig','typed:Zig','typed:zig --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','zig','typed:Zig','typed:zig --out x','kotlin','kt','typed:kt','typed:Kotlin','typed:kotlin --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -48,6 +48,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   const java=await core.morphPreview(fixture,'typed:java',typedSource);const javaArgs=JSON.parse(java.stdout);assert.deepEqual([javaArgs[0],javaArgs[1],...javaArgs.slice(3)],['typed','convert','--to','java']);
   const wat=await core.morphPreview(fixture,'typed:wat',typedSource);const watArgs=JSON.parse(wat.stdout);assert.deepEqual([watArgs[0],watArgs[1],...watArgs.slice(3)],['typed','convert','--to','wat']);
   const zig=await core.morphPreview(fixture,'typed:zig',typedSource);const zigArgs=JSON.parse(zig.stdout);assert.deepEqual([zigArgs[0],zigArgs[1],...zigArgs.slice(3)],['typed','convert','--to','zig']);
+  const kotlin=await core.morphPreview(fixture,'typed:kotlin',typedSource);const kotlinArgs=JSON.parse(kotlin.stdout);assert.deepEqual([kotlinArgs[0],kotlinArgs[1],...kotlinArgs.slice(3)],['typed','convert','--to','kotlin']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -219,4 +220,29 @@ test('provisioned Zig 0.14.1 compiles actual preview and executes typed wrappers
   await fs.writeFile(path.join(dir,'dur_program.zig'),actual.stdout);
   await fs.writeFile(path.join(dir,'check.zig'),'const std=@import("std"); const dur=@import("dur_program.zig"); test "checked DUR" {try std.testing.expectEqual(@as(i64,42),try dur.dur_fn_main()); try std.testing.expectEqual(true,try dur.dur_fn_flip(false));try std.testing.expectError(error.Overflow,dur.dur_fn_add(@as(i64,9223372036854775807),@as(i64,1)));}');
   execFileSync(tool,['test','check.zig','-O','ReleaseSafe','--cache-dir',path.join(dir,'cache'),'--global-cache-dir',process.env.DUR_ZIG_CACHE||path.join(dir,'global')],{cwd:dir,timeout:120000,stdio:'pipe'});
+});
+
+test('actual Kotlin/JVM typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-kotlin-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:kotlin',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','kotlin'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/typed Kotlin\/JVM export/);assert.match(actual.stdout,/object DurProgram/);assert.match(actual.stdout,/fun dur_fn_main\(\): Long/);assert.match(actual.stdout,/Boolean/);assert.match(actual.stdout,/DurTrap/);
+  const refused=await core.morphPreview(genesis,'typed:kotlin','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  assert.throws(()=>core.importChoice('source','kotlin'));assert.throws(()=>core.importChoice('metadata','kotlin'));
+});
+test('provisioned Kotlin 2.2.21/JVM compiles actual preview and executes Long/Boolean wrappers with checked traps',{skip:!genesis||!process.env.DUR_KOTLINC_PATH||!process.env.DUR_JAVA_PATH},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-kotlin-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const tool=path.resolve(process.env.DUR_KOTLINC_PATH),java=await fs.realpath(process.env.DUR_JAVA_PATH);
+  const env={...process.env,JAVA_HOME:path.dirname(path.dirname(java))};
+  const version=require('node:child_process').spawnSync(tool,['-version'],{encoding:'utf8',timeout:30000,env});
+  assert.equal(version.status,0);assert.match(version.stdout+version.stderr,/kotlinc-jvm 2\.2\.21/);
+  const actual=await core.morphPreview(genesis,'typed:kotlin','int add(int a,int b){return a+b;} bool flip(bool b){return !b;} int main(){return add(41,1);}');
+  assert.equal(actual.ok,true,actual.stderr);
+  const source=path.join(dir,'DurProgram.kt'),driver=path.join(dir,'Fixture.kt'),jar=path.join(dir,'fixture.jar');
+  await fs.writeFile(source,actual.stdout);
+  await fs.writeFile(driver,'fun main() { check(DurProgram.dur_fn_main()==42L); check(DurProgram.dur_fn_flip(false)); try { DurProgram.dur_fn_add(Long.MAX_VALUE,1L); error("overflow not trapped") } catch (e:DurProgram.DurTrap) { check(e.kind==DurProgram.TrapKind.overflow) }; println("fixture-ok") }');
+  execFileSync(tool,['-Werror','-jvm-target','21','-include-runtime','-d',jar,source,driver],{cwd:dir,timeout:120000,stdio:'pipe',env});
+  assert.equal(execFileSync(java,['-cp',jar,'DurProgram'],{encoding:'utf8',timeout:10000}),'42\n');
+  assert.equal(execFileSync(java,['-cp',jar,'FixtureKt'],{encoding:'utf8',timeout:10000}),'fixture-ok\n');
 });

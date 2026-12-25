@@ -1,0 +1,80 @@
+module typed_graph_evidence;
+import typed_graph_bundle;
+import typed_entry_bytecode;
+import typed_graph_resources;
+pure Bytes u8(int n) { return bytes_slice(i64_to_le(n),0,1); }
+
+// An independent static path walker: advance the actual bytecode PC along
+// each branch choice, tracking live logical cells without executing arithmetic.
+pure Result<IntVec,string> path(IntVec ir,bool yes) {
+    int count=vec_len(ir)/2;
+    mut int els=-1;mut int endpos=-1;
+    for (int j in 0..count) {
+        if (vec_get(ir,j*2)==17) { els=j; }
+        if (vec_get(ir,j*2)==18) { endpos=j; }
+    }
+    mut int pc=0;mut int depth=0;mut int locals=0;mut int peak=0;
+    for (int tick in 0..count) {
+        if (pc>=count) { return Result<IntVec,string>::Err("ERR evidence control"); }
+        int op=vec_get(ir,pc*2);
+        if (op==15) { return Result<IntVec,string>::Ok(vec_push(vec_push(vec_new(),tick+1),peak)); }
+        if (op==16) {
+            depth-=1;
+            if (yes) { pc+=1; } else { pc=els+1; }
+            continue;
+        }
+        if (op==17) { pc=endpos+1;continue; }
+        if (op==1 || op==5 || op==12) { depth+=1; }
+        else if (op==21 || op==22) { locals+=1; }
+        else if (op==13 || op==14) { locals+=1;depth-=1; }
+        else if (op>=2 && op<=11) { depth-=1; }
+        else if (op!=18 && op!=19 && op!=20) { return Result<IntVec,string>::Err("ERR evidence opcode"); }
+        if (depth+locals>peak) { peak=depth+locals; }
+        pc+=1;
+    }
+    return Result<IntVec,string>::Err("ERR evidence control");
+}
+pub pure Result<Bytes,string> create(Bytes bundle) {
+    IntVec layout=typed_graph_bundle.validated_layout(bundle)?;
+    int count=bytes_get(bundle,4);
+    mut Bytes out=bytes_concat(bytes_from_utf8("CIP8"),sha256(bundle));
+    mut int fuel=0;mut int slots=count+3;
+    for (int step in 0..3) {
+        int pos=vec_get(layout,step);int target=bytes_get(bundle,pos);
+        Bytes wire=bytes_slice(bundle,vec_get(layout,3+target*2),vec_get(layout,4+target*2));
+        IntVec ir=typed_entry_bytecode.decode(wire)?;
+        IntVec a=path(ir,true)?;
+        IntVec b=path(ir,false)?;
+        int yes=vec_get(a,0);int no=vec_get(b,0);
+        mut int peak=vec_get(a,1);
+        if (vec_get(b,1)>peak) { peak=vec_get(b,1); }
+        if (yes>no) { fuel+=yes; } else { fuel+=no; }
+        int logical=peak+count+step;
+        if (logical>slots) { slots=logical; }
+        mut Bytes row=bytes_concat(bytes_concat(u8(step),u8(target)),bytes_concat(u8(yes),u8(no)));
+        row=bytes_concat(row,bytes_concat(u8(peak),u8(count+step)));
+        out=bytes_concat(out,row);
+    }
+    // Cross-check independently implemented CIR8 bound before exposing evidence.
+    IntVec existing=typed_graph_resources.graph_bound(bundle)?;
+    if (vec_get(existing,0)!=fuel || vec_get(existing,1)!=slots) {
+        return Result<Bytes,string>::Err("ERR evidence bound mismatch");
+    }
+    out=bytes_concat(out,bytes_concat(bytes_slice(i64_to_le(fuel),0,2),u8(slots)));
+    return Result<Bytes,string>::Ok(out);
+}
+pub pure string verify(Bytes bundle,Bytes proof) {
+    // All graph helper code and topological references are revalidated;
+    // a hash and structurally plausible fields are not sufficient.
+    match (create(bundle)) {
+        Result::Err(message) => { return message; },
+        Result::Ok(expected) => {
+            if (bytes_len(proof)!=57) { return "ERR evidence length"; }
+            if (!bytes_eq(bytes_slice(proof,0,4),bytes_from_utf8("CIP8"))) { return "ERR evidence magic"; }
+            if (!bytes_eq(bytes_slice(proof,4,36),bytes_slice(expected,4,36))) { return "ERR evidence graph pin"; }
+            if (!bytes_eq(proof,expected)) { return "ERR evidence claim"; }
+            int fuel=bytes_get(expected,54)+256*bytes_get(expected,55);
+            return text_concat(text_concat(text_concat("EVIDENCE OK FUEL ",int_to_decimal_text(fuel))," SLOTS "),int_to_decimal_text(bytes_get(expected,56)));
+        }
+    }
+}

@@ -14,6 +14,7 @@ enum Target {
     Typescript,
     Java,
     Zig,
+    Kotlin,
 }
 impl Target {
     fn ty(self, t: ScalarType) -> &'static str {
@@ -27,6 +28,8 @@ impl Target {
             (Self::Javascript | Self::Typescript, ScalarType::Int) => "bigint",
             (Self::Typescript | Self::Java, ScalarType::Bool) => "boolean",
             (Self::Java, ScalarType::Int) => "long",
+            (Self::Kotlin, ScalarType::Int) => "Long",
+            (Self::Kotlin, ScalarType::Bool) => "Boolean",
             (_, ScalarType::Bool) => "bool",
         }
     }
@@ -40,8 +43,8 @@ impl Target {
             Self::Go => format!("int64({n})"),
             Self::Python => n.to_string(),
             Self::Javascript | Self::Typescript => format!("{n}n"),
-            Self::Java if n == i64::MIN => "Long.MIN_VALUE".into(),
-            Self::Java => format!("{n}L"),
+            Self::Java | Self::Kotlin if n == i64::MIN => "Long.MIN_VALUE".into(),
+            Self::Java | Self::Kotlin => format!("{n}L"),
             Self::Zig => format!("@as(i64, {n})"),
             Self::Cpp if n == i64::MIN => "std::int64_t{INT64_MIN}".into(),
             Self::Cpp if n < 0 => format!("std::int64_t{{-INT64_C({})}}", -n),
@@ -66,6 +69,7 @@ impl Target {
             Self::Typescript => format!("const {name}: {} = {expr};", self.ty(ty)),
             Self::Java => format!("final {} {name} = {expr};", self.ty(ty)),
             Self::Zig => format!("const {name}: {} = {expr};", self.ty(ty)),
+            Self::Kotlin => format!("val {name}: {} = {expr}", self.ty(ty)),
             Self::Cpp => format!("[[maybe_unused]] const {} {name} = {expr};", self.ty(ty)),
         }
     }
@@ -105,6 +109,7 @@ impl Target {
             Self::Typescript => format!("export function {name}({args}): {ret}"),
             Self::Java => format!("private static {ret} {name}({args})"),
             Self::Zig => format!("fn {name}({args}) DurError!{ret}"),
+            Self::Kotlin => format!("fun {name}({args}): {ret}"),
             Self::Cpp => format!("inline {ret} {name}({args})"),
         }
     }
@@ -262,7 +267,8 @@ func durTake(v int64, ok bool) int64 { if !ok { fmt.Fprintln(os.Stderr, "DUR: ar
 // BigInt, never JS Number, holds every DUR i64, including input and output.
 const JS_HELPERS: &str = r#"// DUR Genesis typed scalar export: checked BigInt i64 and bool (Node ESM).
 import process from 'node:process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { realpathSync } from 'node:fs';
 const durMin = -9223372036854775808n;
 const durMax = 9223372036854775807n;
 export class DurTrap extends RangeError {
@@ -296,7 +302,16 @@ function durShl(a, b) { durShiftCheck(b); return durChecked(a << b); }
 function durShr(a, b) { durShiftCheck(b); return a >> b; }
 "#;
 const JS_ENTRY: &str = r#"
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+function durIsMain() {
+    const entry = process.argv[1];
+    if (!entry || entry === '-' || process.execArgv.some(arg =>
+        arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print' ||
+        arg.startsWith('--eval=') || arg.startsWith('--print='))) return false;
+    try {
+        return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(entry);
+    } catch { return false; }
+}
+if (durIsMain()) {
     try {
         console.log(dur_fn_main().toString());
     } catch (error) {
@@ -611,6 +626,57 @@ fn zig_wrapper(f: &super::genesis_typed::Function) -> String {
     )
 }
 
+// Kotlin/JVM scalar API uses exact typed Long and Boolean. Contextually
+// typed integer literals are admitted by Kotlin itself, never narrowing.
+const KOTLIN_HELPERS: &str = r#"// DUR Genesis typed Kotlin/JVM export: checked Long and Boolean.
+@file:Suppress("UNUSED_PARAMETER", "UNUSED_VARIABLE")
+
+object DurProgram {
+    enum class TrapKind { overflow, division_by_zero, invalid_shift }
+    class DurTrap(val kind: TrapKind) : ArithmeticException("DUR: arithmetic trap")
+    private fun durOverflow(): Nothing = throw DurTrap(TrapKind.overflow)
+    private fun dur_add(a:Long,b:Long):Long {
+        return try { Math.addExact(a,b) } catch (_:ArithmeticException) { durOverflow() }
+    }
+    private fun dur_sub(a:Long,b:Long):Long {
+        return try { Math.subtractExact(a,b) } catch (_:ArithmeticException) { durOverflow() }
+    }
+    private fun dur_mul(a:Long,b:Long):Long {
+        return try { Math.multiplyExact(a,b) } catch (_:ArithmeticException) { durOverflow() }
+    }
+    private fun dur_neg(a:Long):Long {
+        return try { Math.negateExact(a) } catch (_:ArithmeticException) { durOverflow() }
+    }
+    private fun dur_divcheck(a:Long,b:Long) {
+        if(b==0L) throw DurTrap(TrapKind.division_by_zero)
+        if(a==Long.MIN_VALUE && b==-1L) durOverflow()
+    }
+    private fun dur_div(a:Long,b:Long):Long { dur_divcheck(a,b); return a/b }
+    private fun dur_rem(a:Long,b:Long):Long { dur_divcheck(a,b); return a%b }
+    private fun dur_shiftcount(b:Long):Int {
+        if(b<0L || b>63L) throw DurTrap(TrapKind.invalid_shift)
+        return b.toInt()
+    }
+    private fun dur_shl(a:Long,b:Long):Long {
+        val n=dur_shiftcount(b)
+        val shifted=a shl n
+        if((shifted shr n)!=a) durOverflow()
+        return shifted
+    }
+    private fun dur_shr(a:Long,b:Long):Long = a shr dur_shiftcount(b)
+"#;
+const KOTLIN_ENTRY: &str = r#"
+    @JvmStatic fun main(args:Array<String>) {
+        try {
+            println(dur_fn_main())
+        } catch (_:DurTrap) {
+            System.err.println("DUR: arithmetic trap")
+            kotlin.system.exitProcess(1)
+        }
+    }
+}
+"#;
+
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if matches!(target, "wat" | "webassembly") {
         return super::genesis_typed_wat::emit(module);
@@ -626,6 +692,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         "typescript" | "ts" => Target::Typescript,
         "java" => Target::Java,
         "zig" => Target::Zig,
+        "kotlin" => Target::Kotlin,
         _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
     };
     let mut out = match t {
@@ -638,6 +705,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Typescript => TS_HELPERS.to_owned(),
         Target::Java => JAVA_HELPERS.to_owned(),
         Target::Zig => ZIG_HELPERS.to_owned(),
+        Target::Kotlin => KOTLIN_HELPERS.to_owned(),
     };
     if t == Target::Cpp {
         out.push_str("namespace detail {\n");
@@ -652,7 +720,11 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         writeln!(
             out,
             "\n{}{signature}{}",
-            if t == Target::Java { "    " } else { "" },
+            if matches!(t, Target::Java | Target::Kotlin) {
+                "    "
+            } else {
+                ""
+            },
             if t == Target::Python { ":" } else { " {" }
         )
         .unwrap();
@@ -699,9 +771,16 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         }
         for (i, op) in f.ops.iter().enumerate() {
             layout.advance(i, |depth, is_else| {
-                boundary(t, &mut out, depth + usize::from(t == Target::Java), is_else)
+                boundary(
+                    t,
+                    &mut out,
+                    depth + usize::from(matches!(t, Target::Java | Target::Kotlin)),
+                    is_else,
+                )
             });
-            let indent = "    ".repeat(1 + layout.depth() + usize::from(t == Target::Java));
+            let indent = "    ".repeat(
+                1 + layout.depth() + usize::from(matches!(t, Target::Java | Target::Kotlin)),
+            );
             let bad = || format!("Typed Morph: {} op {i}: invalid operand stack", f.name);
             let mut materialize = true;
             let (expr, ty) = match op {
@@ -781,7 +860,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             | Target::Cpp
                             | Target::Typescript
                             | Target::Java
-                            | Target::Zig => format!("if ({v}) {{"),
+                            | Target::Zig
+                            | Target::Kotlin => format!("if ({v}) {{"),
                             Target::Python => format!("if {v}:"),
                             _ => format!("if {v} {{"),
                         }
@@ -824,6 +904,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     let (v, _) = stack.pop().ok_or_else(bad)?;
                     (
                         match t {
+                            Target::Kotlin => format!("({v}).inv()"),
                             Target::C => format!("dur_from_bits(~(uint64_t)({v}))"),
                             Target::Cpp => format!("dur_from_bits(~static_cast<U64>({v}))"),
                             Target::Rust => format!("!({v})"),
@@ -891,6 +972,14 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             format!(
                                 "dur_from_bits(static_cast<U64>({a}) {sym} static_cast<U64>({b}))"
                             )
+                        } else if bit && t == Target::Kotlin {
+                            let method = match op {
+                                Op::BitAnd => "and",
+                                Op::BitOr => "or",
+                                Op::BitXor => "xor",
+                                _ => unreachable!(),
+                            };
+                            format!("({a}).{method}({b})")
                         } else {
                             format!("({a}) {sym} ({b})")
                         },
@@ -911,10 +1000,19 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             }
         }
         layout.advance(f.ops.len(), |depth, is_else| {
-            boundary(t, &mut out, depth + usize::from(t == Target::Java), is_else)
+            boundary(
+                t,
+                &mut out,
+                depth + usize::from(matches!(t, Target::Java | Target::Kotlin)),
+                is_else,
+            )
         });
         if t != Target::Python {
-            out.push_str(if t == Target::Java { "    }\n" } else { "}\n" });
+            out.push_str(if matches!(t, Target::Java | Target::Kotlin) {
+                "    }\n"
+            } else {
+                "}\n"
+            });
         }
     }
     if t == Target::Cpp {
@@ -943,6 +1041,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Typescript=>"",
         Target::Java=>JAVA_ENTRY,
         Target::Zig=>ZIG_ENTRY,
+        Target::Kotlin=>KOTLIN_ENTRY,
     });
     Ok(out)
 }
@@ -960,7 +1059,7 @@ fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
     let args = b.map_or_else(|| a.to_owned(), |b| format!("{a}, {b}"));
     match t {
         Target::C => format!("dur_take(dur_{name}({args}))"),
-        Target::Cpp | Target::Java => format!("dur_{name}({args})"),
+        Target::Cpp | Target::Java | Target::Kotlin => format!("dur_{name}({args})"),
         Target::Zig => format!("try dur_{name}({args})"),
         Target::Go => {
             let mut chars = name.chars();

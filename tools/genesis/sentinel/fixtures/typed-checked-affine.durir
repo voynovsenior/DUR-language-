@@ -1,0 +1,69 @@
+DURIR 8 i64-bool-checked
+fn main 358 359 i64
+const 0
+ret
+end
+fn scale10add 287 293 i64 a:i64 b:i64
+arg 0
+const 10
+mul
+arg 1
+add
+ret
+end
+fn scale10sub 331 337 i64 a:i64 b:i64
+arg 0
+const 10
+mul
+arg 1
+sub
+ret
+end
+fn scale2add 34 39 i64 a:i64 b:i64
+arg 0
+const 2
+mul
+arg 1
+add
+ret
+end
+fn scale2sub 76 81 i64 a:i64 b:i64
+arg 0
+const 2
+mul
+arg 1
+sub
+ret
+end
+fn scale3add 118 123 i64 a:i64 b:i64
+arg 0
+const 3
+mul
+arg 1
+add
+ret
+end
+fn scale3sub 160 165 i64 a:i64 b:i64
+arg 0
+const 3
+mul
+arg 1
+sub
+ret
+end
+fn scale7add 202 207 i64 a:i64 b:i64
+arg 0
+const 7
+mul
+arg 1
+add
+ret
+end
+fn scale7sub 244 249 i64 a:i64 b:i64
+arg 0
+const 7
+mul
+arg 1
+sub
+ret
+end

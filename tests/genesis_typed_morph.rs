@@ -68,7 +68,9 @@ fn typed_exports_and_refusal() {
         assert!(wat.contains("(func (export \"dur_fn_main\") (result i64)"));
         let zig = emit(&module, "zig").unwrap();
         assert!(zig.contains("pub fn dur_fn_main() DurError!i64"));
-        assert!(emit(&module, "kotlin").is_err());
+        let kt = emit(&module, "kotlin").unwrap();
+        assert!(kt.contains("fun dur_fn_main(): Long"));
+        assert!(emit(&module, "swift").is_err());
     }
     let module =
         lower("bool f(bool x){return x;} int main(){if(f(true)){return 42;}else{return 0;}}")

@@ -4,6 +4,7 @@ from pathlib import Path
 import acceptance32 as a
 from acceptance34 import checked_invoke
 from acceptance46_registry import snap
+from expected_js_wrapper_delta import expected_export
 MIN=-(1<<63);MAX=(1<<63)-1
 SOURCE='''int blend(int a,int b){return (a^b)&-1;}
 int ordering(int a,int b){int x=a+1;return x+(1/b);}
@@ -83,7 +84,7 @@ def exact_capability_append(previous,new_export):
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supports_wat=False,new_export=None):
+def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supports_wat=False,new_export=None,allow_js_realpath_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     checks={archive:'a10d4f4b15b91de8ab2ccb4700ef12185736f0bc96ee809e53ab17f7ea743fd2',wat2wasm:'03a9d82d25f372d735eb8c8a27373012d3e7a072a4258f3f5a3a4bd004e4a703',validate:'ebf60c773058e955401dab4bb12a7413e3483091266f8a94bab7120446c62098'}
     assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
@@ -113,8 +114,10 @@ def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supp
             if old.returncode:continue
             assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
             for lang in old_targets:
-                assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
-                counts['prior_exports_exact']+=1
+                before=typed(ref,'convert',p,'--to',lang)
+                after=expected_export(before,lang,allow_js_realpath_delta)
+                assert typed(exe,'convert',p,'--to',lang)==after
+                counts['prior_exports_exact' if after==before else 'prior_js_expected_wrapper_delta']+=1
         for mut in (False,True):
             root=wd/str(mut);root.mkdir();src=root/'source.dur';src.write_text(SOURCE.replace('return (a^b)&-1','return (a|b)&-1') if mut else SOURCE)
             wire=root/'source.durir';wire.write_bytes(typed(exe,'ir',src));assert typed(ref,'ir',src)==wire.read_bytes()
@@ -154,4 +157,4 @@ def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supp
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','node','wat2wasm','validate','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-wat',action='store_true');p.add_argument('--new-export');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.wat2wasm.resolve(),u.validate.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_wat,u.new_export),indent=2)+'\n')
+    p.add_argument('--reference-supports-wat',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.wat2wasm.resolve(),u.validate.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_wat,u.new_export,u.allow_js_realpath_delta),indent=2)+'\n')

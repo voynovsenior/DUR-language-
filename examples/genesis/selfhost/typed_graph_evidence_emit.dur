@@ -1,0 +1,15 @@
+module typed_graph_evidence_emit scoped;
+import typed_graph_evidence;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult program=storage_read_with(cap,"program.cib8");
+            if (!bytes_result_ok(program)) { return -2; }
+            match (typed_graph_evidence.create(bytes_result_or(program,bytes_from_utf8("")))) {
+                Result::Err(message) => { return print_text(message); },
+                Result::Ok(proof) => { return print_text(text_concat("CIP8 ",bytes_to_hex(proof))); }
+            }
+        }
+    }
+}

@@ -113,11 +113,11 @@
   });
   function refreshMorph(){
     const typed=morphProfile.value==='typed';
-    $('#morphJsOption').disabled=$('#morphCppOption').disabled=$('#morphTsOption').disabled=$('#morphJavaOption').disabled=$('#morphWatOption').disabled=$('#morphZigOption').disabled=!typed;
+    $('#morphJsOption').disabled=$('#morphCppOption').disabled=$('#morphTsOption').disabled=$('#morphJavaOption').disabled=$('#morphWatOption').disabled=$('#morphZigOption').disabled=$('#morphKotlinOption').disabled=!typed;
     if(!morphOpen||!active)return;
-    if(!typed&&['javascript','cpp','typescript','java','wat','zig'].includes(morphTarget.value)){
+    if(!typed&&['javascript','cpp','typescript','java','wat','zig','kotlin'].includes(morphTarget.value)){
       morphScheduler.stop();morphCode.textContent='';morphStatus.className='error';
-      morphStatus.textContent=(morphTarget.value==='cpp'?'C++17':morphTarget.value==='typescript'?'TypeScript':morphTarget.value==='java'?'Java':morphTarget.value==='wat'?'WebAssembly WAT':morphTarget.value==='zig'?'Zig 0.14':'JavaScript')+' доступен только в Typed IR8; выбери профиль или язык.';
+      morphStatus.textContent=(morphTarget.value==='cpp'?'C++17':morphTarget.value==='typescript'?'TypeScript':morphTarget.value==='java'?'Java':morphTarget.value==='wat'?'WebAssembly WAT':morphTarget.value==='zig'?'Zig 0.14':morphTarget.value==='kotlin'?'Kotlin/JVM':'JavaScript')+' доступен только в Typed IR8; выбери профиль или язык.';
       return;
     }
     morphScheduler.refresh((typed?'typed:':'')+morphTarget.value,active.text);

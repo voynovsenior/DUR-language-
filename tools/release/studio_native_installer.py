@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 import studio_genesis_preview as p
 
@@ -87,12 +88,41 @@ def windows(work,stage,installed,*,script=NSIS):
     p.require(refusal.returncode==2 and payload_inventory(installed)==expected,"installer overwrote or accepted existing directory")
     return artifact
 
+def verify_dmg(artifact):
+    # The native verifier sometimes races DiskImages service availability
+    # immediately after hdiutil create. Retry ONLY its exact transient message.
+    # An unverified or changed image can never be attached or published.
+    p.require(artifact.is_file() and not artifact.is_symlink(),
+              "native DMG verification requires a regular image")
+    expected=p.sha(artifact)
+    for attempt in range(3):
+        p.require(p.sha(artifact)==expected,"DMG changed before verification")
+        try:
+            verified=p.run(["hdiutil","verify",artifact],timeout=180,capture_output=True)
+        except subprocess.CalledProcessError as err:
+            stderr=err.stderr or b""
+            if isinstance(stderr,str):stderr=stderr.encode("utf-8")
+            stdout=err.stdout or b""
+            if isinstance(stdout,str):stdout=stdout.encode("utf-8")
+            for output in (stdout,stderr):
+                if output:print(output.decode("utf-8",errors="replace"),end="",flush=True)
+            transient=(err.returncode==1 and
+                       b"hdiutil: verify failed - Resource temporarily unavailable" in stderr.splitlines())
+            if not transient or attempt==2:raise
+            print(f"Native hdiutil verify transient resource unavailable; attempt {attempt+1}/3 failed, retrying same image.",flush=True)
+            time.sleep(2**attempt)
+            continue
+        for output in (verified.stdout,verified.stderr):
+            if output:print(output.decode("utf-8",errors="replace") if isinstance(output,bytes) else output,end="",flush=True)
+        p.require(p.sha(artifact)==expected,"DMG changed during verification")
+        return
+
 def mac(work,stage,installed,*,volume="DUR Studio Genesis Preview"):
     artifact=work/"pending.dmg"
     # Preserve the bundle symlinks, flags and resource metadata via native tools.
     p.run(["hdiutil","create","-srcfolder",stage,"-volname",volume,
            "-format","UDZO",artifact],timeout=300)
-    p.run(["hdiutil","verify",artifact],timeout=180)
+    verify_dmg(artifact)
     mount=work/"mounted"
     mount.mkdir()
     p.run(["hdiutil","attach","-readonly","-nobrowse","-mountpoint",mount,artifact],timeout=180)

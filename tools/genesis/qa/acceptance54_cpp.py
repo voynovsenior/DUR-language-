@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Independent strict C++17 Morph qualification, including trap kinds and UBSan."""
 import argparse, hashlib, itertools, json, pathlib, random, subprocess, tempfile
+from expected_js_wrapper_delta import expected_export
 P=pathlib.Path
 MIN=-(1<<63);MAX=(1<<63)-1
 class Trap(Exception): pass
@@ -93,6 +94,7 @@ def native_results(cxx,driver,rows,d,mode):
 def main():
  ap=argparse.ArgumentParser()
  for a in ('candidate','baseline','cxx'):ap.add_argument('--'+a,type=P,required=True)
+ ap.add_argument("--allow-js-realpath-delta",action="store_true")
  p=ap.parse_args();c,b,cxx=(q.resolve() for q in (p.candidate,p.baseline,p.cxx))
  root=P(__file__).resolve().parents[3];src=root/'examples/genesis/typed_javascript_demo.dur';text=src.read_text()
  rng=random.Random(53081);edge=[MIN,MIN+1,-64,-1,0,1,2,63,64,MAX-1,MAX]
@@ -113,8 +115,11 @@ def main():
    assert invoke(c,'typed','ir',f)==old.stdout,f
    report['legacy_exact_wire']+=1
    for lang in ('c','rust','python','go','javascript'):
-    assert invoke(c,'typed','convert',f,'--to',lang)==invoke(b,'typed','convert',f,'--to',lang),(f,lang)
-    report['legacy_exact_exports']+=1
+    previous_bytes=invoke(b,'typed','convert',f,'--to',lang)
+    expected_bytes=expected_export(previous_bytes,lang,p.allow_js_realpath_delta)
+    assert invoke(c,'typed','convert',f,'--to',lang)==expected_bytes,(f,lang)
+    if expected_bytes==previous_bytes:report['legacy_exact_exports']+=1
+    else:report['expected_js_wrapper_delta']=report.get('expected_js_wrapper_delta',0)+1
   for mut in [False,True]:
    d=P(work)/str(int(mut));d.mkdir();f=d/'source.dur';wire=d/'source.durir';cpp=d/'module.cpp';drv=d/'driver.cpp'
    f.write_text(text.replace('return a^b;','return a|b;',1) if mut else text)

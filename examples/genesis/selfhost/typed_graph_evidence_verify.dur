@@ -1,0 +1,14 @@
+module typed_graph_evidence_verify scoped;
+import typed_graph_evidence;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult program=storage_read_with(cap,"program.cib8");
+            if (!bytes_result_ok(program)) { return -2; }
+            BytesResult proof=storage_read_with(cap,"proof.cip8");
+            if (!bytes_result_ok(proof)) { return -3; }
+            return print_text(typed_graph_evidence.verify(bytes_result_or(program,bytes_from_utf8("")),bytes_result_or(proof,bytes_from_utf8(""))));
+        }
+    }
+}

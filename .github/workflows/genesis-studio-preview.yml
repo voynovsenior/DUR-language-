@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase58 native installers and Zig and Trinity preview
+name: DUR Studio Genesis phase59 native installers and Kotlin and Trinity preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase58]
+    branches: [dev/dur-3.0-genesis-phase59]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase58'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase59'
     strategy:
       fail-fast: false
       matrix:

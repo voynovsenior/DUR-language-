@@ -1,0 +1,56 @@
+module file_audit;
+import pinned_read;
+
+// DFA1 canonical file set: count1..8, key length1..64, key bytes,
+// signed LE size0..4096, 32-byte SHA256. Strict ASCII lexical key order.
+pure bool key_before(Bytes a,Bytes b) {
+    int na=bytes_len(a);int nb=bytes_len(b);
+    mut int n=na;if(nb<n) { n=nb; }
+    for(int i in 0..n) {
+        int x=bytes_get(a,i);int y=bytes_get(b,i);
+        if(x<y) { return true; }
+        if(x>y) { return false; }
+    }
+    return na<nb;
+}
+// Returns exact aggregate declared length after validating the entire frame.
+pub pure Result<int,int> validate(Bytes manifest) {
+    int length=bytes_len(manifest);
+    if(length<47 || length>845) { return Result<int,int>::Err(220); }
+    if(!bytes_eq(bytes_slice(manifest,0,4),bytes_from_hex("44464131"))) { return Result<int,int>::Err(220); }
+    int count=bytes_get(manifest,4);
+    if(count<1 || count>8) { return Result<int,int>::Err(220); }
+    mut int at=5;mut int total=0;mut Bytes previous=bytes_from_hex("");
+    for(int i in 0..count) {
+        if(at>=length) { return Result<int,int>::Err(220); }
+        int n=bytes_get(manifest,at);
+        if(n<1 || n>64 || at+1+n+40>length) { return Result<int,int>::Err(220); }
+        Bytes key=bytes_slice(manifest,at+1,at+1+n);
+        if(!bytes_is_utf8(key)) { return Result<int,int>::Err(221); }
+        if(!pinned_read.key_valid(bytes_to_utf8(key))) { return Result<int,int>::Err(221); }
+        if(i>0 && !key_before(previous,key)) { return Result<int,int>::Err(222); }
+        int size=i64_from_le(bytes_slice(manifest,at+1+n,at+9+n));
+        if(size<0 || size>4096) { return Result<int,int>::Err(223); }
+        total=total+size;previous=key;at=at+1+n+40;
+    }
+    if(at!=length) { return Result<int,int>::Err(220); }
+    return Result<int,int>::Ok(total);
+}
+// Pin is caller-provided trusted SHA256 over exact canonical manifest bytes.
+// Verify ALL metadata before any file reads; no partial success result.
+// Returns total verified payload bytes after every listed file matches.
+pub Result<int,int> audit(StorageReadCap authority,Bytes manifest,Bytes trusted_pin) {
+    if(bytes_len(trusted_pin)!=32) { return Result<int,int>::Err(224); }
+    int total=validate(manifest)?;
+    if(!bytes_eq(sha256(manifest),trusted_pin)) { return Result<int,int>::Err(225); }
+    int count=bytes_get(manifest,4);mut int at=5;
+    for(int i in 0..count) {
+        int n=bytes_get(manifest,at);
+        string key=bytes_to_utf8(bytes_slice(manifest,at+1,at+1+n));
+        int size=i64_from_le(bytes_slice(manifest,at+1+n,at+9+n));
+        Bytes pin=bytes_slice(manifest,at+9+n,at+41+n);
+        Bytes data=pinned_read.read(authority,key,size,pin)?;
+        at=at+41+n;
+    }
+    return Result<int,int>::Ok(total);
+}

@@ -1,0 +1,50 @@
+module file_audit_demo scoped;
+import file_audit;
+int report(int code) { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+int success(string label,int total) { return print_text(text_concat(label,int_to_decimal_text(total))); }
+int run_audit(Bytes manifest,string pin_text) {
+    BytesResult decoded=try_bytes_from_hex(pin_text);
+    if(!bytes_result_ok(decoded)) { return report(226); }
+    match(storage_read_cap()) {
+        Option::None => { return report(2); },
+        Option::Some(authority) => {
+            match(file_audit.audit(authority,manifest,bytes_result_or(decoded,bytes_from_hex("")))) {
+                Result::Ok(total) => { return success("AUDITED ",total); },
+                Result::Err(code) => { return report(code); }
+            }
+        }
+    }
+}
+int dispatch(string mode,string manifest_text,int count) {
+    BytesResult decoded=try_bytes_from_hex(manifest_text);
+    if(!bytes_result_ok(decoded)) { return report(226); }
+    Bytes manifest=bytes_result_or(decoded,bytes_from_hex(""));
+    if(text_eq(mode,"validate") && count==2) {
+        match(file_audit.validate(manifest)) {
+            Result::Ok(total) => { return success("DECLARED ",total); },
+            Result::Err(code) => { return report(code); }
+        }
+    }
+    if(!text_eq(mode,"audit") || count!=3) { return report(226); }
+    match(arg_text(2)) {
+        Option::None => { return report(226); },
+        Option::Some(pin) => { return run_audit(manifest,pin); }
+    }
+}
+int main() {
+    match(arg_count()) {
+        Option::None => { return report(226); },
+        Option::Some(count) => {
+            if(count<2) { return report(226); }
+            match(arg_text(0)) {
+                Option::None => { return report(226); },
+                Option::Some(mode) => {
+                    match(arg_text(1)) {
+                        Option::None => { return report(226); },
+                        Option::Some(manifest) => { return dispatch(mode,manifest,count); }
+                    }
+                }
+            }
+        }
+    }
+}

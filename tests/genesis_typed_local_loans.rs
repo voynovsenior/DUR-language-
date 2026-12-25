@@ -43,7 +43,7 @@ fn original_conflict_diagnostics_survive_before_scalar_erasure() {
         assert!(e.contains("DUR-O002"), "{source}: {e}");
     }
     for s in [
-        "int main(){mut int x=1;mut ref int p=mut ref x;ref int q=ref p;return *q;}",
+        "int main(){mut int x=1;mut ref int p=mut ref x;mut ref int q=mut ref p;return *q;}",
         "int main(){int x=1;mut ref int p=mut ref x;return *p;}",
         "int main(){int x=1;ref int p=ref x;*p=42;return x;}",
         "int f(ref int x){return *x;}int main(){int x=1;ref int p=ref x;return f(p);}",

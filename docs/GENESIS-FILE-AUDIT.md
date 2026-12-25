@@ -1,0 +1,11 @@
+# Genesis canonical local file-set audit (DFA1)
+
+`file_audit.validate(Bytes)` accepts exactly `DFA1` ASCII magic, one unsigned count byte 1..8, then count rows: key byte length 1..64, canonical flat portable ASCII key, signed little-endian i64 exact size 0..4096, raw 32-byte SHA-256 digest. Rows must be ordered in strictly increasing unsigned-byte lexical key order; duplicates, invalid keys, trailing bytes, unknown framing and malformed sizes rejected. Wire size 47..845; aggregate size 0..32768. Pure validation returns declared aggregate size, **not verification**.
+
+`file_audit.audit(StorageReadCap, manifest, trusted_pin)` verifies an independently trusted 32-byte SHA-256 digest over exact canonical manifest bytes, then uses Phase73 `pinned_read.read` for every listed file. All manifest metadata is validated before any file read; manifests with correct syntax but wrong trust pin are rejected before reads. Success returns total exact bytes observed and hash-matched during sequential reads only after all listed files match. First failure returns an error, never a partial success or payload. Host and pinned-reader errors propagate; 220 malformed wire, 221 nonportable key, 222 unsorted or duplicate key, 223 size outside bound, 224 malformed manifest pin, 225 manifest pin mismatch, 226 bad CLI/hex input. A syntactically valid but attacker-generated manifest is not trusted without the independent pin.
+
+Demo accepts `validate MANIFEST_HEX` without storage authority or `audit MANIFEST_HEX PIN_HEX` with explicit scoped storage capability. Test creates only synthetic temporary files; independent Python `struct`/hash/grammar oracle checks exact wire, sorting, membership of listed files, pin, size and digest, aggregate size/count, missing/corrupted later file and malformed metadata. Existing host storage semantics remain unchanged and apply separately to each read. This is not a directory enumerator (unlisted files are outside the profile), atomic multi-file snapshot, filesystem lockdown, signed manifest, confidentiality system, update installation, network consensus, or proof that later reads are unchanged. Manifest pin establishes identity relative to caller trust only. SDK bound does not lower host read allocation cap. No writes in DUR audit.
+
+```sh
+python3 tools/genesis/qa/file_audit_oracle.py path/to/dur-next
+```

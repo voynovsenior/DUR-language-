@@ -1,4 +1,4 @@
-//! Bounded direct local scalar loans after original CFG ownership validation.
+//! Bounded direct local scalar loans and explicit shared reborrows after original CFG ownership validation.
 //! No references cross the IR8 scalar ABI; aliases disappear only after
 //! original source type/loan checking. Reads/writes target the exact owner.
 use super::ast::{AssignOp, Expr, Program, ScalarPlace, Stmt, Type};
@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 type R<T> = Result<T, String>;
 const MAX_FN_LOANS: usize = 16;
 const MAX_MODULE_LOANS: usize = 32;
+const MAX_SHARED_REBORROW_DEPTH: usize = 4;
 fn scalar(ty: &Type) -> bool {
     matches!(ty, Type::Int | Type::Bool)
 }
@@ -27,6 +28,7 @@ struct Owner {
 struct Loan {
     owner: String,
     exclusive: bool,
+    depth: usize,
 }
 type Owners = BTreeMap<String, Owner>;
 type Loans = BTreeMap<String, Loan>;
@@ -47,7 +49,7 @@ fn expression(expr: &mut Expr, owners: &Owners, loans: &Loans) -> R<()> {
         Expr::Deref(name, range) => {
             let loan = loans
                 .get(name)
-                .ok_or("Genesis local loan dereference requires admitted direct loan")?;
+                .ok_or("Genesis local loan dereference requires admitted local loan")?;
             *expr = Expr::Name(loan.owner.clone(), *range);
             Ok(())
         }
@@ -145,13 +147,22 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
                     let owner_name=match value {
                         Expr::Borrow(owner,_) if !*exclusive=>owner,
                         Expr::BorrowMut(owner,_) if *exclusive=>owner,
-                        _=>return Err("Genesis local loan requires direct matching ref or mut ref initializer".into()),
+                        _=>return Err("Genesis local loan requires explicit matching ref or mut ref initializer".into()),
                     };
-                    // A borrowed alias is not an owner here. No reborrow or
-                    // reference-producing call is admitted by this profile.
-                    let owner=owners.get(owner_name).ok_or("Genesis local loan requires initialized direct scalar owner, no reborrow")?;
+                    // Shared reborrows preserve the parent's exact owner.
+                    // The original CFG verifier has already checked ancestor
+                    // exclusivity and live-child conflicts before this erasure.
+                    // Never treat a reference-producing call, implicit alias
+                    // copy, or an exclusive reborrow as a supported source.
+                    let (root,depth)=if let Some(parent)=loans.get(owner_name) {
+                        if *exclusive {return Err("Genesis local loan does not support exclusive reborrow".into());}
+                        let depth=parent.depth+1;
+                        if depth>MAX_SHARED_REBORROW_DEPTH {return Err("Genesis shared reborrow depth exceeds 4".into());}
+                        (parent.owner.clone(),depth)
+                    } else {(owner_name.clone(),0)};
+                    let owner=owners.get(&root).ok_or("Genesis local loan requires initialized direct scalar owner")?;
                     if owner.kind!=*kind||(*exclusive&&!owner.mutable){return Err("Genesis local loan owner type or mutability mismatch".into());}
-                    loans.insert(name.clone(),Loan{owner:owner_name.clone(),exclusive:*exclusive});
+                    loans.insert(name.clone(),Loan{owner:root,exclusive:*exclusive,depth});
                 }
                 Stmt::Let{mutable,ty,name,value,..}=>{
                     fresh(name,&owners,&loans)?;

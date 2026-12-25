@@ -76,3 +76,5 @@ Phase71: [safe optional dynamic local index, Kotlin source-only primitive import
 Phase72: [bounded guarded dynamic range, C# source-only primitive import and strict HTTP/1.1 framing](docs/GENESIS-PHASE72-EVIDENCE.md).
 
 Phase73: [bounded direct scalar loans, explicit Swift import and pinned local read](docs/GENESIS-PHASE73-EVIDENCE.md). General lifetime/ABI, dependencies and GPU remain open.
+
+Phase74: [shared scalar reborrows, explicit Zig import and pinned multi-file audit](docs/GENESIS-PHASE74-EVIDENCE.md).

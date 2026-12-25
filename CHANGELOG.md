@@ -4,6 +4,16 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase74 (locally qualified checkpoint)
+
+- Core: explicit shared scalar reborrows validated by original ownership analysis.
+- Morph: bounded Zig source-only import; actual native Debug and ReleaseSafe comparisons.
+- SDK: verified read-only multi-file audit using trusted SHA-256 frame.
+- Studio: Zig source-only import, no automatic execution.
+- Actual checked bitwise/shift machine validation, exact 374 Sentinel and 373 Rust tests; native CLI Clippy provisioning corrected after prior real runner failure.
+
+[Evidence and limitations](docs/GENESIS-PHASE74-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase73 (locally qualified checkpoint)
 
 - Core: direct local shared/exclusive scalar loans, checked before erasure by original ownership analysis.

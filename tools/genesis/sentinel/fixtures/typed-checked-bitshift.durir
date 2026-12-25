@@ -1,0 +1,101 @@
+DURIR 8 i64-bool-checked
+fn andshl 37 45 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitand
+arg 2
+shl
+ret
+end
+fn andshr 133 141 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitand
+arg 2
+shr
+ret
+end
+fn main 590 591 i64
+const 0
+ret
+end
+fn orshl 228 236 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitor
+arg 2
+shl
+ret
+end
+fn orshr 322 330 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitor
+arg 2
+shr
+ret
+end
+fn shland 85 93 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+shl
+arg 2
+bitand
+ret
+end
+fn shlor 275 283 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+shl
+arg 2
+bitor
+ret
+end
+fn shlxor 465 473 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+shl
+arg 2
+bitxor
+ret
+end
+fn shrand 181 189 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+shr
+arg 2
+bitand
+ret
+end
+fn shror 369 377 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+shr
+arg 2
+bitor
+ret
+end
+fn shrxor 561 569 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+shr
+arg 2
+bitxor
+ret
+end
+fn xorshl 417 425 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitxor
+arg 2
+shl
+ret
+end
+fn xorshr 513 521 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitxor
+arg 2
+shr
+ret
+end

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Independent bounded shared reborrow chains with ownership diagnostics and native scalar behavior."""
+import argparse,collections,hashlib,itertools,json,random,tempfile,subprocess,sys
+from pathlib import Path
+import acceptance32 as a
+from acceptance46_registry import snap
+from acceptance53_js_independent import exact_capability_append
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import trinity_ir8 as tr
+MIN=-(1<<63);MAX=(1<<63)-1
+SOURCE="""int chain(int n){mut int x=n;mut ref int p=mut ref x;ref int q=ref p;ref int r=ref q;int saved=*r;*p=*p^7;return saved^x;}
+int shared(int n){ref int p=ref n;ref int q=ref p;return *q^*p^n;}
+bool toggle(bool n){mut bool x=n;mut ref bool p=mut ref x;ref bool q=ref p;bool saved=*q;*p=!*p;return saved==x;}
+int trap(int n){mut int x=n;mut ref int p=mut ref x;ref int q=ref p;int saved=*q;*p=*p+22;return saved^x;}
+int main(){return chain(20);}
+"""
+def oracle(name,args,mut):
+ if name in ('chain','main'):return 11 if mut else 7
+ if name=='shared':return args[0]
+ if name=='toggle':return False
+ if name=='trap':n=args[0];return 'overflow'if n>MAX-22 else n^(n+22)
+ raise AssertionError(name)
+def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
+def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_local_shared_reborrows=False,allow_zig_import_delta=False):
+ counts=collections.Counter();rng=random.Random(70181);pins=[digest(x)for x in(exe,dur,ref)];tr.BOOL_FNS={'toggle'};edges=[MIN,MIN+1,-9007199254740993,-64,-3,-2,-1,0,1,2,3,7,63,64,9007199254740993,MAX-1,MAX]+[rng.randint(MIN,MAX)for _ in range(32)];rows=[(n,(x,))for n in ('chain','shared','trap')for x in edges]+[('toggle',(b,))for b in (True,False)]+[('main',())]
+ with tempfile.TemporaryDirectory()as td:
+  root=Path(td)
+  def call(b,*args,reject=False):
+   p=subprocess.run([b,'typed',*args],cwd=root,capture_output=True,timeout=60)
+   if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   return p.stderr if reject else p.stdout
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_local_shared_reborrows_delta=not reference_supports_local_shared_reborrows,allow_zig_import_delta=allow_zig_import_delta)
+  assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  old=root/'old.dur';old.write_text('int main(){mut int x=40;x+=2;return x;}')
+  for args in (('ir',old),('run',old),*(('convert',old,'--to',x)for x in json.loads(call(ref,'capabilities'))['export'])):assert call(exe,*args)==call(ref,*args);counts['prior_scalar_exact']+=1
+  for mut in (False,True):
+   wd=root/str(mut);wd.mkdir();source=wd/'source.dur';source.write_text(SOURCE.replace('*p^7','*p^11')if mut else SOURCE);before=snap(wd);no=wd/'absent.durir';
+   if reference_supports_local_shared_reborrows:prior_wire=call(ref,'ir',source);assert snap(wd)==before
+   else:call(ref,'ir',source,'--out',no,reject=True);assert snap(wd)==before;counts['prior_reborrows_refused']+=1
+   wire=wd/'source.durir';wire.write_bytes(call(exe,'ir',source))
+   if reference_supports_local_shared_reborrows:assert wire.read_bytes()==prior_wire;counts['prior_reborrows_wire_exact']+=1
+   assert call(dur,'ir',source)==wire.read_bytes()and call(exe,'ir',wire)==wire.read_bytes();recovered=wd/'recover.dur';recovered.write_bytes(call(exe,'recover',wire));assert a.structural(call(exe,'ir',recovered))==a.structural(wire.read_bytes())
+   wants=[oracle(n,p,mut)for n,p in rows];changed=sum(oracle(n,p,False)!=w for(n,p),w in zip(rows,wants));assert bool(changed)==mut
+   def check(label,obs,coarse=False):
+    exp=['arithmetic_trap'if type(v)is str else v for v in wants]if coarse else wants;assert len(obs)==len(exp)and all(a.same(x,y)for x,y in zip(obs,exp)),(label,[(x,y)for x,y in zip(obs,exp)if not a.same(x,y)][:6]);counts[('mutant_'if mut else 'original_')+label]+=len(exp)
+    if mut:counts['expected_changes']+=changed
+   for b,f in ((exe,source),(exe,wire),(exe,recovered),(dur,wire)):check('vm',[a.value(a.vm(b,f,a.Case(n,p,w)))for (n,p),w in zip(rows,wants)])
+   if not skip_native:
+    cases=[tr.Case(n,p,w)for(n,p),w in zip(rows,wants)]
+    for target in ('c','rust','go','python'):check('native_'+target,tr.native_results(exe,wire,cases,target,cc,rustc,go),True)
+  bad=['int main(){mut int x=1;mut ref int p=mut ref x;ref int q=ref p;*p=2;return *q;}','int main(){mut int x=1;mut ref int p=mut ref x;ref int q=ref p;int y=x;return *q+y;}','int main(){mut int x=1;mut ref int p=mut ref x;ref int q=ref p;ref int r=ref q;*p=2;return *r;}','int main(){mut int x=1;mut ref int p=mut ref x;mut ref int q=mut ref p;*q=2;return x;}','int main(){mut int x=1;ref int p=ref x;ref int q=ref p;*q=2;return x;}','int main(){mut int x=1;ref int p=ref x;ref int q=ref p;ref int r=ref q;ref int s=ref r;ref int t=ref s;ref int u=ref t;return *u;}','int main(){mut int x=1;mut ref int p=mut ref x;ref int q=ref *p;return *q;}']
+  for i,s in enumerate(bad):
+   f=root/f'bad{i}.dur';f.write_text(s);before=snap(root)
+   for b in (exe,dur):
+    err=call(b,'ir',f,'--out',root/'no.durir',reject=True);assert snap(root)==before;counts['unsupported_no_write']+=1
+    if i in (0,1,2):assert b'DUR-O002' in err,err;counts['original_ownership_conflict_diagnostic']+=1
+ assert [digest(x)for x in(exe,dur,ref)]==pins
+ return dict(candidate_sha256=pins[0],dur_sha256=pins[1],reference_sha256=pins[2],counts=dict(counts),proof=False,unexpected=0)
+if __name__=='__main__':
+ p=argparse.ArgumentParser()
+ for n in ('dur','genesis','reference','rustc','go','report'):p.add_argument('--'+n,type=Path,required=True)
+ p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-zig-import-delta',action='store_true');p.add_argument('--reference-supports-local-shared-reborrows',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.reference_supports_local_shared_reborrows,u.allow_zig_import_delta),indent=2)+'\n')

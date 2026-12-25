@@ -661,16 +661,20 @@ Six parallel agents worked on typed Option/Result local wrappers, actual pinned 
 
 ## Phase70 — pinned Go source import, scoped machine checks and lexical blocks
 
-Six parallel agents worked on typed lexical blocks, source-only multi-file Go import, native DUR signed varint, actual checked-neg L5 validation, independent native QA and Studio. A cloud reset interrupted qualification; root reconstructed exact source from GitHub and durable patches and is rerunning actual gates, including Go artifact reproducibility correction. [Evidence, recovery and limits](docs/GENESIS-PHASE70-EVIDENCE.md). No blanket certificate, arbitrary project import or Stable claim.
+Six parallel agents worked on typed lexical blocks, source-only multi-file Go import, native DUR signed varint, actual checked-neg L5 validation, independent native QA and Studio. A cloud reset interrupted qualification; root reconstructed exact source from GitHub and durable patches, reran actual gates and published [04bcbe9](https://github.com/voynovsenior/DUR-language-/commit/04bcbe94526de833a54e629b2dcf32bd19ab07ca), including Go artifact reproducibility correction. [Evidence, recovery and limits](docs/GENESIS-PHASE70-EVIDENCE.md). No blanket certificate, arbitrary project import or Stable claim.
 
 ## Phase71 — safe array_get, Kotlin source-only import, HMAC-SHA256 and conditional L5
 
-Six parallel agents worked on typed safe dynamic index, native Kotlin import, actual DUR HMAC-SHA256, independently decoded conditional machine shapes, independent native QA and Studio; root integrates and verifies. [Evidence, discovered grammar issue and limits](docs/GENESIS-PHASE71-EVIDENCE.md). No arbitrary Kotlin import, general memory safety proof or Stable.
+Six parallel agents worked on typed safe dynamic index, native Kotlin import, actual DUR HMAC-SHA256, independently decoded conditional machine shapes, independent native QA and Studio; root verified and published [ea4b1d7](https://github.com/voynovsenior/DUR-language-/commit/ea4b1d778dcd0d825700cd36390124a70b85c546). [Evidence, discovered grammar issue and limits](docs/GENESIS-PHASE71-EVIDENCE.md). No arbitrary Kotlin import, general memory safety proof or Stable.
 
 ## Phase72 — guarded range, C# source-only import and HTTP framing
 
-Six parallel agents worked on guard-proved finite dynamic range, native C# source import, native DUR bounded HTTP frame parser, machine validation, independent native QA/benchmarking and Studio. [Evidence, benchmark and limits](docs/GENESIS-PHASE72-EVIDENCE.md). No arbitrary C# migration or network server claim.
+Six parallel agents worked on guard-proved finite dynamic range, native C# source import, native DUR bounded HTTP frame parser, machine validation, independent native QA/benchmarking and Studio. Published [46d711e9](https://github.com/voynovsenior/DUR-language-/commit/46d711e9c7dbc875ba6e50a45a3214edeea403a8); both Mac ARM64 and Windows x64 actual Studio native installers passed CI, no signature claim. [Evidence, benchmark and limits](docs/GENESIS-PHASE72-EVIDENCE.md). No arbitrary C# migration or network server claim.
 
 ## Phase73 — local scalar loans, Swift source-only import and pinned reads
 
-Six parallel agents worked on original-ownership-checked scalar loan lowering, native Swift source import, native pinned local storage read, independently decoded machine validation, independent QA and Studio. Root integrates exact evidence and platform CI. [Evidence, limitations and regressions](docs/GENESIS-PHASE73-EVIDENCE.md). No general reference ABI, arbitrary Swift or complete security claim.
+Six parallel agents worked on original-ownership-checked scalar loan lowering, native Swift source import, native pinned local storage read, independently decoded machine validation, independent QA and Studio. Root verified and published [c57f2363](https://github.com/voynovsenior/DUR-language-/commit/c57f23635823b739fa3251df2e9780d34baf672d); native CI separate. [Evidence, limitations and regressions](docs/GENESIS-PHASE73-EVIDENCE.md). No general reference ABI, arbitrary Swift or complete security claim.
+
+## Phase74 — shared scalar reborrows, Zig source-only import and file-set audit
+
+Six parallel agents worked on original-ownership-checked scalar shared reborrow, actual native Zig import, native DFA1 pinned file-set audit, independent machine validation, independent native QA and Studio. Root integrates exact evidence. [Evidence and limitations](docs/GENESIS-PHASE74-EVIDENCE.md). No general reference ABI, arbitrary Zig, atomic snapshot or Stable claim.

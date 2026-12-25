@@ -1,13 +1,13 @@
 name: DUR Genesis native CLI installer preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase73]
+    branches: [dev/dur-3.0-genesis-phase74]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase73'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase74'
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +45,7 @@ jobs:
       - name: Pinned Rust and exact source
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
           test "$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')" = "$EXPECTED_RUST_HOST"
           test "$(rustc -vV | sed -n 's/^release: //p' | tr -d '\r')" = "$RUSTUP_TOOLCHAIN"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -57,8 +57,8 @@ jobs:
       - name: Native guarded-range/checked-array and strict compiler lint
         run: |
           set -euo pipefail
-          cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get
-          cargo clippy --locked --offline --target "$EXPECTED_RUST_HOST" --bin dur-genesis --bin dur --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get -- -D warnings
+          cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_typed_shared_reborrows --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get
+          cargo clippy --locked --offline --target "$EXPECTED_RUST_HOST" --bin dur-genesis --bin dur --test genesis_typed_shared_reborrows --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get -- -D warnings
       - name: Installer rejection tests
         run: |
           python -B -m unittest discover -s tools/release -p 'test_*installer.py'

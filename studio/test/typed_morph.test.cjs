@@ -207,14 +207,15 @@ test('provisioned WABT1.0.39 converts emitted WAT externally; Node executes real
   assert.equal(e.dur_fn_add(41n,1n),42n);assert.equal(e.dur_last_trap(),0);
 });
 
-test('actual Zig typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+test('actual Zig typed preview matches exact CLI; generated export refused by source-only import, metadata unavailable',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-zig-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:zig',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','zig'],{encoding:'utf8'}));
   assert.match(actual.stdout,/typed Zig export/);assert.match(actual.stdout,/pub const DurError/);assert.match(actual.stdout,/pub fn dur_fn_main\(\)/);assert.match(actual.stdout,/@compileError/);
   const refused=await core.morphPreview(genesis,'typed:zig','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  assert.throws(()=>core.importChoice('source','zig'));assert.throws(()=>core.importChoice('metadata','zig'));
+  assert.equal(core.importChoice('source','zig').extension,'zig');assert.throws(()=>core.importChoice('metadata','zig'));
+  const generatedRefusal=await core.importTyped(genesis,'source','zig',Buffer.from(actual.stdout));assert.equal(generatedRefusal.ok,false);assert.equal(generatedRefusal.stdout,'');
 });
 test('provisioned Zig 0.14.1 compiles actual preview and executes typed wrappers with checked traps',{skip:!genesis||!process.env.DUR_ZIG_PATH},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-zig-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

@@ -1,0 +1,13 @@
+int andshl(int a,int b,int c){return (a&b)<<c;}
+int shland(int a,int b,int c){return (a<<b)&c;}
+int andshr(int a,int b,int c){return (a&b)>>c;}
+int shrand(int a,int b,int c){return (a>>b)&c;}
+int orshl(int a,int b,int c){return (a|b)<<c;}
+int shlor(int a,int b,int c){return (a<<b)|c;}
+int orshr(int a,int b,int c){return (a|b)>>c;}
+int shror(int a,int b,int c){return (a>>b)|c;}
+int xorshl(int a,int b,int c){return (a^b)<<c;}
+int shlxor(int a,int b,int c){return (a<<b)^c;}
+int xorshr(int a,int b,int c){return (a^b)>>c;}
+int shrxor(int a,int b,int c){return (a>>b)^c;}
+int main(){return 0;}

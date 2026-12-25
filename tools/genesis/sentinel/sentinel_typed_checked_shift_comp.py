@@ -68,8 +68,8 @@ def parse_module(ir,selected,target):return parse(ir,selected,target)[0]
 
 def sx(x,n):return x-(1<<n) if (x>>(n-1))&1 else x
 
-def decode(actual,target):
-    sizes={len(v)*4 for v in ARM_CODES.values()} if target==ARM else {len(v) for v in X64_CODES.values()}
+def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
+    sizes={len(v)*4 for v in arm_codes.values()} if target==ARM else {len(v) for v in x64_codes.values()}
     require(target in PROFILES and type(actual) is bytes and len(actual) in sizes,"invalid machine extent")
     ins={}
     if target==ARM:
@@ -78,6 +78,11 @@ def decode(actual,target):
             if rd!=31 and w&0xffe0fc00 in (0xab000000,0xeb000000):
                 require(rd==8 and rn in (0,8) and rm in (1,2),"invalid ADD/SUB operands")
                 op=("add" if w&0xffe0fc00==0xab000000 else "sub",rd,rn,rm)
+            elif w==0xaa0003e8:
+                op=("move",8,0)
+            elif w&0xffe0fc00 in (0x8a000000,0xaa000000,0xca000000):
+                require(rd in (8,9) and rn in (0,8) and rm in (1,2),"invalid logical operands")
+                op=({0x8a000000:"bitand",0xaa000000:"bitor",0xca000000:"bitxor"}[w&0xffe0fc00],rd,rn,rm)
             elif w&0xffc0001f==0xf100001f:
                 imm=(w>>10)&0xfff;require(imm in (63,64) and rn in (1,2),"invalid count comparison")
                 op=("countcmp",rn,imm)
@@ -85,7 +90,7 @@ def decode(actual,target):
                 require(rd in (8,9,10) and rn in (0,8,9) and rm in (1,2),"invalid shift operands")
                 op=("shl" if w&0xffe0fc00==0x9ac02000 else "shr",rd,rn,rm)
             elif w&0xffe0fc1f==0xeb00001f:
-                require(rn in (9,10) and rm in (0,8),"invalid reverse-shift compare operands")
+                require(rn in (9,10) and rm in (0,8,9),"invalid reverse-shift compare operands")
                 op=("compare",rn,rm)
             elif w&0xff000010==0x54000000:
                 cc=w&15;require(cc in (0,1,3,6,7,8,9,2),"unsupported branch condition")
@@ -111,10 +116,12 @@ def decode(actual,target):
                 require(pc+2<=len(actual),"truncated x86 branch");op=("branch",actual[pc],pc+2+sx(actual[pc+1],8));pc+=2
             elif raw[:2] in (b"\x48\x01",b"\x48\x29") and len(raw)==3 and raw[2] in (0xf7,0xd6,0xd7):
                 rd=raw[2]&7;op=("add" if raw[1]==1 else "sub",rd,rd,(raw[2]>>3)&7);pc+=3
+            elif len(raw)==3 and raw[0]==0x48 and raw[1] in (0x21,0x09,0x31) and raw[2] in (0xf7,0xd6,0xd7):
+                rd=raw[2]&7;op=({0x21:"bitand",0x09:"bitor",0x31:"bitxor"}[raw[1]],rd,rd,(raw[2]>>3)&7);pc+=3
             elif actual[pc:pc+2] in (b"\x48\x89",b"\x49\x89"):
                 require(len(raw)==3,"truncated move/store")
                 mod=raw[2]>>6;rs=(raw[2]>>3)&7;rd=(raw[2]&7)+(8 if raw[0]==0x49 else 0)
-                require(rs in (0,1,2,6,7) and rd in (0,1,6,7,8),"unsupported move operands")
+                require(rs in (0,1,2,6,7) and rd in (0,1,2,6,7,8),"unsupported move operands")
                 if mod==3:op=("move",rd,rs)
                 else:
                     require(mod==0 and raw[0]==0x48 and rd in (0,6),"unsupported store addressing")
@@ -125,9 +132,10 @@ def decode(actual,target):
             elif actual[pc:pc+2] in (b"\x48\xd3",b"\x49\xd3"):
                 require(len(raw)==3,"truncated shift");mod,group=raw[2]>>6,(raw[2]>>3)&7
                 rd=(raw[2]&7)+(8 if raw[0]==0x49 else 0)
-                require(mod==3 and group in (4,7) and rd in (0,6,7,8),"invalid x64 shift operands")
+                require(mod==3 and group in (4,7) and rd in (0,2,6,7,8),"invalid x64 shift operands")
                 op=("shl" if group==4 else "shr",rd,rd,1);pc+=3
-            elif raw==b"\x49\x39\xf8":op=("compare",8,7);pc+=3
+            elif raw in (b"\x49\x39\xf8",b"\x48\x39\xfe"):
+                op=("compare",8 if raw[0]==0x49 else 6,7);pc+=3
             elif actual[pc:pc+5]==b"\xb8\x01\0\0\0":op=("status",1);pc+=5
             elif actual[pc:pc+2]==b"\x31\xc0":op=("status",0);pc+=2
             elif actual[pc]==0xc3:op=("ret",);pc+=1
@@ -138,15 +146,15 @@ def decode(actual,target):
         if op[0]=="branch":require(nxt in ins and op[-1] in ins and op[-1]>pc,"invalid or backward branch target")
     return ins,initial
 
-def machine_paths(actual,target):
-    ins,initial=decode(actual,target);visited=set();paths=set()
+def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
+    ins,initial=decode(actual,target,arm_codes,x64_codes);visited=set();paths=set()
     def walk(pc,regs,flag,guards,arith,status,stores,active):
         require(pc in ins and pc not in active and len(active)<len(ins),"invalid symbolic CFG")
         visited.add(pc);active=active+(pc,);nxt,op=ins[pc];kind=op[0];new=dict(regs)
         def reg(n):
             require(n in regs and type(regs[n]) is tuple,"uninitialized symbolic register");return regs[n]
         def scalar(v):
-            require(v!=P and v[0] in ("arg","add","sub","shl","shr"),"not a scalar expression");return v
+            require(v!=P and v[0] in ("arg","add","sub","shl","shr","bitand","bitor","bitxor"),"not a scalar expression");return v
         if kind=="move":
             new[op[1]]=reg(op[2]);walk(nxt,new,flag,guards,arith,status,stores,active)
         elif kind=="move32":
@@ -167,6 +175,12 @@ def machine_paths(actual,target):
             lhs,rhs=reg(op[1]),reg(op[2])
             require(lhs[0]=="roundtrip" and lhs[1][1]==rhs,"reverse-shift overflow compare does not match original input")
             walk(nxt,regs,("shift-overflow",lhs[1]),guards,arith,status,stores,active)
+        elif kind in ("bitand","bitor","bitxor"):
+            _,rd,rn,rm=op;new[rd]=(kind,scalar(reg(rn)),scalar(reg(rm)))
+            # Pure total logical operation: constrain its resulting expression but do
+            # not require its execution on an invalid-count no-result/no-store path.
+            # Discard flags conservatively; later branches need a fresh checked predicate.
+            walk(nxt,new,None,guards,arith,status,stores,active)
         elif kind in ("add","sub"):
             _,rd,rn,rm=op;expr=(kind,scalar(reg(rn)),scalar(reg(rm)));new[rd]=expr
             walk(nxt,new,("arith-overflow",expr),guards,arith+(expr,),status,stores,active)
@@ -192,7 +206,7 @@ def machine_paths(actual,target):
             require(reg(op[2])==P,"result store does not use original ABI output pointer")
             walk(nxt,regs,flag,guards,arith,status,stores+(scalar(reg(op[1])),),active)
         elif kind=="ret":
-            require(status in (0,1),"missing return status");p=(guards,arith,status,stores)
+            require(status in (0,1) and regs.get(0)=="status:"+str(status),"missing or overwritten return status");p=(guards,arith,status,stores)
             require(p not in paths,"duplicate machine path");paths.add(p)
         else:raise sentinel.Unknown("unsupported symbolic operation")
     walk(0,initial,None,(),(),None,(),());require(visited==set(ins),"unaccounted machine instructions")
@@ -203,7 +217,8 @@ def expected_paths(kind,kinds_table=KINDS):
     def evaluate(op,l,r,guards,arith):
         if op in ("shl","shr"):
             pred=("invalid",r);paths.add((guards+((pred,True),),arith,1,()));guards+=((pred,False),)
-        expr=(op,l,r);arith+=(expr,)
+        expr=(op,l,r)
+        if op not in ("bitand","bitor","bitxor"):arith+=(expr,)
         if op in ("shl","add","sub"):
             pred=("overflow",expr);paths.add((guards+((pred,True),),arith,1,()));guards+=((pred,False),)
         return expr,guards,arith
@@ -220,7 +235,7 @@ def check(ir,obj,name,target,kinds_table=KINDS,arm_codes=ARM_CODES,x64_codes=X64
         report.update(ir_sha256=hashlib.sha256(ir).hexdigest(),object_sha256=hashlib.sha256(obj).hexdigest())
         if target==ARM:actual,offset=macho.selected_bytes(obj,entries,name);size=arm.verify(actual,code)
         else:actual,offset=elf.function_bytes(obj,entries,name);size=elf.verify(actual,code)
-        paths=machine_paths(actual,target);require(paths==expected_paths(kind,kinds_table),"decoded machine/source ordered shift paths differ")
+        paths=machine_paths(actual,target,arm_codes,x64_codes);require(paths==expected_paths(kind,kinds_table),"decoded machine/source ordered shift paths differ")
         report.update(status="VERIFIED_LEAF",proof_kind="checked-"+kind,source_span=span,object_offset=offset,checked_bytes=size,
                       symbolic_path_count=len(paths),failure_path_count=len(paths)-1,success_path_count=1,
                       trap_status=1,trap_store_count=0,original_abi_pointer_provenance=True)

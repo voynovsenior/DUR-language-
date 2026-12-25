@@ -224,3 +224,5 @@ Phase73: [checked direct local scalar loans, restricted Swift source import and 
 Phase74: [checked shared scalar reborrows, bounded Zig source import and read-only pinned file-set audit](docs/GENESIS-PHASE74-EVIDENCE.md).
 
 Phase75: [checked scoped scalar loans, bounded C++17 source import and independently pinned dependency intent](docs/GENESIS-PHASE75-EVIDENCE.md), no active dependency replacement.
+
+Phase76: [terminal branch-local scalar loans, WAT source import and pinned new-project dependency activation](docs/GENESIS-PHASE76-EVIDENCE.md). All 13 requested bounded source routes are now present; arbitrary project translation is not claimed.

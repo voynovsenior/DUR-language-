@@ -1,0 +1,53 @@
+name: Genesis native ARM64 typed ABI and bounded zero-overhead
+on:
+  push:
+    branches: [dev/dur-3.0-genesis-phase76]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase76'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require actual native AArch64 GNU host and pinned Rust
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = aarch64
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+          test "$(rustc -vV | sed -n 's/^host: //p')" = aarch64-unknown-linux-gnu
+          test "$(cc -dumpmachine)" = aarch64-linux-gnu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Provision actual LLVM 19
+        run: |
+          set -euo pipefail
+          if [ ! -x /usr/lib/llvm-19/bin/llc ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends llvm-19
+          fi
+          /usr/lib/llvm-19/bin/llc --version | sed -n '1,2p'
+          sha256sum /usr/lib/llvm-19/bin/llc
+      - name: Build native compiler and run native typed-program ABI gates
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          cargo build --locked --offline --bin dur-genesis --bin dur
+          python3 tools/genesis/llvm/native_object_acceptance.py --genesis target/debug/dur-genesis --dur target/debug/dur --llc /usr/lib/llvm-19/bin/llc --native-target arm64-linux --report "$RUNNER_TEMP/arm64-object.json"
+          python3 tools/genesis/bench/scoped_loan_zero_overhead.py --dur target/debug/dur-genesis --llc /usr/lib/llvm-19/bin/llc --native-target arm64-linux --report "$RUNNER_TEMP/arm64-loan-equivalence.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: genesis-arm64-native-typed-evidence
+          path: |
+            ${{ runner.temp }}/arm64-object.json
+            ${{ runner.temp }}/arm64-loan-equivalence.json
+          if-no-files-found: error

@@ -1,0 +1,523 @@
+name: Genesis phase76 terminal branch loans, WAT source import, dependency activation and L5
+on:
+  push:
+    branches: [dev/dur-3.0-genesis-phase76]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase76'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 30
+          persist-credentials: false
+      - name: Pin compiler and reference
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 52324ec9dd204bfe10a131981770106ccd4ec453
+          rustc -vV
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path runtime/host/Cargo.toml
+          mkdir -p "$RUNNER_TEMP/genesis-reference"
+          git archive HEAD^ | tar -xf - -C "$RUNNER_TEMP/genesis-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-reference/Cargo.toml" --bin dur-genesis --bin dur-next --bin dur
+          git merge-base --is-ancestor c89d581a2357edc5e39604350eadd037f21a60d8 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-scoped-reference"
+          git archive c89d581a2357edc5e39604350eadd037f21a60d8 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-scoped-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-scoped-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor c57f23635823b739fa3251df2e9780d34baf672d HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-reborrow-reference"
+          git archive c57f23635823b739fa3251df2e9780d34baf672d | tar -xf - -C "$RUNNER_TEMP/genesis-pre-reborrow-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-reborrow-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor 46d711e9c7dbc875ba6e50a45a3214edeea403a8 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-loan-reference"
+          git archive 46d711e9c7dbc875ba6e50a45a3214edeea403a8 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-loan-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-loan-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor ea4b1d778dcd0d825700cd36390124a70b85c546 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-range-reference"
+          git archive ea4b1d778dcd0d825700cd36390124a70b85c546 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-range-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-range-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor 04bcbe94526de833a54e629b2dcf32bd19ab07ca HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-array-reference"
+          git archive 04bcbe94526de833a54e629b2dcf32bd19ab07ca | tar -xf - -C "$RUNNER_TEMP/genesis-pre-array-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-array-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor e370482312460184617b3d4b9ae08d1dbb491c53 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-js-reference"
+          git archive e370482312460184617b3d4b9ae08d1dbb491c53 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-js-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-js-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor 8ec0c0e63cce73456264e48d2be1db921b23b4f0 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-import-reference"
+          git archive 8ec0c0e63cce73456264e48d2be1db921b23b4f0 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-import-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-import-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor 63f8921c584ad1b7f6b3ce676da1fc282024d154 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-java-reference"
+          git archive 63f8921c584ad1b7f6b3ce676da1fc282024d154 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-java-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-java-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor 9e872b56e3ce039c163e50dda0fa029791900da5 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-swift-reference"
+          git archive 9e872b56e3ce039c163e50dda0fa029791900da5 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-swift-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-swift-reference/Cargo.toml" --bin dur-genesis
+          git merge-base --is-ancestor 1bd6959384e96e28772f2aef0d2232ff8865fa31 HEAD
+          git merge-base --is-ancestor f4be85fda8af1b7664a28880a47eec09ab9eba93 HEAD
+          git merge-base --is-ancestor e3cdb599a7385654710d561d84b3d8c10b8933f6 HEAD
+          git merge-base --is-ancestor cbff3ceba59992cceced2b818bc79adae68d0fd7 HEAD
+          git merge-base --is-ancestor 8d1f8b68bb63ac3f33b1d6036ba3a0fe165934a2 HEAD
+          git merge-base --is-ancestor 21bda8a0ea377105dadc6d002a9c8d5d9b4be6cc HEAD
+          git merge-base --is-ancestor 103fd0755f658a6b0f829d95345358c98bdbd873 HEAD
+          mkdir -p "$RUNNER_TEMP/genesis-pre-lexical-reference"
+          git archive 103fd0755f658a6b0f829d95345358c98bdbd873 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-lexical-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-lexical-reference/Cargo.toml" --bin dur-genesis
+          mkdir -p "$RUNNER_TEMP/genesis-pre-sums-reference"
+          git archive 21bda8a0ea377105dadc6d002a9c8d5d9b4be6cc | tar -xf - -C "$RUNNER_TEMP/genesis-pre-sums-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-sums-reference/Cargo.toml" --bin dur-genesis
+          mkdir -p "$RUNNER_TEMP/genesis-pre-comptime-reference"
+          git archive 8d1f8b68bb63ac3f33b1d6036ba3a0fe165934a2 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-comptime-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-comptime-reference/Cargo.toml" --bin dur-genesis
+          mkdir -p "$RUNNER_TEMP/genesis-pre-trinity-reference"
+          git archive cbff3ceba59992cceced2b818bc79adae68d0fd7 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-trinity-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-trinity-reference/Cargo.toml" --bin dur-genesis
+          mkdir -p "$RUNNER_TEMP/genesis-pre-verify-reference"
+          git archive e3cdb599a7385654710d561d84b3d8c10b8933f6 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-verify-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-verify-reference/Cargo.toml" --bin dur-genesis
+          mkdir -p "$RUNNER_TEMP/genesis-pre-project-reference"
+          git archive f4be85fda8af1b7664a28880a47eec09ab9eba93 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-project-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-project-reference/Cargo.toml" --bin dur-genesis
+          mkdir -p "$RUNNER_TEMP/genesis-pre-ts-reference"
+          git archive 1bd6959384e96e28772f2aef0d2232ff8865fa31 | tar -xf - -C "$RUNNER_TEMP/genesis-pre-ts-reference"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/genesis-pre-ts-reference/Cargo.toml" --bin dur-genesis
+      - name: Build and verify Genesis
+        run: |
+          cargo test --locked --offline --test 'genesis_*'
+          cargo test --locked --offline --lib genesis_project::tests
+          cargo test --locked --offline --lib native_project_trinity_tests
+          cargo test --locked --offline --lib slot_budget_tests
+          cargo test --locked --offline --bin dur-genesis genesis_object::tests
+          cargo test --locked --offline --bin dur genesis_object::tests
+          cargo clippy --locked --offline --all-targets -- -D warnings
+          cargo build --locked --offline --bin dur-genesis --bin dur --bin dur-next
+      - name: Pinned actual Go SDK and native export gate
+        run: |
+          set -euo pipefail
+          curl --fail --location --http1.1 --retry 4 --retry-all-errors -o "$RUNNER_TEMP/genesis-go.tar.gz" https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+          echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  $RUNNER_TEMP/genesis-go.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/genesis-go"
+          tar -xf "$RUNNER_TEMP/genesis-go.tar.gz" -C "$RUNNER_TEMP/genesis-go"
+          test "$("$RUNNER_TEMP/genesis-go/go/bin/go" version)" = "go version go1.27.5 linux/amd64"
+          DUR_GO_PATH="$RUNNER_TEMP/genesis-go/go/bin/go" cargo test --locked --offline --test genesis_morph_go -- --ignored
+          DUR_GO_PATH="$RUNNER_TEMP/genesis-go/go/bin/go" cargo test --locked --offline --test genesis_typed_morph -- --ignored
+          node --version
+          DUR_NODE_PATH="$(command -v node)" cargo test --locked --offline --test genesis_typed_morph_js -- --ignored
+          g++ --version
+          CXX="$(command -v g++)" cargo test --locked --offline --test genesis_typed_morph_cpp -- --ignored
+          curl --fail --location --http1.1 --retry 4 --retry-all-errors -o "$RUNNER_TEMP/typescript-5.9.3.tgz" https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz
+          echo "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3  $RUNNER_TEMP/typescript-5.9.3.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/genesis-tsc"
+          tar -xzf "$RUNNER_TEMP/typescript-5.9.3.tgz" -C "$RUNNER_TEMP/genesis-tsc"
+          "$RUNNER_TEMP/genesis-tsc/package/bin/tsc" --version
+          DUR_TSC_PATH="$RUNNER_TEMP/genesis-tsc/package/bin/tsc" DUR_NODE_PATH="$(command -v node)" cargo test --locked --offline --test genesis_typed_morph_ts -- --ignored
+          JAVA_BIN="${JAVA_HOME_21_X64:+$JAVA_HOME_21_X64/bin/java}"
+          if [ -z "$JAVA_BIN" ]; then JAVA_BIN="$(command -v java)"; fi
+          "$JAVA_BIN" -m jdk.compiler/com.sun.tools.javac.Main -version 2>&1 | grep -E '^javac 21(\.|$)'
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$JAVA_BIN")")")"
+          DUR_JAVA_PATH="$JAVA_BIN" cargo test --locked --offline --test genesis_typed_morph_java -- --ignored
+          curl --fail --location --http1.1 --retry 4 --retry-all-errors -o "$RUNNER_TEMP/kotlin-compiler-2.2.21.zip" https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip
+          echo "a623871f1cd9c938946948b70ef9170879f0758043885bbd30c32f024e511714  $RUNNER_TEMP/kotlin-compiler-2.2.21.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/genesis-kotlin"
+          unzip -q "$RUNNER_TEMP/kotlin-compiler-2.2.21.zip" -d "$RUNNER_TEMP/genesis-kotlin"
+          KOTLINC="$RUNNER_TEMP/genesis-kotlin/kotlinc/bin/kotlinc"
+          chmod +x "$KOTLINC"
+          "$KOTLINC" -version 2>&1 | grep -F 'kotlinc-jvm 2.2.21'
+          DUR_JAVA_PATH="$JAVA_BIN" DUR_KOTLINC_PATH="$KOTLINC" cargo test --locked --offline --test genesis_typed_morph_kotlin -- --ignored
+          curl --fail --location --http1.1 --retry 4 --retry-all-errors -o "$RUNNER_TEMP/dotnet-sdk-10.0.405-linux-x64.tar.gz" https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz
+          echo "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5  $RUNNER_TEMP/dotnet-sdk-10.0.405-linux-x64.tar.gz" | sha512sum -c -
+          echo "503f51433c556f1e9c7dacfd2f30d0c77fa4a4d0d9fb0d80859255a15f7fd56f  $RUNNER_TEMP/dotnet-sdk-10.0.405-linux-x64.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/genesis-dotnet"
+          tar -xzf "$RUNNER_TEMP/dotnet-sdk-10.0.405-linux-x64.tar.gz" -C "$RUNNER_TEMP/genesis-dotnet"
+          test "$("$RUNNER_TEMP/genesis-dotnet/dotnet" --version)" = 10.0.405
+          curl --fail --location --http1.1 --retry 4 --retry-all-errors -o "$RUNNER_TEMP/swift-6.2.3-RELEASE-debian12.tar.gz" https://download.swift.org/swift-6.2.3-release/debian12/swift-6.2.3-RELEASE/swift-6.2.3-RELEASE-debian12.tar.gz
+          echo "d47b7416f68e75b3b8ed538c939dc6e5a9e9a8de2d605389661d2ef31e75b772  $RUNNER_TEMP/swift-6.2.3-RELEASE-debian12.tar.gz" | sha256sum -c -
+          python3 tools/genesis/qa/extract_swift_623.py "$RUNNER_TEMP/swift-6.2.3-RELEASE-debian12.tar.gz" "$RUNNER_TEMP/genesis-swift"
+          SWIFTC="$RUNNER_TEMP/genesis-swift/swift-6.2.3-RELEASE-debian12/usr/bin/swiftc"
+          "$SWIFTC" --version | grep -F 'Swift version 6.2.3'
+          curl --fail --location --http1.1 --retry 4 --retry-all-errors -o "$RUNNER_TEMP/wabt-1.0.39.tgz" https://registry.npmjs.org/wabt/-/wabt-1.0.39.tgz
+          echo "a10d4f4b15b91de8ab2ccb4700ef12185736f0bc96ee809e53ab17f7ea743fd2  $RUNNER_TEMP/wabt-1.0.39.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/genesis-wabt"
+          tar -xzf "$RUNNER_TEMP/wabt-1.0.39.tgz" -C "$RUNNER_TEMP/genesis-wabt"
+          DUR_WAT2WASM_PATH="$RUNNER_TEMP/genesis-wabt/package/bin/wat2wasm" DUR_NODE_PATH="$(command -v node)" cargo test --locked --offline --test genesis_typed_morph_wat -- --ignored
+          curl --fail --location --http1.1 --retry 4 --retry-all-errors -o "$RUNNER_TEMP/zig-0.14.1.tar.xz" https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz
+          echo "24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c  $RUNNER_TEMP/zig-0.14.1.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/genesis-zig" "$RUNNER_TEMP/zig-cache"
+          tar -xJf "$RUNNER_TEMP/zig-0.14.1.tar.xz" -C "$RUNNER_TEMP/genesis-zig"
+          test "$("$RUNNER_TEMP/genesis-zig/zig-x86_64-linux-0.14.1/zig" version)" = 0.14.1
+          DUR_ZIG_PATH="$RUNNER_TEMP/genesis-zig/zig-x86_64-linux-0.14.1/zig" cargo test --locked --offline --test genesis_typed_morph_zig -- --ignored
+          cargo test --locked --offline --bin dur-genesis genesis_trinity::tests
+          TRINITY_NODE="$(readlink -f "$(command -v node)")"
+          TRINITY_NODE_SHA256="$(sha256sum "$TRINITY_NODE" | cut -d' ' -f1)"
+          DUR_TRINITY_TEST_NODE="$TRINITY_NODE" DUR_TRINITY_TEST_NODE_SHA256="$TRINITY_NODE_SHA256" cargo test --locked --offline --bin dur-genesis genesis_trinity::tests::actual_node_mutation_control -- --ignored
+          DUR_GO_PATH="$RUNNER_TEMP/genesis-go/go/bin/go" cargo test --locked --offline --test genesis_typed_import_go -- --ignored
+          DUR_GO_PATH="$RUNNER_TEMP/genesis-go/go/bin/go" cargo test --locked --offline --test genesis_typed_import_go_joins -- --ignored
+          DUR_GO_PATH="$RUNNER_TEMP/genesis-go/go/bin/go" cargo test --locked --offline --test genesis_typed_import_go_ranges -- --ignored
+          cargo test --locked --offline --test genesis_typed_import_c -- --ignored
+          cargo test --locked --offline --test genesis_typed_import_c_mutation -- --ignored
+          cargo test --locked --offline --test genesis_typed_import_c_joins -- --ignored
+          cargo test --locked --offline --test genesis_typed_import_python -- --ignored
+          cargo test --locked --offline --test genesis_typed_import_python_mutation -- --ignored
+          cargo test --locked --offline --test genesis_typed_import_python_joins -- --ignored
+          cargo test --locked --offline --test genesis_typed_import_python_ranges -- --ignored
+      - name: Native source import differential and Studio API
+        run: |
+          set -euo pipefail
+          python3 tools/genesis/qa/acceptance20.py target/debug/dur-genesis --mutable-root-supported --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance21.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --dur target/debug/dur --boolean-checker tools/genesis/sentinel/verify_typed_boolean_equivalence.py
+          python3 tools/genesis/qa/acceptance22.py --candidate-supports-js-import --candidate-supports-java-import --candidate-supports-ts-import --candidate-supports-kotlin-import --candidate-supports-csharp-import --candidate-supports-swift-import --candidate-supports-zig-import --candidate-supports-cpp-import --candidate-supports-wat-import --reference-supports-cpp-import --reference-supports-zig-import --reference-supports-swift-import --reference-supports-csharp-import --reference-supports-kotlin-import --reference-supports-js-import --reference-supports-java-import --reference-supports-ts-import --candidate-supports-mutable-rust --reference-supports-mutable-rust --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance22_extra.py target/debug/dur-genesis
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance22.py
+          python3 tools/genesis/qa/acceptance23_rust.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance23.py
+          python3 tools/genesis/qa/acceptance24.py --candidate-supports-js-import --candidate-supports-java-import --candidate-supports-ts-import --candidate-supports-kotlin-import --candidate-supports-csharp-import --candidate-supports-swift-import --candidate-supports-zig-import --candidate-supports-cpp-import --candidate-supports-wat-import --reference-supports-cpp-import --reference-supports-zig-import --reference-supports-swift-import --reference-supports-csharp-import --reference-supports-kotlin-import --reference-supports-js-import --reference-supports-java-import --reference-supports-ts-import --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance24_go.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance24.py
+          python3 tools/genesis/qa/acceptance25.py --reference-supports-features --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance25.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance25.py
+          python3 tools/genesis/qa/acceptance25_python_exports.py --dur target/debug/dur-genesis --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance25-python-exports.json"
+          python3 tools/genesis/qa/acceptance26.py --reference-supports-mixed-go --candidate-supports-static-go --reference-supports-static-go --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance26.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance26.py
+          python3 tools/genesis/qa/acceptance27.py --candidate-supports-mutable-rust --reference-supports-mutable-rust --reference-supports-signed-and-dpm3 --candidate-supports-static-rust --reference-supports-static-rust --candidate-supports-static-c --reference-supports-static-c --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance27.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance27.py
+          python3 tools/genesis/qa/acceptance27_l4.py --dur target/debug/dur-genesis --report "$RUNNER_TEMP/acceptance27-l4.json"
+          python3 tools/genesis/qa/acceptance28.py --reference-supports-flat-and-static-go --candidate-supports-nested-tuples --reference-supports-nested-tuples --candidate-supports-known-go-locals --reference-supports-known-go-locals --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance28.json"
+          python3 tools/genesis/qa/acceptance28_rust.py --reference-supports-static-rust --candidate-supports-known-rust-locals --reference-supports-known-rust-locals --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance28-rust.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance28.py
+          python3 tools/genesis/qa/acceptance29.py --reference-supports-nested --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance29.json"
+          python3 tools/genesis/qa/acceptance29_locals.py --candidate-supports-mutable-go --reference-supports-mutable-go --reference-supports-mutable-rust --candidate-supports-mutable-rust --reference-supports-known-locals --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance29-locals.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance29.py
+          python3 tools/genesis/qa/acceptance30.py --reference-supports-records --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance30.json"
+          python3 tools/genesis/qa/acceptance30_c.py --reference-supports-known-c --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance30-c.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance30.py
+          python3 tools/genesis/qa/acceptance31.py --reference-supports-arrays --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance31.json"
+          python3 tools/genesis/qa/acceptance31_python.py --reference-supports-known-python --candidate-supports-mutable-python --reference-supports-mutable-python --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance31-python.json"
+          python3 tools/genesis/qa/acceptance31_project.py --reference-supports-pinned --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance31-project.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance31.py
+          python3 tools/genesis/qa/acceptance32.py --candidate-supports-loans --reference-supports-loans --reference-supports-linear --candidate-supports-join --reference-supports-join --candidate-supports-lexical --reference-supports-lexical --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance32.json"
+          python3 tools/genesis/qa/acceptance32_python.py --reference-supports-tuples --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance32-python.json"
+          python3 tools/genesis/qa/acceptance32_package.py --reference-supports-package --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance32-package.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance32.py
+          python3 tools/genesis/qa/acceptance33.py --candidate-supports-sequential-joins --reference-supports-sequential-joins --reference-supports-joins --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance33.json"
+          python3 tools/genesis/qa/acceptance33_rust.py --reference-supports-arrays --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance33-rust.json"
+          python3 tools/genesis/qa/acceptance33_chain.py --reference-supports-chain --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance33-chain.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance33.py
+          python3 tools/genesis/qa/acceptance34.py --reference-supports-range --allow-sequential-range-joins --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance34.json"
+          python3 tools/genesis/qa/acceptance34_rust.py --reference-supports-mutable-rust --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance34-rust.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance34.py
+          python3 tools/genesis/qa/acceptance35.py --reference-supports-phase38 --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance35.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance35.py
+          python3 tools/genesis/qa/acceptance36.py --reference-supports-enums --candidate-supports-payload --reference-supports-payload --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance36.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance36.py
+          python3 tools/genesis/qa/acceptance36_rust.py --reference-supports-rust-conditional --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance36-rust.json"
+          python3 tools/genesis/rust_join_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)"
+          python3 tools/genesis/qa/acceptance37.py --reference-supports-payload --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance37.json"
+          python3 tools/genesis/qa/acceptance37_go.py --reference-supports-go-conditional --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance37-go.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance37.py
+          python3 tools/genesis/go_join_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance38.py --reference-supports-dynamic-payload --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance38.json"
+          python3 tools/genesis/qa/acceptance38_python.py --reference-supports-mutable-python --candidate-supports-python-joins --reference-supports-python-joins --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance38-python.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance38.py
+          python3 tools/genesis/python_mutation_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/sorted_int_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/return_static.dur "$RUNNER_TEMP/return-static"
+          python3 tools/genesis/qa/return_static_oracle.py "$RUNNER_TEMP/return-static"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/return_ir_checks.dur "$RUNNER_TEMP/return-ir-checks"
+          test "$("$RUNNER_TEMP/return-ir-checks")" = 0
+          python3 tools/genesis/qa/acceptance39.py --reference-supports-mutable-c --candidate-supports-c-joins --reference-supports-c-joins --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance39.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance39.py
+          python3 tools/genesis/c_mutation_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/integer_math_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/return_emit.dur "$RUNNER_TEMP/return-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/return_inspect_wire.dur "$RUNNER_TEMP/return-inspect"
+          python3 tools/genesis/qa/return_bytecode_oracle.py "$RUNNER_TEMP/return-emit" "$RUNNER_TEMP/return-inspect"
+          python3 tools/genesis/qa/acceptance40.py --reference-supports-python-joins --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance40.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance40.py
+          python3 tools/genesis/python_join_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/vector_wire_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/binding_static.dur "$RUNNER_TEMP/binding-static"
+          python3 tools/genesis/qa/binding_static_oracle.py "$RUNNER_TEMP/binding-static"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/binding_ir_checks.dur "$RUNNER_TEMP/binding-ir-checks"
+          test "$("$RUNNER_TEMP/binding-ir-checks")" = 0
+          python3 tools/genesis/qa/acceptance41_c.py --reference-supports-c-joins --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance41-c.json"
+          python3 tools/genesis/qa/acceptance41_slots.py --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance41-slots.json"
+          python3 -m unittest discover -s tools/genesis/qa -p test_acceptance41_slots.py
+          python3 tools/genesis/c_join_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/sorted_table_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_return_static.dur "$RUNNER_TEMP/typed-return"
+          python3 tools/genesis/qa/typed_return_oracle.py "$RUNNER_TEMP/typed-return"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_return_checks.dur "$RUNNER_TEMP/typed-return-checks"
+          test "$("$RUNNER_TEMP/typed-return-checks")" = 0
+          python3 tools/genesis/qa/acceptance42_dpm_slots.py --reference-supports-slots --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance42-dpm-slots.json"
+          python3 tools/genesis/qa/acceptance42_python.py --reference-supports-python-ranges --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance42-python.json"
+          python3 tools/genesis/python_range_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/fixed_milli_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_binding_static.dur "$RUNNER_TEMP/typed-binding"
+          python3 tools/genesis/qa/typed_binding_oracle.py "$RUNNER_TEMP/typed-binding"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_binding_checks.dur "$RUNNER_TEMP/typed-binding-checks"
+          test "$("$RUNNER_TEMP/typed-binding-checks")" = 0
+          python3 tools/genesis/qa/acceptance43_go.py --reference-supports-go-ranges --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance43-go.json"
+          python3 tools/genesis/go_range_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/integrity_sdk_oracle.py target/debug/dur-next
+          python3 tools/genesis/c_range_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance44_c.py --reference-supports-c-ranges --reference-supports-c-mixed --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance44-c.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/record_chain_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_branch_static.dur "$RUNNER_TEMP/typed-branch"
+          python3 tools/genesis/qa/typed_branch_oracle.py "$RUNNER_TEMP/typed-branch"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_branch_checks.dur "$RUNNER_TEMP/typed-branch-checks"
+          test "$("$RUNNER_TEMP/typed-branch-checks")" = 0
+          python3 tools/genesis/qa/acceptance48_range_join.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance45_rangejoin.py --reference-supports-mixed-ranges --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance45-rangejoin.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/signed_manifest_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_branch_emit.dur "$RUNNER_TEMP/typed-branch-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_branch_inspect_wire.dur "$RUNNER_TEMP/typed-branch-inspect"
+          python3 tools/genesis/qa/typed_branch_wire_oracle.py "$RUNNER_TEMP/typed-branch-emit" "$RUNNER_TEMP/typed-branch-inspect"
+          python3 tools/genesis/rust_range_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance47_rust.py --reference-supports-rust-ranges --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance47-rust.json"
+          python3 tools/genesis/qa/acceptance46_registry.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance46-registry.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/merkle_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_branch_run_wire.dur "$RUNNER_TEMP/typed-branch-run"
+          python3 tools/genesis/qa/typed_branch_vm_oracle.py "$RUNNER_TEMP/typed-branch-run"
+          python3 tools/genesis/python_range_join_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance48_python_mixed.py --reference-supports-python-mixed --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance48-python-mixed.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/merkle_wire_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_branch_trace_wire.dur "$RUNNER_TEMP/typed-branch-trace"
+          python3 tools/genesis/qa/typed_branch_trace_oracle.py "$RUNNER_TEMP/typed-branch-trace" "$RUNNER_TEMP/typed-branch-run"
+          python3 tools/genesis/go_range_join_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance49_go_mixed.py --reference-supports-go-mixed --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance49-go-mixed.json"
+          python3 tools/genesis/qa/acceptance50_registry_restore.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance50-restore.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/signed_transition_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_unary_emit.dur "$RUNNER_TEMP/typed-unary-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_unary_run_wire.dur "$RUNNER_TEMP/typed-unary-run"
+          python3 tools/genesis/qa/typed_unary_oracle.py "$RUNNER_TEMP/typed-unary-emit" "$RUNNER_TEMP/typed-unary-run"
+          python3 tools/genesis/c_range_join_acceptance.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance51_c_mixed.py --reference-supports-c-mixed --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --report "$RUNNER_TEMP/acceptance51-c-mixed.json"
+          python3 tools/genesis/qa/acceptance52_registry_inventory.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance52-inventory.json"
+          python3 tools/genesis/qa/acceptance52_registry_aggregate.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --report "$RUNNER_TEMP/acceptance52-aggregate.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/quantized_matvec_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_entry_emit.dur "$RUNNER_TEMP/typed-entry-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_entry_run_wire.dur "$RUNNER_TEMP/typed-entry-run"
+          python3 tools/genesis/qa/typed_entry_oracle.py "$RUNNER_TEMP/typed-entry-emit" "$RUNNER_TEMP/typed-entry-run"
+          python3 tools/genesis/qa/acceptance53_javascript.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)"
+          python3 tools/genesis/qa/acceptance53_js_independent.py --reference-supports-js --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --report "$RUNNER_TEMP/acceptance53-js.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/quantized_bias_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_call_emit.dur "$RUNNER_TEMP/typed-call-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_call_run_wire.dur "$RUNNER_TEMP/typed-call-run"
+          python3 tools/genesis/qa/typed_call_oracle.py "$RUNNER_TEMP/typed-call-emit" "$RUNNER_TEMP/typed-call-run"
+          python3 tools/genesis/qa/acceptance54_cpp.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --cxx "$(command -v g++)"
+          python3 tools/genesis/qa/acceptance54_cpp_independent.py --reference-supports-cpp --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --cxx "$(command -v g++)" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --report "$RUNNER_TEMP/acceptance54-cpp.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/quantized_two_layer_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_compose_emit.dur "$RUNNER_TEMP/typed-compose-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_compose_run_wire.dur "$RUNNER_TEMP/typed-compose-run"
+          python3 tools/genesis/qa/typed_compose_oracle.py "$RUNNER_TEMP/typed-compose-emit" "$RUNNER_TEMP/typed-compose-run"
+          python3 tools/genesis/qa/acceptance55_typescript.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --tsc "$RUNNER_TEMP/genesis-tsc/package/bin/tsc"
+          python3 tools/genesis/qa/acceptance55_ts_independent.py --reference-supports-ts --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --tsc "$RUNNER_TEMP/genesis-tsc/package/bin/tsc" --archive "$RUNNER_TEMP/typescript-5.9.3.tgz" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --report "$RUNNER_TEMP/acceptance55-ts.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/quantized_model_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_graph_emit.dur "$RUNNER_TEMP/typed-graph-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_graph_run_wire.dur "$RUNNER_TEMP/typed-graph-run"
+          python3 tools/genesis/qa/typed_graph_oracle.py "$RUNNER_TEMP/typed-graph-emit" "$RUNNER_TEMP/typed-graph-run"
+          JAVA_BIN="${JAVA_HOME_21_X64:+$JAVA_HOME_21_X64/bin/java}"
+          if [ -z "$JAVA_BIN" ]; then JAVA_BIN="$(command -v java)"; fi
+          "$JAVA_BIN" -m jdk.compiler/com.sun.tools.javac.Main -version 2>&1 | grep -E '^javac 21(\.|$)'
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$JAVA_BIN")")")"
+          python3 tools/genesis/qa/acceptance56_java.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --java "$JAVA_BIN" --host-java21
+          python3 tools/genesis/qa/acceptance56_java_independent.py --reference-supports-java --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --java "$JAVA_BIN" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --host-java21 --report "$RUNNER_TEMP/acceptance56-java.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/test_trinity_vectors.py --compiler target/debug/dur-genesis --node "$(command -v node)" --report "$RUNNER_TEMP/trinity-vectors.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/quantized_batch_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_graph_meter_wire.dur "$RUNNER_TEMP/typed-graph-meter"
+          python3 tools/genesis/qa/typed_graph_meter_oracle.py "$RUNNER_TEMP/typed-graph-meter" "$RUNNER_TEMP/typed-graph-run"
+          python3 tools/genesis/qa/acceptance57_wat.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --wat2wasm "$RUNNER_TEMP/genesis-wabt/package/bin/wat2wasm"
+          python3 tools/genesis/qa/acceptance57_wat_independent.py --reference-supports-wat --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --wat2wasm "$RUNNER_TEMP/genesis-wabt/package/bin/wat2wasm" --validate "$RUNNER_TEMP/genesis-wabt/package/bin/wasm-validate" --archive "$RUNNER_TEMP/wabt-1.0.39.tgz" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --report "$RUNNER_TEMP/acceptance57-wat.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/acceptance57_trinity_native.py --dur target/debug/dur --genesis target/debug/dur-genesis --node "$(command -v node)" --report "$RUNNER_TEMP/acceptance57-trinity-native.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/autodiff_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_graph_trace_wire.dur "$RUNNER_TEMP/typed-graph-trace"
+          python3 tools/genesis/qa/typed_graph_trace_oracle.py "$RUNNER_TEMP/typed-graph-trace" "$RUNNER_TEMP/typed-graph-meter"
+          python3 tools/genesis/qa/acceptance58_zig.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --zig "$RUNNER_TEMP/genesis-zig/zig-x86_64-linux-0.14.1/zig" --cache "$RUNNER_TEMP/zig-cache"
+          python3 tools/genesis/qa/acceptance58_zig_independent.py --reference-supports-zig --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --zig "$RUNNER_TEMP/genesis-zig/zig-x86_64-linux-0.14.1/zig" --archive "$RUNNER_TEMP/zig-0.14.1.tar.xz" --cache "$RUNNER_TEMP/zig-cache" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --report "$RUNNER_TEMP/acceptance58-zig-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/autodiff_multi_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_graph_resources_wire.dur "$RUNNER_TEMP/typed-graph-resources"
+          python3 tools/genesis/qa/typed_graph_resources_oracle.py "$RUNNER_TEMP/typed-graph-resources" "$RUNNER_TEMP/typed-graph-trace"
+          python3 tools/genesis/qa/acceptance59_kotlin.py --host-java21 --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --java "$JAVA_BIN" --kotlinc "$RUNNER_TEMP/genesis-kotlin/kotlinc/bin/kotlinc"
+          python3 tools/genesis/qa/acceptance59_kotlin_independent.py --reference-supports-kotlin --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --java "$JAVA_BIN" --kotlinc "$RUNNER_TEMP/genesis-kotlin/kotlinc/bin/kotlinc" --archive "$RUNNER_TEMP/kotlin-compiler-2.2.21.zip" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --host-java21 --report "$RUNNER_TEMP/acceptance59-kotlin-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/acceptance59_js_realpath.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-js-reference/target/debug/dur-genesis" --node "$(command -v node)"
+          python3 tools/genesis/qa/acceptance59_js_realpath_independent.py --candidate target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-js-reference/target/debug/dur-genesis" --node "$(command -v node)" --report "$RUNNER_TEMP/acceptance59-js-realpath.json"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/polynomial_loss_oracle.py target/debug/dur-next
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_graph_evidence_emit.dur "$RUNNER_TEMP/typed-graph-evidence-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_graph_evidence_verify.dur "$RUNNER_TEMP/typed-graph-evidence-verify"
+          python3 tools/genesis/qa/typed_graph_evidence_oracle.py "$RUNNER_TEMP/typed-graph-evidence-emit" "$RUNNER_TEMP/typed-graph-evidence-verify"
+          python3 tools/genesis/qa/acceptance60_csharp.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --dotnet "$RUNNER_TEMP/genesis-dotnet/dotnet"
+          python3 tools/genesis/qa/acceptance60_csharp_independent.py --reference-supports-csharp --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --dotnet "$RUNNER_TEMP/genesis-dotnet/dotnet" --archive "$RUNNER_TEMP/dotnet-sdk-10.0.405-linux-x64.tar.gz" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --report "$RUNNER_TEMP/acceptance60-csharp-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_two_parameter_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/ring_queue_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/acceptance61_js_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-import-reference/target/debug/dur-genesis" --node "$(command -v node)" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance61_js_import_independent.py --reference-supports-js-import --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --report "$RUNNER_TEMP/acceptance61-js-import-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_marker_bound_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-import-reference/target/debug/dur-genesis"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/utf8_json_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/acceptance62_java_import.py --host-java21 --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-java-reference/target/debug/dur-genesis" --java "$JAVA_BIN" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance62_java_import_independent.py --reference-supports-java-import --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --java "$JAVA_BIN" --report "$RUNNER_TEMP/acceptance62-java-import-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_static_trait_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-java-reference/target/debug/dur-genesis"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/tagged_record_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/acceptance63_swift.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-swift-reference/target/debug/dur-genesis" --swiftc "$RUNNER_TEMP/genesis-swift/swift-6.2.3-RELEASE-debian12/usr/bin/swiftc"
+          python3 tools/genesis/qa/acceptance63_swift_independent.py --reference-supports-swift --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --swiftc "$RUNNER_TEMP/genesis-swift/swift-6.2.3-RELEASE-debian12/usr/bin/swiftc" --archive "$RUNNER_TEMP/swift-6.2.3-RELEASE-debian12.tar.gz" --examples-dir "$RUNNER_TEMP/genesis-reference/examples/genesis" --report "$RUNNER_TEMP/acceptance63-swift-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_two_static_methods_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-swift-reference/target/debug/dur-genesis"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/tagged_json_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/acceptance64_ts_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-ts-reference/target/debug/dur-genesis" --node "$(command -v node)" --tsc "$RUNNER_TEMP/genesis-tsc/package/bin/tsc" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance64_ts_import_independent.py --reference-supports-ts-import --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --tsc "$RUNNER_TEMP/genesis-tsc/package/bin/tsc" --archive "$RUNNER_TEMP/typescript-5.9.3.tgz" --report "$RUNNER_TEMP/acceptance64-ts-import-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_parallel_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-ts-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/dpm_format_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --formatter "$RUNNER_TEMP/genesis-reference/target/debug/dur-next"
+          python3 tools/genesis/qa/typed_flow_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance65_flow_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --reference-supports-flow --report "$RUNNER_TEMP/acceptance65-flow-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/dpm_cache_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance65_project_morph.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-project-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --cargo "$(rustup which cargo)"
+          python3 tools/genesis/qa/acceptance65_project_morph_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --reference-supports-project-morph --report "$RUNNER_TEMP/acceptance65-project-morph-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_async_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance66_async_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --reference-supports-async-source --report "$RUNNER_TEMP/acceptance66-async-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/dpm_audit_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance66_verify_morph.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-verify-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --cargo "$(rustup which cargo)"
+          python3 tools/genesis/qa/acceptance66_project_verify_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --reference-supports-project-verify --report "$RUNNER_TEMP/acceptance66-project-verify-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_match_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-trinity-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance67_match_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --reference-supports-scalar-match --report "$RUNNER_TEMP/acceptance67-match-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/dpm_deps_plan_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance67_native_project_trinity.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-trinity-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --rustc "$(rustup which rustc)"
+          python3 tools/genesis/qa/acceptance67_project_trinity_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --cc /usr/bin/cc --rustc "$(rustup which rustc)" --reference-supports-project-trinity --report "$RUNNER_TEMP/acceptance67-project-trinity-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_comptime_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-comptime-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance68_comptime_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --reference-supports-comptime --report "$RUNNER_TEMP/acceptance68-comptime-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/base64_oracle.py target/debug/dur-next
+          mkdir -p "$RUNNER_TEMP/genesis-go-project-cache"
+          python3 tools/genesis/qa/acceptance68_go_project_morph.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-comptime-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --go "$RUNNER_TEMP/genesis-go/go/bin/go" --gocache "$RUNNER_TEMP/genesis-go-project-cache" --allow-go-project-trinity
+          python3 tools/genesis/qa/acceptance68_project_go_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --reference-supports-project-go --reference-supports-go-trinity --report "$RUNNER_TEMP/acceptance68-project-go-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_standard_sums_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-sums-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance69_sums_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --reference-supports-local-sums --report "$RUNNER_TEMP/acceptance69-sums-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/utc_calendar_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/acceptance69_go_project_trinity.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-sums-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance67_project_trinity_independent.py --go-only --go-compiler "$RUNNER_TEMP/genesis-go/go/bin/go" --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --cc /usr/bin/cc --rustc "$(rustup which rustc)" --reference-supports-project-trinity --report "$RUNNER_TEMP/acceptance69-go-trinity-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_scope_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-lexical-reference/target/debug/dur-genesis" --allow-scoped-loans
+          python3 tools/genesis/qa/acceptance70_lexical_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --reference-supports-lexical-blocks --report "$RUNNER_TEMP/acceptance70-lexical-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/signed_varint_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/acceptance70_go_project_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-lexical-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --go "$RUNNER_TEMP/genesis-go/go/bin/go" --rustc "$(rustup which rustc)" --gocache "$RUNNER_TEMP/genesis-go-project-cache"
+          python3 tools/genesis/qa/acceptance70_project_go_import_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --reference-supports-project-source-import --report "$RUNNER_TEMP/acceptance70-project-go-import-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_array_get_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-array-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance71_array_get_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-array-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --allow-kotlin-import-delta --report "$RUNNER_TEMP/acceptance71-array-get-independent.json" --allow-guarded-dynamic-range-delta --allow-csharp-import-delta --allow-local-scalar-loans-delta --allow-swift-import-delta --allow-local-shared-reborrows-delta --allow-zig-import-delta --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/hmac_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/acceptance71_kotlin_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-array-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --java "$JAVA_BIN" --kotlinc "$RUNNER_TEMP/genesis-kotlin/kotlinc/bin/kotlinc" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --host-java21
+          python3 tools/genesis/qa/acceptance71_kotlin_import_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-array-reference/target/debug/dur-genesis" --java "$JAVA_BIN" --kotlinc "$RUNNER_TEMP/genesis-kotlin/kotlinc/bin/kotlinc" --archive "$RUNNER_TEMP/kotlin-compiler-2.2.21.zip" --allow-checked-array-get-delta --host-java21 --report "$RUNNER_TEMP/acceptance71-kotlin-independent.json" --allow-guarded-dynamic-range-delta --allow-csharp-import-delta --allow-local-scalar-loans-delta --allow-swift-import-delta --allow-local-shared-reborrows-delta --allow-zig-import-delta --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/typed_guarded_range_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-range-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance72_guarded_range_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-range-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --allow-csharp-import-delta --report "$RUNNER_TEMP/acceptance72-guarded-range.json" --allow-local-scalar-loans-delta --allow-swift-import-delta --allow-local-shared-reborrows-delta --allow-zig-import-delta --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/acceptance72_csharp_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-range-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --dotnet "$RUNNER_TEMP/genesis-dotnet/dotnet" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance72_csharp_import_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-range-reference/target/debug/dur-genesis" --dotnet "$RUNNER_TEMP/genesis-dotnet/dotnet" --archive "$RUNNER_TEMP/dotnet-sdk-10.0.405-linux-x64.tar.gz" --allow-guarded-dynamic-range-delta --report "$RUNNER_TEMP/acceptance72-csharp-independent.json" --allow-local-scalar-loans-delta --allow-swift-import-delta --allow-local-shared-reborrows-delta --allow-zig-import-delta --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/http_frame_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/typed_local_loans_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-loan-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance73_loans_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-loan-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --allow-swift-import-delta --report "$RUNNER_TEMP/acceptance73-loans.json" --allow-local-shared-reborrows-delta --allow-zig-import-delta --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/acceptance73_swift_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-loan-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --swiftc "$RUNNER_TEMP/genesis-swift/swift-6.2.3-RELEASE-debian12/usr/bin/swiftc" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance73_swift_import_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-loan-reference/target/debug/dur-genesis" --swiftc "$RUNNER_TEMP/genesis-swift/swift-6.2.3-RELEASE-debian12/usr/bin/swiftc" --archive "$RUNNER_TEMP/swift-6.2.3-RELEASE-debian12.tar.gz" --allow-local-scalar-loans-delta --report "$RUNNER_TEMP/acceptance73-swift-independent.json" --allow-local-shared-reborrows-delta --allow-zig-import-delta --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/pinned_read_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/typed_shared_reborrows_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-reborrow-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance74_reborrow_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-reborrow-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --allow-zig-import-delta --report "$RUNNER_TEMP/acceptance74-reborrow.json" --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/acceptance74_zig_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-reborrow-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --zig "$RUNNER_TEMP/genesis-zig/zig-x86_64-linux-0.14.1/zig" --cache "$RUNNER_TEMP/zig-cache" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance74_zig_import_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-reborrow-reference/target/debug/dur-genesis" --zig "$RUNNER_TEMP/genesis-zig/zig-x86_64-linux-0.14.1/zig" --archive "$RUNNER_TEMP/zig-0.14.1.tar.xz" --allow-local-shared-reborrows-delta --report "$RUNNER_TEMP/acceptance74-zig-independent.json" --allow-scoped-scalar-loans-delta --allow-cpp-import-delta --allow-project-dependency-intent-delta --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/file_audit_oracle.py target/debug/dur-next
+          python3 tools/genesis/qa/typed_scoped_loans_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-pre-scoped-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance75_scoped_loans_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-scoped-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --allow-cpp-import-delta --allow-project-dependency-intent-delta --report "$RUNNER_TEMP/acceptance75-scoped.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/acceptance75_cpp_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-pre-scoped-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --cxx "$(command -v g++)" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance75_cpp_import_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-scoped-reference/target/debug/dur-genesis" --cxx "$(command -v g++)" --allow-scoped-scalar-loans-delta --allow-project-dependency-intent-delta --report "$RUNNER_TEMP/acceptance75-cpp-independent.json" --allow-terminal-branch-loans-delta --allow-wat-import-delta --allow-project-dependency-activation-delta
+          python3 tools/genesis/qa/dpm_deps_edit_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-scoped-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/dpm_deps_edit_authority_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-pre-scoped-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance75_dpm_edit_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --require-overlap-refusal --report "$RUNNER_TEMP/acceptance75-dpm-independent.json" --reference-supports-edit
+          python3 tools/genesis/qa/typed_branch_loans_oracle.py target/debug/dur-genesis "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance76_terminal_branch_loans_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --allow-wat-import-delta --allow-project-dependency-activation-delta --report "$RUNNER_TEMP/acceptance76-terminal-loans.json"
+          python3 tools/genesis/qa/acceptance76_wat_import.py --candidate target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --dur-cli target/debug/dur --node "$(command -v node)" --wat2wasm "$RUNNER_TEMP/genesis-wabt/package/bin/wat2wasm" --rustc "$(rustup which rustc)" --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          python3 tools/genesis/qa/acceptance76_wat_import_independent.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --node "$(command -v node)" --wat2wasm "$RUNNER_TEMP/genesis-wabt/package/bin/wat2wasm" --validate "$RUNNER_TEMP/genesis-wabt/package/bin/wasm-validate" --archive "$RUNNER_TEMP/wabt-1.0.39.tgz" --allow-terminal-branch-loans-delta --allow-project-dependency-activation-delta --report "$RUNNER_TEMP/acceptance76-wat-independent.json"
+          python3 tools/genesis/qa/dpm_deps_activate_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/dpm_deps_activate_authority_oracle.py --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance75_dpm_edit_independent.py --activate --dur target/debug/dur --genesis target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --reference-supports-edit --report "$RUNNER_TEMP/acceptance76-dpm-activation-independent.json"
+          python3 -m unittest discover -s tools/release -p 'test_*installer.py'
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_binding_emit.dur "$RUNNER_TEMP/typed-binding-emit"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/typed_binding_inspect_wire.dur "$RUNNER_TEMP/typed-binding-inspect"
+          python3 tools/genesis/qa/typed_binding_bytecode_oracle.py "$RUNNER_TEMP/typed-binding-emit" "$RUNNER_TEMP/typed-binding-inspect"
+          python3 tools/genesis_payload_native.py target/debug/dur-genesis --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/return_pipeline.dur "$RUNNER_TEMP/return-pipeline"
+          python3 tools/genesis/qa/return_pipeline_oracle.py "$RUNNER_TEMP/return-pipeline"
+          python3 tools/genesis_enum_native.py target/debug/dur-genesis --go "$RUNNER_TEMP/genesis-go/go/bin/go"
+          CARGO_NET_OFFLINE=true target/debug/dur-next build examples/genesis/selfhost/return_parser.dur "$RUNNER_TEMP/return-parser"
+          python3 tools/genesis/qa/return_parser_oracle.py "$RUNNER_TEMP/return-parser"
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/tensor_oracle.py target/debug/dur-next --boundary-sweep
+          CARGO_NET_OFFLINE=true python3 tools/genesis/qa/selfhost_lexer_oracle.py target/debug/dur-next --boundary-sweep
+          python3 tools/genesis/qa/acceptance19.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --legacy target/debug/dur-next --oldlegacy "$RUNNER_TEMP/genesis-reference/target/debug/dur-next"
+          python3 tools/genesis/qa/acceptance18.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --dur target/debug/dur
+          GENESIS_PROJECT_DUR="$PWD/target/debug/dur-genesis" python3 -m unittest discover -s tools/genesis -p test_project_suite_independent.py
+          python3 tools/genesis/qa/acceptance17.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance16.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis"
+          python3 tools/genesis/qa/acceptance15.py target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --resolver tools/genesis/dpm_resolve.py
+          python3 -m unittest discover -s tools/genesis -p 'test_dpm_resolve.py'
+          python3 -m unittest discover -s tools/workspace -p 'test_resolve.py'
+          DUR_COMPILER_PATH="$PWD/target/debug/dur" DUR_GENESIS_PATH="$PWD/target/debug/dur-genesis" node --test studio/test/*.test.cjs
+          GENESIS_SENTINEL_DUR="$PWD/target/debug/dur-genesis" python3 -m unittest discover -s tools/genesis/sentinel -p 'test_*.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir6.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_python_source.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir7.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_short_circuit.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_bool_literals.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_foreign_literal_shift.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir_equivalence.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_trinity_ir8.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_time_machine*.py'
+          python3 -m unittest discover -s tools/release -p 'test_studio_genesis_preview.py'
+          python3 -m unittest discover -s tools/studio -p 'test_*.py'
+          python3 -m unittest discover -s tools/genesis -p 'test_*package*.py'
+      - name: Install LLVM 19
+        run: |
+          if [ ! -x /usr/lib/llvm-19/bin/llc ] || [ ! -x /usr/lib/llvm-19/bin/opt ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends llvm-19
+          fi
+      - name: Actual host LLVM and translation comparisons
+        run: |
+          # Actual solver gates only on the documented local Z3 pin.
+          if [ -f /usr/lib/x86_64-linux-gnu/libz3.so.4 ] && echo "7accc397d4ac387468b09489bdaff9d82bfac4ca6a7e339b8fbb2167edf9c1c0  /usr/lib/x86_64-linux-gnu/libz3.so.4" | sha256sum -c -; then
+            export GENESIS_SENTINEL_Z3_LIBRARY=/usr/lib/x86_64-linux-gnu/libz3.so.4
+          else
+            echo "Pinned Z3 not available on runner; solver gates explicitly skipped."
+          fi
+          GENESIS_SENTINEL_DUR="$PWD/target/debug/dur-genesis" GENESIS_SENTINEL_CC=/usr/bin/cc GENESIS_SENTINEL_LLC=/usr/lib/llvm-19/bin/llc GENESIS_SENTINEL_LLVM_BIN=/usr/lib/llvm-19/bin python3 -m unittest discover -s tools/genesis/sentinel -p "test_*.py"
+          python3 tools/genesis/llvm/native_object_acceptance.py --genesis target/debug/dur-genesis --dur target/debug/dur --llc /usr/lib/llvm-19/bin/llc --report "$RUNNER_TEMP/phase76-native-object.json"
+          python3 tools/genesis/llvm/smoke_ir8.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/llvm/smoke_ir8_lazy.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/qa/acceptance23.py --dur target/debug/dur-genesis --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/qa/acceptance20.py target/debug/dur-genesis --mutable-root-supported --reference "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --go "$RUNNER_TEMP/genesis-go/go/bin/go" --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --source-only --python-source-only
+          python3 tools/genesis/trinity_ir6.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --source-only --python-source-only --negative-control
+          python3 tools/genesis/trinity_ir7.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_ir7.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --negative-control
+          python3 tools/genesis/trinity_short_circuit.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_short_circuit.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --negative-control
+          python3 tools/genesis/trinity_bool_literals.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_bool_literals.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --negative-control
+          python3 tools/genesis/trinity_foreign_literal_shift.py --dur target/debug/dur-genesis
+          python3 tools/genesis/trinity_foreign_literal_shift.py --dur target/debug/dur-genesis --negative-control
+          python3 tools/genesis/trinity_ir_equivalence.py --dur target/debug/dur-genesis
+          python3 tools/genesis/trinity_ir8.py --dur target/debug/dur-genesis --go "$RUNNER_TEMP/genesis-go/go/bin/go" --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/trinity_ir8.py --dur target/debug/dur-genesis --go "$RUNNER_TEMP/genesis-go/go/bin/go" --llvm-bin /usr/lib/llvm-19/bin --negative-control
+          python3 tools/genesis/qa/branch_resources.py --dur target/debug/dur-genesis --baseline "$RUNNER_TEMP/genesis-reference/target/debug/dur-genesis" --repo "$RUNNER_TEMP/genesis-reference" --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/llvm/smoke_ir7.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin
+          python3 tools/genesis/bench/bitwise_compare.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --iterations 10000 --repeats 1
+          python3 tools/genesis/bench/checked_compare.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --iterations 10000 --repeats 1
+          python3 tools/genesis/bench/typed_tri_compare.py --dur target/debug/dur-genesis --llvm-bin /usr/lib/llvm-19/bin --iterations 10000 --repeats 1
+          python3 tools/genesis/bench/scoped_loan_zero_overhead.py --dur target/debug/dur-genesis --llc /usr/lib/llvm-19/bin/llc --report "$RUNNER_TEMP/phase75-scoped-loan-zero-overhead.json"
+          python3 tools/genesis/qa/chain_oracle.py target/debug/dur-genesis
+          python3 tools/genesis/preview_smoke.py --dur "$PWD/target/debug/dur-genesis" --examples "$PWD/examples/genesis"

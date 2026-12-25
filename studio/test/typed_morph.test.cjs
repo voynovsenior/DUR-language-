@@ -180,14 +180,15 @@ test('native JVM javac module compiles Java fixtures with checked result and tra
   }
 });
 
-test('actual typed WAT text export exactly matches CLI and no Wasm/WAT import',{skip:!genesis},async t=>{
+test('actual typed WAT text export exactly matches CLI; generated wrapper refused and no Wasm binary or metadata import',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-wat-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:wat',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','wat'],{encoding:'utf8'}));
   assert.match(actual.stdout,/typed WebAssembly text/);assert.match(actual.stdout,/\(module/);assert.match(actual.stdout,/dur_fn_main/);assert.match(actual.stdout,/dur_last_trap/);
   const refused=await core.morphPreview(genesis,'typed:wat','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  for(const lang of ['wat','wasm']){assert.throws(()=>core.importChoice('source',lang));assert.throws(()=>core.importChoice('metadata',lang));}
+  assert.equal(core.importChoice('source','wat').extension,'wat');for(const lang of ['wasm','webassembly'])assert.throws(()=>core.importChoice('source',lang));for(const lang of ['wat','wasm','webassembly'])assert.throws(()=>core.importChoice('metadata',lang));
+  const generatedRefusal=await core.importTyped(genesis,'source','wat',Buffer.from(actual.stdout));assert.equal(generatedRefusal.ok,false);assert.equal(generatedRefusal.stdout,'');
 });
 test('provisioned WABT1.0.39 converts emitted WAT externally; Node executes real i64/Bool and checked traps',{skip:!genesis||!process.env.DUR_WAT2WASM_PATH},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-wat-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

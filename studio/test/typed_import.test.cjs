@@ -15,7 +15,7 @@ const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}e
 const recovered='int main(){return 42;}\n';
 async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
 test('strict import enums, byte limits and metadata required before subprocess',async()=>{
-  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['metadata','cpp'],['source','c++'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>core.importChoice(m,l));
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['metadata','cpp'],['metadata','wat'],['source','wasm'],['source','c++'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>core.importChoice(m,l));
   for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
     ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
     await assert.rejects(()=>core.importTyped('unused',...args));
@@ -62,9 +62,9 @@ test('preload permits only exact mode/language no paths or flags',()=>{
   vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
     assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
   }});
-  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');publicApi.importTypedFiles('source','kotlin');publicApi.importTypedFiles('source','csharp');publicApi.importTypedFiles('source','swift');publicApi.importTypedFiles('source','zig');publicApi.importTypedFiles('source','cpp');
-  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['metadata','cpp'],['source','c++'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>publicApi.importTypedFiles(...args));
-  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript'],['dur:importTypedFiles','source','kotlin'],['dur:importTypedFiles','source','csharp'],['dur:importTypedFiles','source','swift'],['dur:importTypedFiles','source','zig'],['dur:importTypedFiles','source','cpp']]);
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');publicApi.importTypedFiles('source','kotlin');publicApi.importTypedFiles('source','csharp');publicApi.importTypedFiles('source','swift');publicApi.importTypedFiles('source','zig');publicApi.importTypedFiles('source','cpp');publicApi.importTypedFiles('source','wat');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['metadata','cpp'],['metadata','wat'],['source','wasm'],['source','c++'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript'],['dur:importTypedFiles','source','kotlin'],['dur:importTypedFiles','source','csharp'],['dur:importTypedFiles','source','swift'],['dur:importTypedFiles','source','zig'],['dur:importTypedFiles','source','cpp'],['dur:importTypedFiles','source','wat']]);
 });
 test('import panel read-only and stale or malformed result discarded',async()=>{
   const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
@@ -306,4 +306,31 @@ test('native Linux C++17 source fixture and recovered DUR VM both return42',{ski
  const text=await fs.readFile(path.join(__dirname,'../fixtures/scalar-cpp.cpp'),'utf8'),source=path.join(dir,'scalar.cpp'),driver=path.join(dir,'check.cpp'),out=path.join(dir,'check');await fs.writeFile(source,text);await fs.writeFile(driver,'#include "scalar.cpp"\n#include <iostream>\nint main(){std::cout << dur_source::main() << "\\n";}');
  execFileSync('c++',['-std=c++17','-Wall','-Wextra','-Werror',driver,'-o',out],{cwd:dir,timeout:30000,stdio:'pipe'});assert.equal(execFileSync(out,[],{encoding:'utf8',timeout:10000}),'42\n');
  const recovered=await core.importTyped(binary,'source','cpp',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
+});
+
+test('WAT source-only mode disables metadata, preserves other modes and never executes',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+ const obj=Object.fromEntries(['panel','toggle','mode','language','watOption','start','status','output','hint'].map(n=>[n,make()]));obj.mode.value='source';obj.language.value='wat';const calls=[];
+ const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return {ok:true,status:'imported',mode:'source',language:'wat',stdout:recovered,stderr:'',elapsed:0};}}});
+ panel.open();assert.equal(obj.start.disabled,false);assert.match(obj.hint.textContent,/функции i64/);await panel.run();assert.equal(obj.output.textContent,recovered);
+ obj.mode.value='metadata';obj.mode.onchange();assert.equal(obj.watOption.disabled,true);assert.equal(obj.start.disabled,true);assert.equal(obj.output.textContent,'');assert.equal(obj.status.className,'error');await panel.run();assert.deepEqual(calls,[['source','wat']]);obj.mode.value='source';obj.mode.onchange();assert.equal(obj.watOption.disabled,false);
+});
+test('actual scalar WAT source recovery VM42; generated WAT, coercive source, import and metadata refused',{skip:!bin},async()=>{
+ const binary=path.resolve(bin),source='(module\n  (func $bits (export "bits") (param $a i64) (result i64)\n    local.get $a i64.const 1 i64.xor)\n  (func $main (export "main") (result i64)\n    i64.const 43 call $bits))\n';
+ const r=await core.importTyped(binary,'source','wat',Buffer.from(source));assert.equal(r.ok,true,r.stderr);assert.match(r.stdout,/int bits/);assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+ const generated=await core.morphPreview(binary,'typed:wat','int main(){return 42;}');for(const rejected of [generated.stdout,'(module (func $main (export "main") (param $x i64) (result i64) local.get $x i64.const 1 i64.add))','(module (func $main (export "other") (result i64) i64.const 42))','(module (memory 1) (func $main (export "main") (result i64) i64.const 42))','(module (func $main (export "main") (result i64) i64.const 42 i64.const 1))']){const bad=await core.importTyped(binary,'source','wat',Buffer.from(rejected));assert.equal(bad.ok,false);assert.equal(bad.stdout,'');}
+ await assert.rejects(()=>core.importTyped(binary,'metadata','wat',Buffer.from(source),Buffer.from('IR8')));
+});
+
+
+
+
+
+test('provisioned WABT1.0.39 native WAT source fixture and recovered DUR VM both return42',{skip:!bin||!process.env.DUR_WAT2WASM_PATH},async t=>{
+ const dir=await temp(t),binary=path.resolve(bin),tool=path.resolve(process.env.DUR_WAT2WASM_PATH);
+ assert.equal(require('node:crypto').createHash('sha256').update(await fs.readFile(tool)).digest('hex'),'03a9d82d25f372d735eb8c8a27373012d3e7a072a4258f3f5a3a4bd004e4a703');
+ assert.equal(execFileSync(process.execPath,[tool,'--version'],{encoding:'utf8'}).trim(),'1.0.39');
+ const text=await fs.readFile(path.join(__dirname,'../fixtures/scalar-wat.wat'),'utf8'),source=path.join(dir,'scalar.wat'),compiled=path.join(dir,'scalar.wasm');await fs.writeFile(source,text);
+ execFileSync(process.execPath,[tool,source,'-o',compiled],{encoding:'utf8',timeout:30000});const mod=await WebAssembly.compile(await fs.readFile(compiled));assert.deepEqual(WebAssembly.Module.imports(mod),[]);assert.equal((await WebAssembly.instantiate(mod)).exports.main(),42n);
+ const recovered=await core.importTyped(binary,'source','wat',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
 });

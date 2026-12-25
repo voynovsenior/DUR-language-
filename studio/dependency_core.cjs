@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs/promises'),path=require('node:path'),{execFile}=require('node:child_process'),{createHash}=require('node:crypto');
-const {validProjectPin,runProjectInventory,PACKAGE_LIMIT}=require('./core.cjs'),{identity,same,validRestoreName}=require('./registry_core.cjs');
+const {validProjectPin,runProjectInventory,verifyProjectPinned,PACKAGE_LIMIT}=require('./core.cjs'),{identity,same,restoreTarget,validRestoreName}=require('./registry_core.cjs');
 const sha=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s),digest=b=>createHash('sha256').update(b).digest('hex'),range=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
 const version=s=>typeof s==='string'&&s.length<=32&&/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(s)&&s.split('.').every(x=>range(Number(x),0,0xffffffff));
 function parseRows(text){
@@ -79,4 +79,63 @@ async function intentAction(binary,root,registry,mode,pin,budget,depsPin,action,
  }catch{return fail();}
 }
 
-module.exports={parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction};
+/** Infer exactly one reviewed dependency delta, with no silent version choice. */
+function activationDelta(oldRows,newRows){
+ const old=new Map(oldRows.map(r=>[r[0],r])),next=new Map(newRows.map(r=>[r[0],r])),changes=[];
+ for(const [name,row] of old){
+   const n=next.get(name);
+   if(!n)changes.push(['remove',row.join(' ')]);
+   else if(JSON.stringify(row)!==JSON.stringify(n))changes.push(['update',[...row,...n.slice(1)].join(' ')]);
+ }
+ for(const [name,row] of next)if(!old.has(name))changes.push(['add',row.join(' ')]);
+ if(changes.length!==1)throw Error('exact one edit required');
+ const [action,text]=changes[0];if(JSON.stringify(applyIntent(oldRows,action,parseIntent(action,text)))!==JSON.stringify(newRows))throw Error('delta');
+ return {action,text};
+}
+async function activationAction(binary,root,registry,mode,pin,budget,oldPin,proposedPin,parent,name,current){
+ let attempted=false;
+ const fail=()=>({ok:false,status:attempted?'activation-unconfirmed':'error',profile:'typed',report:null,stderr:attempted?'Создание не подтверждено. Проверь выбранную новую папку (могла быть создана). Исходный проект не заменялся командой.':'Намерение не подтверждено. Проверь независимые SHA-256 lock, dur.deps, dur.deps.next и реестр.'});
+ if(!['review','activate'].includes(mode)||!validProjectPin(pin,budget)||!sha(oldPin)||!sha(proposedPin)||typeof current!=='function'||(mode==='activate'?!validRestoreName(name):name!==''))return fail();
+ try{
+   const source=await identity(root,'root'),exe=path.resolve(binary);
+   if(!(await fs.lstat(exe)).isFile()||await fs.realpath(exe)!==exe||!await same(registry,'root')||!await current())return fail();
+   const active=path.join(root,'dur.deps'),staged=path.join(root,'dur.deps.next'),oldBytes=await readFile(active,4096),proposed=await readFile(staged,4096);
+   if(digest(oldBytes)!==oldPin||digest(proposed)!==proposedPin)return fail();
+   const dec=b=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);
+   const delta=activationDelta(parseList(dec(oldBytes),pin),parseList(dec(proposed),pin));
+   const inv=await runProjectInventory(exe,root);if(!inv.ok||inv.report.lock_sha256!==pin)return fail();
+   const expected=[['dur.project',inv.report.manifest_sha256,16384],['dur.lock',pin,16384],...inv.report.sources.map(x=>[x.file,x.sha256,65536])];
+   const snapshots=[];
+   for(const [file,sha,max] of expected){const b=await readFile(path.join(root,file),max);if(digest(b)!==sha)return fail();snapshots.push({file,bytes:b,sha,max});}
+   const unchanged=async()=>{
+     if(!await current()||!await same(source,'root')||!await same(registry,'root')||!(await readFile(active,4096)).equals(oldBytes)||!(await readFile(staged,4096)).equals(proposed))return false;
+     for(const x of snapshots)if(!(await readFile(path.join(root,x.file),x.max)).equals(x.bytes))return false;
+     const after=await runProjectInventory(exe,root);return after.ok&&JSON.stringify(after.report)===JSON.stringify(inv.report)&&await current();
+   };
+   // Read-only actual compiler plan validates both old and proposed package sets.
+   // No trust is inferred from the candidate itself; all three pins are inputs.
+   const plan=await intentAction(exe,root,registry,'plan',pin,budget,oldPin,delta.action,delta.text,'',current);
+   if(!plan.ok||plan.report.proposed_deps_sha256!==proposedPin||!Buffer.from(plan.report.canonical).equals(proposed)||!await unchanged())return fail();
+   const review={profile:'genesis-typed-dependency-activation-review-v1-studio',project:inv.report.project,version:inv.report.version,action:delta.action,manifest_format:inv.report.manifest_format,source_count:inv.report.sources.length,project_lock_sha256:pin,previous_deps_sha256:oldPin,active_deps_sha256:proposedPin,ir_sha256:inv.report.ir_sha256,dependency_count:plan.report.dependency_count,dependencies:plan.report.dependencies,canonical:plan.report.canonical,original_project_changed:false,linked:false,resolved_transitively:false,signature_verified:false,executed:false,wrote_files:false};
+   if(mode==='review')return {ok:true,status:'reviewed',report:review,profile:'typed',stderr:''};
+   const dest=await restoreTarget(source,parent,name);
+   if(await restoreTarget(registry,parent,name)!==dest||!await unchanged()||!await same(parent,'root'))return fail();
+   attempted=true;
+   const args=['typed','project','deps-activate',root,'--lock-sha256',pin,'--deps-sha256',oldPin,'--proposed-sha256',proposedPin,'--registry',registry.file,'--budget',budget,'--into',dest];
+   const c=await new Promise(resolve=>execFile(exe,args,{cwd:path.dirname(exe),encoding:'buffer',shell:false,windowsHide:true,timeout:30000,maxBuffer:16384},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+   if(c.error||c.stderr.length||!await unchanged()||!await same(parent,'root'))return fail();
+   const raw=dec(c.stdout),r=JSON.parse(raw),keys='profile,project,version,action,manifest_format,source_count,project_lock_sha256,previous_deps_sha256,active_deps_sha256,ir_sha256,dependency_count,total_package_bytes,budget,project_max_fuel,new_project,original_project_changed,artifact_regenerated,linked,resolved_transitively,signature_verified,executed,wrote_files';
+   if(Object.keys(r).join(',')!==keys||JSON.stringify(r)+'\n'!==raw||r.profile!=='genesis-typed-dependency-activation-v1'||!['project','version','action','manifest_format','source_count','project_lock_sha256','previous_deps_sha256','active_deps_sha256','ir_sha256','dependency_count','original_project_changed','linked','resolved_transitively','signature_verified','executed'].every(k=>r[k]===review[k])||r.new_project!==true||r.artifact_regenerated!==true||r.wrote_files!==true||r.total_package_bytes!==review.dependencies.reduce((n,x)=>n+x.package_bytes,0)||r.budget!==Number(budget)||!range(r.project_max_fuel,1,Number(budget)))return fail();
+   const output=await identity(dest,'root'),names=[...snapshots.map(x=>x.file),'project.durir','dur.deps'].sort();
+   if(JSON.stringify((await fs.readdir(dest)).sort())!==JSON.stringify(names))return fail();
+   for(const x of snapshots)if(!(await readFile(path.join(dest,x.file),x.max)).equals(x.bytes))return fail();
+   if(!(await readFile(path.join(dest,'dur.deps'),4096)).equals(proposed)||digest(await readFile(path.join(dest,'project.durir'),262144))!==r.ir_sha256)return fail();
+   const newInv=await runProjectInventory(exe,dest);if(!newInv.ok||JSON.stringify(newInv.report)!==JSON.stringify(inv.report))return fail();
+   // Both actual compiler verification gates on the new project; no execution.
+   const audit=await dependencyAction(exe,dest,registry,'audit',pin,budget,proposedPin,current),verified=await verifyProjectPinned(exe,dest,pin,budget,current);
+   if(!audit.ok||audit.report.dependency_count!==r.dependency_count||audit.report.total_package_bytes!==r.total_package_bytes||!verified.ok||verified.report.ir_sha256!==r.ir_sha256||verified.report.max_fuel!==r.project_max_fuel||!await same(output,'root')||!await same(parent,'root')||!await unchanged())return fail();
+   return {ok:true,status:'activated',profile:'typed',report:{...r,canonical:review.canonical,dependencies:review.dependencies},destination:name,stderr:''};
+ }catch{return fail();}
+}
+
+module.exports={parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction,activationDelta,activationAction};

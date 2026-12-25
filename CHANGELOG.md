@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase76 (locally qualified checkpoint)
+
+- Core: checked terminal branch-local scalar loans, selected continuation helper.
+- Morph: actual flat-stack WAT source import, completing the 13 bounded source routes.
+- DPM: explicit pinned proposal activation into a new locked project; no active source/registry modification.
+- Studio: WAT input and reviewed new-project dependency activation.
+- Native architecture-aware ABI/loan comparison and dedicated real ARM64 CI gate.
+- Scoped checked negate/shift machine validation and full exact local qualification; native platform CI separately required.
+
+[Evidence and limitations](docs/GENESIS-PHASE76-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase75 (locally qualified checkpoint)
 
 - Core: bounded linear scoped scalar loans validated by original ownership analysis.

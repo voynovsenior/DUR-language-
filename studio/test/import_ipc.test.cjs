@@ -140,3 +140,10 @@ test('actual main native chooser admits .cpp only for C++17 source mode, metadat
  assert.equal((await h.invoke('source','cpp')).ok,true);assert.equal((await h.invoke('source','cpp')).status,'error');assert.equal((await h.invoke('source','cpp')).status,'error');assert.equal((await h.invoke('source','cpp')).status,'cancelled');
  assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar cpp\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'cpp');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['cpp']);
 });
+
+test('actual main native chooser admits .wat only for WAT source mode, metadata blocked before dialog',async t=>{
+ const h=await harness(t),dir=path.dirname(h.source),kt=path.join(dir,'source.wat'),kts=path.join(dir,'source.watinterface');await fs.writeFile(kt,'scalar wat\n');await fs.writeFile(kts,'script\n');
+ await assert.rejects(h.invoke('metadata','wat'));assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);h.queue.push(h.pick(kt),h.pick(kts),h.pick(h.wrong),h.cancel);
+ assert.equal((await h.invoke('source','wat')).ok,true);assert.equal((await h.invoke('source','wat')).status,'error');assert.equal((await h.invoke('source','wat')).status,'error');assert.equal((await h.invoke('source','wat')).status,'cancelled');
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar wat\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'wat');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['wat']);
+});

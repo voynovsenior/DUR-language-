@@ -2,7 +2,7 @@
 //! No references cross the IR8 scalar ABI; aliases disappear only after
 //! original source type/loan checking. Reads/writes target the exact owner.
 use super::ast::{AssignOp, Expr, Program, ScalarPlace, Stmt, Type};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 type R<T> = Result<T, String>;
 const MAX_FN_LOANS: usize = 16;
 const MAX_MODULE_LOANS: usize = 32;
@@ -24,6 +24,8 @@ fn loan_count(body: &[Stmt]) -> usize {
                 } else {
                     0
                 }
+            } else if let Stmt::If { yes, no, .. } = s {
+                loan_count(yes) + loan_count(no)
             } else {
                 0
             }
@@ -128,7 +130,14 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
     }
     super::check_program(&mut original).map_err(|why| why.human())?;
     let mut total = 0;
-    for f in &mut p.functions {
+    let mut helpers = Vec::new();
+    let mut reserved: BTreeSet<_> = p.functions.iter().map(|f| f.name.clone()).collect();
+    for f in &p.functions {
+        reserved.extend(f.params.iter().map(|(_, n)| n.clone()));
+        reserve_bindings(&f.body, &mut reserved);
+    }
+    let original_count = p.functions.len();
+    for (index, f) in p.functions.iter_mut().enumerate() {
         if loan_count(&f.body) == 0 {
             continue;
         }
@@ -155,9 +164,117 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
                 },
             );
         }
-        f.body = sequence(&mut f.body, &mut owners, &mut loans, 0, true)?;
+        // Only a final root if with an arm-local loan admits helper lowering.
+        // Old scalar/loan terminal trees retain their previous exact wire.
+        if matches!(f.body.last(),Some(Stmt::If{yes,no,..}) if loan_count(yes)+loan_count(no)>0) {
+            if helpers.len() >= 8 || original_count + helpers.len() + 2 > 128 {
+                return Err("Genesis branch loan helper limit".into());
+            }
+            let mut last = f.body.pop().expect("checked terminal");
+            let mut body = sequence(&mut f.body, &mut owners, &mut loans, 0, false)?;
+            let Stmt::If {
+                cond,
+                cond_range,
+                yes,
+                no,
+            } = &mut last
+            else {
+                unreachable!()
+            };
+            expression(cond, &owners, &loans)?;
+            if owners.len() > 16 {
+                return Err("Genesis branch loan capture limit exceeds 16".into());
+            }
+            let template = f.clone();
+            for (arm_no, arm) in [yes, no].into_iter().enumerate() {
+                if arm.is_empty() || arm.len() > 32 {
+                    return Err("Genesis branch loan arm limit 1..32".into());
+                }
+                let name =
+                    reserve_generated(&mut reserved, format!("genesis_loan_arm_{index}_{arm_no}"))?;
+                let mut helper = template.clone();
+                helper.name = name.clone();
+                helper.params.clear();
+                helper.body.clear();
+                let mut args = Vec::new();
+                for (i, (owner, o)) in owners.iter().enumerate() {
+                    let ty = match o.kind {
+                        ScalarPlace::Int => Type::Int,
+                        ScalarPlace::Bool => Type::Bool,
+                        _ => return Err("invalid branch loan scalar capture".into()),
+                    };
+                    let param = if o.mutable {
+                        reserve_generated(
+                            &mut reserved,
+                            format!("genesis_loan_arg_{index}_{arm_no}_{i}"),
+                        )?
+                    } else {
+                        owner.clone()
+                    };
+                    helper.params.push((ty.clone(), param.clone()));
+                    args.push(Expr::Name(owner.clone(), *cond_range));
+                    if o.mutable {
+                        helper.body.push(Stmt::Let {
+                            mutable: true,
+                            ty,
+                            name: owner.clone(),
+                            value: Expr::Name(param, *cond_range),
+                            binding_range: *cond_range,
+                            initializer_range: *cond_range,
+                        });
+                    }
+                }
+                let mut arm_owners = owners.clone();
+                let mut arm_loans = loans.clone();
+                helper
+                    .body
+                    .extend(sequence(arm, &mut arm_owners, &mut arm_loans, 0, true)?);
+                helpers.push(helper);
+                *arm = vec![Stmt::Return(
+                    Expr::Call(name, args, *cond_range),
+                    *cond_range,
+                )];
+            }
+            body.push(last);
+            f.body = body;
+        } else {
+            f.body = sequence(&mut f.body, &mut owners, &mut loans, 0, true)?;
+        }
     }
+    p.functions.extend(helpers);
     Ok(())
+}
+fn reserve_bindings(body: &[Stmt], reserved: &mut BTreeSet<String>) {
+    for s in body {
+        match s {
+            Stmt::Let { name, .. } => {
+                reserved.insert(name.clone());
+            }
+            Stmt::Block(nested) | Stmt::While { body: nested, .. } | Stmt::Loop(nested) => {
+                reserve_bindings(nested, reserved)
+            }
+            Stmt::If { yes, no, .. } => {
+                reserve_bindings(yes, reserved);
+                reserve_bindings(no, reserved);
+            }
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    reserved.extend(arm.bindings.iter().cloned());
+                    reserve_bindings(&arm.body, reserved);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+fn reserve_generated(reserved: &mut BTreeSet<String>, name: String) -> R<String> {
+    if !reserved.insert(name.clone())
+        || super::check::name_ok(&name, false).is_err()
+        || super::builtins::resolve(&name).is_some()
+    {
+        return Err("Genesis branch loan generated name collision".into());
+    }
+    Ok(name)
 }
 fn sequence(
     input: &mut [Stmt],

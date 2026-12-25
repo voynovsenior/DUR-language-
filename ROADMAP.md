@@ -80,3 +80,5 @@ Phase73: [bounded direct scalar loans, explicit Swift import and pinned local re
 Phase74: [shared scalar reborrows, explicit Zig import and pinned multi-file audit](docs/GENESIS-PHASE74-EVIDENCE.md).
 
 Phase75: [scoped scalar loans, C++17 source import and local direct dependency edit planning/staging](docs/GENESIS-PHASE75-EVIDENCE.md).
+
+Phase76: [selected branch-local loans, WAT source import and explicit new-project dependency activation](docs/GENESIS-PHASE76-EVIDENCE.md), dedicated ARM64 native CI.

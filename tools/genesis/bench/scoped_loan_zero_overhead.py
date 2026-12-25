@@ -2,9 +2,10 @@
 """Empirically compare generated IR/objects for four bounded scalar loan spellings.
 
 This is exact artifact equality for selected source pairs, not a proof of
-zero-cost abstractions for arbitrary DUR or runtime performance on ARM.
+zero-cost abstractions for arbitrary DUR. Native execution is limited to the
+explicitly verified host architecture in each run, never merely cross output.
 """
-import argparse, ctypes, hashlib, itertools, json, subprocess, tempfile
+import argparse, ctypes, hashlib, itertools, json, platform, subprocess, tempfile
 from pathlib import Path
 MIN,MAX=-(1<<63),(1<<63)-1
 PAIRS=[
@@ -27,9 +28,10 @@ def oracle(a,b,plus):
  return n if MIN<=n<=MAX else None
 def module(body):return ("int f(int a,int b){"+body+"}int main(){return f(20,22);}\n").encode()
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument("--dur",type=Path,required=True);p.add_argument("--llc",type=Path,required=True);p.add_argument("--cc",default="cc");p.add_argument("--report",type=Path,required=True);u=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument("--dur",type=Path,required=True);p.add_argument("--llc",type=Path,required=True);p.add_argument("--cc",default="cc");p.add_argument("--native-target",choices=("x86_64-linux","arm64-linux"),default="x86_64-linux");p.add_argument("--report",type=Path,required=True);u=p.parse_args()
+ assert platform.system()=="Linux" and platform.machine()=={"x86_64-linux":"x86_64","arm64-linux":"aarch64"}[u.native_target],("native architecture mismatch",platform.machine(),u.native_target)
  dur,llc=u.dur.resolve(strict=True),u.llc.resolve(strict=True);rows=list(itertools.product((MIN,MIN+1,-42,-1,0,1,42,MAX-1,MAX),repeat=2))
- result={"compiler_sha256":h(dur.read_bytes()),"llc_sha256":h(llc.read_bytes()),"llc_version":run(llc,"--version").decode().splitlines()[0:2],"scope":"Four checked scalar loan/direct equivalent pairs; actual identical emitted LLVM and object bytes when observed; Linux x64 native ABI only; ARM64 cross-target not executed; no general proof.", "pairs":[],"native_observations":0,"vm_observations":0}
+ result={"compiler_sha256":h(dur.read_bytes()),"llc_sha256":h(llc.read_bytes()),"llc_version":run(llc,"--version").decode().splitlines()[0:2],"native_target":u.native_target,"scope":f"Four checked scalar loan/direct equivalent pairs; exact emitted LLVM/object equality; Linux native {u.native_target} only; other cross-target objects not executed; no general proof.", "pairs":[],"native_observations":0,"vm_observations":0}
  with tempfile.TemporaryDirectory(prefix="dur-loan-zero-overhead-") as tmp:
   for name,loan,direct,plus in PAIRS:
    d=Path(tmp)/name;d.mkdir();sources=[d/"loan.dur",d/"scalar.dur"]
@@ -44,7 +46,7 @@ def main():
      run(llc,"-O2","-filetype=obj","-relocation-model=pic",ll,"-o",obj);objs.append(obj)
     assert objs[0].read_bytes()==objs[1].read_bytes(),(name,target,"object difference")
     row["targets"][target]={"llvm_sha256":h(irs[0]),"object_sha256":h(objs[0].read_bytes()),"object_bytes":objs[0].stat().st_size,"identical":True}
-    if target=="x86_64-linux":
+    if target==u.native_target:
      funcs=[]
      for i,obj in enumerate(objs):
       lib=d/f"native-{i}.so";run(u.cc,"-shared",obj,"-o",lib);f=ctypes.CDLL(str(lib)).dur8_f;f.argtypes=[ctypes.c_int64,ctypes.c_int64,ctypes.POINTER(ctypes.c_int64)];f.restype=ctypes.c_int32;funcs.append(f)

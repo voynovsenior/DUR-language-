@@ -682,3 +682,7 @@ Six parallel agents worked on original-ownership-checked scalar shared reborrow,
 ## Phase75 — scoped scalar loans, C++ source-only import and dependency intent
 
 Six parallel agents worked on original-ownership-checked lexical loans, bounded native C++ import, pinned non-executing dependency intent and authority correction, independent machine validation, independent native QA and Studio. Root integrates exact evidence. [Evidence, discovered registry authority boundary and limits](docs/GENESIS-PHASE75-EVIDENCE.md). No arbitrary dependency resolution or source-language conversion.
+
+## Phase76 — terminal branch loans, WAT source import and checked dependency activation
+
+Six parallel agents worked on originally checked branch-local scalar loans, actual WAT source import, pinned new-project dependency activation, independent machine validation, independent native QA and Studio. Root adds an actual-host ARM64 CI typed ABI gate and validates x64 baseline. [Evidence, limitations and regressions](docs/GENESIS-PHASE76-EVIDENCE.md). All 13 bounded source import routes now in compiler inventory, not arbitrary conversion.

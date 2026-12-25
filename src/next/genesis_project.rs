@@ -1408,6 +1408,97 @@ fn typed_edit_dependencies(root: &Path, registry: &Path, lock_pin: &str, deps_pi
         state.name,state.version,digest(proposed.as_bytes()),entries.len())+"\n")
 }
 
+/// Admit the delta produced by one explicit Phase75 intent edit, independently
+/// of the staged file's origin. The caller pins both old and proposed lists.
+fn dependency_edit_delta(old: &[(&str,&str,&str)], new: &[(&str,&str,&str)]) -> R<&'static str> {
+    let mut changes = 0;
+    let mut action = "";
+    for &(name, version, pin) in old {
+        match new.iter().find(|row| row.0 == name) {
+            None => { changes += 1; action = "remove"; }
+            Some(&(_, new_version, new_pin)) if version != new_version || pin != new_pin => {
+                if version == new_version || pin == new_pin { return Err("DPM deps-activate: update requires a distinct version and pin".into()); }
+                changes += 1; action = "update";
+            }
+            Some(_) => {},
+        }
+    }
+    for &(name, _, _) in new {
+        if !old.iter().any(|row| row.0 == name) { changes += 1; action = "add"; }
+    }
+    if changes != 1 { return Err("DPM deps-activate: expected exactly one dependency intent edit".into()); }
+    Ok(action)
+}
+
+/// Produce a new, editable isolated project from a pinned active snapshot and
+/// exact proposed dependency intent. Never replace or extend either input root.
+fn typed_activate_dependencies(root: &Path, registry: &Path, lock_pin: &str, old_pin: &str, proposed_pin: &str, budget: &str, output: &Path) -> R<String> {
+    let fuel = typed_pin_budget(lock_pin, budget)?;
+    typed_pin(old_pin)?;
+    typed_pin(proposed_pin)?;
+    root_directory(root)?;
+    root_directory(registry)?;
+    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    root_directory(parent)?;
+    let parent = fs::canonicalize(parent).map_err(|e| fs_err("activate output parent",parent,e))?;
+    let source_root = fs::canonicalize(root).map_err(|e| fs_err("activate source root",root,e))?;
+    let registry_root = fs::canonicalize(registry).map_err(|e| fs_err("activate registry root",registry,e))?;
+    if canonical_directory_within(&parent,&source_root)? || canonical_directory_within(&parent,&registry_root)? {
+        return Err("DPM deps-activate: output must be outside source and registry roots".into());
+    }
+    let output_name = output.file_name().ok_or("DPM deps-activate: invalid new output basename")?;
+    let output = parent.join(output_name);
+    // Capture source bytes during actual compiler admission, then copy only
+    // this same bounded snapshot; never re-read source for output generation.
+    let manifest = read_regular(&root.join(MANIFEST),MAX_MANIFEST)?;
+    let mut sources = Vec::new();
+    let state = typed_snapshot_from(&manifest,&mut |name,limit|{
+        let data = read_regular(&root.join(name),limit)?;
+        sources.push((name.to_owned(),data.clone()));
+        Ok(data)
+    })?;
+    let raw_lock = read_regular(&root.join(LOCK),state.lock.len())?;
+    if raw_lock != state.lock.as_bytes() || digest(&raw_lock) != lock_pin {
+        return Err("DPM deps-activate: independently pinned project lock mismatch".into());
+    }
+    let plan = super::genesis_typed_aux::plan(&state.module,"main")?;
+    plan.require_budget(fuel)?;
+    if sources.len() != state.sources.len() || !sources.iter().zip(&state.sources).all(|((name,data),(expected,sha))| name == expected && digest(data) == *sha) {
+        return Err("DPM deps-activate: captured source snapshot mismatch".into());
+    }
+    let old = read_regular(&root.join(DEPS_FILE),MAX_DEPS_BYTES)?;
+    let proposed = read_regular(&root.join("dur.deps.next"),MAX_DEPS_BYTES)?;
+    if digest(&old) != old_pin || digest(&proposed) != proposed_pin {
+        return Err("DPM deps-activate: independently pinned dependency intent mismatch".into());
+    }
+    let old_entries = parse_dependency_list(&old,lock_pin)?;
+    let proposed_entries = parse_dependency_list(&proposed,lock_pin)?;
+    let action = dependency_edit_delta(&old_entries,&proposed_entries)?;
+    verify_dependency_entries(registry,&old_entries,fuel)?;
+    let (total_bytes, _) = verify_dependency_entries(registry,&proposed_entries,fuel)?;
+    // Canonical IR regenerated from admitted source, not a possibly stale artifact.
+    let mut files = vec![(MANIFEST,manifest.as_slice())];
+    files.extend(sources.iter().map(|(name,data)|(name.as_str(),data.as_slice())));
+    files.extend([(LOCK,raw_lock.as_slice()),(ARTIFACT,state.ir.as_bytes()),(DEPS_FILE,proposed.as_slice())]);
+    // Refuse existing directory/file/symlink. Each file is staged no-clobber;
+    // ordinary failure attempts rollback of only the entries created here.
+    fs::create_dir(&output).map_err(|e| fs_err("create new activated project",&output,e))?;
+    let mut created = Vec::new();
+    for (name,data) in files {
+        if let Err(reason) = write_new(&output,name,data) {
+            let mut rollback_failures = 0;
+            for entry in created.iter().rev() {
+                if fs::remove_file(output.join(entry)).is_err() { rollback_failures += 1; }
+            }
+            if fs::remove_dir(&output).is_err() { rollback_failures += 1; }
+            return Err(if rollback_failures == 0 { reason } else { format!("{reason}; DPM deps-activate: rollback incomplete ({rollback_failures} entries)") });
+        }
+        created.push(name);
+    }
+    Ok(format!(r#"{{"profile":"genesis-typed-dependency-activation-v1","project":"{}","version":"{}","action":"{action}","manifest_format":{},"source_count":{},"project_lock_sha256":"{lock_pin}","previous_deps_sha256":"{old_pin}","active_deps_sha256":"{proposed_pin}","ir_sha256":"{}","dependency_count":{},"total_package_bytes":{total_bytes},"budget":{fuel},"project_max_fuel":{},"new_project":true,"original_project_changed":false,"artifact_regenerated":true,"linked":false,"resolved_transitively":false,"signature_verified":false,"executed":false,"wrote_files":true}}"#,
+        state.name,state.version,state.manifest_format,state.sources.len(),digest(state.ir.as_bytes()),proposed_entries.len(),plan.max_fuel)+"\n")
+}
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {
@@ -1442,6 +1533,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_access(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),*op=="run-verified"),
         ["project",op @ ("deps-plan"|"deps-lock"),dir,"--lock-sha256",lock,"--registry",registry,"--budget",budget,flags @ ..]=>typed_plan_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,budget,flags,*op=="deps-lock"),
         ["project",op @ ("deps-edit-plan"|"deps-edit-lock"),dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget,flags @ ..]=>typed_edit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget,flags,*op=="deps-edit-lock"),
+        ["project","deps-activate",dir,"--lock-sha256",lock,"--deps-sha256",old,"--proposed-sha256",proposed,"--registry",registry,"--budget",budget,"--into",output]=>typed_activate_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,old,proposed,budget,&normalized_root(output)?),
         ["project","audit",dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget]=>typed_audit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget),
         ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
         ["project","convert",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
@@ -1456,7 +1548,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

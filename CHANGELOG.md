@@ -4,6 +4,16 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase75 (locally qualified checkpoint)
+
+- Core: bounded linear scoped scalar loans validated by original ownership analysis.
+- Morph: bounded native C++17 source-only import, actual strict native and sanitizer controls.
+- DPM: exact direct dependency intent, read-only plan and no-clobber candidate staging; fixed discovered registry-overlap publication error.
+- Studio: C++ source-only import and explicit dependency proposal staging, never active replacement.
+- Scoped checked multiply/shift machine validation and actual bounded loan/direct zero-extra-code artifact equality. Local qualification completed; native CI separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE75-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase74 (locally qualified checkpoint)
 
 - Core: explicit shared scalar reborrows validated by original ownership analysis.

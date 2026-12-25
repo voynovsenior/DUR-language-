@@ -1,0 +1,121 @@
+{
+  "compiler_sha256": "25e5673ceb2d9c14bb3dff2f62d08ed804b3ecba2fb651f2bbc11cfab54feefa",
+  "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+  "llc_version": [
+    "Debian LLVM version 19.1.7",
+    "  Optimized build."
+  ],
+  "native_observations": 648,
+  "pairs": [
+    {
+      "pair": "exclusive_scope",
+      "source_sha256": [
+        "9f3632710417a437ac93a78e05e5770f07c8ec1db1487c846eb67f18bf494d84",
+        "1096104c3b1ded5a8507e0e7cec82b0e8c54f356f96b6eb26da3b2f54edcd4a8"
+      ],
+      "targets": {
+        "arm64-linux": {
+          "identical": true,
+          "llvm_sha256": "ca2c67a0aa3d83d5dd608cd430439f67a7acc8f5e03a23335c2811c28d9262cd",
+          "object_bytes": 1064,
+          "object_sha256": "6f77820d0dd75669725882a1741ba09714560b051bddccc64bd8927b06d7a169"
+        },
+        "arm64-macos": {
+          "identical": true,
+          "llvm_sha256": "46d4597978c9224ce7611a29a44fba73035ba6513d8da46d56c7c7ba383e198d",
+          "object_bytes": 848,
+          "object_sha256": "625b01fbd1295ce59a18d7ee69e5767a0afd16f29b32a85bd6a3725b53ae705a"
+        },
+        "x86_64-linux": {
+          "identical": true,
+          "llvm_sha256": "fe167828ab9e0dfbe4c949dde7edfb8d0bec4dcf3960bbd4f079a5defa127635",
+          "object_bytes": 1032,
+          "object_sha256": "045b6d588928c4169ce2e61e599b3ca16103a77f0b59060be7c9dbe9fbcd7a9c"
+        }
+      }
+    },
+    {
+      "pair": "shared_reborrow",
+      "source_sha256": [
+        "d2973ccd1fbb9923eb0898460e87ac721f4e95dff66af6f5888f8aa094f93dbb",
+        "ad02b36184de92c3c3e058d550ca24316bcda725669f2defc6a8474ead8462b4"
+      ],
+      "targets": {
+        "arm64-linux": {
+          "identical": true,
+          "llvm_sha256": "f253853ac127ae9874acdde9277321bb89574ba0a69838a79cfcc0ebf5f42f4b",
+          "object_bytes": 1064,
+          "object_sha256": "6f77820d0dd75669725882a1741ba09714560b051bddccc64bd8927b06d7a169"
+        },
+        "arm64-macos": {
+          "identical": true,
+          "llvm_sha256": "68093537494f8fdf2fc027b2e4d4d2e5f4b5bc1bba9ce1aa986b8c1cdff4fc33",
+          "object_bytes": 848,
+          "object_sha256": "625b01fbd1295ce59a18d7ee69e5767a0afd16f29b32a85bd6a3725b53ae705a"
+        },
+        "x86_64-linux": {
+          "identical": true,
+          "llvm_sha256": "0271b275c1869d5e4f2837c15a456fcd02671575f075887799b04d9499b60be7",
+          "object_bytes": 1032,
+          "object_sha256": "045b6d588928c4169ce2e61e599b3ca16103a77f0b59060be7c9dbe9fbcd7a9c"
+        }
+      }
+    },
+    {
+      "pair": "nested_owner",
+      "source_sha256": [
+        "31d1cdffdaf1ad37973142f7d316db2c89c18f423ed1292c1d29c978efc033dd",
+        "c2ac53a34528ce024bb432a4c4e72b7468821a6cfe0fef4dd99fc9d54e0a9378"
+      ],
+      "targets": {
+        "arm64-linux": {
+          "identical": true,
+          "llvm_sha256": "44e8d62d3c5d3ee81691620d5b3a71f1cf71a74c05fcda65864abbbabd47fcba",
+          "object_bytes": 1072,
+          "object_sha256": "5bb503b76f028c8557402acc2b9a24905a1e9985218857ae6f96568a30e92385"
+        },
+        "arm64-macos": {
+          "identical": true,
+          "llvm_sha256": "1126f9484a5395124dd6f1cd82407ea49873fc7cdb59ddc464ec94f333036002",
+          "object_bytes": 856,
+          "object_sha256": "5c6905f2b99568907ccd33cdc7bac5a910669be4f266b984401b7772a54f44b6"
+        },
+        "x86_64-linux": {
+          "identical": true,
+          "llvm_sha256": "2ff0def1e978aeafe20cce7e8f5d6583f1fa081c42983a9027c0f65769a7d98a",
+          "object_bytes": 1032,
+          "object_sha256": "405925dc970a806caaf2ebcf80ab4444f678a343050aa2942a3eca5ac69f5fc9"
+        }
+      }
+    },
+    {
+      "pair": "sequential_loans",
+      "source_sha256": [
+        "1ad753c053438542dffc69005a53493907957c620352ecf5ec0d956f4a5a692b",
+        "d48e5fa4c992880d5c465f5dd40f2f6e7586aae6dec05a4fff0cfe47d2c13066"
+      ],
+      "targets": {
+        "arm64-linux": {
+          "identical": true,
+          "llvm_sha256": "ca2c67a0aa3d83d5dd608cd430439f67a7acc8f5e03a23335c2811c28d9262cd",
+          "object_bytes": 1064,
+          "object_sha256": "6f77820d0dd75669725882a1741ba09714560b051bddccc64bd8927b06d7a169"
+        },
+        "arm64-macos": {
+          "identical": true,
+          "llvm_sha256": "46d4597978c9224ce7611a29a44fba73035ba6513d8da46d56c7c7ba383e198d",
+          "object_bytes": 848,
+          "object_sha256": "625b01fbd1295ce59a18d7ee69e5767a0afd16f29b32a85bd6a3725b53ae705a"
+        },
+        "x86_64-linux": {
+          "identical": true,
+          "llvm_sha256": "fe167828ab9e0dfbe4c949dde7edfb8d0bec4dcf3960bbd4f079a5defa127635",
+          "object_bytes": 1032,
+          "object_sha256": "045b6d588928c4169ce2e61e599b3ca16103a77f0b59060be7c9dbe9fbcd7a9c"
+        }
+      }
+    }
+  ],
+  "scope": "Four checked scalar loan/direct equivalent pairs; actual identical emitted LLVM and object bytes when observed; Linux x64 native ABI only; ARM64 cross-target not executed; no general proof.",
+  "vm_observations": 648
+}

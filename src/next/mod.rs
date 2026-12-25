@@ -69,6 +69,7 @@ pub mod genesis_typed_import_kotlin;
 pub mod genesis_typed_import_csharp;
 pub mod genesis_typed_import_swift;
 pub mod genesis_typed_import_zig;
+pub mod genesis_typed_import_cpp;
 mod genesis_typed_specialize;
 mod genesis_typed_trait;
 mod genesis_typed_tuple;

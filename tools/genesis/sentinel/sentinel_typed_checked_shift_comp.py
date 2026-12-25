@@ -78,6 +78,12 @@ def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
             if rd!=31 and w&0xffe0fc00 in (0xab000000,0xeb000000):
                 require(rd==8 and rn in (0,8) and rm in (1,2),"invalid ADD/SUB operands")
                 op=("add" if w&0xffe0fc00==0xab000000 else "sub",rd,rn,rm)
+            elif w&0xffe0fc00 in (0x9b007c00,0x9b407c00):
+                require(rd in (8,9) and rn in (0,8,9) and rm in (1,2),"invalid MUL/SMULH operands")
+                op=("mullow" if w&0xffe0fc00==0x9b007c00 else "mulhigh",rd,rn,rm)
+            elif w&0xffe0fc1f==0xeb80fc1f:
+                require({rn,rm}=={8,9},"invalid compare high with sign of low")
+                op=("mulcmp",rn,rm)
             elif w==0xaa0003e8:
                 op=("move",8,0)
             elif w&0xffe0fc00 in (0x8a000000,0xaa000000,0xca000000):
@@ -90,7 +96,7 @@ def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
                 require(rd in (8,9,10) and rn in (0,8,9) and rm in (1,2),"invalid shift operands")
                 op=("shl" if w&0xffe0fc00==0x9ac02000 else "shr",rd,rn,rm)
             elif w&0xffe0fc1f==0xeb00001f:
-                require(rn in (9,10) and rm in (0,8,9),"invalid reverse-shift compare operands")
+                require(rn in (8,9,10) and rm in (0,8,9),"invalid reverse-shift compare operands")
                 op=("compare",rn,rm)
             elif w&0xff000010==0x54000000:
                 cc=w&15;require(cc in (0,1,3,6,7,8,9,2),"unsupported branch condition")
@@ -114,6 +120,11 @@ def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
                 op=("countcmp",actual[pc+2]&7,63);pc+=4
             elif actual[pc] in (0x70,0x71,0x74,0x75,0x76,0x77):
                 require(pc+2<=len(actual),"truncated x86 branch");op=("branch",actual[pc],pc+2+sx(actual[pc+1],8));pc+=2
+            elif raw==b"\x48\x0f\xaf":
+                require(pc+4<=len(actual),"truncated x86 IMUL")
+                mod,rd,rm=actual[pc+3]>>6,(actual[pc+3]>>3)&7,actual[pc+3]&7
+                require(mod==3 and rd in (6,7) and rm in (2,6) and rd!=rm,"invalid x86 IMUL operands")
+                op=("mul",rd,rd,rm);pc+=4
             elif raw[:2] in (b"\x48\x01",b"\x48\x29") and len(raw)==3 and raw[2] in (0xf7,0xd6,0xd7):
                 rd=raw[2]&7;op=("add" if raw[1]==1 else "sub",rd,rd,(raw[2]>>3)&7);pc+=3
             elif len(raw)==3 and raw[0]==0x48 and raw[1] in (0x21,0x09,0x31) and raw[2] in (0xf7,0xd6,0xd7):
@@ -154,7 +165,7 @@ def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
         def reg(n):
             require(n in regs and type(regs[n]) is tuple,"uninitialized symbolic register");return regs[n]
         def scalar(v):
-            require(v!=P and v[0] in ("arg","add","sub","shl","shr","bitand","bitor","bitxor"),"not a scalar expression");return v
+            require(v!=P and v[0] in ("arg","add","sub","mul","shl","shr","bitand","bitor","bitxor"),"not a scalar expression");return v
         if kind=="move":
             new[op[1]]=reg(op[2]);walk(nxt,new,flag,guards,arith,status,stores,active)
         elif kind=="move32":
@@ -181,7 +192,21 @@ def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
             # not require its execution on an invalid-count no-result/no-store path.
             # Discard flags conservatively; later branches need a fresh checked predicate.
             walk(nxt,new,None,guards,arith,status,stores,active)
-        elif kind in ("add","sub"):
+        elif kind in ("mullow","mulhigh"):
+            _,rd,rn,rm=op;expr=("mul",scalar(reg(rn)),scalar(reg(rm)))
+            if kind=="mullow":
+                new[rd]=expr
+                walk(nxt,new,None,guards,arith+(expr,),status,stores,active)
+            else:
+                require(arith and arith[-1]==expr,"signed high half is not from the same low product")
+                new[rd]=("high",expr)
+                walk(nxt,new,None,guards,arith,status,stores,active)
+        elif kind=="mulcmp":
+            high,low=reg(op[1]),reg(op[2])
+            require(low[0]=="mul" and high==("high",low) and arith and arith[-1]==low,
+                    "compare does not use high half and sign of the same low product")
+            walk(nxt,regs,("mul-overflow",low),guards,arith,status,stores,active)
+        elif kind in ("add","sub","mul"):
             _,rd,rn,rm=op;expr=(kind,scalar(reg(rn)),scalar(reg(rm)));new[rd]=expr
             walk(nxt,new,("arith-overflow",expr),guards,arith+(expr,),status,stores,active)
         elif kind=="branch":
@@ -193,10 +218,10 @@ def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
                 else:require(flag[2]==63 and cc in (0x76,0x77),"invalid count branch");pol=cc==0x77
                 pred=("invalid",flag[1])
             elif flag[0]=="arith-overflow":
-                require(cc in ((6,7) if target==ARM else (0x70,0x71)),"invalid ADD/SUB overflow branch")
+                require(cc in ((6,7) if target==ARM else (0x70,0x71)),"invalid arithmetic overflow branch")
                 pred=("overflow",flag[1]);pol=cc in (6,0x70)
             else:
-                require(flag[0]=="shift-overflow" and cc in ((0,1) if target==ARM else (0x74,0x75)),"invalid reverse-shift overflow branch")
+                require(flag[0] in ("shift-overflow","mul-overflow") and cc in ((0,1) if target==ARM else (0x74,0x75)),"invalid shift/product overflow branch")
                 pred=("overflow",flag[1]);pol=cc in (1,0x75)
             walk(dst,regs,flag,guards+((pred,pol),),arith,status,stores,active)
             walk(nxt,regs,flag,guards+((pred,not pol),),arith,status,stores,active)
@@ -219,7 +244,7 @@ def expected_paths(kind,kinds_table=KINDS):
             pred=("invalid",r);paths.add((guards+((pred,True),),arith,1,()));guards+=((pred,False),)
         expr=(op,l,r)
         if op not in ("bitand","bitor","bitxor"):arith+=(expr,)
-        if op in ("shl","add","sub"):
+        if op in ("shl","add","sub","mul"):
             pred=("overflow",expr);paths.add((guards+((pred,True),),arith,1,()));guards+=((pred,False),)
         return expr,guards,arith
     v,g,a=evaluate(first,A,B,(),())

@@ -27,6 +27,8 @@ PROFILES={
     "x86-i64-checked-affine":"sentinel_typed_checked_affine_elf",
     "x86-i64-checked-neg":"sentinel_typed_checked_neg_elf",
     "x86-i64-checked-cond":"sentinel_typed_checked_cond_elf",
+    "x86-i64-checked-mulshift":"sentinel_typed_checked_mulshift_elf",
+    "arm64-i64-checked-mulshift":"sentinel_typed_checked_mulshift_macho",
     "x86-i64-checked-bitshift":"sentinel_typed_checked_bitshift_elf",
     "arm64-i64-checked-bitshift":"sentinel_typed_checked_bitshift_macho",
     "x86-i64-checked-shift-sub":"sentinel_typed_checked_shift_sub_elf",

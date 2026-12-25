@@ -15,7 +15,7 @@ const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}e
 const recovered='int main(){return 42;}\n';
 async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
 test('strict import enums, byte limits and metadata required before subprocess',async()=>{
-  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>core.importChoice(m,l));
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['metadata','cpp'],['source','c++'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>core.importChoice(m,l));
   for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
     ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
     await assert.rejects(()=>core.importTyped('unused',...args));
@@ -62,9 +62,9 @@ test('preload permits only exact mode/language no paths or flags',()=>{
   vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
     assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
   }});
-  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');publicApi.importTypedFiles('source','kotlin');publicApi.importTypedFiles('source','csharp');publicApi.importTypedFiles('source','swift');publicApi.importTypedFiles('source','zig');
-  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>publicApi.importTypedFiles(...args));
-  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript'],['dur:importTypedFiles','source','kotlin'],['dur:importTypedFiles','source','csharp'],['dur:importTypedFiles','source','swift'],['dur:importTypedFiles','source','zig']]);
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');publicApi.importTypedFiles('source','kotlin');publicApi.importTypedFiles('source','csharp');publicApi.importTypedFiles('source','swift');publicApi.importTypedFiles('source','zig');publicApi.importTypedFiles('source','cpp');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['metadata','csharp'],['metadata','swift'],['metadata','zig'],['metadata','cpp'],['source','c++'],['source','cs'],['source','ts'],['source','kt']])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript'],['dur:importTypedFiles','source','kotlin'],['dur:importTypedFiles','source','csharp'],['dur:importTypedFiles','source','swift'],['dur:importTypedFiles','source','zig'],['dur:importTypedFiles','source','cpp']]);
 });
 test('import panel read-only and stale or malformed result discarded',async()=>{
   const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
@@ -281,4 +281,29 @@ test('provisioned Zig0.14.1 native source fixture and recovered DUR VM both retu
  const text=await fs.readFile(path.join(__dirname,'../fixtures/scalar-zig.zig'),'utf8'),source=path.join(dir,'scalar.zig'),driver=path.join(dir,'check.zig');await fs.writeFile(source,text);await fs.writeFile(driver,'const std=@import("std"); const scalar=@import("scalar.zig"); test "reference" {try std.testing.expectEqual(@as(i64,42),scalar.main());}');
  execFileSync(tool,['test','check.zig','-O','ReleaseSafe','--cache-dir',path.join(dir,'cache'),'--global-cache-dir',process.env.DUR_ZIG_CACHE||path.join(dir,'global')],{cwd:dir,timeout:120000,stdio:'pipe'});
  const recovered=await core.importTyped(binary,'source','zig',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
+});
+
+test('C++17 source-only mode disables metadata, preserves other modes and never executes',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+ const obj=Object.fromEntries(['panel','toggle','mode','language','cppOption','start','status','output','hint'].map(n=>[n,make()]));obj.mode.value='source';obj.language.value='cpp';const calls=[];
+ const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return {ok:true,status:'imported',mode:'source',language:'cpp',stdout:recovered,stderr:'',elapsed:0};}}});
+ panel.open();assert.equal(obj.start.disabled,false);assert.match(obj.hint.textContent,/std::int64_t\/bool/);await panel.run();assert.equal(obj.output.textContent,recovered);
+ obj.mode.value='metadata';obj.mode.onchange();assert.equal(obj.cppOption.disabled,true);assert.equal(obj.start.disabled,true);assert.equal(obj.output.textContent,'');assert.equal(obj.status.className,'error');await panel.run();assert.deepEqual(calls,[['source','cpp']]);obj.mode.value='source';obj.mode.onchange();assert.equal(obj.cppOption.disabled,false);
+});
+test('actual scalar C++17 source recovery VM42; generated C++17, coercive source, import and metadata refused',{skip:!bin},async()=>{
+ const binary=path.resolve(bin),source='#include <cstdint>\nnamespace dur_source {\n std::int64_t bits(std::int64_t a) { return a ^ std::int64_t{1}; }\n std::int64_t main() { return bits(std::int64_t{43}); }\n}\n';
+ const r=await core.importTyped(binary,'source','cpp',Buffer.from(source));assert.equal(r.ok,true,r.stderr);assert.match(r.stdout,/int bits/);assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+ const generated=await core.morphPreview(binary,'typed:cpp','int main(){return 42;}');for(const rejected of [generated.stdout,'#include <cstdint>\nnamespace dur_source { std::int64_t main(){return 42;} }','#include <cstdint>\nnamespace dur_source { std::int64_t add(std::int64_t x){return x + std::int64_t{1};} std::int64_t main(){return add(std::int64_t{41});} }','namespace dur_source { std::int64_t main(){return std::int64_t{42};} }','//comment\n#include <cstdint>\nnamespace dur_source { std::int64_t main(){return std::int64_t{42};} }']){const bad=await core.importTyped(binary,'source','cpp',Buffer.from(rejected));assert.equal(bad.ok,false);assert.equal(bad.stdout,'');}
+ await assert.rejects(()=>core.importTyped(binary,'metadata','cpp',Buffer.from(source),Buffer.from('IR8')));
+});
+
+
+
+
+test('native Linux C++17 source fixture and recovered DUR VM both return42',{skip:!bin||process.platform!=='linux'},async t=>{
+ const {spawnSync}=require('node:child_process');if(spawnSync('c++',['--version']).status!==0){t.skip('C++ compiler not available');return;}
+ const dir=await temp(t),binary=path.resolve(bin);
+ const text=await fs.readFile(path.join(__dirname,'../fixtures/scalar-cpp.cpp'),'utf8'),source=path.join(dir,'scalar.cpp'),driver=path.join(dir,'check.cpp'),out=path.join(dir,'check');await fs.writeFile(source,text);await fs.writeFile(driver,'#include "scalar.cpp"\n#include <iostream>\nint main(){std::cout << dur_source::main() << "\\n";}');
+ execFileSync('c++',['-std=c++17','-Wall','-Wextra','-Werror',driver,'-o',out],{cwd:dir,timeout:30000,stdio:'pipe'});assert.equal(execFileSync(out,[],{encoding:'utf8',timeout:10000}),'42\n');
+ const recovered=await core.importTyped(binary,'source','cpp',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
 });

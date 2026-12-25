@@ -26,7 +26,7 @@ def oracle(name,args,mut):
  if name=='distinct':return args[0]^3
  raise AssertionError(name)
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_local_scalar_loans=False,allow_swift_import_delta=False,allow_local_shared_reborrows_delta=False,allow_zig_import_delta=False):
+def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_local_scalar_loans=False,allow_swift_import_delta=False,allow_local_shared_reborrows_delta=False,allow_zig_import_delta=False,allow_scoped_scalar_loans_delta=False,allow_cpp_import_delta=False,allow_project_dependency_intent_delta=False):
  counts=collections.Counter();rng=random.Random(70181);pins=[digest(x)for x in(exe,dur,ref)];tr.BOOL_FNS={'toggle'};edges=[MIN,MIN+1,-9007199254740993,-64,-3,-2,-1,0,1,2,3,7,63,64,9007199254740993,MAX-1,MAX]+[rng.randint(MIN,MAX)for _ in range(32)];rows=[(n,(x,))for n in ('exclusive','shared','sharedend','sequential')for x in edges]+[('distinct',(x,y))for x in edges for y in (MIN,-3,41,MAX)]+[('toggle',(b,))for b in (True,False)]+[('main',())]
  with tempfile.TemporaryDirectory()as td:
   root=Path(td)
@@ -35,7 +35,7 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_local_s
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stderr if reject else p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_local_scalar_loans_delta=not reference_supports_local_scalar_loans,allow_swift_import_delta=allow_swift_import_delta,allow_local_shared_reborrows_delta=allow_local_shared_reborrows_delta,allow_zig_import_delta=allow_zig_import_delta)
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_local_scalar_loans_delta=not reference_supports_local_scalar_loans,allow_swift_import_delta=allow_swift_import_delta,allow_local_shared_reborrows_delta=allow_local_shared_reborrows_delta,allow_zig_import_delta=allow_zig_import_delta,allow_scoped_scalar_loans_delta=allow_scoped_scalar_loans_delta,allow_cpp_import_delta=allow_cpp_import_delta,allow_project_dependency_intent_delta=allow_project_dependency_intent_delta)
   assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   old=root/'old.dur';old.write_text('int main(){mut int x=40;x+=2;return x;}')
   for args in (('ir',old),('run',old),*(('convert',old,'--to',x)for x in json.loads(call(ref,'capabilities'))['export'])):assert call(exe,*args)==call(ref,*args);counts['prior_scalar_exact']+=1
@@ -65,4 +65,4 @@ def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,reference_supports_local_s
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','rustc','go','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-swift-import-delta',action='store_true');p.add_argument('--allow-local-shared-reborrows-delta',action='store_true');p.add_argument('--allow-zig-import-delta',action='store_true');p.add_argument('--reference-supports-local-scalar-loans',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.reference_supports_local_scalar_loans,u.allow_swift_import_delta,u.allow_local_shared_reborrows_delta,u.allow_zig_import_delta),indent=2)+'\n')
+ p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-swift-import-delta',action='store_true');p.add_argument('--allow-local-shared-reborrows-delta',action='store_true');p.add_argument('--allow-zig-import-delta',action='store_true');p.add_argument('--allow-scoped-scalar-loans-delta',action='store_true');p.add_argument('--allow-cpp-import-delta',action='store_true');p.add_argument('--allow-project-dependency-intent-delta',action='store_true');p.add_argument('--reference-supports-local-scalar-loans',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.reference_supports_local_scalar_loans,u.allow_swift_import_delta,u.allow_local_shared_reborrows_delta,u.allow_zig_import_delta,u.allow_scoped_scalar_loans_delta,u.allow_cpp_import_delta,u.allow_project_dependency_intent_delta),indent=2)+'\n')

@@ -1,13 +1,13 @@
 name: DUR Genesis native CLI installer preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase74]
+    branches: [dev/dur-3.0-genesis-phase75]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase74'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase75'
     strategy:
       fail-fast: false
       matrix:
@@ -57,8 +57,8 @@ jobs:
       - name: Native guarded-range/checked-array and strict compiler lint
         run: |
           set -euo pipefail
-          cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_typed_shared_reborrows --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get
-          cargo clippy --locked --offline --target "$EXPECTED_RUST_HOST" --bin dur-genesis --bin dur --test genesis_typed_shared_reborrows --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get -- -D warnings
+          cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_typed_scoped_loans --test genesis_typed_shared_reborrows --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get
+          cargo clippy --locked --offline --target "$EXPECTED_RUST_HOST" --bin dur-genesis --bin dur --test genesis_typed_scoped_loans --test genesis_typed_shared_reborrows --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_array_get -- -D warnings
       - name: Installer rejection tests
         run: |
           python -B -m unittest discover -s tools/release -p 'test_*installer.py'

@@ -72,6 +72,31 @@ fn root_directory(path: &Path) -> R<()> {
     Ok(())
 }
 
+/// Both paths have already been canonicalized. Detect lexical ancestry, plus
+/// directory identity on Unix (including aliased mount ancestry). On Windows,
+/// conservatively compare canonical components case-folded as well.
+fn canonical_directory_within(path: &Path, root: &Path) -> R<bool> {
+    if path.starts_with(root) { return Ok(true); }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let identity = fs::metadata(root).map_err(|e| fs_err("authority root identity",root,e))?;
+        for ancestor in path.ancestors() {
+            let candidate = fs::metadata(ancestor).map_err(|e| fs_err("authority ancestor identity",ancestor,e))?;
+            if candidate.dev() == identity.dev() && candidate.ino() == identity.ino() { return Ok(true); }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut path_parts = path.components();
+        if root.components().all(|part| path_parts.next().is_some_and(|candidate|
+            part.as_os_str().to_string_lossy().to_lowercase() == candidate.as_os_str().to_string_lossy().to_lowercase())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn read_regular(path: &Path, limit: usize) -> R<Vec<u8>> {
     let meta = fs::symlink_metadata(path).map_err(|e| fs_err("input", path, e))?;
     if !meta.is_file() || is_reparse(&meta) || meta.len() > limit as u64 {
@@ -1315,6 +1340,74 @@ fn typed_plan_dependencies(root: &Path, registry: &Path, lock_pin: &str, budget:
         state.name,state.version,digest(raw.as_bytes()),entries.len())+"\n")
 }
 
+/// Edit the intent of an already pinned dependency list, never the active list.
+/// Both old and proposed sets are admitted from immutable local package pins.
+fn typed_edit_dependencies(root: &Path, registry: &Path, lock_pin: &str, deps_pin: &str, budget: &str, flags: &[&str], publish: bool) -> R<String> {
+    const NEXT: &str = "dur.deps.next";
+    let fuel = typed_pin_budget(lock_pin, budget)?;
+    typed_pin(deps_pin)?;
+    let state = typed_locked(root)?;
+    if digest(state.lock.as_bytes()) != lock_pin { return Err("DPM deps-edit: independently pinned project lock mismatch".into()); }
+    let old = read_regular(&root.join(DEPS_FILE), MAX_DEPS_BYTES)?;
+    if digest(&old) != deps_pin { return Err("DPM deps-edit: independently pinned dependency list mismatch".into()); }
+    let mut entries = parse_dependency_list(&old, lock_pin)?;
+    verify_dependency_entries(registry, &entries, fuel)?;
+    let checked = |name: &str, version: &str, pin: &str| -> R<()> {
+        if !portable_slug(name) || !version_ok(version) { return Err("DPM deps-edit: invalid exact package identity".into()); }
+        typed_pin(pin)?;
+        Ok(())
+    };
+    let action = match flags {
+        ["--add", name, version, pin] => {
+            checked(name, version, pin)?;
+            if entries.len() == MAX_DEPS || entries.iter().any(|e| e.0 == *name) { return Err("DPM deps-edit: package already present or dependency count limit".into()); }
+            entries.push((*name, *version, *pin));
+            "add"
+        }
+        ["--remove", name, version, pin] => {
+            checked(name, version, pin)?;
+            let index = entries.iter().position(|e| *e == (*name,*version,*pin)).ok_or("DPM deps-edit: exact old package identity absent")?;
+            entries.remove(index);
+            "remove"
+        }
+        ["--update", name, old_version, old_pin, new_version, new_pin] => {
+            checked(name, old_version, old_pin)?;
+            checked(name, new_version, new_pin)?;
+            if old_version == new_version || old_pin == new_pin { return Err("DPM deps-edit: update needs a distinct version and package pin".into()); }
+            let index = entries.iter().position(|e| *e == (*name,*old_version,*old_pin)).ok_or("DPM deps-edit: exact old package identity absent")?;
+            entries[index] = (*name,*new_version,*new_pin);
+            "update"
+        }
+        _ => return Err("DPM deps-edit: expected one --add NAME VERSION SHA256, --remove NAME VERSION SHA256 or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256".into()),
+    };
+    entries.sort_unstable();
+    let mut proposed = format!("DURDEPS 1\nproject-lock {lock_pin}\n");
+    for (name,version,pin) in entries { proposed.push_str(&format!("package {name} {version} {pin}\n")); }
+    let entries = parse_dependency_list(proposed.as_bytes(),lock_pin)?;
+    let (total_bytes, _) = verify_dependency_entries(registry,&entries,fuel)?;
+    if !publish { return Ok(proposed); }
+    let source_root = fs::canonicalize(root).map_err(|e| fs_err("dependency edit source root",root,e))?;
+    let registry_root = fs::canonicalize(registry).map_err(|e| fs_err("dependency edit registry root",registry,e))?;
+    if canonical_directory_within(&source_root,&registry_root)? {
+        return Err("DPM deps-edit: publication must not write inside registry root".into());
+    }
+    // Re-read the active inputs before staging a new file. This is not a
+    // transactional lock on other processes: callers must control the roots.
+    let current = typed_locked(root)?;
+    if digest(current.lock.as_bytes()) != lock_pin || digest(&read_regular(&root.join(DEPS_FILE),MAX_DEPS_BYTES)?) != deps_pin {
+        return Err("DPM deps-edit: active inputs changed before publication".into());
+    }
+    let destination = root.join(NEXT);
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return Err("DPM deps-edit: dur.deps.next already exists (will not overwrite)".into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {},
+        Err(error) => return Err(fs_err("dependency intent target",&destination,error)),
+    }
+    write_new(root,NEXT,proposed.as_bytes())?;
+    Ok(format!(r#"{{"profile":"genesis-typed-dependency-edit-v1","project":"{}","version":"{}","action":"{action}","project_lock_sha256":"{lock_pin}","previous_deps_sha256":"{deps_pin}","proposed_deps_sha256":"{}","dependency_count":{},"total_package_bytes":{total_bytes},"budget_per_package":{fuel},"file":"{NEXT}","active_dependencies_changed":false,"linked":false,"resolved_transitively":false,"signature_verified":false,"executed":false,"wrote_files":true}}"#,
+        state.name,state.version,digest(proposed.as_bytes()),entries.len())+"\n")
+}
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {
@@ -1348,6 +1441,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget]=>registry_access(&normalized_root(dir)?,sha,budget,None,*op=="run-verified"),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_access(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),*op=="run-verified"),
         ["project",op @ ("deps-plan"|"deps-lock"),dir,"--lock-sha256",lock,"--registry",registry,"--budget",budget,flags @ ..]=>typed_plan_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,budget,flags,*op=="deps-lock"),
+        ["project",op @ ("deps-edit-plan"|"deps-edit-lock"),dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget,flags @ ..]=>typed_edit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget,flags,*op=="deps-edit-lock"),
         ["project","audit",dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget]=>typed_audit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget),
         ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
         ["project","convert",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
@@ -1362,7 +1456,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

@@ -8,7 +8,8 @@ def run(exe,*args,ok=True):
     if ok: assert p.returncode==0,(args,p.stderr);return p.stdout
     assert p.returncode!=0 and not p.stdout,(args,p.stdout,p.stderr)
 
-def main(new,old):
+def main(new,old,scoped_loans=None):
+    assert scoped_loans in (None,"--allow-scoped-loans")
     c=dict(vm=0,trap=0,native=0,prior_wire=0,prior_refusal=0,invalid=0,bounds=0)
     with tempfile.TemporaryDirectory() as d:
         d=Path(d);src=d/'p.dur';ir=d/'p.durir';rec=d/'recover.dur'
@@ -51,6 +52,13 @@ def main(new,old):
             for lang,cmd,suffix in [('c',['cc','-std=c11','-O2'],'c'),('rust',['rustc','--edition=2021','-O'],'rs')]:
                 f=d/f'out.{suffix}';f.write_bytes(run(new,'convert',src,'--to',lang));exe=d/f'exe_{suffix}';subprocess.run(cmd+[str(f),'-o',str(exe)],check=True,capture_output=True,timeout=30);assert subprocess.check_output([exe],timeout=5).decode().strip()==str(2*x+43);c['native']+=1
         bad=['int main(){{int x=42;}return x;}','int main(){int x=1;{x=2;}return x;}','int main(){{int x=1;int x=2;}return 42;}','int main(){{auto x=42;}return 0;}','int main(){{return 42;}return 0;}','int main(){{mut int x=1;while(x<3){x+=1;}}return 42;}','int main(){{int x=1;ref int v=ref x;}return 42;}','int main(){{int x=1;}if(true){{return 42;}}else{return 0;}}','int main(){'+'{'*5+'int x=1;'+'}'*5+'return 42;}','int main(){'+('{}'*9)+'return 42;}','int main(){'+''.join(f'int x{i}=0;' for i in range(65))+'{}return 42;}', 'int main(){mut int x=0;{'+('x+=1;'*128)+'}return x;}']
+        if scoped_loans == '--allow-scoped-loans':
+            admitted='int main(){{int x=1;ref int v=ref x;}return 42;}'
+            bad.remove(admitted);bad.append('int main(){{int x=1;ref int v=ref x;}return *v;}')
+            src.write_text(admitted);run(old,'ir',src,ok=False);c['prior_refusal']+=1
+            ir.write_bytes(run(new,'ir',src));rec.write_bytes(run(new,'recover',ir))
+            for path in (src,ir,rec):
+                assert int(json.loads(run(new,'run',path))['value']['int'])==42;c['vm']+=1
         for s in bad:src.write_text(s);run(new,'ir',src,ok=False);c['invalid']+=1
         for s,result in [('int main(){'+('{}'*8)+'return 42;}',42),('int main(){{{{{int x=1;}}}}return 42;}',42),('int main(){'+''.join(f'int x{i}=0;' for i in range(64))+'{}return 42;}',42),('int main(){mut int x=0;{'+('x+=1;'*125)+'}return x;}',125)]:
             src.write_text(s);assert int(json.loads(run(new,'run',src))['value']['int'])==result;c['bounds']+=1

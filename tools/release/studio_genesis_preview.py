@@ -41,6 +41,7 @@ KOTLIN_SOURCE = (ROOT/"studio/fixtures/scalar-kotlin.kt").read_text(encoding="ut
 CSHARP_SOURCE = (ROOT/"studio/fixtures/scalar-csharp.cs").read_text(encoding="utf-8")
 SWIFT_SOURCE = (ROOT/"studio/fixtures/scalar-swift.swift").read_text(encoding="utf-8")
 ZIG_SOURCE = (ROOT/"studio/fixtures/scalar-zig.zig").read_text(encoding="utf-8")
+CPP_SOURCE = (ROOT/"studio/fixtures/scalar-cpp.cpp").read_text(encoding="utf-8")
 DPM_EXAMPLE = b"int test_arithmetic(){return 6*7-42;} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
 DPM_MANIFEST = b"DURPROJECT 1\nname studio-dpm-demo\nversion 0.1.0\nentry main.dur\n"
 TYPED_DPM_EXAMPLE = b"bool flip(bool v){return !v;} int test_bool(){if(flip(false)){return 0;}else{return 1;}} int test_lazy(){if(false && 1/0>0){return 1;}else{return 0;}} int main(){return 42;}\n"
@@ -135,6 +136,7 @@ def docs(folder,win):
     (folder/"example/scalar-csharp.cs").write_text(CSHARP_SOURCE,encoding="utf-8")
     (folder/"example/scalar-swift.swift").write_text(SWIFT_SOURCE,encoding="utf-8")
     (folder/"example/scalar-zig.zig").write_text(ZIG_SOURCE,encoding="utf-8")
+    (folder/"example/scalar-cpp.cpp").write_text(CPP_SOURCE,encoding="utf-8")
     project=folder/"example/studio-dpm-demo"
     project.mkdir()
     (project/"dur.project").write_bytes(DPM_MANIFEST)
@@ -300,7 +302,7 @@ def compiler_smoke(legacy,genesis,work):
         require(b"flip" in out and needle.encode() in out,"typed conversion missing expected output")
     typed_caps=json.loads(run([genesis,"typed","capabilities"],capture_output=True).stdout)
     require(set(typed_caps.get("export",[]))==set(EXPECTED_TARGETS)|{"javascript","cpp","typescript","java","wat","zig","kotlin","csharp","swift"} and
-            set(typed_caps.get("source_import_languages",[]))==set(EXPECTED_TARGETS)|{"javascript","java","typescript","kotlin","csharp","swift","zig"} and
+            set(typed_caps.get("source_import_languages",[]))==set(EXPECTED_TARGETS)|{"javascript","java","typescript","kotlin","csharp","swift","zig","cpp"} and
             set(typed_caps.get("metadata_import",[]))==set(EXPECTED_TARGETS),
             "typed source/metadata import language scope differs")
     js=run([genesis,"typed","convert",typed,"--to","javascript"],capture_output=True).stdout
@@ -362,6 +364,14 @@ def compiler_smoke(legacy,genesis,work):
     require(value.get("outcome")=="returned" and value.get("value")=={"int":"42"},"scalar Zig source import VM mismatch")
     nope_zig=subprocess.run([str(genesis),"typed","import",str(scalar_zig),"--from","zig","--ir",str(side)],capture_output=True,timeout=30)
     require(nope_zig.returncode!=0 and not nope_zig.stdout,"Zig metadata unexpectedly accepted")
+    scalar_cpp=work/"scalar preview.cpp"
+    scalar_cpp.write_text(CPP_SOURCE,encoding="utf-8")
+    cpp_recovered=run([genesis,"typed","import-source",scalar_cpp,"--from","cpp"],capture_output=True).stdout
+    cpp_recovered_file=work/"recovered scalar cpp.dur";cpp_recovered_file.write_bytes(cpp_recovered)
+    value=json.loads(run([genesis,"typed","run",cpp_recovered_file],capture_output=True).stdout)
+    require(value.get("outcome")=="returned" and value.get("value")=={"int":"42"},"scalar C++17 source import VM mismatch")
+    nope_cpp=subprocess.run([str(genesis),"typed","import",str(scalar_cpp),"--from","cpp","--ir",str(side)],capture_output=True,timeout=30)
+    require(nope_cpp.returncode!=0 and not nope_cpp.stdout,"C++17 metadata unexpectedly accepted")
     # Execute only a known bundled test fixture in CI, never arbitrary user-generated JS inside Studio.
     generated=work/"typed preview.mjs";generated.write_bytes(js)
     output=run(["node",generated],capture_output=True).stdout
@@ -487,6 +497,25 @@ def compiler_smoke(legacy,genesis,work):
     report=json.loads(run([genesis,"typed","project","test",project],capture_output=True).stdout)
     require(obs.get("value")=={"int":"42"} and report.get("profile")=="genesis-typed-project-test-v1"
             and report.get("passed")==1,"typed DPM package smoke failed")
+    # Actual typed dependency-intent admission in both CLI and Studio native packages.
+    intent_registry=work/"intent-registry";intent_registry.mkdir()
+    pkg_inventory=json.loads(run([genesis,"typed","project","inventory",project],capture_output=True).stdout)
+    pkg_lock=hashlib.sha256((project/"dur.lock").read_bytes()).hexdigest()
+    run([genesis,"typed","project","pack",project,"--lock-sha256",pkg_lock,"--budget","100"],capture_output=True)
+    pack=(project/"project.durpkg").read_bytes();pack_pin=hashlib.sha256(pack).hexdigest()
+    (intent_registry/(pack_pin+".durpkg")).write_bytes(pack)
+    app_lock=hashlib.sha256((go_target/"dur.lock").read_bytes()).hexdigest()
+    active=(f"DURDEPS 1\nproject-lock {app_lock}\n").encode("ascii")
+    (go_target/"dur.deps").write_bytes(active);active_pin=hashlib.sha256(active).hexdigest()
+    proposed=active+f"package {pkg_inventory['project']} {pkg_inventory['version']} {pack_pin}\n".encode("ascii")
+    args=[go_target,"--lock-sha256",app_lock,"--deps-sha256",active_pin,"--registry",intent_registry,"--budget","100","--add",pkg_inventory["project"],pkg_inventory["version"],pack_pin]
+    initial={p.name:p.read_bytes() for p in go_target.iterdir()}
+    plan=run([genesis,"typed","project","deps-edit-plan",*args],capture_output=True).stdout
+    require(plan==proposed and {p.name:p.read_bytes() for p in go_target.iterdir()}==initial,"DPM intent plan differs or modified files")
+    staged=json.loads(run([genesis,"typed","project","deps-edit-lock",*args],capture_output=True).stdout)
+    require(staged.get("profile")=="genesis-typed-dependency-edit-v1" and staged.get("active_dependencies_changed") is False and staged.get("executed") is False and staged.get("wrote_files") is True and staged.get("proposed_deps_sha256")==hashlib.sha256(proposed).hexdigest() and (go_target/"dur.deps.next").read_bytes()==proposed,"DPM intent stage mismatch")
+    repeat=subprocess.run([str(x) for x in [genesis,"typed","project","deps-edit-lock",*args]],capture_output=True,timeout=30)
+    require(repeat.returncode!=0 and (go_target/"dur.deps.next").read_bytes()==proposed and {p.name:p.read_bytes() for p in go_target.iterdir() if p.name!="dur.deps.next"}==initial,"DPM intent no-clobber or active invariant failed")
     fmt_root=work/"format-preview";fmt_root.mkdir()
     manifest=b"DURPROJECT 2\nname fmt-preview\nversion 1.0.0\nprofile typed\nentry main.dur\n"
     fmt_file=fmt_root/"main.dur";(fmt_root/"dur.project").write_bytes(manifest)
@@ -529,7 +558,7 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-zig-source-import":
+    if failure or observed!="ok:genesis-cpp-source-dependency-intent":
         print(f"Preview UI smoke: process={failure or 'exit 0'}; marker={observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
     print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator; actual read-only typed DPM v2/v3 inventory and SHA-bound source preview and exact bounded read-only editor snapshot comparison; explicit Typed DPM first-lock creation with cancellation, no overwrite and actual verified inventory; explicit independent SHA-256 pin and budget verification of existing artifact, no execution; explicit Time Machine typed VM recording and exact reversible snapshot navigation, trap and truncated prefix; opt-in typed live compiler diagnostics with actual UTF-8 byte caret and stale-result clearing; active document literal search with exact Unicode selection and stale-offset clearing; locked Typed DPM documentation with exact lock and signature display; explicit independently pinned pure typed package VM, returned and trapped outcomes; exact editor line and Unicode column navigation; lexical paired bracket navigation with comment and malformed-group refusal; real editor multiline indent and unindent with undo; imported recorded Sentinel status viewer only, no proof verification; actual Shield fuel and logical scalar slot preflight and explicitly bounded VM return/trap; content-addressed registry publish, verify, explicit VM return, wrong pin, no clobber and low-budget refusal.",flush=True)
@@ -616,7 +645,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","ui-dpm-format-layout-only-pre-lock-no-write","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-export-only","ui-typed-typescript-export-and-restricted-scalar-source-only-import","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-text-export","ui-typed-kotlin-text-export","ui-typed-csharp-text-export","ui-typed-swift-text-export","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused","ui-typed-typescript-source-only-import","ui-typed-project-morph-c-rust-go-export-verify","ui-typed-dependency-plan-audit-read-only","ui-real-local-option-result-vm42-nonexhaustive-refused","ui-pinned-go-source-project-import-vm42-no-clobber","ui-restricted-kotlin-source-only-import-vm42-no-metadata","ui-restricted-csharp-source-only-import-vm42-no-metadata","ui-restricted-swift-source-only-import-vm42-no-metadata","ui-restricted-zig-source-only-import-vm42-no-metadata",
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","ui-dpm-format-layout-only-pre-lock-no-write","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-text-export","ui-typed-typescript-export-and-restricted-scalar-source-only-import","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-text-export","ui-typed-kotlin-text-export","ui-typed-csharp-text-export","ui-typed-swift-text-export","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused","ui-typed-typescript-source-only-import","ui-typed-project-morph-c-rust-go-export-verify","ui-typed-dependency-plan-audit-read-only","ui-real-local-option-result-vm42-nonexhaustive-refused","ui-pinned-go-source-project-import-vm42-no-clobber","ui-restricted-kotlin-source-only-import-vm42-no-metadata","ui-restricted-csharp-source-only-import-vm42-no-metadata","ui-restricted-swift-source-only-import-vm42-no-metadata","ui-restricted-zig-source-only-import-vm42-no-metadata","ui-restricted-cpp17-source-only-import-vm42-no-metadata","ui-typed-dependency-intent-review-stage-no-clobber",
                           "ui-trinity-platform-unsupported" if variant.startswith("Windows") else "ui-trinity-native-vm-node-finite-tests"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name

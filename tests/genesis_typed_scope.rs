@@ -32,6 +32,12 @@ fn eager_unused_local_trap_and_final_scoped_terminal() {
 }
 #[test]
 fn scope_leak_immutable_assignment_and_unsupported_shapes_refused() {
+    // Phase75 admits checked local loans inside bounded lexical scopes.
+    let m = ir::lower("int main(){{int x=1;ref int v=ref x;}return 42;}").unwrap();
+    assert_eq!(
+        vm::execute(&m, "main", &[], 128, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
     for s in [
         "int main(){{int x=42;}return x;}",
         "int main(){int x=1;{x=2;}return x;}",
@@ -39,7 +45,7 @@ fn scope_leak_immutable_assignment_and_unsupported_shapes_refused() {
         "int main(){{auto x=42;}return 0;}",
         "int main(){{int x=42;if(true){return x;}else{return 0;}}return 0;}",
         "int main(){{mut int x=1;while(x<3){x+=1;}}return 42;}",
-        "int main(){{int x=1;ref int v=ref x;}return 42;}",
+        "int main(){{int x=1;ref int v=ref x;}return *v;}",
     ] {
         assert!(ir::lower(s).is_err(), "{s}");
     }

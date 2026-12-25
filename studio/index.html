@@ -79,6 +79,14 @@
 <button id="dpmDepsPlan" disabled>Выбрать реестр и получить план</button>
 <label for="dpmDepsPin">Независимый SHA-256 существующего dur.deps</label><input id="dpmDepsPin" maxlength="64" spellcheck="false" autocomplete="off">
 <button id="dpmDepsAudit" disabled>Выбрать реестр и проверить dur.deps</button>
+<details id="dpmIntentControls"><summary>Изменить намерение зависимостей</summary>
+<p>Точный старый список и lock должны быть независимо закреплены. Новый кандидат не заменяет dur.deps.</p>
+<label for="dpmIntentAction">Операция</label><select id="dpmIntentAction"><option value="add">Добавить</option><option value="remove">Удалить</option><option value="update">Обновить</option></select>
+<label for="dpmIntentTuple" id="dpmIntentHint">NAME VERSION SHA256</label><input id="dpmIntentTuple" maxlength="256" spellcheck="false" autocomplete="off">
+<button id="dpmIntentPlan" disabled>Выбрать реестр и проверить план</button>
+<button id="dpmIntentStage" disabled>Подготовить dur.deps.next (без замены)</button>
+<p>Сначала проверь предложенный план. Вторая кнопка создаёт только новый файл dur.deps.next, если его ещё нет. Не прерывай публикацию закрытием панели.</p>
+</details>
 </details>
 <section id="dpmPackageControls" hidden aria-label="Запуск независимо проверенного пакета">
 <strong>ПАКЕТ · Ограниченная VM</strong>
@@ -94,7 +102,7 @@
 <div class="morphHead"><strong>TYPED MORPH · ИМПОРТ</strong><span>Локально</span></div>
 <div class="import-controls">
 <label for="importMode">Режим</label><select id="importMode"><option value="source">Исходник (ограниченный)</option><option value="metadata">Точный экспорт + IR8</option></select>
-<label for="importLanguage">Язык</label><select id="importLanguage"><option value="c">C11</option><option value="rust">Rust</option><option value="python">Python 3</option><option value="go">Go</option><option value="javascript" id="importJsOption">JavaScript · JSDoc (только исходник)</option><option value="java" id="importJavaOption">Java · scalar (только исходник)</option><option value="typescript" id="importTsOption">TypeScript · scalar (только исходник)</option><option value="kotlin" id="importKotlinOption">Kotlin · scalar (только исходник)</option><option value="csharp" id="importCsharpOption">C# · scalar (только исходник)</option><option value="swift" id="importSwiftOption">Swift · scalar (только исходник)</option><option value="zig" id="importZigOption">Zig · scalar (только исходник)</option></select>
+<label for="importLanguage">Язык</label><select id="importLanguage"><option value="c">C11</option><option value="rust">Rust</option><option value="python">Python 3</option><option value="go">Go</option><option value="javascript" id="importJsOption">JavaScript · JSDoc (только исходник)</option><option value="java" id="importJavaOption">Java · scalar (только исходник)</option><option value="typescript" id="importTsOption">TypeScript · scalar (только исходник)</option><option value="kotlin" id="importKotlinOption">Kotlin · scalar (только исходник)</option><option value="csharp" id="importCsharpOption">C# · scalar (только исходник)</option><option value="swift" id="importSwiftOption">Swift · scalar (только исходник)</option><option value="zig" id="importZigOption">Zig · scalar (только исходник)</option><option value="cpp" id="importCppOption">C++17 · scalar (только исходник)</option></select>
 <button id="importStart" class="primary" disabled>Выбрать файлы и импортировать</button>
 </div>
 <p id="importHint"></p>

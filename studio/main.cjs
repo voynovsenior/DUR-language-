@@ -396,7 +396,7 @@ handle('verifyProjectPinned',async (...args)=>{
 });
 const registry=require('./registry_core.cjs');
 const {convertProject,verifyProjectMorph}=require('./project_morph_core.cjs');
-const {dependencyAction,parseRows}=require('./dependency_core.cjs');
+const {dependencyAction,parseRows,intentAction,parseIntent}=require('./dependency_core.cjs');
 let smokeDependencyRegistries=null;
 handle('projectDependencies',async(...args)=>{
   if(args.length!==5||args[0]!=='typed'||!['plan','audit'].includes(args[1])||!validProjectPin(args[2],args[3])||typeof args[4]!=='string'||args[4].length>4096)throw Error('Недопустимая проверка зависимостей.');
@@ -407,6 +407,19 @@ handle('projectDependencies',async(...args)=>{
   const current=async()=>!dirty&&version===dirtyVersion&&epoch===inventoryEpoch&&await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
   try{if(!await current())return fail();const picked=smokeDependencyRegistries!==null?(smokeDependencyRegistries.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title:'Локальный реестр закреплённых пакетов',properties:['openDirectory']});
     if(picked.canceled)return fail('cancelled');if(picked.filePaths?.length!==1||!await current())return fail();const reg=await registry.identity(await fs.realpath(picked.filePaths[0]),'root');return await dependencyAction(genesisBin,selected.root,reg,args[1],args[2],args[3],args[4],current);
+  }catch{return fail();}finally{testBusy=false;}
+});
+handle('projectDependencyIntent',async(...args)=>{
+  if(args.length!==8||args[0]!=='typed'||!['plan','stage'].includes(args[1])||!validProjectPin(args[2],args[3])||typeof args[4]!=='string'||!(/^[a-f0-9]{64}$/.test(args[4]))||typeof args[6]!=='string'||args[6].length>256||(args[1]==='stage'?(typeof args[7]!=='string'||!(/^[a-f0-9]{64}$/.test(args[7]))):args[7]!==''))throw Error('Недопустимое намерение зависимости.');
+  const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Намерение не подтверждено.'});
+  const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
+  try{parseIntent(args[5],args[6]);}catch{return fail();}
+  invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
+  const current=async()=>!dirty&&version===dirtyVersion&&epoch===inventoryEpoch&&await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  try{
+    if(!await current())return fail();const picked=smokeDependencyRegistries!==null?(smokeDependencyRegistries.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title:'Локальный реестр для намерения зависимости',properties:['openDirectory']});
+    if(picked.canceled)return fail('cancelled');if(picked.filePaths?.length!==1||!await current())return fail();const reg=await registry.identity(await fs.realpath(picked.filePaths[0]),'root');
+    return await intentAction(genesisBin,selected.root,reg,...args.slice(1),current);
   }catch{return fail();}finally{testBusy=false;}
 });
 let smokeMorphParents=null,smokeMorphVerifySelections=null;
@@ -704,7 +717,7 @@ handle('importTypedFiles',async (...args)=>{
       const bytes=await readImportSnapshot(picked.filePaths[0],actual,limit);
       return withName?{bytes,name:path.basename(picked.filePaths[0])}:bytes;
     }
-    const selected=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':language==='java'?'Примитивный Java (.java)':language==='typescript'?'Типизированный TypeScript (.ts/.mts)':language==='kotlin'?'Скалярный Kotlin (.kt)':language==='csharp'?'Скалярный C# (.cs)':language==='swift'?'Скалярный Swift (.swift)':language==='zig'?'Скалярный Zig (.zig)':'Исходный файл '+language,choice.sourceLimit,language==='java');
+    const selected=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':language==='java'?'Примитивный Java (.java)':language==='typescript'?'Типизированный TypeScript (.ts/.mts)':language==='kotlin'?'Скалярный Kotlin (.kt)':language==='csharp'?'Скалярный C# (.cs)':language==='swift'?'Скалярный Swift (.swift)':language==='zig'?'Скалярный Zig (.zig)':language==='cpp'?'Скалярный C++17 (.cpp)':'Исходный файл '+language,choice.sourceLimit,language==='java');
     if(selected===null)return result('cancelled');
     if(language==='java')return await importTyped(genesisBin,mode,language,selected.bytes,null,selected.name);
     const source=selected;
@@ -1235,6 +1248,35 @@ async function smokeScalarZigImport(){
     for(const text of recovered){const r=await executeTyped(genesisBin,'run',text);if(!r.ok||r.value?.int!=='42')throw Error('Recovered Zig VM mismatch');}
     for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Zig import modified source');if((await fs.readdir(temp)).length!==original.length)throw Error('Zig import added files');
     console.log('Scalar Zig .zig import: read-only actual source recovery VM42; metadata/generated/.zon/coercion refusal and cancellation');
+  }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
+}
+// Real restricted Cpp source-only import; selected .cpp is never executed.
+async function smokeScalarCppImport(){
+  const temp=await pickerFixtureDir('dur-cpp-import-smoke-');
+  const source=await load(path.join(__dirname,'fixtures','scalar-cpp.cpp')),original=[];
+  async function put(name,text){const file=path.join(temp,name);await fs.writeFile(file,text,{flag:'wx',mode:0o600});original.push([file,text]);return {canceled:false,filePaths:[file]};}
+  try{
+    const generated=await morphPreview(genesisBin,'typed:cpp','int main(){return 42;}');if(!generated.ok)throw Error('Cpp generated fixture failed');
+    smokeImportSelections=[await put('Scalar.cpp',source),await put('DurProgram.cpp',generated.stdout),await put('wrong.hpp',source),await put('Coercion.cpp','#include <cstdint>\nnamespace dur_source { std::int64_t main() { return 42; } }'),{canceled:true,filePaths:[]}];
+    const recovered=await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('importToggle'),panel=by('importPanel'),mode=by('importMode'),lang=by('importLanguage'),option=by('importCppOption'),start=by('importStart'),status=by('importStatus'),code=by('importCode'),editor=by('source');
+      const original=editor.value,tabs=by('tabs').textContent,values=[];
+      const choose=(e,v)=>{e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}));};
+      async function run(expected){start.click();for(let i=0;i<200&&start.disabled;i++)await new Promise(r=>setTimeout(r,50));
+        if(start.disabled||status.className!==expected)throw Error('Scalar Cpp result mismatch: '+status.textContent);
+        if(expected==='ok'){if(!code.textContent.includes('int bits')||!code.textContent.includes('43'))throw Error('Recovered Cpp source missing');values.push(code.textContent);}
+        else if(code.textContent)throw Error('Cpp failure retained stale source');
+        if(editor.value!==original||by('tabs').textContent!==tabs)throw Error('Cpp import modified editor');
+      }
+      toggle.click();choose(mode,'source');choose(lang,'cpp');if(option.disabled||start.disabled||!by('importHint').textContent.includes('std::int64_t/bool'))throw Error('Scalar Cpp source unavailable');
+      await run('ok');choose(mode,'metadata');if(!option.disabled||!start.disabled||code.textContent||status.className!=='error')throw Error('Cpp metadata must be explicitly unavailable');
+      choose(mode,'source');choose(lang,'cpp');await run('error');await run('error');await run('error');await run('');if(!status.textContent.includes('отменён'))throw Error('Cpp picker cancellation not reported');
+      toggle.click();if(!panel.hidden||code.textContent)throw Error('Cpp import panel not cleared');return values;
+    })()`);
+    if(!Array.isArray(recovered)||recovered.length!==1||smokeImportSelections.length)throw Error('Cpp picker sequence incomplete');
+    for(const text of recovered){const r=await executeTyped(genesisBin,'run',text);if(!r.ok||r.value?.int!=='42')throw Error('Recovered Cpp VM mismatch');}
+    for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Cpp import modified source');if((await fs.readdir(temp)).length!==original.length)throw Error('Cpp import added files');
+    console.log('Scalar Cpp .cpp import: read-only actual source recovery VM42; metadata/generated/.hpp/coercion refusal and cancellation');
   }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
 // Smoke only: save actual inspection output through the real renderer and
@@ -1894,6 +1936,38 @@ async function smokeDependencies(){
     console.log('DPM dependencies: real local plan and audit, no auto-pin, wrong pin denied and cancel, no writes/linking/execution');
   }finally{smokeSelections=null;smokeDependencyRegistries=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeDependencyIntent(){
+  const temp=await pickerFixtureDir('dur-deps-intent-smoke-'),src=path.join(temp,'app'),reg=path.join(temp,'registry'),next=path.join(src,'dur.deps.next');
+  try{
+    await fs.mkdir(reg);const {execFileSync}=require('node:child_process'),cli=(...args)=>execFileSync(genesisBin,args,{timeout:10000,windowsHide:true,encoding:'utf8'}),hash=b=>createHash('sha256').update(b).digest('hex');
+    async function create(folder,name,v){await fs.mkdir(folder);await fs.writeFile(path.join(folder,'dur.project'),'DURPROJECT 2\nname '+name+'\nversion '+v+'\nprofile typed\nentry main.dur\n');await fs.writeFile(path.join(folder,'main.dur'),'int main(){return 42;}\n');cli('typed','project','lock',folder);return hash(await fs.readFile(path.join(folder,'dur.lock')));}
+    async function pack(folder,v){const lock=await create(folder,'pkg',v);cli('typed','project','build',folder);cli('typed','project','pack',folder,'--lock-sha256',lock,'--budget','100');const raw=await fs.readFile(path.join(folder,'project.durpkg')),p=hash(raw);await fs.writeFile(path.join(reg,p+'.durpkg'),raw);return [v,p,raw];}
+    const pin=await create(src,'app','1.0.0'),old=await pack(path.join(temp,'old'),'1.0.0'),updated=await pack(path.join(temp,'new'),'2.0.0');
+    const deps='DURDEPS 1\nproject-lock '+pin+'\npackage pkg '+old[0]+' '+old[1]+'\n',depsPin=hash(deps),input='pkg '+old[0]+' '+old[1]+' '+updated[0]+' '+updated[1],proposed='DURDEPS 1\nproject-lock '+pin+'\npackage pkg '+updated[0]+' '+updated[1]+'\n';
+    await fs.writeFile(path.join(src,'dur.deps'),deps);const original=await Promise.all((await fs.readdir(src)).map(async file=>[file,await fs.readFile(path.join(src,file))]));
+    smokeSelections=[{canceled:false,filePaths:[src]}];smokeDependencyRegistries=[...Array.from({length:5},()=>({canceled:false,filePaths:[reg]})),{canceled:true,filePaths:[]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
+      const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),plan=by('dpmIntentPlan'),stage=by('dpmIntentStage'),controls=by('dpmDepsControls'),pin=by('dpmPin'),budget=by('dpmBudget'),action=by('dpmIntentAction'),tuple=by('dpmIntentTuple'),depsPin=by('dpmDepsPin'),status=by('dpmStatus'),results=by('dpmResults');
+      const change=(e,v,event='input')=>{e.value=v;e.dispatchEvent(new Event(event,{bubbles:true}));};
+      const wait=async(f,l)=>{for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+status.textContent);};
+      toggle.click();change(profile,'legacy','change');if(!controls.hidden||!plan.disabled||!stage.disabled)throw Error('Legacy intent enabled');
+      change(profile,'typed','change');pick.click();await wait(()=>!pick.disabled&&by('dpmSelected').textContent==='app','intent project');controls.open=true;by('dpmIntentControls').open=true;
+      if(!plan.disabled||!stage.disabled||results.textContent)throw Error('Intent auto execution');change(pin,${JSON.stringify(pin)});change(budget,'100');change(depsPin,${JSON.stringify(depsPin)});change(action,'update','change');change(tuple,${JSON.stringify(input)});
+      if(!stage.disabled)throw Error('Stage enabled before review');if(plan.disabled)throw Error('Intent plan unexpectedly disabled before review: '+status.textContent);plan.click();await wait(()=>!plan.disabled&&!stage.disabled&&status.className==='ok','intent plan');
+      if(!results.textContent.includes(${JSON.stringify(proposed)})||!results.textContent.includes('Только чтение'))throw Error('Intent plan missing');change(tuple,'bad');if(!plan.disabled||!stage.disabled||results.textContent)throw Error('Stale intent retained');
+      change(tuple,${JSON.stringify(input)});plan.click();await wait(()=>!stage.disabled&&status.className==='ok','intent replan');stage.click();await wait(()=>!plan.disabled&&status.className==='ok'&&status.textContent.includes('dur.deps.next создан'),'intent stage');
+      if(!stage.disabled||!results.textContent.includes('Без замены dur.deps')||!results.textContent.includes(${JSON.stringify(hash(proposed))}))throw Error('Intent stage receipt missing');
+      plan.click();await wait(()=>!stage.disabled&&status.className==='ok','intent plan with existing candidate');stage.click();await wait(()=>!plan.disabled&&status.className==='error','intent no clobber');if(results.textContent||!stage.disabled)throw Error('Stale intent after failure');
+      change(depsPin,${JSON.stringify(depsPin)});plan.click();await wait(()=>!plan.disabled&&status.textContent.includes('отменена'),'intent cancel');if(results.textContent||!stage.disabled)throw Error('Intent stale on cancel');toggle.click();
+    })()`);
+    if(smokeSelections.length||smokeDependencyRegistries.length)throw Error('Intent chooser sequence incomplete');
+    for(const [file,bytes] of original)if(!(await fs.readFile(path.join(src,file))).equals(bytes))throw Error('Intent modified active project');
+    if(await fs.readFile(next,'utf8')!==proposed||JSON.stringify((await fs.readdir(src)).sort())!==JSON.stringify([...original.map(x=>x[0]),'dur.deps.next'].sort()))throw Error('Intent staging wrong content or extra files');
+    for(const [,p,raw] of [old,updated])if(!(await fs.readFile(path.join(reg,p+'.durpkg'))).equals(raw))throw Error('Intent modified registry');
+    console.log('DPM intent: actual read-only update plan, explicit reviewed no-clobber dur.deps.next, active bytes unchanged, stale input and cancel');
+  }finally{smokeSelections=null;smokeDependencyRegistries=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeProjectFormat(){
   const temp=await pickerFixtureDir('dur-format-smoke-'),original=[];
   const clean=path.join(temp,'fmt-clean'),needed=path.join(temp,'fmt-needed');
@@ -2391,9 +2465,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();phase='exercise pinned Go source project import';await smokeGoProjectImport();phase='exercise scalar Kotlin source-only import';await smokeScalarKotlinImport();phase='exercise scalar C# source-only import';await smokeScalarCsharpImport();phase='exercise scalar Swift source-only import';await smokeScalarSwiftImport();phase='exercise scalar Zig source-only import';await smokeScalarZigImport();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise reviewed dependency intent';await smokeDependencyIntent();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();phase='exercise pinned Go source project import';await smokeGoProjectImport();phase='exercise scalar Kotlin source-only import';await smokeScalarKotlinImport();phase='exercise scalar C# source-only import';await smokeScalarCsharpImport();phase='exercise scalar Swift source-only import';await smokeScalarSwiftImport();phase='exercise scalar Zig source-only import';await smokeScalarZigImport();phase='exercise scalar C++17 source-only import';await smokeScalarCppImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-zig-source-import' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-cpp-source-dependency-intent' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

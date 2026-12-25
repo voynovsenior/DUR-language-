@@ -78,3 +78,5 @@ Phase72: [bounded guarded dynamic range, C# source-only primitive import and str
 Phase73: [bounded direct scalar loans, explicit Swift import and pinned local read](docs/GENESIS-PHASE73-EVIDENCE.md). General lifetime/ABI, dependencies and GPU remain open.
 
 Phase74: [shared scalar reborrows, explicit Zig import and pinned multi-file audit](docs/GENESIS-PHASE74-EVIDENCE.md).
+
+Phase75: [scoped scalar loans, C++17 source import and local direct dependency edit planning/staging](docs/GENESIS-PHASE75-EVIDENCE.md).

@@ -678,3 +678,7 @@ Six parallel agents worked on original-ownership-checked scalar loan lowering, n
 ## Phase74 — shared scalar reborrows, Zig source-only import and file-set audit
 
 Six parallel agents worked on original-ownership-checked scalar shared reborrow, actual native Zig import, native DFA1 pinned file-set audit, independent machine validation, independent native QA and Studio. Root integrates exact evidence. [Evidence and limitations](docs/GENESIS-PHASE74-EVIDENCE.md). No general reference ABI, arbitrary Zig, atomic snapshot or Stable claim.
+
+## Phase75 — scoped scalar loans, C++ source-only import and dependency intent
+
+Six parallel agents worked on original-ownership-checked lexical loans, bounded native C++ import, pinned non-executing dependency intent and authority correction, independent machine validation, independent native QA and Studio. Root integrates exact evidence. [Evidence, discovered registry authority boundary and limits](docs/GENESIS-PHASE75-EVIDENCE.md). No arbitrary dependency resolution or source-language conversion.

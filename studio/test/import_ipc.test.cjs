@@ -133,3 +133,10 @@ test('actual main native chooser admits .zig only for Zig source mode, metadata 
  assert.equal((await h.invoke('source','zig')).ok,true);assert.equal((await h.invoke('source','zig')).status,'error');assert.equal((await h.invoke('source','zig')).status,'error');assert.equal((await h.invoke('source','zig')).status,'cancelled');
  assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar zig\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'zig');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['zig']);
 });
+
+test('actual main native chooser admits .cpp only for C++17 source mode, metadata blocked before dialog',async t=>{
+ const h=await harness(t),dir=path.dirname(h.source),kt=path.join(dir,'source.cpp'),kts=path.join(dir,'source.cppinterface');await fs.writeFile(kt,'scalar cpp\n');await fs.writeFile(kts,'script\n');
+ await assert.rejects(h.invoke('metadata','cpp'));assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);h.queue.push(h.pick(kt),h.pick(kts),h.pick(h.wrong),h.cancel);
+ assert.equal((await h.invoke('source','cpp')).ok,true);assert.equal((await h.invoke('source','cpp')).status,'error');assert.equal((await h.invoke('source','cpp')).status,'error');assert.equal((await h.invoke('source','cpp')).status,'cancelled');
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar cpp\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'cpp');assert.equal(h.calls[0][4],null);for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['cpp']);
+});

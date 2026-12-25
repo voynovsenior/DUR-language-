@@ -97,6 +97,8 @@ function importChoice(mode,language) {
     return {mode,language,extension:'swift',sourceLimit:LIMIT};
   if(mode==='source'&&language==='zig')
     return {mode,language,extension:'zig',sourceLimit:LIMIT};
+  if(mode==='source'&&language==='cpp')
+    return {mode,language,extension:'cpp',sourceLimit:LIMIT};
 
   if (!['source','metadata'].includes(mode)||!IMPORT_LANGUAGES.has(language))
     throw Error('Неизвестный режим или язык импорта.');

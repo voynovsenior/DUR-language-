@@ -264,14 +264,15 @@ RUST_BAD_MAIN=[('main_bool','fn main()->bool{false}'),
                ('missing_main','fn f(a:bool)->bool{a}')]
 
 
-def exact_source_inventory(caps,js=False,java=False,ts=False,kotlin=False,csharp=False,swift=False,zig=False,older_reference=False):
+def exact_source_inventory(caps,js=False,java=False,ts=False,kotlin=False,csharp=False,swift=False,zig=False,cpp=False,older_reference=False):
     if java and not js:raise AssertionError('Java source import was introduced after JavaScript')
     if ts and not java:raise AssertionError('TypeScript source import was introduced after Java')
     if kotlin and not ts:raise AssertionError('Kotlin source import was introduced after TypeScript')
     if csharp and not kotlin:raise AssertionError('C# source import was introduced after Kotlin')
     if swift and not csharp:raise AssertionError('Swift source import was introduced after C#')
     if zig and not swift:raise AssertionError('Zig source import was introduced after Swift')
-    expected=['c','rust','python','go']+(['javascript'] if js else [])+(['java'] if java else [])+(['typescript'] if ts else [])+(['kotlin'] if kotlin else [])+(['csharp'] if csharp else [])+(['swift'] if swift else [])+(['zig'] if zig else [])
+    if cpp and not zig:raise AssertionError('C++ source import was introduced after Zig')
+    expected=['c','rust','python','go']+(['javascript'] if js else [])+(['java'] if java else [])+(['typescript'] if ts else [])+(['kotlin'] if kotlin else [])+(['csharp'] if csharp else [])+(['swift'] if swift else [])+(['zig'] if zig else [])+(['cpp'] if cpp else [])
     inventory=caps.get('source_import_languages',[])
     if older_reference and not js and not java:
         inventory_ok=inventory in (['c','rust'],expected)
@@ -283,6 +284,7 @@ def exact_source_inventory(caps,js=False,java=False,ts=False,kotlin=False,csharp
     csharp_description='explicit C# public static scalar methods in one static class, long/bool locals, statically checked L-suffixed arithmetic, signed bitwise, root scalar writes/joins; no coercion, shifts, arbitrary C# or metadata import'
     swift_description='explicit Swift Int64/Bool functions and locals, checked Int64 decimal literals/arithmetic, signed bitwise, root scalar writes/joins; no coercion, shifts, arbitrary Swift or metadata import'
     zig_description='explicit Zig pub fn i64/bool scalar functions, typed const/var locals, checked @as literals and arithmetic/@divTrunc/@rem, signed bitwise, root scalar writes/joins; no coercion, shifts, arbitrary Zig or metadata import'
+    cpp_description='explicit C++17 namespace dur_source std::int64_t/bool scalar functions, typed root locals, checked brace literals/arithmetic, signed bitwise, root scalar writes/joins; no coercion, shifts, arbitrary C++ or metadata import'
     return (inventory_ok and (caps.get('source_import_javascript')==js_description if js else 'source_import_javascript' not in caps)
             and (caps.get('source_import_java')==java_description if java else 'source_import_java' not in caps)
             and (caps.get('source_import_typescript')==ts_description if ts else 'source_import_typescript' not in caps)
@@ -290,10 +292,11 @@ def exact_source_inventory(caps,js=False,java=False,ts=False,kotlin=False,csharp
             and (caps.get('source_import_csharp')==csharp_description if csharp else 'source_import_csharp' not in caps)
             and (caps.get('source_import_swift')==swift_description if swift else 'source_import_swift' not in caps)
             and (caps.get('source_import_zig')==zig_description if zig else 'source_import_zig' not in caps)
+            and (caps.get('source_import_cpp')==cpp_description if cpp else 'source_import_cpp' not in caps)
             and (caps.get('metadata_import')==['c','rust','python','go'] if js or java else True))
 
 
-def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False,candidate_supports_mutable_rust=False,reference_supports_mutable_rust=False,candidate_supports_js_import=False,candidate_supports_java_import=False,reference_supports_js_import=False,reference_supports_java_import=False,candidate_supports_ts_import=False,reference_supports_ts_import=False,candidate_supports_kotlin_import=False,reference_supports_kotlin_import=False,candidate_supports_csharp_import=False,reference_supports_csharp_import=False,candidate_supports_swift_import=False,reference_supports_swift_import=False,candidate_supports_zig_import=False,reference_supports_zig_import=False):
+def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False,candidate_supports_mutable_rust=False,reference_supports_mutable_rust=False,candidate_supports_js_import=False,candidate_supports_java_import=False,reference_supports_js_import=False,reference_supports_java_import=False,candidate_supports_ts_import=False,reference_supports_ts_import=False,candidate_supports_kotlin_import=False,reference_supports_kotlin_import=False,candidate_supports_csharp_import=False,reference_supports_csharp_import=False,candidate_supports_swift_import=False,reference_supports_swift_import=False,candidate_supports_zig_import=False,reference_supports_zig_import=False,candidate_supports_cpp_import=False,reference_supports_cpp_import=False):
     counts=collections.Counter();routes={};binary=binary.resolve(strict=True)
     def check(ok,category,detail):
         if not ok: raise AssertionError(f'{category}: {detail}')
@@ -312,12 +315,12 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False,cand
             check(True,'baseline','typed import-source unavailable')
             return {'counts':dict(counts),'routes':routes,'binary_sha256':sha(binary.read_bytes()),'proof':False}
         caps=json.loads(typed('capabilities'))
-        check(caps.get('source_import') is True and exact_source_inventory(caps,candidate_supports_js_import,candidate_supports_java_import,candidate_supports_ts_import,candidate_supports_kotlin_import,candidate_supports_csharp_import,candidate_supports_swift_import,candidate_supports_zig_import) and caps.get('machine_certification') is False,'boundary','restricted typed source import capabilities, no certificate')
+        check(caps.get('source_import') is True and exact_source_inventory(caps,candidate_supports_js_import,candidate_supports_java_import,candidate_supports_ts_import,candidate_supports_kotlin_import,candidate_supports_csharp_import,candidate_supports_swift_import,candidate_supports_zig_import,candidate_supports_cpp_import) and caps.get('machine_certification') is False,'boundary','restricted typed source import capabilities, no certificate')
         baseline_caps=json.loads(typed('capabilities',exe=reference)) if reference else None
         if baseline_caps is not None:
             check(baseline_caps.get('source_import') in (True,False),'boundary','explicit baseline typed source importer capability')
-            if baseline_caps.get('source_import') is True:check(exact_source_inventory(baseline_caps,reference_supports_js_import,reference_supports_java_import,reference_supports_ts_import,reference_supports_kotlin_import,reference_supports_csharp_import,reference_supports_swift_import,reference_supports_zig_import,older_reference=True),'boundary','exact ordered baseline source import inventory')
-            else:check(not reference_supports_js_import and not reference_supports_java_import and not reference_supports_ts_import and not reference_supports_kotlin_import and not reference_supports_csharp_import and not reference_supports_swift_import and not reference_supports_zig_import,'boundary','no declared new import for pre-import reference')
+            if baseline_caps.get('source_import') is True:check(exact_source_inventory(baseline_caps,reference_supports_js_import,reference_supports_java_import,reference_supports_ts_import,reference_supports_kotlin_import,reference_supports_csharp_import,reference_supports_swift_import,reference_supports_zig_import,reference_supports_cpp_import,older_reference=True),'boundary','exact ordered baseline source import inventory')
+            else:check(not reference_supports_js_import and not reference_supports_java_import and not reference_supports_ts_import and not reference_supports_kotlin_import and not reference_supports_csharp_import and not reference_supports_swift_import and not reference_supports_zig_import and not reference_supports_cpp_import,'boundary','no declared new import for pre-import reference')
         for dialect,original in [('c-bool',C_BOOL),('c-native',C_NATIVE),('rust',RUST)]:
             lang='rust' if dialect=='rust' else 'c'
             rows=cases(dialect)
@@ -421,7 +424,7 @@ def qualify(binary,reference=None,cc='cc',rustc='rustc',baseline_only=False,cand
         wrong_dest=root/'wrong-language.dur';before=sample.read_bytes()
         typed('import-source',sample,'--from','java','--out',wrong_dest,reject=True)
         check(not wrong_dest.exists() and sample.read_bytes()==before,'boundary','Java route refuses mismatched C suffix without writes')
-        for lang,suffix,body,supported in [('javascript','.mjs','/** @returns {bigint} */ function main(){return 42n;}',candidate_supports_js_import),('java','.java','public final class Mini { public static long main(){return 42L;} }',candidate_supports_java_import),('typescript','.ts','function main():bigint{return 42n;}',candidate_supports_ts_import),('kotlin','.kt','fun main(): Long { return 42L; }',candidate_supports_kotlin_import),('csharp','.cs','public static class Mini { public static long main(){return 42L;} }',candidate_supports_csharp_import),('swift','.swift','func main() -> Int64 { return Int64(42); }',candidate_supports_swift_import),('zig','.zig','pub fn main() i64 { return @as(i64,42); }',candidate_supports_zig_import)]:
+        for lang,suffix,body,supported in [('javascript','.mjs','/** @returns {bigint} */ function main(){return 42n;}',candidate_supports_js_import),('java','.java','public final class Mini { public static long main(){return 42L;} }',candidate_supports_java_import),('typescript','.ts','function main():bigint{return 42n;}',candidate_supports_ts_import),('kotlin','.kt','fun main(): Long { return 42L; }',candidate_supports_kotlin_import),('csharp','.cs','public static class Mini { public static long main(){return 42L;} }',candidate_supports_csharp_import),('swift','.swift','func main() -> Int64 { return Int64(42); }',candidate_supports_swift_import),('zig','.zig','pub fn main() i64 { return @as(i64,42); }',candidate_supports_zig_import),('cpp','.cpp','#include <cstdint>\nnamespace dur_source { std::int64_t main(){return std::int64_t{42};} }',candidate_supports_cpp_import)]:
             probe=root/('Mini'+suffix);probe.write_text(body,encoding='ascii');output=root/('probe-'+lang+'.dur')
             typed('import-source',probe,'--from',lang,'--out',output,reject=not supported)
             check(probe.read_text()==body and output.exists()==supported,'boundary','explicit supported source-only '+lang)
@@ -436,8 +439,8 @@ def main():
     p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc')
     p.add_argument('--candidate-supports-mutable-rust',action='store_true');p.add_argument('--reference-supports-mutable-rust',action='store_true');p.add_argument('--baseline-only',action='store_true');p.add_argument('--report',type=Path)
     for side in ('candidate','reference'):
-        for lang in ('js','java','ts','kotlin','csharp','swift','zig'):p.add_argument('--'+side+'-supports-'+lang+'-import',action='store_true')
-    a=p.parse_args();result=qualify(a.dur,a.reference.resolve(strict=True) if a.reference else None,a.cc,a.rustc,a.baseline_only,a.candidate_supports_mutable_rust,a.reference_supports_mutable_rust,a.candidate_supports_js_import,a.candidate_supports_java_import,a.reference_supports_js_import,a.reference_supports_java_import,a.candidate_supports_ts_import,a.reference_supports_ts_import,a.candidate_supports_kotlin_import,a.reference_supports_kotlin_import,a.candidate_supports_csharp_import,a.reference_supports_csharp_import,a.candidate_supports_swift_import,a.reference_supports_swift_import,a.candidate_supports_zig_import,a.reference_supports_zig_import)
+        for lang in ('js','java','ts','kotlin','csharp','swift','zig','cpp'):p.add_argument('--'+side+'-supports-'+lang+'-import',action='store_true')
+    a=p.parse_args();result=qualify(a.dur,a.reference.resolve(strict=True) if a.reference else None,a.cc,a.rustc,a.baseline_only,a.candidate_supports_mutable_rust,a.reference_supports_mutable_rust,a.candidate_supports_js_import,a.candidate_supports_java_import,a.reference_supports_js_import,a.reference_supports_java_import,a.candidate_supports_ts_import,a.reference_supports_ts_import,a.candidate_supports_kotlin_import,a.reference_supports_kotlin_import,a.candidate_supports_csharp_import,a.reference_supports_csharp_import,a.candidate_supports_swift_import,a.reference_supports_swift_import,a.candidate_supports_zig_import,a.reference_supports_zig_import,a.candidate_supports_cpp_import,a.reference_supports_cpp_import)
     output=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if a.report:
         with a.report.open('x') as file:file.write(output)

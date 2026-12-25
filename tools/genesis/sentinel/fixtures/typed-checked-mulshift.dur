@@ -1,0 +1,5 @@
+int mulshl(int a,int b,int c){return (a*b)<<c;}
+int mulshr(int a,int b,int c){return (a*b)>>c;}
+int shlmul(int a,int b,int c){return (a<<b)*c;}
+int shrmul(int a,int b,int c){return (a>>b)*c;}
+int main(){return 0;}

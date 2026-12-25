@@ -102,14 +102,15 @@ test('actual typed JavaScript export equals CLI and Node checked BigInt executio
   const generated=await core.importTyped(genesis,'source','javascript',Buffer.from(actual.stdout));assert.equal(generated.ok,false);assert.equal(generated.stdout,'');
 });
 
-test('actual typed C++17 export exactly matches CLI, restricted to typed export only',{skip:!genesis},async t=>{
+test('actual typed C++17 export exactly matches CLI; generated export refused by source-only import, metadata unavailable',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-cpp-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:cpp',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','cpp'],{encoding:'utf8'}));
   assert.match(actual.stdout,/checked C\+\+17/);assert.match(actual.stdout,/dur_fn_main/);assert.match(actual.stdout,/DurTrap/);
   const refused=await core.morphPreview(genesis,'typed:cpp','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  assert.throws(()=>core.importChoice('source','cpp'));assert.throws(()=>core.importChoice('metadata','cpp'));
+  assert.equal(core.importChoice('source','cpp').extension,'cpp');assert.throws(()=>core.importChoice('source','c++'));assert.throws(()=>core.importChoice('metadata','cpp'));
+  const generatedRefusal=await core.importTyped(genesis,'source','cpp',Buffer.from(actual.stdout));assert.equal(generatedRefusal.ok,false);assert.equal(generatedRefusal.stdout,'');
 });
 test('native Linux C++17 fixture42 and overflow trap when C++ compiler is present',{skip:!genesis||process.platform!=='linux'},async t=>{
   const {spawnSync}=require('node:child_process');if(spawnSync('c++',['--version']).status!==0){t.skip('C++ compiler not available');return;}

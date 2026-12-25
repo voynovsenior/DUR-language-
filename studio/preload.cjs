@@ -19,7 +19,7 @@ for (const name of ['pickTestProject','testProject'])
 api.invalidateProjectImport=(...args)=>{if(args.length)throw Error('Недопустимый запрос.');return ipcRenderer.invoke('dur:invalidateProjectImport');};
 api.importGoProject=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!(/^[a-f0-9]{64}$/.test(args[0]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[1])))throw Error('Недопустимый импорт проекта.');return ipcRenderer.invoke('dur:importGoProject',...args);};
 api.importTypedFiles=(...args)=>{
-  if(args.length!==2||!['source','metadata'].includes(args[0])||!(['c','rust','python','go'].includes(args[1])||(args[0]==='source'&&['javascript','java','typescript','kotlin','csharp','swift','zig'].includes(args[1]))))
+  if(args.length!==2||!['source','metadata'].includes(args[0])||!(['c','rust','python','go'].includes(args[1])||(args[0]==='source'&&['javascript','java','typescript','kotlin','csharp','swift','zig','cpp'].includes(args[1]))))
     throw Error('Недопустимые аргументы импорта.');
   return ipcRenderer.invoke('dur:importTypedFiles',...args);
 };
@@ -84,6 +84,7 @@ api.openSentinelReport=(...args)=>{
   if(args.length)throw Error('Недопустимый запрос отчёта.');
   return ipcRenderer.invoke('dur:openSentinelReport');
 };
+api.projectDependencyIntent=(...args)=>{if(args.length!==8||args[0]!=='typed'||!['plan','stage'].includes(args[1])||typeof args[2]!=='string'||!(/^[a-f0-9]{64}$/.test(args[2]))||typeof args[3]!=='string'||!(/^[1-9][0-9]{0,4}$/.test(args[3]))||Number(args[3])>65536||typeof args[4]!=='string'||!(/^[a-f0-9]{64}$/.test(args[4]))||!['add','remove','update'].includes(args[5])||typeof args[6]!=='string'||args[6].length>256||(args[1]==='stage'?(typeof args[7]!=='string'||!(/^[a-f0-9]{64}$/.test(args[7]))):args[7]!==''))throw Error('Недопустимое намерение зависимости.');return ipcRenderer.invoke('dur:projectDependencyIntent',...args);};
 api.projectDependencies=(...args)=>{if(args.length!==5||args[0]!=='typed'||!['plan','audit'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2]))||!(/^[1-9][0-9]{0,4}$/.test(args[3]))||Number(args[3])>65536||typeof args[4]!=='string'||args[4].length>4096)throw Error('Недопустимая проверка зависимостей.');return ipcRenderer.invoke('dur:projectDependencies',...args);};
 api.verifyMorphProject=(...args)=>{if(args.length!==3||args[0]!=='typed'||!['c','rust','go'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2])))throw Error('Недопустимая проверка проекта.');return ipcRenderer.invoke('dur:verifyMorphProject',...args);};
 api.exportMorphProject=(...args)=>{if(args.length!==4||args[0]!=='typed'||!['c','rust','go'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[3])))throw Error('Недопустимый экспорт проекта.');return ipcRenderer.invoke('dur:exportMorphProject',...args);};

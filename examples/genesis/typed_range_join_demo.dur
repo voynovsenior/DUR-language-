@@ -1,0 +1,8 @@
+int f(bool b, int seed) {
+    mut int x = seed;
+    for(int i in -1..2) { x ^= i; }
+    if(b) { x ^= 13; } else { x &= -9; }
+    for(int j in 1..4) { x ^= j; }
+    return x;
+}
+int main() { return f(true, 36); }

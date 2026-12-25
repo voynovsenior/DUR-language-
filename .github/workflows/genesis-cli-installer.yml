@@ -1,0 +1,79 @@
+name: DUR Genesis native CLI installer preview
+on:
+  push:
+    branches: [dev/dur-3.0-genesis-phase48]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase48'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            variant: macOS-arm64
+            host: aarch64-apple-darwin
+            suffix: ''
+          - os: windows-2022
+            variant: Windows-x64
+            host: x86_64-pc-windows-msvc
+            suffix: '.exe'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: 'core.autocrlf'
+      GIT_CONFIG_VALUE_0: 'false'
+      GENESIS_VARIANT: ${{ matrix.variant }}
+      EXPECTED_RUST_HOST: ${{ matrix.host }}
+      EXE_SUFFIX: ${{ matrix.suffix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Pinned Rust and exact source
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          test "$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')" = "$EXPECTED_RUST_HOST"
+          test "$(rustc -vV | sed -n 's/^release: //p' | tr -d '\r')" = "$RUSTUP_TOOLCHAIN"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Native compiler build
+        run: |
+          set -euo pipefail
+          cargo fetch --locked --target "$EXPECTED_RUST_HOST"
+          cargo build --locked --offline --release --target "$EXPECTED_RUST_HOST" --bin dur --bin dur-genesis
+      - name: Installer rejection tests
+        run: |
+          python -B -m unittest discover -s tools/release -p 'test_*installer.py'
+      - name: Existing ZIP contract plus verified native CLI installer
+        run: |
+          set -euo pipefail
+          bin="target/$EXPECTED_RUST_HOST/release"
+          if [ "$GENESIS_VARIANT" = Windows-x64 ]; then
+            python -B tools/genesis/package_windows.py --binary "$bin/dur-genesis$EXE_SUFFIX" --commit "$GITHUB_SHA" --out-dir dist-cli-zip
+          else
+            python -B tools/genesis/package.py --binary "$bin/dur-genesis$EXE_SUFFIX" --platform "$GENESIS_VARIANT" --commit "$GITHUB_SHA" --out-dir dist-cli-zip
+          fi
+          archive="dist-cli-zip/DUR-Genesis-3.0.0-dev-$GENESIS_VARIANT.zip"
+          python -B tools/release/genesis_cli_installer.py --platform "$GENESIS_VARIANT" --archive "$archive" --checksum "$archive.sha256" --legacy "$bin/dur$EXE_SUFFIX" --commit "$GITHUB_SHA" --out dist-cli-installers
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: genesis-cli-installer-preview-${{ matrix.variant }}
+          path: |
+            dist-cli-installers/*
+            dist-cli-zip/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

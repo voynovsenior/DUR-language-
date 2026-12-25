@@ -101,7 +101,7 @@ def checked_invoke(argv, cwd, *, reject=False):
     return p.stderr
 
 
-def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_range=False):
+def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_range=False,allow_sequential_range_joins=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={};rows=cases();subset=representative(rows)
     def check(ok,k,d):
@@ -159,7 +159,11 @@ def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_ra
                 finally:tr.BOOL_FNS=original
             observations[wd.name]=route
         bad=root/'bad.dur';dest=root/'bad-output.durir'
+        newly_supported={'int main(){mut int x=0;for(int i in 0..2){x+=i;}for(int i in 0..2){x+=i;}return x;}':2,'int main(){mut int x=0;for(int i in 0..3){x+=i;}if(true){x=42;}else{x=0;}return x;}':42}
         for source in BAD:
+            if allow_sequential_range_joins and source in newly_supported:
+                bad.write_text(source);check(a.value(a.vm(binary,bad,Case('main',(),newly_supported[source])))==newly_supported[source],'newly-supported',source)
+                continue
             bad.write_text(source);typed('ir',bad,'--out',dest,reject=True);check(not dest.exists() and bad.read_text()==source,'refusal',source)
         for gen,limits,want in [(body_bound,(16,17),16),(loop_bound,(8,9),1)]:
             for i,n in enumerate(limits):
@@ -176,8 +180,8 @@ def qualify(binary,reference,cc,rustc,go,skip_native=False,reference_supports_ra
             bad.write_text(source);check(a.value(a.vm(binary,bad,Case('main',(),want)))==want,'order-counterexample',want)
     return {'binary_sha256':a.sha(binary.read_bytes()),'reference_sha256':a.sha(reference.read_bytes()),'counts':dict(counts),'vectors':len(rows),'reexport_vectors':len(subset),'observations':observations,'proof':False}
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-range',action='store_true');p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_range);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True);p.add_argument('--cc',default='cc');p.add_argument('--rustc',default='rustc');p.add_argument('--go');p.add_argument('--skip-native',action='store_true');p.add_argument('--reference-supports-range',action='store_true');p.add_argument('--report',type=Path);p.add_argument('--allow-sequential-range-joins',action='store_true')
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.cc,args.rustc,args.go,args.skip_native,args.reference_supports_range,args.allow_sequential_range_joins);text=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(text)
     print(text,end='')

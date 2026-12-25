@@ -1,0 +1,29 @@
+module signed_manifest_demo scoped;
+import signed_manifest;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if (length < 224 || length > 4321) { return Result<string,int>::Err(94); }
+    if (!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44534631"))) { return Result<string,int>::Err(94); }
+    Bytes key=bytes_slice(data,4,36);
+    Bytes target=bytes_slice(data,36,68);
+    int revision=i64_from_le(bytes_slice(data,68,76));
+    Bytes manifest=bytes_slice(data,76,160);
+    Bytes signature=bytes_slice(data,160,224);
+    bool valid=signed_manifest.verify(key,target,revision,manifest,signature,bytes_slice(data,224,length))?;
+    if (valid) { return Result<string,int>::Ok("MATCH"); }
+    return Result<string,int>::Ok("MISMATCH");
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"signed.dsf");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

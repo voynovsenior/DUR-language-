@@ -193,9 +193,7 @@ def elf_function_bytes(obj, entries, name):
     # Unwind relocations refer to section symbol #2 and the exact text
     # entries, but writes target only .eh_frame (sh_info==4), not .text.
     # This is metadata shape validation, not unwind semantics or link proof.
-    for i, (off, info, addend) in enumerate(struct.iter_unpack("<QQq", relocs)):
-        require(off == 32+20*i and off+4 <= unwind[5] and info == (2<<32)|2
-                and addend == ranges[list(entries)[i]][0], "unexpected unwind relocation")
+    elf.validate_canonical_unwind(obj, unwind, relocs, ranges)
     start, size = ranges[name]
     offset = text[4]+start
     return sentinel.part(obj, offset, size), offset

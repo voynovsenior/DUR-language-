@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase47 Shield logical slots preview
+name: DUR Studio Genesis phase48 native installers preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase47]
+    branches: [dev/dur-3.0-genesis-phase48]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase47'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase48'
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +91,21 @@ jobs:
             dist-studio-genesis/DUR-Studio-Genesis-3.0.0-dev-${{ matrix.variant }}.zip
             dist-studio-genesis/DUR-Studio-Genesis-3.0.0-dev-${{ matrix.variant }}.zip.sha256
             dist-studio-genesis/DUR-Studio-Genesis-3.0.0-dev-${{ matrix.variant }}.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Native installer preview and genuine installed app smoke
+        run: |
+          set -euo pipefail
+          python -B -m unittest discover -s tools/release -p 'test_studio_native_installer.py'
+          stem="DUR-Studio-Genesis-3.0.0-dev-$GENESIS_VARIANT"
+          python -B tools/release/studio_native_installer.py \
+            --platform "$GENESIS_VARIANT" --archive "dist-studio-genesis/$stem.zip" \
+            --receipt "dist-studio-genesis/$stem.json" --commit "$GITHUB_SHA" --out dist-studio-installers
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: genesis-studio-installer-preview-${{ matrix.variant }}
+          path: dist-studio-installers/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

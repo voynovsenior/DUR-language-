@@ -101,7 +101,6 @@ fn range_refuses_dynamic_or_oversized_and_unsupported_dead_body() {
         "int main(){mut int x=0;for(int i in 0..3){int y=i;x+=y;}return x;}",
         "int main(){mut int x=0;for(int i in 0..3){if(i==1){x+=1;}else{x+=2;}}return x;}",
         "int main(){mut int x=0;for(int i in 0..3){i=1;}return x;}",
-        "int main(){mut int x=0;for(int i in 0..2){x+=i;}for(int i in 0..2){x+=i;}return x;}",
         "int main(){mut int x=0;for(uint8 i in 0..3){}return x;}",
         "int main(){mut int x=0;int genesis_loop_0_2_0=1;for(int i in 0..3){x+=i;}return x;}",
         "int main(){mut int x=0;for(int i in 0..0){println(\"bad\");}return x;}",
@@ -111,7 +110,6 @@ fn range_refuses_dynamic_or_oversized_and_unsupported_dead_body() {
         "int f(){return 1;} int main(){mut int x=0;for(int i in 0..0){x=f();}return x;}",
         "int main(){mut auto x=0;for(int i in 0..3){x+=i;}return x;}",
         "int main(){mut int x=0;int[1] a=[1];for(int i in 0..3){x+=a[0];}return x;}",
-        "int main(){mut int x=0;for(int i in 0..3){x+=i;}if(true){x=42;}else{x=0;}return x;}",
     ] {
         assert!(ir::lower(s).is_err(), "admitted unsupported range {s}");
     }

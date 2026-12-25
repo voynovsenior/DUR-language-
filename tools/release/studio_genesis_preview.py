@@ -332,21 +332,25 @@ def smoke_zip(artifact,variant,expected):
         else:
             run(["ditto","-x","-k",artifact,temp],timeout=180)
         folder=temp/DISPLAY
-        exe,resources=paths(folder,win)
-        compilers=compiler_paths(resources,win)
-        require(exe.is_file(),"missing packaged application")
-        require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL and (folder/"example/bool.dur").read_text(encoding="utf-8")==BOOL and (folder/"example/typed.dur").read_text(encoding="utf-8")==TYPED and (folder/"example/typed-lazy.dur").read_text(encoding="utf-8")==TYPED_LAZY,
-                "missing preview quick start/example")
-        require(json.loads((resources/"app/package.json").read_text(encoding="utf-8"))["productName"]==DISPLAY,
-                "incorrect preview identity")
-        for p,want in zip(compilers,expected,strict=True):
-            header(p,variant)
-            require(sha(p)==want,"bundled binary differs from staged binary")
-        if not win:
-            run(["codesign","--verify","--deep","--strict",folder/(DISPLAY+".app")])
-        compiler_smoke(*compilers,temp)
-        verify_project_example(compilers[1],folder)
-        ui_smoke(exe,folder,temp)
+        smoke_folder(folder,variant,expected,temp)
+
+def smoke_folder(folder,variant,expected,temp):
+    win=variant.startswith("Windows")
+    exe,resources=paths(folder,win)
+    compilers=compiler_paths(resources,win)
+    require(exe.is_file(),"missing packaged application")
+    require((folder/"START-HERE.txt").is_file() and (folder/"example/ir6.dur").read_text(encoding="utf-8")==IR6 and (folder/"example/ir7.dur").read_text(encoding="utf-8")==IR7 and (folder/"example/logical.dur").read_text(encoding="utf-8")==LOGICAL and (folder/"example/bool.dur").read_text(encoding="utf-8")==BOOL and (folder/"example/typed.dur").read_text(encoding="utf-8")==TYPED and (folder/"example/typed-lazy.dur").read_text(encoding="utf-8")==TYPED_LAZY,
+            "missing preview quick start/example")
+    require(json.loads((resources/"app/package.json").read_text(encoding="utf-8"))["productName"]==DISPLAY,
+            "incorrect preview identity")
+    for p,want in zip(compilers,expected,strict=True):
+        header(p,variant)
+        require(sha(p)==want,"bundled binary differs from staged binary")
+    if not win:
+        run(["codesign","--verify","--deep","--strict",folder/(DISPLAY+".app")])
+    compiler_smoke(*compilers,temp)
+    verify_project_example(compilers[1],folder)
+    ui_smoke(exe,folder,temp)
 
 
 def name_for(variant):

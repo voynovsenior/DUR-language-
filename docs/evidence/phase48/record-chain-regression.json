@@ -1,0 +1,25 @@
+{
+  "actual_append_replay": 16,
+  "authority_and_pure_checks": 3,
+  "cases": 3016,
+  "compiler_sha256": "7171a773c50fd9cab9e622198c734644bd41bc6a0b61d291dd9f51edee79c54c",
+  "counts": {
+    "append": 33,
+    "bad_frame": 5,
+    "full": 3,
+    "invalid_existing": 1320,
+    "malformed_wire": 155,
+    "match": 67,
+    "mismatch": 1416,
+    "sequence_error": 17
+  },
+  "native_sha256": "5925ed4afc1f6e069e21e9caf92e5f227abd0f58e1decfe030b345df74887489",
+  "passed": true,
+  "profile": "native-dur-next-record-chain",
+  "source_sha256": {
+    "chain_checks.dur": "130b20af00738466ea4cac2271367823947bc7f42edbc5f9ecd4fa38eeb48cc6",
+    "chain_demo.dur": "717230693f0e5f22be3395c3563fa304a0ef8eaf2fd71c41e48f916e208d386c",
+    "integrity_sdk.dur": "d21208c3d8580f9a9c6748d7068ba26460b0c77491b6616cd1bc81323a2372f9",
+    "record_chain.dur": "be7bf1cf899f35a4e592d96e60d8a10f58b195ce4e9f6eb3310064d9ac6ecd4e"
+  }
+}

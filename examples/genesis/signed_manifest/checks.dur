@@ -1,0 +1,42 @@
+module signed_manifest_checks scoped;
+import signed_manifest;
+int main() {
+    Bytes key=bytes_from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    Bytes target=bytes_from_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    Bytes manifest=bytes_from_hex("44534d31000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2a000000000000000300000000000000ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    Bytes sig=bytes_from_hex("50006abfe0bed5d9325735ab31b75eade28e6a35923b86eacf82b687effa7fa733ccd5a3639b01f8e0ba1a057a44624cff85b53f1c3daabd39df4b77d332e708");
+    Bytes artifact=bytes_from_utf8("abc");
+    match (signed_manifest.verify(key,target,42,manifest,sig,artifact)) {
+        Result::Ok(valid) => { if (!valid) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match (signed_manifest.verify(key,target,43,manifest,sig,artifact)) {
+        Result::Ok(valid) => { if (valid) { return 2; } },
+        Result::Err(code) => { return code; }
+    }
+    match (signed_manifest.verify(key,target,42,manifest,sig,bytes_from_utf8("abx"))) {
+        Result::Ok(valid) => { if (valid) { return 3; } },
+        Result::Err(code) => { return code; }
+    }
+    match (signed_manifest.verify(bytes_from_hex("00"),target,42,manifest,sig,artifact)) {
+        Result::Ok(valid) => { return 4; },
+        Result::Err(code) => { if (code != 90) { return 5; } }
+    }
+    match (signed_manifest.verify(key,bytes_from_hex("00"),42,manifest,sig,artifact)) {
+        Result::Ok(valid) => { return 6; },
+        Result::Err(code) => { if (code != 90) { return 7; } }
+    }
+    match (signed_manifest.verify(key,target,42,manifest,bytes_from_hex("00"),artifact)) {
+        Result::Ok(valid) => { return 8; },
+        Result::Err(code) => { if (code != 90) { return 9; } }
+    }
+    match (signed_manifest.verify(key,target,42,bytes_concat(manifest,bytes_from_hex("00")),sig,artifact)) {
+        Result::Ok(valid) => { return 10; },
+        Result::Err(code) => { if (code != 91) { return 11; } }
+    }
+    match (signed_manifest.verify(key,target,-1,manifest,sig,artifact)) {
+        Result::Ok(valid) => { return 12; },
+        Result::Err(code) => { if (code != 92) { return 13; } }
+    }
+    return 42;
+}

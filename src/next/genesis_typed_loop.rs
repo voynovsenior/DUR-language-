@@ -46,23 +46,19 @@ fn decode(stmt: &Stmt) -> R<Range<'_>> {
     let Stmt::Block(parts) = stmt else {
         return Err("IR8 invalid range block".into());
     };
-    let [
-        Stmt::Let {
-            mutable: true,
-            ty: Type::Int,
-            name: start_name,
-            value: start,
-            ..
-        },
-        Stmt::Let {
-            mutable: false,
-            ty: Type::Int,
-            name: end_name,
-            value: end,
-            ..
-        },
-        Stmt::While { cond, body, .. },
-    ] = parts.as_slice()
+    let [Stmt::Let {
+        mutable: true,
+        ty: Type::Int,
+        name: start_name,
+        value: start,
+        ..
+    }, Stmt::Let {
+        mutable: false,
+        ty: Type::Int,
+        name: end_name,
+        value: end,
+        ..
+    }, Stmt::While { cond, body, .. }] = parts.as_slice()
     else {
         return Err("IR8 requires parser canonical int range block".into());
     };
@@ -76,23 +72,19 @@ fn decode(stmt: &Stmt) -> R<Range<'_>> {
     {
         return Err("IR8 invalid canonical range condition".into());
     }
-    let [
-        Stmt::Let {
-            mutable: false,
-            ty: Type::Int,
-            name: index,
-            value: iteration,
-            binding_range,
-            ..
-        },
-        Stmt::Assign {
-            name: cursor,
-            op: AssignOp::Add,
-            value: Expr::Int(1),
-            ..
-        },
-        source @ ..,
-    ] = body.as_slice()
+    let [Stmt::Let {
+        mutable: false,
+        ty: Type::Int,
+        name: index,
+        value: iteration,
+        binding_range,
+        ..
+    }, Stmt::Assign {
+        name: cursor,
+        op: AssignOp::Add,
+        value: Expr::Int(1),
+        ..
+    }, source @ ..] = body.as_slice()
     else {
         return Err("IR8 invalid canonical range induction".into());
     };
@@ -208,94 +200,96 @@ pub(super) fn flatten(program: &mut Program) -> R<()> {
         if sites.is_empty() {
             continue;
         }
-        let [at] = sites.as_slice() else {
-            return Err("IR8 at most one root range per function".into());
-        };
-        count += 1;
+        count += sites.len();
         if count > MAX_LOOPS {
             return Err("IR8 range module loop count exceeds 8".into());
         }
-        let (prefix, rest) = f.body.split_at(*at);
-        let Some((stmt, tail)) = rest.split_first() else {
-            return Err("IR8 missing canonical range".into());
-        };
-        let Some((last, continuation)) = tail.split_last() else {
+        let Some((last, roots)) = f.body.split_last() else {
             return Err("IR8 range requires a terminal continuation".into());
         };
         if !matches!(last, Stmt::Return(..) | Stmt::If { .. })
-            || prefix.iter().chain(continuation).any(|s| {
-                !matches!(s,Stmt::Let{ty,..} if scalar(ty)) && !matches!(s, Stmt::Assign { .. })
+            || roots.iter().any(|s| {
+                !is_range(s)
+                    && !matches!(s, Stmt::Let{ty,..} if scalar(ty))
+                    && !matches!(s, Stmt::Assign { .. } | Stmt::If { .. })
             })
         {
-            return Err(
-                "IR8 range requires linear scalar root statements and terminal continuation".into(),
-            );
+            return Err("IR8 range requires scalar root statements, nonterminal scalar joins and terminal continuation".into());
         }
         let mut visible: BTreeSet<_> = f.params.iter().map(|(_, n)| n.clone()).collect();
         let mut mutable = BTreeSet::new();
-        for stmt in prefix {
-            if let Stmt::Let {
-                mutable: is_mut,
-                name,
-                ..
-            } = stmt
-            {
-                visible.insert(name.clone());
-                if *is_mut {
-                    mutable.insert(name.clone());
-                }
-            }
-        }
         let mut reserved = functions.clone();
         reserved.extend(f.params.iter().map(|(_, n)| n.clone()));
         reserved.extend(f.body.iter().filter_map(|s| match s {
             Stmt::Let { name, .. } => Some(name.clone()),
             _ => None,
         }));
-        let range = decode(stmt)?;
-        reserved.insert(range.index.to_owned());
-        // Validate even an empty/decreasing range. Original type/ownership
-        // checking alone would permit effects or unsupported constructs in
-        // a dead body; never erase them silently. Refuse calls in erased
-        // bodies so a recursive edge cannot disappear from the IR graph.
-        if range.count == 0 {
-            body_copy(&range, range.index, &BTreeSet::new(), &visible, &mutable)?;
-        } else {
-            body_copy(&range, range.index, &functions, &visible, &mutable)?;
-        }
-        let mut body = prefix.to_vec();
-        for i in 0..range.count {
-            let generated = format!("genesis_loop_{f_index}_{at}_{i}");
-            if !reserved.insert(generated.clone())
-                || super::check::name_ok(&generated, false).is_err()
-                || super::builtins::resolve(&generated).is_some()
-            {
-                return Err("IR8 range generated induction local name collision".into());
+        let mut body = Vec::new();
+        for (at, stmt) in roots.iter().enumerate() {
+            if !is_range(stmt) {
+                if let Stmt::Let {
+                    mutable: is_mut,
+                    name,
+                    ..
+                } = stmt
+                {
+                    visible.insert(name.clone());
+                    if *is_mut {
+                        mutable.insert(name.clone());
+                    }
+                }
+                body.push(stmt.clone());
+                continue;
             }
-            let value = range
-                .start
-                .checked_add(i as i64)
-                .ok_or("IR8 range induction overflow")?;
-            body.push(Stmt::Let {
-                mutable: false,
-                ty: Type::Int,
-                name: generated.clone(),
-                // Match ordinary source lowering: -n is Const(n),Neg,
-                // except the parser-special exact i64::MIN literal. This
-                // keeps canonical recovered source structurally reproducible.
-                value: if value < 0 && value != i64::MIN {
-                    Expr::Unary(Unary::Neg, Box::new(Expr::Int(-value)))
-                } else {
-                    Expr::Int(value)
-                },
-                initializer_range: range.range,
-                binding_range: range.range,
-            });
-            body.extend(body_copy(
-                &range, &generated, &functions, &visible, &mutable,
-            )?);
+            let range = decode(stmt)?;
+            reserved.insert(range.index.to_owned());
+            // Validate even an empty/decreasing range. Original type/ownership
+            // checking alone would permit effects or unsupported constructs in
+            // a dead body; never erase them silently. Refuse calls in erased
+            // bodies so a recursive edge cannot disappear from the IR graph.
+            if range.count == 0 {
+                body_copy(&range, range.index, &BTreeSet::new(), &visible, &mutable)?;
+            } else {
+                body_copy(&range, range.index, &functions, &visible, &mutable)?;
+            }
+            for i in 0..range.count {
+                let generated = format!("genesis_loop_{f_index}_{at}_{i}");
+                if !reserved.insert(generated.clone())
+                    || super::check::name_ok(&generated, false).is_err()
+                    || super::builtins::resolve(&generated).is_some()
+                {
+                    return Err("IR8 range generated induction local name collision".into());
+                }
+                let value = range
+                    .start
+                    .checked_add(i as i64)
+                    .ok_or("IR8 range induction overflow")?;
+                body.push(Stmt::Let {
+                    mutable: false,
+                    ty: Type::Int,
+                    name: generated.clone(),
+                    // Match ordinary source lowering: -n is Const(n),Neg,
+                    // except the parser-special exact i64::MIN literal. This
+                    // keeps canonical recovered source structurally reproducible.
+                    value: if value < 0 && value != i64::MIN {
+                        Expr::Unary(Unary::Neg, Box::new(Expr::Int(-value)))
+                    } else {
+                        Expr::Int(value)
+                    },
+                    initializer_range: range.range,
+                    binding_range: range.range,
+                });
+                body.extend(body_copy(
+                    &range, &generated, &functions, &visible, &mutable,
+                )?);
+            }
+            // The IR validator still enforces its instruction and logical
+            // slot bounds, in addition to the explicit expansion ceiling.
+            if body.len() > (MAX_ITERATIONS as usize * (MAX_BODY + 1)) * MAX_LOOPS {
+                return Err("IR8 range expansion statement limit".into());
+            }
         }
-        body.extend(tail.iter().cloned());
+        body.push(last.clone());
         f.body = body;
     }
     Ok(())

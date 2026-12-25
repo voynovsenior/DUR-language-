@@ -76,6 +76,32 @@ def align(value, n):
     return (value+n-1) & ~(n-1)
 
 
+def validate_canonical_unwind(obj, unwind, relocs, ranges):
+    """Admit only LLVM19's stackless zR CIE and one exact FDE per text symbol.
+
+    Metadata validation does not certify unwinding or post-link behavior.
+    The final FDE includes 4 zero DW_CFA_nop bytes only for odd counts.
+    All initial-location fields must be zero before their unique PC32 relocations.
+    """
+    count = len(ranges)
+    require(count > 0 and unwind[5] == align(24+20*count,8),
+            "invalid canonical unwind extent")
+    expected = bytearray.fromhex("1400000000000000017a5200017810011b0c070890010000")
+    for i, (start, size) in enumerate(ranges.values()):
+        pad = 4 if i == count-1 and count%2 else 0
+        # FDE length excludes itself; CIE back-pointer is measured from
+        # the pointer field at FDE start + 4 to CIE offset zero.
+        expected.extend(struct.pack("<IIIII",16+pad,28+20*i,0,size,0))
+        expected.extend(b"\0"*pad)
+    require(sentinel.part(obj, unwind[4], unwind[5]) == expected,
+            "noncanonical CIE/FDE metadata or text range")
+    require(len(relocs) == 24*count, "invalid canonical unwind relocation extent")
+    for i, ((off, info, addend), (start, _size)) in enumerate(
+            zip(struct.iter_unpack("<QQq",relocs), ranges.values())):
+        require(off == 32+20*i and off+4 <= unwind[5] and
+                info == (2<<32)|2 and addend == start, "unexpected unwind relocation")
+
+
 def function_bytes(obj, entries, name):
     """Strict narrow LLVM19 ELF64 shape; all relocations target unwind, not text."""
     require(isinstance(obj, bytes) and len(obj) <= sentinel.MAX_OBJECT, "object exceeds size limit")
@@ -95,7 +121,7 @@ def function_bytes(obj, entries, name):
             and text[6:] == (0, 0, 16, 0), "invalid allocated executable nonwritable text")
     text_end = 64+text[5]
     require(stack[1:] == (1, 0, 0, text_end, 0, 0, 0, 1, 0), "invalid nonexecutable empty GNU stack section")
-    require(unwind[1:] == (0x70000001, 2, 0, align(text_end,8), 28+20*count, 0, 0, 8, 0), "invalid separated unwind section")
+    require(unwind[1:] == (0x70000001, 2, 0, align(text_end,8), align(24+20*count,8), 0, 0, 8, 0), "invalid separated unwind section")
     require(symbols[1:] == (2, 0, 0, align(unwind[4]+unwind[5],8), 24*(count+3), 1, 3, 8, 24), "invalid symbol table metadata")
     require(rela[1:] == (4, 0x40, 0, symbols[4]+symbols[5], 24*count, 6, 4, 8, 24), "requires relocations only in unwind section")
     require(strings[4] == rela[4]+rela[5] and 0 < strings[5] <= sentinel.MAX_SYMBOL_NAME*(count+8)
@@ -133,9 +159,7 @@ def function_bytes(obj, entries, name):
     # Unwind relocations refer to section symbol #2 and the exact text
     # entries, but writes target only .eh_frame (sh_info==4), not .text.
     # This is metadata shape validation, not unwind semantics or link proof.
-    for i, (off, info, addend) in enumerate(struct.iter_unpack("<QQq", relocs)):
-        require(off == 32+20*i and off+4 <= unwind[5] and info == (2<<32)|2
-                and addend == ranges[list(entries)[i]][0], "unexpected unwind relocation")
+    validate_canonical_unwind(obj, unwind, relocs, ranges)
     start, size = ranges[name]
     offset = text[4]+start
     return sentinel.part(obj, offset, size), offset

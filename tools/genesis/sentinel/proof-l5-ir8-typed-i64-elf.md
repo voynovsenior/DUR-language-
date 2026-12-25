@@ -136,3 +136,21 @@ arithmetic overflows (host checked overflow builtins as oracle). This native
 fixture test is distinct from the checker and not a proof of arbitrary linked
 program execution. All 8 focused tests passed with actual LLVM and native
 compiler gates enabled.
+
+
+### Canonical LLVM19 parity and CIE/FDE metadata
+
+Both even and odd function inventories are admitted when the exact stackless
+LLVM19 x86-64 envelope matches. The unwind section comprises a 24-byte
+canonical zR CIE, one 20-byte FDE per text symbol, and four zero DW_CFA_nop
+bytes included in the final FDE only for an odd inventory. Each FDE length,
+back-pointer to the single CIE, zero initial-location field, full instruction
+interval size, and zero augmentation/CFI padding must exactly match.
+Each location must have exactly one R_X86_64_PC32 relocation at its
+canonical FDE offset, referencing the text section symbol with the matching
+function start as addend. No relocation can target executable text.
+The checked-arithmetic sibling shares this metadata validator, and the
+comparison and Bool ABI siblings already share the original ELF validator.
+This checks exact canonical metadata consistency, not unwind semantics,
+arbitrary ELF, linked images, or whole-program correctness. Variant layouts
+not represented by this exact envelope still fail closed.

@@ -1,0 +1,29 @@
+module signed_manifest;
+
+// Verify-only local signed manifest. No private-key API.
+// Error 90 invalid key, target or signature length; 91 malformed manifest;
+// 92 invalid revision; 93 invalid size. Valid mismatches return Ok(false).
+pub pure Result<bool,int> verify(Bytes public_key,Bytes target,int minimum_revision,Bytes manifest,Bytes signature,Bytes artifact) {
+    if (bytes_len(public_key) != 32 || bytes_len(target) != 32 || bytes_len(signature) != 64) {
+        return Result<bool,int>::Err(90);
+    }
+    if (bytes_len(manifest) != 84) { return Result<bool,int>::Err(91); }
+    if (!bytes_eq(bytes_slice(manifest,0,4),bytes_from_hex("44534d31"))) {
+        return Result<bool,int>::Err(91);
+    }
+    int revision=i64_from_le(bytes_slice(manifest,36,44));
+    if (revision < 0 || minimum_revision < 0) { return Result<bool,int>::Err(92); }
+    int declared_size=i64_from_le(bytes_slice(manifest,44,52));
+    int actual_size=bytes_len(artifact);
+    if (declared_size < 0 || declared_size > 4096 || actual_size < 0 || actual_size > 4096) {
+        return Result<bool,int>::Err(93);
+    }
+    if (!bytes_eq(bytes_slice(manifest,4,36),target) || revision < minimum_revision || declared_size != actual_size) {
+        return Result<bool,int>::Ok(false);
+    }
+    if (!bytes_eq(bytes_slice(manifest,52,84),sha256(artifact))) {
+        return Result<bool,int>::Ok(false);
+    }
+    Bytes message=bytes_concat(bytes_from_utf8("DUR-SIGNED-MANIFEST-V1"),manifest);
+    return Result<bool,int>::Ok(ed25519_verify(public_key,message,signature));
+}

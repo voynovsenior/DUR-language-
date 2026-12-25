@@ -1,0 +1,25 @@
+module typed_branch_inspect_wire scoped;
+import typed_branch_ir;
+import typed_branch_bytecode;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"program.cib3");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes wire=bytes_result_or(loaded,bytes_from_utf8(""));
+            match (typed_branch_bytecode.decode(wire)) {
+                Result::Err(message) => { return print_text(message); },
+                Result::Ok(ir) => {
+                    match (typed_branch_bytecode.encode(ir)) {
+                        Result::Err(message) => { return print_text(message); },
+                        Result::Ok(canonical) => {
+                            if (!bytes_eq(canonical,wire)) { return print_text("ERR wire noncanonical"); }
+                            return print_text(typed_branch_ir.inspect(ir));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

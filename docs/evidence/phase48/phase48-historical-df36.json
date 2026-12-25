@@ -1,0 +1,126 @@
+{
+  "binary_sha256": "df36b71252cb9384914e54555ddcf3dbe227b500281263600c35f8b07eaa3bd3",
+  "counts": {
+    "bound": 4,
+    "call-once": 16,
+    "equivalence": 16,
+    "explicit-unroll": 2,
+    "fuel-trace": 904,
+    "newly-supported": 2,
+    "old-profile-bytes": 42,
+    "order-counterexample": 5,
+    "prior-range-export": 4,
+    "prior-range-wire": 1,
+    "recovery": 2,
+    "refusal": 20,
+    "trace-complete": 226,
+    "wire": 2,
+    "wire-trace": 226
+  },
+  "observations": {
+    "mutant": {
+      "native_c": {
+        "expected_mismatches": 5,
+        "mismatches": 5,
+        "tested": 31,
+        "unexpected": []
+      },
+      "native_go": {
+        "expected_mismatches": 5,
+        "mismatches": 5,
+        "tested": 31,
+        "unexpected": []
+      },
+      "native_python": {
+        "expected_mismatches": 5,
+        "mismatches": 5,
+        "tested": 31,
+        "unexpected": []
+      },
+      "native_rust": {
+        "expected_mismatches": 5,
+        "mismatches": 5,
+        "tested": 31,
+        "unexpected": []
+      },
+      "vm_explicit_unroll": {
+        "expected_mismatches": 8,
+        "mismatches": 8,
+        "tested": 113,
+        "unexpected": []
+      },
+      "vm_ir": {
+        "expected_mismatches": 8,
+        "mismatches": 8,
+        "tested": 113,
+        "unexpected": []
+      },
+      "vm_recovered": {
+        "expected_mismatches": 8,
+        "mismatches": 8,
+        "tested": 113,
+        "unexpected": []
+      },
+      "vm_source": {
+        "expected_mismatches": 8,
+        "mismatches": 8,
+        "tested": 113,
+        "unexpected": []
+      }
+    },
+    "positive": {
+      "native_c": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 31,
+        "unexpected": []
+      },
+      "native_go": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 31,
+        "unexpected": []
+      },
+      "native_python": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 31,
+        "unexpected": []
+      },
+      "native_rust": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 31,
+        "unexpected": []
+      },
+      "vm_explicit_unroll": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 113,
+        "unexpected": []
+      },
+      "vm_ir": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 113,
+        "unexpected": []
+      },
+      "vm_recovered": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 113,
+        "unexpected": []
+      },
+      "vm_source": {
+        "expected_mismatches": 0,
+        "mismatches": 0,
+        "tested": 113,
+        "unexpected": []
+      }
+    }
+  },
+  "proof": false,
+  "reexport_vectors": 31,
+  "reference_sha256": "2a8bf76f72ddc9db1d2d48206b258155145612b68135884b0b7129525c22195c",
+  "vectors": 113
+}

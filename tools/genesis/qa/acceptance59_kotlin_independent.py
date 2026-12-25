@@ -87,7 +87,7 @@ BAD=[
  'DurProgram.dur_fn_blend(null,2L)',
  'DurProgram.dur_fn_guarded(1L,1L,2L)',
  'val x:Int=1; DurProgram.dur_fn_guarded(x,1L,2L)']
-def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False,allow_parallel_jobs_delta=False,allow_ts_import_delta=False):
     names=json.loads(previous)['export']
     if allow_generic_two_scalar_delta:
         old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
@@ -119,6 +119,16 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
         new=b'"static_trait_dispatch":"one or two explicit pure static scalar value methods; Bool/i64 implementations; no dynamic dispatch or defaults"'
         assert previous.count(old)==1 and new not in previous
         previous=previous.replace(old,new,1)
+    if allow_parallel_jobs_delta:
+        old=b'"metadata_import":["c","rust","python","go"]'
+        new=b'"parallel_jobs":"bounded actual host workers for independent pure typed VM jobs; deterministic input order; no shared mutable user state",'+old
+        assert previous.count(old)==1 and new not in previous and b'"parallel_jobs"' not in previous
+        previous=previous.replace(old,new,1)
+    if allow_ts_import_delta:
+        old=b'"source_import_languages":["c","rust","python","go","javascript","java"],'
+        new=b'"source_import_languages":["c","rust","python","go","javascript","java","typescript"],"source_import_typescript":"explicit bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary TypeScript or metadata import",'
+        assert previous.count(old)==1 and new not in previous and b'"source_import_typescript"' not in previous
+        previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
     assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
     assert len(names)==len(set(names))
@@ -129,7 +139,7 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,java,kotlinc,archive,examples,host_java21=False,allow_js_realpath_delta=False,reference_supports_kotlin=False,new_export=None,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False):
+def qualify(exe,other,ref,java,kotlinc,archive,examples,host_java21=False,allow_js_realpath_delta=False,reference_supports_kotlin=False,new_export=None,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False,allow_parallel_jobs_delta=False,allow_ts_import_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     jroot=java.parent.parent
     pins={java:'4b384afb65f3d79edb5b8d0a089e7d50073c954e7a0b2775fc4c47ca50355d70',jroot/'lib/modules':'04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac',jroot/'lib/server/libjvm.so':'62f54c53f8befe1cb98609dbca52fd70088f86656ccbcbb8d76328af1b7e6eea',jroot/'release':'7c62f38a96da5ad023e5884844cf1b64b05d01b346065ae234d3b330995a7a11'}
@@ -156,11 +166,11 @@ def qualify(exe,other,ref,java,kotlinc,archive,examples,host_java21=False,allow_
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_kotlin:
-            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta)
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta,allow_parallel_jobs_delta,allow_ts_import_delta)
             assert 'kotlin' in old_targets and typed(exe,'capabilities')==expected
         else:
             assert new_export is None
-            expected,old_targets=exact_capability_append(previous,'kotlin',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta)
+            expected,old_targets=exact_capability_append(previous,'kotlin',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta,allow_parallel_jobs_delta,allow_ts_import_delta)
             assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -222,4 +232,4 @@ def qualify(exe,other,ref,java,kotlinc,archive,examples,host_java21=False,allow_
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','java','kotlinc','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--host-java21',action='store_true');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--reference-supports-kotlin',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');p.add_argument('--allow-static-trait-dispatch-delta',action='store_true');p.add_argument('--allow-java-import-delta',action='store_true');p.add_argument('--allow-two-trait-methods-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.kotlinc.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.host_java21,u.allow_js_realpath_delta,u.reference_supports_kotlin,u.new_export,u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta,u.allow_static_trait_dispatch_delta,u.allow_java_import_delta,u.allow_two_trait_methods_delta),indent=2)+'\n')
+    p.add_argument('--host-java21',action='store_true');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--reference-supports-kotlin',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');p.add_argument('--allow-static-trait-dispatch-delta',action='store_true');p.add_argument('--allow-java-import-delta',action='store_true');p.add_argument('--allow-two-trait-methods-delta',action='store_true');p.add_argument('--allow-parallel-jobs-delta',action='store_true');p.add_argument('--allow-ts-import-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.kotlinc.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.host_java21,u.allow_js_realpath_delta,u.reference_supports_kotlin,u.new_export,u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta,u.allow_static_trait_dispatch_delta,u.allow_java_import_delta,u.allow_two_trait_methods_delta,u.allow_parallel_jobs_delta,u.allow_ts_import_delta),indent=2)+'\n')

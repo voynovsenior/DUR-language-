@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','zig','typed:Zig','typed:zig --out x','kotlin','kt','typed:kt','typed:Kotlin','typed:kotlin --out x','csharp','cs','typed:cs','typed:Csharp','typed:csharp --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','zig','typed:Zig','typed:zig --out x','kotlin','kt','typed:kt','typed:Kotlin','typed:kotlin --out x','csharp','cs','typed:cs','typed:Csharp','typed:csharp --out x','swift','typed:Swift','typed:swift --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -50,6 +50,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   const zig=await core.morphPreview(fixture,'typed:zig',typedSource);const zigArgs=JSON.parse(zig.stdout);assert.deepEqual([zigArgs[0],zigArgs[1],...zigArgs.slice(3)],['typed','convert','--to','zig']);
   const kotlin=await core.morphPreview(fixture,'typed:kotlin',typedSource);const kotlinArgs=JSON.parse(kotlin.stdout);assert.deepEqual([kotlinArgs[0],kotlinArgs[1],...kotlinArgs.slice(3)],['typed','convert','--to','kotlin']);
   const csharp=await core.morphPreview(fixture,'typed:csharp',typedSource);const csharpArgs=JSON.parse(csharp.stdout);assert.deepEqual([csharpArgs[0],csharpArgs[1],...csharpArgs.slice(3)],['typed','convert','--to','csharp']);
+  const swift=await core.morphPreview(fixture,'typed:swift',typedSource);const swiftArgs=JSON.parse(swift.stdout);assert.deepEqual([swiftArgs[0],swiftArgs[1],...swiftArgs.slice(3)],['typed','convert','--to','swift']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -275,4 +276,29 @@ test('provisioned .NET10.0.405 Roslyn compiles actual preview offline and execut
   execFileSync(tool,[...flags,'-out:'+standalone,source],{cwd:dir,timeout:120000,stdio:'pipe'});
   assert.equal(execFileSync(tool,[standalone],{encoding:'utf8',timeout:10000}),'42\n');
   assert.equal(execFileSync(tool,[out],{encoding:'utf8',timeout:10000}),'fixture-ok\n');
+});
+
+test('actual Swift 6 typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-swift-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:swift',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','swift'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/typed Swift export/);assert.match(actual.stdout,/public enum DurTrap/);assert.match(actual.stdout,/public func dur_fn_main\(\) throws -> Int64/);assert.match(actual.stdout,/Bool/);
+  const refused=await core.morphPreview(genesis,'typed:swift','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  assert.throws(()=>core.importChoice('source','swift'));assert.throws(()=>core.importChoice('metadata','swift'));
+});
+test('provisioned Swift 6.2.3 compiles actual preview and executes Int64/Bool wrappers and checked overflow',{skip:!genesis||!process.env.DUR_SWIFTC_PATH},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-swift-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const tool=path.resolve(process.env.DUR_SWIFTC_PATH);
+  assert.match(execFileSync(tool,['--version'],{encoding:'utf8'}),/Swift version 6\.2\.3/);
+  const actual=await core.morphPreview(genesis,'typed:swift','int add(int a,int b){return a+b;} bool flip(bool b){return !b;} int main(){return add(41,1);}');
+  assert.equal(actual.ok,true,actual.stderr);
+  const source=path.join(dir,'DurProgram.swift'),driver=path.join(dir,'Fixture.swift'),out=path.join(dir,'fixture'),standalone=path.join(dir,'durprogram');
+  await fs.writeFile(source,actual.stdout);
+  await fs.writeFile(driver,'@main struct Fixture { static func main() throws { guard try dur_fn_main()==42 else { fatalError("main") }; guard try dur_fn_flip(false) else { fatalError("bool") }; do { _ = try dur_fn_add(Int64.max,1); fatalError("overflow") } catch DurTrap.overflow {} ; print("fixture-ok") }}');
+  const args=['-parse-as-library','-swift-version','6','-warnings-as-errors','-module-cache-path',path.join(dir,'cache')];
+  execFileSync(tool,[...args,'-D','DUR_LIBRARY','-O',source,driver,'-o',out],{cwd:dir,timeout:120000,stdio:'pipe'});
+  execFileSync(tool,[...args,'-O',source,'-o',standalone],{cwd:dir,timeout:120000,stdio:'pipe'});
+  assert.equal(execFileSync(standalone,[],{encoding:'utf8',timeout:10000}),'42\n');
+  assert.equal(execFileSync(out,[],{encoding:'utf8',timeout:10000}),'fixture-ok\n');
 });

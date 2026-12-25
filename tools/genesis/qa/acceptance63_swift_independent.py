@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Independent actual Swift checked export and historical exact-byte qualification."""
+import argparse,collections,itertools,json,random,tempfile,subprocess
+from pathlib import Path
+import acceptance32 as a
+from acceptance34 import checked_invoke
+from acceptance46_registry import snap
+from acceptance60_csharp_independent import SOURCE, oracle, MIN, MAX, exact_capability_append
+
+def atom(v):
+ if type(v)is bool:return str(v).lower()
+ if v==MIN:return 'Int64.min'
+ if v==MAX:return 'Int64.max'
+ return str(v)
+def driver(rows):
+ # Array loops ensure the host compiler doesn't specialize hundreds of duplicate expressions.
+ declarations=[]
+ for n in sorted({n for n,_ in rows}):
+  ar=[v for name,v in rows if name==n]
+  if not ar[0]:declarations.append('report { try dur_fn_'+n+'() }');continue
+  types=['Bool' if type(v)is bool else 'Int64' for v in ar[0]]
+  if len(types)==1:tt=types[0];vals='['+','.join(atom(v[0])for v in ar)+']';arg='row'
+  else:tt='('+','.join(types)+')';vals='['+','.join('('+','.join(map(atom,v))+')'for v in ar)+']';arg=','.join('row.'+str(i)for i in range(len(types)))
+  declarations.append('let data_'+n+':['+tt+'] = '+vals+'\nfor row in data_'+n+' { report { try dur_fn_'+n+'('+arg+') } }')
+ return '''@main struct Driver {
+ static func report<T>(_ body: () throws -> T) {
+  do { let v=try body(); if let x=v as? Int64 { print("i:\\(x)") } else if let x=v as? Bool { print("b:\\(x)") } else { fatalError("bad type") } }
+  catch let e as DurTrap { print("t:\\(e.rawValue)") }
+  catch { fatalError("unexpected trap") }
+ }
+ static func main() {\n'''+ '\n'.join(declarations)+'\n}\n}\n'
+def parse(s):
+ k,v=s.split(':',1)
+ if k=='i':return int(v)
+ if k=='b':assert v in ('true','false');return v=='true'
+ assert k=='t';return v
+def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,archive=None):
+ counts=collections.Counter();rng=random.Random(53441)
+ version=subprocess.check_output([swift,'--version']).decode().strip();assert 'Swift version 6.2.3' in version,version
+ pins={swift:'9f3f9b90c97f25a4038d4988ba886a794ee735f556cad10b94cbf8d39d4b6ba5',swift.parent/'swift-frontend':'5028a44502bcc4d9e0085797fc502322c446bf4108936266a5503fe25e0fbfbc',swift.parent.parent/'lib/swift/linux/libswiftCore.so':'a01acc1b67ce1474487279ca72da8e814929d6f19dc6446020e5a558deb46329',swift.parent/'clang':'93c1194cde7368acc5486a9627f46d12f0f410063f21d3964f3dc459c3277f48'}
+ assert all(a.sha(f.read_bytes())==h for f,h in pins.items())
+ edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX];pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX))for _ in range(14)]
+ rows=[(name,p)for p in pairs[::2]for name in ('blend','ordering','remshift','right')];rows +=[(name,(flag,*p))for p in pairs[::3]for flag in (False,True)for name in ('guarded','guardor','choose')];rows +=[('mixed',(x,f))for x,f in itertools.product(edge,(False,True))]+[('main',())];rows.sort(key=lambda t:t[0])
+ with tempfile.TemporaryDirectory() as d:
+  wd=Path(d); common=[swift,'-swift-version','6','-warnings-as-errors','-module-cache-path',wd/'cache']
+  def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
+  previous=typed(ref,'capabilities');expected,old_targets=exact_capability_append(previous,'swift',allow_two_trait_methods_delta=allow_two_trait_methods_delta);assert typed(exe,'capabilities')==typed(other,'capabilities')==expected
+  assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
+  for p in sorted(examples.glob('typed*.dur')):
+   old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
+   if old.returncode:continue
+   assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
+   for lang in old_targets:assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang);counts['prior_exports_exact']+=1
+  for mut in (False,True):
+   root=wd/str(mut);root.mkdir();src=root/'source.dur';src.write_text(SOURCE.replace('return (a^b)&-1','return (a|b)&-1')if mut else SOURCE)
+   wire=root/'source.durir';wire.write_bytes(typed(exe,'ir',src));assert typed(ref,'ir',src)==wire.read_bytes()
+   code=root/'DurProgram.swift';code.write_bytes(typed(exe,'convert',wire,'--to','swift'))
+   for b in (exe,other):
+    for f in (src,wire):assert typed(b,'convert',f,'--to','swift')==code.read_bytes();counts['deterministic_same_export']+=1
+   recovered=root/'recovered.dur';recovered.write_bytes(typed(exe,'recover',wire));assert a.structural(typed(exe,'ir',recovered))==a.structural(wire.read_bytes())
+   standalone=root/'standalone';checked_invoke([*common,'-parse-as-library',code,'-o',standalone],root);assert checked_invoke([standalone],root)==b'42\n';counts['standalone']+=1
+   wants=[oracle(n,p,mut)for n,p in rows];changed=sum(not a.same(x,oracle(n,p,False))for(n,p),x in zip(rows,wants));assert bool(changed)==mut
+   def check(label,obs):
+    assert len(obs)==len(wants) and all(a.same(x,y)for x,y in zip(obs,wants)),(label,[(x,y)for x,y in zip(obs,wants)if not a.same(x,y)][:10]);counts[('mutant_'if mut else 'original_')+label]+=len(wants)
+    if mut:counts['expected_changes']+=changed
+   d=root/'Driver.swift';d.write_text(driver(rows))
+   for opt in ('-Onone','-O'):
+    native=root/('Driver'+opt);checked_invoke([*common,'-D','DUR_LIBRARY','-parse-as-library',opt,code,d,'-o',native],root);check('swift'+opt,[parse(v)for v in checked_invoke([native],root).decode().splitlines()])
+   for b,f in ((exe,src),(exe,wire),(exe,recovered),(ref,src)):check('vm',[a.value(a.vm(b,f,a.Case(n,p,w)))for (n,p),w in zip(rows,wants)])
+   for i,e in enumerate(['try dur_fn_blend(true,1)','try dur_fn_blend(1)','try dur_fn_blend(1,2,3)','let v:Bool = try dur_fn_blend(1,2)']):
+    bad=root/'Bad.swift';bad.write_text('@main struct Bad {static func main() throws { '+e+'; }}');dest=root/f'no{i}';r=subprocess.run([*common,'-D','DUR_LIBRARY','-parse-as-library',code,bad,'-o',dest],capture_output=True,timeout=120);assert r.returncode!=0 and not dest.exists() and b'error:' in r.stderr;counts['compile_fail']+=1
+   before=snap(root)
+   for mode in ('import-source','import'):
+    dest=root/'bad.dur';args=[mode,code,'--from','swift',*(['--ir',wire]if mode=='import'else []),'--out',dest];typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
+   typed(exe,'convert',wire,'--to','swift','--out',code,reject=True);assert before==snap(root);counts['no_clobber']+=1
+   typed(ref,'convert',wire,'--to','swift','--out',root/'old.swift',reject=True);assert not (root/'old.swift').exists();counts['old_target_refused']+=1
+ report=dict(candidate_sha256=a.sha(exe.read_bytes()),dur_sha256=a.sha(other.read_bytes()),reference_sha256=a.sha(ref.read_bytes()),swiftc_sha256=a.sha(swift.read_bytes()),swift_version=version,tool_pins={str(f.name):h for f,h in pins.items()},counts=dict(counts),proof=False,unexpected=0)
+ assert archive is not None, 'authenticated official archive required'
+ import hashlib
+ with archive.open('rb') as raw:report['swift_archive_sha256']=hashlib.file_digest(raw,'sha256').hexdigest()
+ assert report['swift_archive_sha256']=='d47b7416f68e75b3b8ed538c939dc6e5a9e9a8de2d605389661d2ef31e75b772'
+ return report
+if __name__=='__main__':
+ p=argparse.ArgumentParser()
+ for n in ('dur','genesis','reference','swiftc','examples-dir','report'):p.add_argument('--'+n,type=Path,required=True)
+ p.add_argument('--archive',type=Path,required=True);p.add_argument('--allow-two-trait-methods-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.swiftc.absolute(),u.examples_dir.resolve(),u.allow_two_trait_methods_delta,u.archive),indent=2)+'\n')

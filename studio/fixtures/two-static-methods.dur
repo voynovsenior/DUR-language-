@@ -1,0 +1,28 @@
+// Genesis typed IR8: two pure static scalar trait methods.
+// Explicit int/bool dispatch and acyclic cross-method calls.
+trait Duo {
+    pure static Self pick(Self a, Self b, bool flag);
+    pure static int score(Self a, int n);
+}
+impl Duo for int {
+    static int score(int a, int n) {
+        return Duo::int::pick(a, n, true) + n;
+    }
+    static int pick(int a, int b, bool flag) {
+        if (flag) { return a; }
+        else { return b; }
+    }
+}
+impl Duo for bool {
+    static bool pick(bool a, bool b, bool flag) {
+        if (flag) { return a; }
+        else { return b; }
+    }
+    static int score(bool a, int n) {
+        if (Duo::bool::pick(a, false, true)) { return n + 1; }
+        else { return n - 1; }
+    }
+}
+int main() {
+    return Duo::int::score(20, Duo::bool::score(true, 21));
+}

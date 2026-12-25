@@ -109,7 +109,7 @@ class Native(unittest.TestCase):
         raw=spec([bounds(0,1)],bounds(0,1))
         for bad in (spec([None],bounds(0,1)),spec([bounds(2,1)],bounds(0,1)),spec([bounds(0,1)],None),spec([{"equals":True}],bounds(0,1))):
             r=self.report("contract",a,None,bad);self.assertEqual(r["status"],"UNSUPPORTED",r)
-        local=self.source("local","int f(int x){int y=x+1;return y;}")
+        local=self.source("local","int f(int x){"+"".join(f"int y{i}=x;" for i in range(9))+"return y8;}")
         self.assertEqual(self.report("contract",local,None,raw)["status"],"UNSUPPORTED")
         with patch.object(s.base,"inspect_report",side_effect=AssertionError("compiler must not execute")):
             r=self.report("contract",a,None,raw,compiler_sha256="0"*64)

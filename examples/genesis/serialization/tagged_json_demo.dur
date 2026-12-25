@@ -1,0 +1,32 @@
+module tagged_json_demo scoped;
+import tagged_json;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<5 || length>4101) { return Result<string,int>::Err(152); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44544a31"))) { return Result<string,int>::Err(152); }
+    int mode=bytes_get(data,4);
+    Bytes payload=bytes_slice(data,5,length);
+    if(mode==1) {
+        Bytes out=tagged_json.export_json(payload)?;
+        return Result<string,int>::Ok(text_concat("JSON ",bytes_to_hex(out)));
+    }
+    if(mode==2) {
+        Bytes out=tagged_json.import_json(payload)?;
+        return Result<string,int>::Ok(text_concat("RECORD ",bytes_to_hex(out)));
+    }
+    return Result<string,int>::Err(152);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"record.dtj");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

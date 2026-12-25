@@ -121,4 +121,5 @@ api.runTrinity=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof
 api.openGenericExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openGenericExample');};
 api.openMarkerExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openMarkerExample');};
 api.openTraitExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openTraitExample');};
+api.openTwoTraitExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openTwoTraitExample');};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

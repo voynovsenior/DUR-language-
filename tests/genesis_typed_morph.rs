@@ -70,7 +70,9 @@ fn typed_exports_and_refusal() {
         assert!(zig.contains("pub fn dur_fn_main() DurError!i64"));
         let kt = emit(&module, "kotlin").unwrap();
         assert!(kt.contains("fun dur_fn_main(): Long"));
-        assert!(emit(&module, "swift").is_err());
+        let swift = emit(&module, "swift").unwrap();
+        assert!(swift.contains("public func dur_fn_main() throws -> Int64"));
+        assert!(emit(&module, "unsupported-foreign-language").is_err());
     }
     let module =
         lower("bool f(bool x){return x;} int main(){if(f(true)){return 42;}else{return 0;}}")
@@ -93,6 +95,12 @@ fn typed_exports_and_refusal() {
         "javascript",
         "cpp",
         "typescript",
+        "java",
+        "wat",
+        "zig",
+        "kotlin",
+        "csharp",
+        "swift",
     ] {
         assert!(emit(&invalid, target).is_err());
     }

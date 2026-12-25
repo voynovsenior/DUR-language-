@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase62 native installers and Java source import and static trait preview
+name: DUR Studio Genesis phase63 native installers and Swift and two static methods preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase62]
+    branches: [dev/dur-3.0-genesis-phase63]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase62'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase63'
     strategy:
       fail-fast: false
       matrix:

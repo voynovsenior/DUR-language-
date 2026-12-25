@@ -93,6 +93,7 @@ async function checkedExample(filename,args){
 handle('openGenericExample',(...args)=>checkedExample('generic-two.dur',args));
 handle('openMarkerExample',(...args)=>checkedExample('generic-marker.dur',args));
 handle('openTraitExample',(...args)=>checkedExample('static-trait.dur',args));
+handle('openTwoTraitExample',(...args)=>checkedExample('two-static-methods.dur',args));
 
 handle('openFile', async () => {
   const {canceled,filePaths} = await dialog.showOpenDialog(win,{properties:['openFile'], filters});
@@ -1238,6 +1239,26 @@ async function smokeStaticTraitExample(){
   })()`);
   console.log('Static trait example: explicit Bool/i64 implementations, VM42, two concrete functions, auto dispatch refused');
 }
+async function smokeTwoTraitExample(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id),example=by('twoTraitExample'),editor=by('source'),profile=by('executionProfile'),run=by('run'),check=by('check'),task=by('task'),consoleBox=by('console'),inspect=by('inspectToggle'),start=by('inspectStart'),mode=by('inspectMode'),code=by('inspectCode');
+    const before=editor.value;
+    const wait=async(f,l)=>{for(let i=0;i<240;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+task.textContent);};
+    by('clear').click();example.click();
+    await wait(()=>!example.disabled&&editor.value.includes('trait Duo'),'real two-method trait example load');
+    if(profile.value!=='typed'||consoleBox.textContent.includes('▶ Запуск')||before===editor.value)throw Error('Two-method trait example must open checked draft without execution');
+    run.click();await wait(()=>!run.disabled&&task.textContent==='ГОТОВО','explicit two-method trait example run');
+    if(!Array.from(consoleBox.querySelectorAll('.log-out')).some(e=>e.textContent==='42'))throw Error('Two-method trait example did not return 42');
+    inspect.click();mode.value='ir';mode.dispatchEvent(new Event('change',{bubbles:true}));start.click();
+    await wait(()=>!start.disabled&&code.textContent.includes('fn __genesis_trait_Duo_bool_pick'),'two-method trait IR preview');
+    for(const n of ['bool_pick','bool_score','i64_pick','i64_score'])if(!code.textContent.includes('fn __genesis_trait_Duo_'+n))throw Error('Missing concrete method '+n);
+    inspect.click();
+    editor.value=editor.value.replace('return a;','return Duo::int::score(a,b);');editor.dispatchEvent(new Event('input',{bubbles:true}));
+    by('clear').click();check.click();await wait(()=>!check.disabled&&task.textContent==='ОШИБКА','cross-method cycle refused');
+    if(consoleBox.querySelector('.log-ok'))throw Error('Recursive cross-method cycle accepted');
+  })()`);
+  console.log('Two-method trait example: explicit Bool/i64 implementations, VM42, four concrete methods, cyclic dispatch refused');
+}
 async function smokeShieldSlots(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
   await win.webContents.executeJavaScript(`(async()=>{
@@ -1854,6 +1875,18 @@ app.whenReady().then(async()=>{
           editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('typed C# export','dur_fn_main');
           profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
           if(!document.querySelector('#morphCsharpOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy C# not explicitly refused');
+          profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(document.querySelector('#morphSwiftOption').disabled)throw Error('Typed Swift unavailable');
+          target.value='swift';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typed Swift export','public enum DurTrap','public func dur_fn_main() throws -> Int64','Bool');
+          editor.value='int main(){return unknown;}';editor.dispatchEvent(new Event('input',{bubbles:true}));
+          for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
+          if(status.className!=='error'||code.textContent)throw Error('Swift invalid source exposed stale output');
+          editor.value='bool typedgate(bool b){return !b;} int main(){if(typedgate(false)){return 42;}else{return 0;}}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('typed Swift export','dur_fn_main');
+          profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(!document.querySelector('#morphSwiftOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy Swift not explicitly refused');
+
 
 
 
@@ -1987,9 +2020,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-java-import-static-trait' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-swift-two-static-methods' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

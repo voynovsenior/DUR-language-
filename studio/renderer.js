@@ -113,11 +113,11 @@
   });
   function refreshMorph(){
     const typed=morphProfile.value==='typed';
-    $('#morphJsOption').disabled=$('#morphCppOption').disabled=$('#morphTsOption').disabled=$('#morphJavaOption').disabled=$('#morphWatOption').disabled=$('#morphZigOption').disabled=$('#morphKotlinOption').disabled=$('#morphCsharpOption').disabled=!typed;
+    $('#morphJsOption').disabled=$('#morphCppOption').disabled=$('#morphTsOption').disabled=$('#morphJavaOption').disabled=$('#morphWatOption').disabled=$('#morphZigOption').disabled=$('#morphKotlinOption').disabled=$('#morphCsharpOption').disabled=$('#morphSwiftOption').disabled=!typed;
     if(!morphOpen||!active)return;
-    if(!typed&&['javascript','cpp','typescript','java','wat','zig','kotlin','csharp'].includes(morphTarget.value)){
+    if(!typed&&['javascript','cpp','typescript','java','wat','zig','kotlin','csharp','swift'].includes(morphTarget.value)){
       morphScheduler.stop();morphCode.textContent='';morphStatus.className='error';
-      morphStatus.textContent=(morphTarget.value==='cpp'?'C++17':morphTarget.value==='typescript'?'TypeScript':morphTarget.value==='java'?'Java':morphTarget.value==='wat'?'WebAssembly WAT':morphTarget.value==='zig'?'Zig 0.14':morphTarget.value==='kotlin'?'Kotlin/JVM':morphTarget.value==='csharp'?'C# / .NET':'JavaScript')+' доступен только в Typed IR8; выбери профиль или язык.';
+      morphStatus.textContent=(morphTarget.value==='cpp'?'C++17':morphTarget.value==='typescript'?'TypeScript':morphTarget.value==='java'?'Java':morphTarget.value==='wat'?'WebAssembly WAT':morphTarget.value==='zig'?'Zig 0.14':morphTarget.value==='kotlin'?'Kotlin/JVM':morphTarget.value==='csharp'?'C# / .NET':morphTarget.value==='swift'?'Swift 6':'JavaScript')+' доступен только в Typed IR8; выбери профиль или язык.';
       return;
     }
     morphScheduler.refresh((typed?'typed:':'')+morphTarget.value,active.text);
@@ -214,6 +214,7 @@
   $('#genericExample').onclick=guard(()=>openCheckedExample($('#genericExample'),()=>api.openGenericExample(),'generic-two','Generics ×2'));
   $('#markerExample').onclick=guard(()=>openCheckedExample($('#markerExample'),()=>api.openMarkerExample(),'generic-marker','Маркер'));
   $('#traitExample').onclick=guard(()=>openCheckedExample($('#traitExample'),()=>api.openTraitExample(),'static-trait','Static trait'));
+  $('#twoTraitExample').onclick=guard(()=>openCheckedExample($('#twoTraitExample'),()=>api.openTwoTraitExample(),'two-static-methods','Trait ×2'));
 
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');

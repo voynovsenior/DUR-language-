@@ -1,0 +1,72 @@
+module tagged_json;
+import tagged_record;
+
+// Closed, reversible JSON projection: keys are type prefix + decimal field id.
+// i64.N and bool.N are JSON integers (bool exactly 0/1), bytes.N lower hex,
+// utf8.N raw UTF-8 string. Existing strict JSON host codec handles escaping.
+pure string key(int tag,int id) {
+    string digits=int_to_decimal_text(id);
+    if(tag==1) { return text_concat("i64.",digits); }
+    if(tag==2) { return text_concat("bool.",digits); }
+    if(tag==3) { return text_concat("bytes.",digits); }
+    return text_concat("utf8.",digits);
+}
+pub pure Result<Bytes,int> export_json(Bytes wire) {
+    int count=tagged_record.length(wire)?;
+    mut Json obj=json_object();
+    mut int at=5;
+    for(int i in 0..count) {
+        int id=bytes_get(wire,at);
+        int tag=bytes_get(wire,at+1);
+        int size=bytes_get(wire,at+2);
+        Bytes payload=bytes_slice(wire,at+3,at+3+size);
+        string name=key(tag,id);
+        if(tag==1) { obj=json_set_int(obj,name,i64_from_le(payload)); }
+        else if(tag==2) { obj=json_set_int(obj,name,bytes_get(payload,0)); }
+        else if(tag==3) { obj=json_set_text(obj,name,bytes_to_hex(payload)); }
+        else { obj=json_set_text(obj,name,bytes_to_utf8(payload)); }
+        at=at+3+size;
+    }
+    return Result<Bytes,int>::Ok(bytes_from_utf8(json_encode(obj)));
+}
+// Deliberately canonical-only import: re-export exact reconstructed record
+// and require byte equality. Reject unknown keys, extra whitespace, aliases,
+// wrong types, duplicate IDs, alternate escaping and ordering; never silent drop.
+pub pure Result<Bytes,int> import_json(Bytes input) {
+    int size=bytes_len(input);
+    if(size<2 || size>4096 || !bytes_is_utf8(input)) { return Result<Bytes,int>::Err(150); }
+    match(try_json_decode(bytes_to_utf8(input))) {
+        Option::None => { return Result<Bytes,int>::Err(150); },
+        Option::Some(obj) => {
+            mut Bytes wire=tagged_record.empty();
+            for(int id in 1..256) {
+                match(try_json_get_int(obj,key(1,id))) {
+                    Option::None => { },
+                    Option::Some(value) => { wire=tagged_record.append_i64(wire,id,value)?; }
+                }
+                match(try_json_get_int(obj,key(2,id))) {
+                    Option::None => { },
+                    Option::Some(value) => {
+                        if(value!=0 && value!=1) { return Result<Bytes,int>::Err(151); }
+                        wire=tagged_record.append_bool(wire,id,value==1)?;
+                    }
+                }
+                match(try_json_get_text(obj,key(3,id))) {
+                    Option::None => { },
+                    Option::Some(value) => {
+                        BytesResult decoded=try_bytes_from_hex(value);
+                        if(!bytes_result_ok(decoded)) { return Result<Bytes,int>::Err(151); }
+                        wire=tagged_record.append(wire,id,3,bytes_result_or(decoded,bytes_from_hex("")))?;
+                    }
+                }
+                match(try_json_get_text(obj,key(4,id))) {
+                    Option::None => { },
+                    Option::Some(value) => { wire=tagged_record.append(wire,id,4,bytes_from_utf8(value))?; }
+                }
+            }
+            Bytes canonical=export_json(wire)?;
+            if(!bytes_eq(canonical,input)) { return Result<Bytes,int>::Err(151); }
+            return Result<Bytes,int>::Ok(wire);
+        }
+    }
+}

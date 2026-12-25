@@ -207,6 +207,11 @@ def inspect(mode,before,after,raw_spec,*,compiler=None,compiler_sha256=None,func
                 report["scope"]+=" Bounded acyclic pure calls (up to 8 non-main functions, 8 call frames, 1024 syntactically expanded operations); first argument trap before callee, selected branch only."
                 report["call_expansion"]={"before":left["expanded"] if isinstance(left,dict) else None,
                                           "after":right["expanded"] if isinstance(right,dict) else None}
+                local_counts={"before":left["bindings"] if isinstance(left,dict) else 0,
+                              "after":right["bindings"] if isinstance(right,dict) else 0}
+                if any(local_counts.values()):
+                    report["scope"]+=" Up to eight sequential immutable eager root bindings per function, including checked initializers; unused initializer traps preserved; no branch-local bindings or mutation."
+                    report["local_bindings"]=local_counts
             report.update(spec_sha256=pin.digest(raw_spec),canonical_spec_sha256=pin.digest(canonical),spec=strict_json(canonical),
                           precondition_witness=serial_values(witness),query_sha256=pin.digest(smt))
             require(z3_library is not None,"explicit pinned Z3 library required")

@@ -7,6 +7,7 @@ import verify_typed_i64_smt as pin
 
 require=sentinel.require
 CALL=re.compile(r"call (0|[1-9][0-9]?)")
+LOCAL=re.compile(r"(bind|local) (0|[1-7])")
 MAX_FUNCTIONS=8
 MAX_CALL_DEPTH=8
 MAX_EXPANDED=1024
@@ -42,19 +43,25 @@ def parse(ir,function):
                 n=int(m[1]); require(pin.MIN<=n<=pin.MAX,"i64 literal range"); ops.append(("const",n))
             elif (m:=tree.BRANCH.fullmatch(row)): ops.append(("brfalse",int(m[1])))
             elif (m:=CALL.fullmatch(row)): ops.append(("call",int(m[1])))
+            elif (m:=LOCAL.fullmatch(row)):ops.append((m[1],int(m[2])))
             else: raise sentinel.Unknown("unsupported call-tree instruction")
         require(i<len(lines),"unterminated function")
         i+=1; functions[name]=(types,result,ops)
     require(function in functions and functions.get("main")==([],"i64",[("const",0),("ret",)]),"call tree requires selected function and trivial main")
     names=list(functions); module=list(functions.values()); main=names.index("main"); selected=names.index(function)
-    def validate(ops,types,result,start,end,depth):
-        stack=[]
+    def validate(ops,types,result,start,end,depth,bound=()):
+        stack=[];bound=list(bound)
         def pop(t=None):
             require(bool(stack),"call tree operand underflow")
             got=stack.pop();require(t is None or t==got,"call tree operand type mismatch");return got
         for pc in range(start,end):
             op,*a=ops[pc]
             if op=="arg":stack.append(types[a[0]])
+            elif op=="local":
+                require(a[0]<len(bound),"local read before immutable binding");stack.append(bound[a[0]])
+            elif op=="bind":
+                require(depth==0 and a[0]==len(bound) and len(stack)==1,"invalid immutable root binding")
+                bound.append(pop())
             elif op=="const":stack.append("i64")
             elif op=="bool":stack.append("bool")
             elif op in scalar.UNARY:pop("i64");stack.append("i64")
@@ -69,7 +76,7 @@ def parse(ir,function):
                 stack.append(r)
             elif op=="brfalse":
                 target=a[0];require(stack==["bool"] and pc>start and pc+1<target<end and depth<tree.MAX_DEPTH,"invalid terminal branch or depth")
-                validate(ops,types,result,pc+1,target,depth+1);validate(ops,types,result,target,end,depth+1);return
+                validate(ops,types,result,pc+1,target,depth+1,bound);validate(ops,types,result,target,end,depth+1,bound);return
             elif op=="ret":
                 require(pc>start and pc+1==end and stack==[result],"invalid terminal return");return
             else:raise sentinel.Unknown("invalid operation")
@@ -83,9 +90,10 @@ def parse(ir,function):
             if op=="call":n+=cost(a[0],active+(idx,));require(n<=MAX_EXPANDED,"call expansion budget")
         return n
     expanded=cost(selected,())
-    require(len(seen)>1 and seen==set(range(len(module)))-{main},"unreachable helper or no calls")
+    bindings=sum(op[0]=="bind" for _,_,ops in module for op in ops)
+    require((len(seen)>1 or bindings>0) and seen==set(range(len(module)))-{main},"unreachable helper or no calls/bindings")
     ts,r,_=module[selected]
-    return ts,r,{"module":module,"selected":selected,"expanded":expanded}
+    return ts,r,{"module":module,"selected":selected,"expanded":expanded,"bindings":bindings}
 
 def encode(program,types,result,side):
     out=[];seq=0; module=program["module"]
@@ -95,12 +103,15 @@ def encode(program,types,result,side):
         out.extend((f"(define-fun {v} () {tree.sort(t)} {value})",f"(define-fun {e} () (_ BitVec 2) {error})"))
         return v,e,t
     def function(idx,arguments):
-        ts,r,ops=module[idx]
+        ts,r,ops=module[idx];locals_=[];local_errors=[]
         def branch(start,end):
             stack=[]
             for pc in range(start,end):
                 op,*a=ops[pc]
                 if op=="arg":stack.append((arguments[a[0]][0],tree.OK,ts[a[0]]));continue
+                if op=="bind":
+                    v,e,t=stack.pop();locals_.append((v,tree.OK,t));local_errors.append(e);continue
+                if op=="local":stack.append(locals_[a[0]]);continue
                 if op=="const":stack.append((pin.bv(a[0]),tree.OK,"i64"));continue
                 if op=="bool":stack.append((str(a[0]).lower(),tree.OK,"bool"));continue
                 if op=="ret":return stack.pop()
@@ -125,17 +136,25 @@ def encode(program,types,result,side):
                     error=f"(ite (distinct {xe} {tree.OK}) {xe} (ite (distinct {ye} {tree.OK}) {ye} {own}))"
                 stack.append(define(v,error,t))
             raise sentinel.Unknown("invalid admitted call tree")
-        return branch(0,len(ops))
+        v,e,t=branch(0,len(ops))
+        # Bindings execute eagerly even if unused; no replay of initialized expressions.
+        # Branch arms inherit immutable values and may not bind.
+        if local_errors:
+            for le in reversed(local_errors):e=f"(ite (distinct {le} {tree.OK}) {le} {e})"
+            return define(v,e,t)
+        return v,e,t
     root=function(program["selected"],[(f"a{i}",tree.OK,t) for i,t in enumerate(types)])
     return out,root
 
 def concrete(program,args):
     module=program["module"]
     def run(idx,args):
-        _,_,ops=module[idx];stack=[];pc=0
+        _,_,ops=module[idx];stack=[];locals_=[];pc=0
         while pc<len(ops):
             op,*a=ops[pc];pc+=1
             if op=="arg":stack.append(args[a[0]])
+            elif op=="bind":locals_.append(stack.pop())
+            elif op=="local":stack.append(locals_[a[0]])
             elif op in ("const","bool"):stack.append(a[0])
             elif op=="ret":return "returned",stack.pop()
             elif op=="brfalse":

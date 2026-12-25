@@ -16,6 +16,7 @@ enum Target {
     Zig,
     Kotlin,
     Csharp,
+    Swift,
 }
 impl Target {
     fn ty(self, t: ScalarType) -> &'static str {
@@ -31,6 +32,8 @@ impl Target {
             (Self::Java | Self::Csharp, ScalarType::Int) => "long",
             (Self::Kotlin, ScalarType::Int) => "Long",
             (Self::Kotlin, ScalarType::Bool) => "Boolean",
+            (Self::Swift, ScalarType::Int) => "Int64",
+            (Self::Swift, ScalarType::Bool) => "Bool",
             (_, ScalarType::Bool) => "bool",
         }
     }
@@ -44,6 +47,8 @@ impl Target {
             Self::Go => format!("int64({n})"),
             Self::Python => n.to_string(),
             Self::Javascript | Self::Typescript => format!("{n}n"),
+            Self::Swift if n == i64::MIN => "Int64.min".into(),
+            Self::Swift => format!("Int64({n})"),
             Self::Csharp if n == i64::MIN => "long.MinValue".into(),
             Self::Csharp => format!("{n}L"),
             Self::Java | Self::Kotlin if n == i64::MIN => "Long.MIN_VALUE".into(),
@@ -72,6 +77,7 @@ impl Target {
             Self::Typescript => format!("const {name}: {} = {expr};", self.ty(ty)),
             Self::Java => format!("final {} {name} = {expr};", self.ty(ty)),
             Self::Zig => format!("const {name}: {} = {expr};", self.ty(ty)),
+            Self::Swift => format!("let {name}: {} = {expr}; _ = {name}",self.ty(ty)),
             Self::Csharp => format!("{} {name} = {expr}; _ = {name};", self.ty(ty)),
             Self::Kotlin => format!("val {name}: {} = {expr}", self.ty(ty)),
             Self::Cpp => format!("[[maybe_unused]] const {} {name} = {expr};", self.ty(ty)),
@@ -95,6 +101,7 @@ impl Target {
                     Self::C | Self::Cpp | Self::Java | Self::Csharp => format!("{} {p}", self.ty(*t)),
                     Self::Go => format!("{p} {}", self.ty(*t)),
                     Self::Javascript => p,
+                    Self::Swift => format!("_ {p}: {}", self.ty(*t)),
                     _ => format!("{p}: {}", self.ty(*t)),
                 }
             })
@@ -113,6 +120,7 @@ impl Target {
             Self::Typescript => format!("export function {name}({args}): {ret}"),
             Self::Java | Self::Csharp => format!("private static {ret} {name}({args})"),
             Self::Zig => format!("fn {name}({args}) DurError!{ret}"),
+            Self::Swift => format!("public func {name}({args}) throws -> {ret}"),
             Self::Kotlin => format!("fun {name}({args}): {ret}"),
             Self::Cpp => format!("inline {ret} {name}({args})"),
         }
@@ -732,6 +740,62 @@ fn csharp_wrapper(f: &super::genesis_typed::Function) -> String {
     format!("    public static {ret} {name}({}) {{ return {imp}({}); }}",args.join(", "),checked.join(", "))
 }
 
+// Swift typed boundary and explicit checked signed scalar operations.
+const SWIFT_HELPERS: &str = r#"// DUR Genesis typed Swift export: checked Int64 and Bool.
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#else
+#error("DUR Swift standalone requires Glibc or Darwin")
+#endif
+public enum DurTrap: String, Error {
+    case overflow, division_by_zero, invalid_shift
+}
+private func dur_add(_ a:Int64,_ b:Int64) throws -> Int64 {
+    let (v,overflow)=a.addingReportingOverflow(b); if overflow { throw DurTrap.overflow }; return v
+}
+private func dur_sub(_ a:Int64,_ b:Int64) throws -> Int64 {
+    let (v,overflow)=a.subtractingReportingOverflow(b); if overflow { throw DurTrap.overflow }; return v
+}
+private func dur_mul(_ a:Int64,_ b:Int64) throws -> Int64 {
+    let (v,overflow)=a.multipliedReportingOverflow(by:b); if overflow { throw DurTrap.overflow }; return v
+}
+private func dur_neg(_ a:Int64) throws -> Int64 { return try dur_sub(0,a) }
+private func dur_divcheck(_ a:Int64,_ b:Int64) throws {
+    if b == 0 { throw DurTrap.division_by_zero }
+    if a == Int64.min && b == -1 { throw DurTrap.overflow }
+}
+private func dur_div(_ a:Int64,_ b:Int64) throws -> Int64 { try dur_divcheck(a,b); return a/b }
+private func dur_rem(_ a:Int64,_ b:Int64) throws -> Int64 { try dur_divcheck(a,b); return a%b }
+private func dur_shiftcount(_ b:Int64) throws -> Int {
+    if b < 0 || b > 63 { throw DurTrap.invalid_shift }; return Int(b)
+}
+private func dur_shl(_ a:Int64,_ b:Int64) throws -> Int64 {
+    let n=try dur_shiftcount(b), v=a<<n
+    if (v>>n) != a { throw DurTrap.overflow }; return v
+}
+private func dur_shr(_ a:Int64,_ b:Int64) throws -> Int64 { return a >> (try dur_shiftcount(b)) }
+"#;
+const SWIFT_ENTRY: &str = r#"
+#if !DUR_LIBRARY
+@main struct DurEntry {
+    static func main() {
+        do { print(try dur_fn_main()) }
+        catch is DurTrap {
+            let message=Array("DUR: arithmetic trap\n".utf8)
+            _=message.withUnsafeBytes { write(2,$0.baseAddress,$0.count) }
+            exit(1)
+        } catch {
+            let message=Array("DUR: unexpected error\n".utf8)
+            _=message.withUnsafeBytes { write(2,$0.baseAddress,$0.count) }
+            exit(2)
+        }
+    }
+}
+#endif
+"#;
+
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if matches!(target, "wat" | "webassembly") {
         return super::genesis_typed_wat::emit(module);
@@ -749,6 +813,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         "zig" => Target::Zig,
         "kotlin" => Target::Kotlin,
         "csharp" | "cs" => Target::Csharp,
+        "swift" => Target::Swift,
         _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
     };
     let mut out = match t {
@@ -763,6 +828,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Zig => ZIG_HELPERS.to_owned(),
         Target::Kotlin => KOTLIN_HELPERS.to_owned(),
         Target::Csharp => CSHARP_HELPERS.to_owned(),
+        Target::Swift => SWIFT_HELPERS.to_owned(),
     };
     if t == Target::Cpp {
         out.push_str("namespace detail {\n");
@@ -893,7 +959,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                     (
                         format!(
                             "{}{}({args})",
-                            if t == Target::Zig { "try " } else { "" },
+                            if matches!(t,Target::Zig|Target::Swift) { "try " } else { "" },
                             ident(
                                 if matches!(t, Target::Java | Target::Zig | Target::Csharp) {
                                     "dur_impl_"
@@ -973,7 +1039,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             | Target::Typescript
                             | Target::Java
                             | Target::Zig
-                            | Target::Csharp => {
+                            | Target::Csharp
+                            | Target::Swift => {
                                 format!("~({v})")
                             }
                         },
@@ -1106,6 +1173,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Zig=>ZIG_ENTRY,
         Target::Kotlin=>KOTLIN_ENTRY,
         Target::Csharp=>CSHARP_ENTRY,
+        Target::Swift=>SWIFT_ENTRY,
     });
     Ok(out)
 }
@@ -1124,7 +1192,7 @@ fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
     match t {
         Target::C => format!("dur_take(dur_{name}({args}))"),
         Target::Cpp | Target::Java | Target::Kotlin | Target::Csharp => format!("dur_{name}({args})"),
-        Target::Zig => format!("try dur_{name}({args})"),
+        Target::Zig | Target::Swift => format!("try dur_{name}({args})"),
         Target::Go => {
             let mut chars = name.chars();
             let cap = chars.next().unwrap().to_ascii_uppercase();

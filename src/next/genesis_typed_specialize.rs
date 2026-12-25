@@ -1,5 +1,5 @@
 //! Bounded explicit scalar specialization for typed IR8.
-//! Each one-parameter template may be selected at Bool and/or i64 outside
+//! Each one- or two-parameter template may be selected at Bool and/or i64 outside
 //! or inside other templates, with concrete Bool/i64 tags only. Original generic
 //! checks precede all rewriting; the concrete
 //! program then passes the unchanged deterministic frontend.
@@ -40,23 +40,34 @@ impl Scalar {
     }
 }
 
-type Choices = BTreeMap<String, BTreeSet<Scalar>>;
-type Names = BTreeMap<(String, Scalar), String>;
+type Choice = Vec<Scalar>;
+type Choices = BTreeMap<String, BTreeSet<Choice>>;
+type Names = BTreeMap<(String, Choice), String>;
+
+fn explicit_choice(signature: &str) -> R<Choice> {
+    let tags: Vec<_> = signature.split(',').collect();
+    if !(1..=2).contains(&tags.len()) {
+        return Err("IR8 generic call requires one or two explicit scalar arguments".into());
+    }
+    tags.into_iter().map(Scalar::explicit).collect()
+}
 
 enum Pass<'a> {
     Collect(&'a mut Choices),
     Rewrite(&'a Names),
 }
 
-fn scalar(ty: &mut Type, param: (&str, Scalar)) -> R<()> {
+fn scalar(ty: &mut Type, params: &[(String, Scalar)]) -> R<()> {
     if matches!(ty, Type::Int | Type::Bool) {
         return Ok(());
     }
-    if matches!(ty, Type::Param(t)|Type::Named(t) if t==param.0) {
-        *ty = param.1.ty();
-        return Ok(());
+    for (name, value) in params {
+        if matches!(ty, Type::Param(t)|Type::Named(t) if t==name) {
+            *ty = value.ty();
+            return Ok(());
+        }
     }
-    Err("IR8 generic specialization requires direct Bool/i64 or one parameter".into())
+    Err("IR8 generic specialization requires direct Bool/i64 or a declared scalar parameter".into())
 }
 
 fn expression(
@@ -80,7 +91,7 @@ fn expression(
                 if template == Some(callee) {
                     return Err("IR8 recursive generic template call".into());
                 }
-                let choice = Scalar::explicit(sig)?;
+                let choice = explicit_choice(sig)?;
                 match pass {
                     Pass::Collect(choices) => {
                         choices.entry(callee.to_owned()).or_default().insert(choice);
@@ -146,16 +157,23 @@ fn walk_body(
     terminal(last, templates, pass, template)
 }
 
-fn concrete(f: &mut Function, choice: Scalar, name: String) -> R<()> {
-    let parameter = f.type_params[0].clone();
-    let param = (parameter.as_str(), choice);
-    scalar(&mut f.ret, param)?;
+fn concrete(f: &mut Function, choice: &[Scalar], name: String) -> R<()> {
+    if f.type_params.len() != choice.len() {
+        return Err("IR8 specialization arity mismatch".into());
+    }
+    let params: Vec<_> = f
+        .type_params
+        .iter()
+        .cloned()
+        .zip(choice.iter().copied())
+        .collect();
+    scalar(&mut f.ret, &params)?;
     for (ty, _) in &mut f.params {
-        scalar(ty, param)?;
+        scalar(ty, &params)?;
     }
     for stmt in &mut f.body {
         if let Stmt::Let { ty, .. } = stmt {
-            scalar(ty, param)?;
+            scalar(ty, &params)?;
         }
     }
     f.type_params.clear();
@@ -185,14 +203,21 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
             Stmt::Let { name, .. } => Some(name.clone()),
             _ => None,
         }));
-        if generic {
-            match f.type_params.as_slice() {
-                [name] if f.type_bounds.is_empty() && f.bound_equalities.is_empty()
-                    && f.return_borrow.is_none() && !f.has_concrete_projections
-                    && f.params.iter().any(|(ty,_)| matches!(ty, Type::Param(t)|Type::Named(t) if t==name)) => (),
-                _ => return Err("IR8 generic specialization requires one unbounded direct scalar input parameter".into()),
-            }
+        if generic
+            && (!(1..=2).contains(&f.type_params.len())
+                || !f.type_bounds.is_empty()
+                || !f.bound_equalities.is_empty()
+                || f.return_borrow.is_some()
+                || f.has_concrete_projections
+                || !f.type_params.iter().all(|name| {
+                    f.params
+                        .iter()
+                        .any(|(ty, _)| matches!(ty, Type::Param(t)|Type::Named(t) if t==name))
+                }))
+        {
+            return Err("IR8 generic specialization requires one or two unbounded direct scalar input parameters".into());
         }
+
         let template_name = f.name.clone();
         walk_body(
             f,
@@ -219,11 +244,24 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
         if count > MAX_FUNCTIONS {
             return Err("IR8 specialization exceeds 128 concrete functions".into());
         }
-        for &choice in set {
+        for choice in set {
             let name = if set.len() == 1 {
                 template.clone()
             } else {
-                let name = format!("{template}{}", choice.suffix());
+                let suffix = if choice.len() == 1 {
+                    choice[0].suffix().to_owned()
+                } else {
+                    let tags = choice
+                        .iter()
+                        .map(|t| match t {
+                            Scalar::Bool => "bool",
+                            Scalar::Int => "i64",
+                        })
+                        .collect::<Vec<_>>()
+                        .join("_");
+                    format!("__genesis_{tags}")
+                };
+                let name = format!("{template}{suffix}");
                 if name.len() > MAX_NAME
                     || reserved.contains(&name)
                     || !generated.insert(name.clone())
@@ -236,7 +274,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
                 }
                 name
             };
-            names.insert((template.clone(), choice), name);
+            names.insert((template.clone(), choice.clone()), name);
         }
     }
 
@@ -244,7 +282,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
     for f in &program.functions {
         if templates.contains(&f.name) {
             let set = &choices[&f.name];
-            for &choice in set {
+            for choice in set {
                 // Source locations are not synthesized: both concrete
                 // functions retain the verified original template locations.
                 let mut instance = f.clone();
@@ -260,7 +298,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
                 concrete(
                     &mut instance,
                     choice,
-                    names[&(f.name.clone(), choice)].clone(),
+                    names[&(f.name.clone(), choice.clone())].clone(),
                 )?;
                 functions.push(instance);
             }

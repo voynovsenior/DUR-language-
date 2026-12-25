@@ -1,0 +1,14 @@
+// Genesis typed IR8: two independent scalar type parameters.
+// Explicit specializations only: each parameter is int or bool.
+A first<A,B>(A a, B b) {
+    return a;
+}
+int main() {
+    bool gate = first::<bool,bool>(true, false);
+    int subtotal = first::<int,int>(21, 0);
+    if (first::<bool,int>(gate, 0)) {
+        return subtotal + first::<int,bool>(21, false);
+    } else {
+        return 0;
+    }
+}

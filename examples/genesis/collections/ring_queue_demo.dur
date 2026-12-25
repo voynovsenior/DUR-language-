@@ -1,0 +1,47 @@
+module ring_queue_demo scoped;
+import ring_queue;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<13 || length>148) { return Result<string,int>::Err(124); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44514631"))) { return Result<string,int>::Err(124); }
+    int mode=bytes_get(data,4);
+    int arg=i64_from_le(bytes_slice(data,5,13));
+    Bytes wire=bytes_slice(data,13,length);
+    if(mode==1) {
+        if(length!=13) { return Result<string,int>::Err(124); }
+        Bytes result=ring_queue.create(arg)?;
+        return Result<string,int>::Ok(text_concat("QUEUE ",bytes_to_hex(result)));
+    }
+    if(mode==2) {
+        Bytes result=ring_queue.push(wire,arg)?;
+        return Result<string,int>::Ok(text_concat("QUEUE ",bytes_to_hex(result)));
+    }
+    if(arg!=0) { return Result<string,int>::Err(124); }
+    if(mode==3) {
+        Bytes result=ring_queue.pop(wire)?;
+        return Result<string,int>::Ok(text_concat("POP ",bytes_to_hex(result)));
+    }
+    if(mode==4) {
+        int result=ring_queue.front(wire)?;
+        return Result<string,int>::Ok(text_concat("FRONT ",int_to_decimal_text(result)));
+    }
+    if(mode==5) {
+        int result=ring_queue.length(wire)?;
+        return Result<string,int>::Ok(text_concat("LENGTH ",int_to_decimal_text(result)));
+    }
+    return Result<string,int>::Err(124);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"queue.dqf");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

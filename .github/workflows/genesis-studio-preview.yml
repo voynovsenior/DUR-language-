@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase59 native installers and Kotlin and Trinity preview
+name: DUR Studio Genesis phase60 native installers and CSharp, two scalar generics and Trinity preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase59]
+    branches: [dev/dur-3.0-genesis-phase60]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase59'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase60'
     strategy:
       fail-fast: false
       matrix:

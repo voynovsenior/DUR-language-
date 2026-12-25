@@ -240,6 +240,7 @@ GENERIC_BAD=[
  'T id<T>(T a){mut T x=a;return x;} int main(){return id::<int>(42);}',
  'T id<T>(T a){if(true){T x=a;return x;}else{return a;}} int main(){return id::<int>(42);}',
  'T foo<T,U>(T a,U b){return a;} int main(){return foo::<int,bool>(42,true);}',
+ 'T foo<T,U,V>(T a,U b,V c){return a;} int main(){return foo::<int,bool,int>(42,true,0);}',
  'int f<T>(int a){return a;} int main(){return f::<int>(42);}',
  'T unused<T>(T a){return a;} T id<T>(T a){return a;} int main(){return id::<int>(42);}',
  'T id<T>(T a){return a;} int main(){return id::<int>(42)+id(1);}',
@@ -393,6 +394,9 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,ref
         # Refuse illegal generic and unsupported Python source; no native execution.
         bad=root/'bad.dur';dest=root/'bad.out'
         admitted_nested="T id<T>(T a){return a;} T wrap<T>(T a){int x=id::<int>(1);return a;} int main(){return wrap::<int>(42);}"
+        admitted_two="T foo<T,U>(T a,U b){return a;} int main(){return foo::<int,bool>(42,true);}"
+        candidate_caps=json.loads(typed('capabilities'))
+        supports_two='one or two independent scalar parameters' in candidate_caps.get('generic_specialization','')
         for source in GENERIC_BAD:
             bad.write_text(source,encoding='ascii')
             if reference_supports_features and source==admitted_nested:
@@ -409,6 +413,18 @@ def qualify(binary,reference,cc='cc',rustc='rustc',go=None,skip_native=False,ref
                 check(vm(binary,bad,Case('main',(),42))==42 and vm(binary,nested_wire,Case('main',(),42))==42,'nested-concrete','new explicit concrete result')
                 nested_restored=root/'nested-concrete-restored.dur';typed('recover',nested_wire,'--out',nested_restored)
                 check(structural(typed('ir',nested_restored))==structural(nested_wire.read_bytes()) and vm(binary,nested_restored,Case('main',(),42))==42,'nested-concrete','new canonical recovery')
+            elif source==admitted_two and supports_two:
+                new_wire=typed('ir',bad)
+                prior_caps=json.loads(typed('capabilities',exe=reference))
+                if 'one or two independent scalar parameters' in prior_caps.get('generic_specialization',''):
+                    check(new_wire==typed('ir',bad,exe=reference),'two-param-baseline','previous two-param wire exact')
+                    check(typed('run',bad)==typed('run',bad,exe=reference),'two-param-baseline','previous two-param VM exact')
+                else:
+                    typed('ir',bad,exe=reference,reject=True);check(True,'two-param-baseline','previous two-param refusal')
+                two_wire=root/'two-param.durir';two_wire.write_bytes(new_wire)
+                check(vm(binary,bad,Case('main',(),42))==42 and vm(binary,two_wire,Case('main',(),42))==42,'two-param','new explicit two-param result')
+                restored=root/'two-param-restored.dur';typed('recover',two_wire,'--out',restored)
+                check(structural(typed('ir',restored))==structural(two_wire.read_bytes()) and vm(binary,restored,Case('main',(),42))==42,'two-param','new canonical recovery')
             else:
                 typed('ir',bad,'--out',dest,reject=True);check(not dest.exists(),'generic-refusal',source)
         name='a'*120;bad.write_text(f'T {name}<T>(T a){{return a;}} int main(){{if({name}::<bool>(true)){{return {name}::<int>(42);}}else{{return 0;}}}}')

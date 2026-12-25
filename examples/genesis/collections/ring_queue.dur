@@ -1,0 +1,61 @@
+module ring_queue;
+
+// Immutable serialized bounded FIFO ring. No threads, blocking or locks.
+// DQR1, capacity byte, head byte, count byte, capacity signed LE i64 slots.
+pure Bytes header(int capacity,int head,int count) {
+    return bytes_concat(bytes_from_hex("44515231"),bytes_concat(bytes_concat(bytes_slice(i64_to_le(capacity),0,1),bytes_slice(i64_to_le(head),0,1)),bytes_slice(i64_to_le(count),0,1)));
+}
+pure Result<int,int> validate(Bytes wire) {
+    int length=bytes_len(wire);
+    if(length<15 || length>135) { return Result<int,int>::Err(120); }
+    if(!bytes_eq(bytes_slice(wire,0,4),bytes_from_hex("44515231"))) { return Result<int,int>::Err(120); }
+    int cap=bytes_get(wire,4);
+    int head=bytes_get(wire,5);
+    int count=bytes_get(wire,6);
+    if(cap<1 || cap>16 || head>=cap || count>cap || length!=7+cap*8) { return Result<int,int>::Err(120); }
+    if(count==0 && head!=0) { return Result<int,int>::Err(120); }
+    for(int i in 0..cap) {
+        int distance=(i+cap-head)%cap;
+        if(distance>=count) {
+            int at=7+i*8;
+            if(i64_from_le(bytes_slice(wire,at,at+8))!=0) { return Result<int,int>::Err(120); }
+        }
+    }
+    return Result<int,int>::Ok(count);
+}
+pub pure Result<Bytes,int> create(int capacity) {
+    if(capacity<1 || capacity>16) { return Result<Bytes,int>::Err(121); }
+    mut Bytes wire=header(capacity,0,0);
+    for(int i in 0..capacity) { wire=bytes_concat(wire,i64_to_le(0)); }
+    return Result<Bytes,int>::Ok(wire);
+}
+pub pure Result<int,int> length(Bytes wire) { return validate(wire); }
+pub pure Result<int,int> front(Bytes wire) {
+    int count=validate(wire)?;
+    if(count==0) { return Result<int,int>::Err(123); }
+    int at=7+bytes_get(wire,5)*8;
+    return Result<int,int>::Ok(i64_from_le(bytes_slice(wire,at,at+8)));
+}
+pub pure Result<Bytes,int> push(Bytes wire,int value) {
+    int count=validate(wire)?;
+    int cap=bytes_get(wire,4);
+    int head=bytes_get(wire,5);
+    if(count==cap) { return Result<Bytes,int>::Err(122); }
+    int at=7+((head+count)%cap)*8;
+    Bytes prefix=bytes_concat(header(cap,head,count+1),bytes_slice(wire,7,at));
+    return Result<Bytes,int>::Ok(bytes_concat(bytes_concat(prefix,i64_to_le(value)),bytes_slice(wire,at+8,bytes_len(wire))));
+}
+// Atomic functional pop: DQP1 + popped signed i64 + next validated-format DQR1.
+pub pure Result<Bytes,int> pop(Bytes wire) {
+    int count=validate(wire)?;
+    if(count==0) { return Result<Bytes,int>::Err(123); }
+    int cap=bytes_get(wire,4);
+    int head=bytes_get(wire,5);
+    int at=7+head*8;
+    Bytes value=bytes_slice(wire,at,at+8);
+    mut int next_head=0;
+    if(count>1) { next_head=(head+1)%cap; }
+    Bytes prefix=bytes_concat(header(cap,next_head,count-1),bytes_slice(wire,7,at));
+    Bytes next=bytes_concat(bytes_concat(prefix,i64_to_le(0)),bytes_slice(wire,at+8,bytes_len(wire)));
+    return Result<Bytes,int>::Ok(bytes_concat(bytes_concat(bytes_from_hex("44515031"),value),next));
+}

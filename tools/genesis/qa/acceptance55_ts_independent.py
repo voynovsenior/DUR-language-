@@ -66,8 +66,13 @@ const cases=[
  [()=>m.dur_fn_guarded(0n,1n,2n),'TypeError'],[()=>m.dur_fn_guarded(Object(false),1n,2n),'TypeError']];
 for(const [f,want] of cases){try{f();throw Error('accepted invalid input');}catch(e){if(e.name!==want)throw e;console.log(want);}}
 """
-def exact_capability_append(previous,new_export):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False):
     names=json.loads(previous)['export']
+    if allow_generic_two_scalar_delta:
+        old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
+        new=b'"generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
     assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
     assert len(names)==len(set(names))
@@ -78,7 +83,7 @@ def exact_capability_append(previous,new_export):
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False,new_export=None,allow_js_realpath_delta=False):
+def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     checks={archive:'10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3',tsc:'8d5fa5bd883fec0979fc2004f1fe1d99aef40570155d550eadc0b03b55513bf0',tsc.parent.parent/'lib/tsc.js':'2cffde0b8c6760dfb0b5b0382bbb7e00ba6a8b2d981b9205b256a700a481d983',tsc.parent.parent/'lib/_tsc.js':'e8f349eabd48486bdb2bf9dc1a00c89d58297270c54b745838879e2859194419'}
     assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
@@ -96,11 +101,11 @@ def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False,
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_ts:
-            expected,old_targets=exact_capability_append(previous,new_export)
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta)
             assert 'typescript' in old_targets and typed(exe,'capabilities')==expected
         else:
             assert new_export is None
-            expected,old_targets=exact_capability_append(previous,'typescript')
+            expected,old_targets=exact_capability_append(previous,'typescript',allow_generic_two_scalar_delta)
             assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -171,4 +176,4 @@ def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False,
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','node','tsc','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-ts',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.tsc.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_ts,u.new_export,u.allow_js_realpath_delta),indent=2)+'\n')
+    p.add_argument('--reference-supports-ts',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.tsc.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_ts,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta),indent=2)+'\n')

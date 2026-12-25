@@ -113,11 +113,11 @@
   });
   function refreshMorph(){
     const typed=morphProfile.value==='typed';
-    $('#morphJsOption').disabled=$('#morphCppOption').disabled=$('#morphTsOption').disabled=$('#morphJavaOption').disabled=$('#morphWatOption').disabled=$('#morphZigOption').disabled=$('#morphKotlinOption').disabled=!typed;
+    $('#morphJsOption').disabled=$('#morphCppOption').disabled=$('#morphTsOption').disabled=$('#morphJavaOption').disabled=$('#morphWatOption').disabled=$('#morphZigOption').disabled=$('#morphKotlinOption').disabled=$('#morphCsharpOption').disabled=!typed;
     if(!morphOpen||!active)return;
-    if(!typed&&['javascript','cpp','typescript','java','wat','zig','kotlin'].includes(morphTarget.value)){
+    if(!typed&&['javascript','cpp','typescript','java','wat','zig','kotlin','csharp'].includes(morphTarget.value)){
       morphScheduler.stop();morphCode.textContent='';morphStatus.className='error';
-      morphStatus.textContent=(morphTarget.value==='cpp'?'C++17':morphTarget.value==='typescript'?'TypeScript':morphTarget.value==='java'?'Java':morphTarget.value==='wat'?'WebAssembly WAT':morphTarget.value==='zig'?'Zig 0.14':morphTarget.value==='kotlin'?'Kotlin/JVM':'JavaScript')+' доступен только в Typed IR8; выбери профиль или язык.';
+      morphStatus.textContent=(morphTarget.value==='cpp'?'C++17':morphTarget.value==='typescript'?'TypeScript':morphTarget.value==='java'?'Java':morphTarget.value==='wat'?'WebAssembly WAT':morphTarget.value==='zig'?'Zig 0.14':morphTarget.value==='kotlin'?'Kotlin/JVM':morphTarget.value==='csharp'?'C# / .NET':'JavaScript')+' доступен только в Typed IR8; выбери профиль или язык.';
       return;
     }
     morphScheduler.refresh((typed?'typed:':'')+morphTarget.value,active.text);
@@ -198,6 +198,20 @@
     task:$('#task'),state,log,report,getActive:()=>active});
   const command=execution.command;
   $('#new').onclick=add;$('#open').onclick=guard(async()=>current(await api.openFile()));
+  $('#genericExample').onclick=guard(async()=>{
+    const button=$('#genericExample');if(button.disabled)return;button.disabled=true;
+    try{
+      const fixture=await api.openGenericExample();
+      if(!fixture||fixture.ok!==true||typeof fixture.content!=='string')throw Error('Пример Generics ×2 не подтверждён локальным компилятором Genesis.');
+      let name='generic-two.dur';if(docs.some(x=>x.name===name))name='generic-two-'+(counter++)+'.dur';
+      const d=draft(name,fixture.content);docs.push(d);select(d);
+      // The explicit example click chooses Typed IR8; never runs code.
+      const profile=$('#executionProfile');profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+      if(morphOpen){morphProfile.value='typed';refreshMorph();}
+      state('Пример проверен · Generics ×2 · запуск только по кнопке');
+    }finally{button.disabled=false;}
+  });
+
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');
   $('#clear').onclick=()=>consoleBox.replaceChildren();

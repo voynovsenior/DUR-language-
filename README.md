@@ -192,3 +192,5 @@ Genesis Phase46 local preview: actual pinned native object CLI, Go typed literal
 Genesis Phase58 preview: checked Zig 0.14 export, native Trinity Studio panel, multivariate integer polynomial gradient, deterministic graph resource admission and narrow ordered machine-code proof. [Evidence](docs/GENESIS-PHASE58-EVIDENCE.md). The [Phase50 verified experimental prerelease](https://github.com/voynovsenior/DUR-language-/releases/tag/genesis-v3.0.0-dev-phase50) offers Mac ARM64 and Windows x64 compiler/Studio installers; it is not Stable.
 
 Genesis Phase59 preview: typed Kotlin/JVM export, corrected standalone JavaScript path identity, native checked polynomial squared loss and SHA-256-bound graph admission evidence, affine machine-code profile. [Evidence](docs/GENESIS-PHASE59-EVIDENCE.md). No full language/stable release claim.
+
+Genesis Phase60 preview: two independent explicitly specialized scalar type parameters, C#/.NET checked export, native bounded FIFO, and conditional Sentinel L3/L4 checks. [Evidence](docs/GENESIS-PHASE60-EVIDENCE.md). No full language/stable release claim.

@@ -51,7 +51,7 @@ const MORPH_TARGETS = new Map([
   ['python',{typed:false,lang:'python'}],['go',{typed:false,lang:'go'}],
   ['typed:c',{typed:true,lang:'c'}],['typed:rust',{typed:true,lang:'rust'}],
   ['typed:python',{typed:true,lang:'python'}],['typed:go',{typed:true,lang:'go'}],
-  ['typed:javascript',{typed:true,lang:'javascript'}],['typed:cpp',{typed:true,lang:'cpp'}],['typed:typescript',{typed:true,lang:'typescript'}],['typed:java',{typed:true,lang:'java'}],['typed:wat',{typed:true,lang:'wat'}],['typed:zig',{typed:true,lang:'zig'}],['typed:kotlin',{typed:true,lang:'kotlin'}],
+  ['typed:javascript',{typed:true,lang:'javascript'}],['typed:cpp',{typed:true,lang:'cpp'}],['typed:typescript',{typed:true,lang:'typescript'}],['typed:java',{typed:true,lang:'java'}],['typed:wat',{typed:true,lang:'wat'}],['typed:zig',{typed:true,lang:'zig'}],['typed:kotlin',{typed:true,lang:'kotlin'}],['typed:csharp',{typed:true,lang:'csharp'}],
 ]);
 async function morphPreview(binary, target, text) {
   validateText(text);

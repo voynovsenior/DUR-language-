@@ -79,6 +79,18 @@ handle('openSentinelReport',async (...args)=>{
   }catch{return {ok:false};}finally{sentinelPicking=false;}
 });
 handle('forget', id => { if(typeof id==='string') docs.delete(id); });
+handle('openGenericExample',async(...args)=>{
+  if(args.length)throw Error('Некорректный запрос примера.');
+  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return {ok:false};
+  inspectBusy=true;
+  try{
+    const content=await load(path.join(__dirname,'fixtures','generic-two.dur'));
+    const checked=await executeTyped(genesisBin,'check',content);
+    if(!checked.ok||checked.profile!=='typed'||checked.outcome!=='checked')return {ok:false};
+    return {ok:true,content};
+  }catch{return {ok:false};}finally{inspectBusy=false;}
+});
+
 handle('openFile', async () => {
   const {canceled,filePaths} = await dialog.showOpenDialog(win,{properties:['openFile'], filters});
   if (canceled) return null;
@@ -1085,6 +1097,23 @@ async function smokeTrinity(){
     console.log('Trinity UI Unix: actual VM/Node 3/3 vectors, wrong SHA rejected, finite tests not proof');
   }finally{smokeTrinitySelections=null;trinityVectors=trinityNode=null;trinityEpoch++;await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeGenericTwo(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id), example=by('genericExample'),editor=by('source'),profile=by('executionProfile'),run=by('run'),task=by('task'),consoleBox=by('console'),inspect=by('inspectToggle'),start=by('inspectStart'),mode=by('inspectMode'),code=by('inspectCode');
+    const before=editor.value;
+    const wait=async(f,l)=>{for(let i=0;i<240;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+task.textContent);};
+    by('clear').click();example.click();
+    await wait(()=>!example.disabled&&editor.value.includes('first<A,B>'),'real checked example load');
+    if(profile.value!=='typed'||consoleBox.textContent.includes('▶ Запуск')||before===editor.value)throw Error('Example must open distinct typed tab without execution');
+    run.click();await wait(()=>!run.disabled&&task.textContent==='ГОТОВО','explicit typed example run');
+    if(!Array.from(consoleBox.querySelectorAll('.log-out')).some(e=>e.textContent==='42'))throw Error('Example did not actually return 42');
+    inspect.click();mode.value='ir';mode.dispatchEvent(new Event('change',{bubbles:true}));start.click();
+    await wait(()=>!start.disabled&&code.textContent.includes('first__genesis_bool_bool'),'generic IR preview');
+    for(const n of ['bool_bool','bool_i64','i64_bool','i64_i64'])if(!code.textContent.includes('fn first__genesis_'+n))throw Error('Missing specialization '+n);
+    inspect.click();
+  })()`);
+  console.log('Generic example: explicit two independent int/bool parameters, 4 actual specializations, VM42');
+}
 async function smokeShieldSlots(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
   await win.webContents.executeJavaScript(`(async()=>{
@@ -1690,6 +1719,18 @@ app.whenReady().then(async()=>{
           editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('typed Kotlin/JVM export','dur_fn_main');
           profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
           if(!document.querySelector('#morphKotlinOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy Kotlin not explicitly refused');
+          profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(document.querySelector('#morphCsharpOption').disabled)throw Error('Typed C# unavailable');
+          target.value='csharp';target.dispatchEvent(new Event('change',{bubbles:true}));
+          await expect('typed C# export','public static class DurProgram','public static long dur_fn_main()','DurTrap');
+          editor.value='int main(){return unknown;}';editor.dispatchEvent(new Event('input',{bubbles:true}));
+          for(let i=0;i<160&&status.className!=='error';i++)await new Promise(resolve=>setTimeout(resolve,100));
+          if(status.className!=='error'||code.textContent)throw Error('C# invalid source exposed stale output');
+          editor.value='bool typedgate(bool b){return !b;} int main(){if(typedgate(false)){return 42;}else{return 0;}}';
+          editor.dispatchEvent(new Event('input',{bubbles:true}));await expect('typed C# export','dur_fn_main');
+          profile.value='legacy';profile.dispatchEvent(new Event('change',{bubbles:true}));
+          if(!document.querySelector('#morphCsharpOption').disabled||status.className!=='error'||code.textContent||!status.textContent.includes('только в Typed IR8'))throw Error('Legacy C# not explicitly refused');
+
 
 
           target.value='python';target.dispatchEvent(new Event('change',{bubbles:true}));
@@ -1822,9 +1863,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-kotlin-morph-trinity' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-typed-csharp-generics2-trinity' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

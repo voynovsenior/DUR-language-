@@ -72,8 +72,13 @@ assert.throws(()=>d.dur_fn_ordering(1n,0n),WebAssembly.RuntimeError);
 assert.equal(d.dur_last_trap(),2);assert.throws(()=>d.dur_fn_blend(1,2n),TypeError);assert.equal(d.dur_last_trap(),2);
 assert.equal(d.dur_fn_blend(1n<<64n,1n),1n);assert.equal(d.dur_last_trap(),0);
 """
-def exact_capability_append(previous,new_export):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False):
     names=json.loads(previous)['export']
+    if allow_generic_two_scalar_delta:
+        old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
+        new=b'"generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
     assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
     assert len(names)==len(set(names))
@@ -84,7 +89,7 @@ def exact_capability_append(previous,new_export):
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supports_wat=False,new_export=None,allow_js_realpath_delta=False):
+def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supports_wat=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     checks={archive:'a10d4f4b15b91de8ab2ccb4700ef12185736f0bc96ee809e53ab17f7ea743fd2',wat2wasm:'03a9d82d25f372d735eb8c8a27373012d3e7a072a4258f3f5a3a4bd004e4a703',validate:'ebf60c773058e955401dab4bb12a7413e3483091266f8a94bab7120446c62098'}
     assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
@@ -100,11 +105,11 @@ def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supp
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_wat:
-            expected,old_targets=exact_capability_append(previous,new_export)
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta)
             assert 'wat' in old_targets and typed(exe,'capabilities')==expected
         else:
             assert new_export is None
-            expected,old_targets=exact_capability_append(previous,'wat')
+            expected,old_targets=exact_capability_append(previous,'wat',allow_generic_two_scalar_delta)
             assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -157,4 +162,4 @@ def qualify(exe,other,ref,node,wat2wasm,validate,archive,examples,reference_supp
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','node','wat2wasm','validate','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-wat',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.wat2wasm.resolve(),u.validate.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_wat,u.new_export,u.allow_js_realpath_delta),indent=2)+'\n')
+    p.add_argument('--reference-supports-wat',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.wat2wasm.resolve(),u.validate.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_wat,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta),indent=2)+'\n')

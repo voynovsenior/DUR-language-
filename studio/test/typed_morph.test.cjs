@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','zig','typed:Zig','typed:zig --out x','kotlin','kt','typed:kt','typed:Kotlin','typed:kotlin --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','wat','wasm','typed:wasm','typed:wat --out x','zig','typed:Zig','typed:zig --out x','kotlin','kt','typed:kt','typed:Kotlin','typed:kotlin --out x','csharp','cs','typed:cs','typed:Csharp','typed:csharp --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -49,6 +49,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   const wat=await core.morphPreview(fixture,'typed:wat',typedSource);const watArgs=JSON.parse(wat.stdout);assert.deepEqual([watArgs[0],watArgs[1],...watArgs.slice(3)],['typed','convert','--to','wat']);
   const zig=await core.morphPreview(fixture,'typed:zig',typedSource);const zigArgs=JSON.parse(zig.stdout);assert.deepEqual([zigArgs[0],zigArgs[1],...zigArgs.slice(3)],['typed','convert','--to','zig']);
   const kotlin=await core.morphPreview(fixture,'typed:kotlin',typedSource);const kotlinArgs=JSON.parse(kotlin.stdout);assert.deepEqual([kotlinArgs[0],kotlinArgs[1],...kotlinArgs.slice(3)],['typed','convert','--to','kotlin']);
+  const csharp=await core.morphPreview(fixture,'typed:csharp',typedSource);const csharpArgs=JSON.parse(csharp.stdout);assert.deepEqual([csharpArgs[0],csharpArgs[1],...csharpArgs.slice(3)],['typed','convert','--to','csharp']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -245,4 +246,31 @@ test('provisioned Kotlin 2.2.21/JVM compiles actual preview and executes Long/Bo
   execFileSync(tool,['-Werror','-jvm-target','21','-include-runtime','-d',jar,source,driver],{cwd:dir,timeout:120000,stdio:'pipe',env});
   assert.equal(execFileSync(java,['-cp',jar,'DurProgram'],{encoding:'utf8',timeout:10000}),'42\n');
   assert.equal(execFileSync(java,['-cp',jar,'FixtureKt'],{encoding:'utf8',timeout:10000}),'fixture-ok\n');
+});
+
+test('actual C#/.NET typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-csharp-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:csharp',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','csharp'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/typed C# export/);assert.match(actual.stdout,/public static class DurProgram/);assert.match(actual.stdout,/public static long dur_fn_main\(\)/);assert.match(actual.stdout,/DurTrap/);assert.match(actual.stdout,/exact long required/);
+  const refused=await core.morphPreview(genesis,'typed:csharp','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  for(const lang of ['csharp','cs']){assert.throws(()=>core.importChoice('source',lang));assert.throws(()=>core.importChoice('metadata',lang));}
+});
+test('provisioned .NET10.0.405 Roslyn compiles actual preview offline and executes exact boxed long/bool and checked traps',{skip:!genesis||!process.env.DUR_DOTNET_PATH},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-csharp-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const tool=path.resolve(process.env.DUR_DOTNET_PATH),root=path.dirname(tool),csc=path.join(root,'sdk/10.0.405/Roslyn/bincore/csc.dll'),ref=path.join(root,'packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0');
+  assert.equal(execFileSync(tool,['--version'],{encoding:'utf8'}).trim(),'10.0.405');
+  const actual=await core.morphPreview(genesis,'typed:csharp','int add(int a,int b){return a+b;} bool flip(bool b){return !b;} int main(){return add(41,1);}');
+  assert.equal(actual.ok,true,actual.stderr);
+  const source=path.join(dir,'DurProgram.cs'),driver=path.join(dir,'Fixture.cs'),out=path.join(dir,'Fixture.dll'),standalone=path.join(dir,'DurProgram.dll');
+  await fs.writeFile(source,actual.stdout);
+  await fs.writeFile(driver,'public static class Fixture { public static int Main() { if (DurProgram.dur_fn_main()!=42L || !DurProgram.dur_fn_flip(false)) return 1; try { DurProgram.dur_fn_add(1,2L); return 2; } catch(System.ArgumentException) {} try { DurProgram.dur_fn_add(long.MaxValue,1L); return 3; } catch(DurProgram.DurTrap e) { if(e.Kind!=DurProgram.DurError.Overflow) return 4; } System.Console.WriteLine("fixture-ok"); return 0; }}');
+  const refs=(await fs.readdir(ref)).filter(x=>x.endsWith('.dll')).sort().map(x=>'-reference:'+path.join(ref,x));assert.ok(refs.length>10);
+  const flags=[csc,'-nologo','-noconfig','-nostdlib+','-warnaserror+','-nullable:enable','-target:exe',...refs];
+  for(const target of [out,standalone])await fs.writeFile(target.replace(/\.dll$/,'.runtimeconfig.json'),JSON.stringify({runtimeOptions:{tfm:'net10.0',framework:{name:'Microsoft.NETCore.App',version:'10.0.16'}}}));
+  execFileSync(tool,[...flags,'-main:Fixture','-out:'+out,source,driver],{cwd:dir,timeout:120000,stdio:'pipe'});
+  execFileSync(tool,[...flags,'-out:'+standalone,source],{cwd:dir,timeout:120000,stdio:'pipe'});
+  assert.equal(execFileSync(tool,[standalone],{encoding:'utf8',timeout:10000}),'42\n');
+  assert.equal(execFileSync(tool,[out],{encoding:'utf8',timeout:10000}),'fixture-ok\n');
 });

@@ -78,7 +78,7 @@ fn generic_recheck_refuses_nested_generic_and_non_parametric_bodies() {
         "T rec<T>(T a){return rec(a);} int main(){return rec::<int>(42);}",
         "T id<T>(T a){mut T x=a;return x;} int main(){return id::<int>(42);}",
         "T id<T>(T a){if(true){T x=a;return x;}else{return a;}} int main(){return id::<int>(42);}",
-        "T foo<T,U>(T a,U b){return a;} int main(){return foo::<int,bool>(42,true);}",
+        "T foo<T,U,V>(T a,U b,V c){return a;} int main(){return foo::<int,bool,int>(42,true,0);}",
         "int f<T>(int a){return a;} int main(){return f::<int>(42);}",
         "T unused<T>(T a){return a;} T id<T>(T a){return a;} int main(){return id::<int>(42);}",
         "T id<T>(T a){return a;} int main(){return id::<int>(42)+id(1);}",
@@ -150,11 +150,10 @@ fn explicit_choices_include_dead_ordinary_functions_and_terminal_branches() {
     let mono = "T id<T>(T a){return a;} bool f(){return id::<bool>(true);} int main(){if(f()){return 1;}else{return 0;}}";
     let m = ir::lower(mono).unwrap();
     assert!(m.functions.iter().any(|f| f.name == "id"));
-    assert!(
-        !m.functions
-            .iter()
-            .any(|f| f.name.starts_with("id__genesis_"))
-    );
+    assert!(!m
+        .functions
+        .iter()
+        .any(|f| f.name.starts_with("id__genesis_")));
 }
 
 #[test]
@@ -175,11 +174,9 @@ fn generated_collision_and_concrete_expansion_bounds_fail_closed() {
     let multi = format!(
         "T {long}<T>(T a){{return a;}} int main(){{if({long}::<bool>(true)){{return {long}::<int>(42);}}else{{return 0;}}}}"
     );
-    assert!(
-        ir::lower(&multi)
-            .unwrap_err()
-            .contains("generated name collision or limit")
-    );
+    assert!(ir::lower(&multi)
+        .unwrap_err()
+        .contains("generated name collision or limit"));
     let base = "T id<T>(T a){return a;} int main(){if(id::<bool>(true)){return id::<int>(42);}else{return 0;}}";
     let mut at_limit = base.to_owned();
     for n in 0..125 {
@@ -187,11 +184,9 @@ fn generated_collision_and_concrete_expansion_bounds_fail_closed() {
     }
     assert_eq!(ir::lower(&at_limit).unwrap().functions.len(), 128);
     at_limit.push_str("int excess(){return 0;}");
-    assert!(
-        ir::lower(&at_limit)
-            .unwrap_err()
-            .contains("128 concrete functions")
-    );
+    assert!(ir::lower(&at_limit)
+        .unwrap_err()
+        .contains("128 concrete functions"));
 }
 
 #[test]
@@ -262,4 +257,122 @@ fn template_nested_calls_check_all_paths_and_graph_bounds() {
             "admitted unsupported template call: {s}"
         );
     }
+}
+
+#[test]
+fn two_scalar_generic_parameters_all_four_ordered_specializations() {
+    let source = "B second<A,B>(A a,B b){A hold=a;B out=b;return out;}
+int bbi(){if(second::<bool,bool>(false,true)){return 1;}else{return 0;}}
+int bii(){return second::<bool,int>(true,41);}
+bool ibi(){return second::<int,bool>(1,false);}
+int iii(){return second::<int,int>(0,42);}
+int main(){if(ibi()){return bbi()+bii();}else{return iii();}}";
+    assert!(durc::next::check(source).is_ok());
+    let m = ir::lower(source).unwrap();
+    let shapes = [
+        ("bool_bool", ir::ScalarType::Bool, ir::ScalarType::Bool),
+        ("bool_i64", ir::ScalarType::Bool, ir::ScalarType::Int),
+        ("i64_bool", ir::ScalarType::Int, ir::ScalarType::Bool),
+        ("i64_i64", ir::ScalarType::Int, ir::ScalarType::Int),
+    ];
+    for (suffix, a, b) in shapes {
+        let name = format!("second__genesis_{suffix}");
+        let func = m.functions.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(func.params, [("a".into(), a), ("b".into(), b)]);
+        assert_eq!(func.ret, b);
+        let av = match a {
+            ir::ScalarType::Bool => vec![vm::Value::Bool(false), vm::Value::Bool(true)],
+            ir::ScalarType::Int => vec![
+                vm::Value::Int(i64::MIN),
+                vm::Value::Int(0),
+                vm::Value::Int(i64::MAX),
+            ],
+        };
+        let bv = match b {
+            ir::ScalarType::Bool => vec![vm::Value::Bool(false), vm::Value::Bool(true)],
+            ir::ScalarType::Int => vec![
+                vm::Value::Int(i64::MIN),
+                vm::Value::Int(0),
+                vm::Value::Int(i64::MAX),
+            ],
+        };
+        for x in &av {
+            for y in &bv {
+                assert_eq!(
+                    vm::execute(&m, &name, &[*x, *y], 65536, 0).unwrap().outcome,
+                    vm::Outcome::Value(*y)
+                );
+            }
+        }
+    }
+    assert_eq!(m.encode(), ir::lower(source).unwrap().encode());
+    assert_eq!(m, ir::decode(&m.encode()).unwrap());
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+}
+
+#[test]
+fn two_scalar_specialization_matches_handwritten_monomorph_and_single_name() {
+    let source="A first<A,B>(A a,B b){A keep=a;B unused=b;return keep;}
+C outer<C,D>(C c,D d){int n=first::<int,bool>(42,true);bool y=first::<bool,int>(true,n);if(y){return c;}else{return c;}}
+int main(){if(outer::<bool,int>(true,1)){return outer::<int,bool>(42,false);}else{return 0;}}";
+    let mono="bool first__genesis_bool_i64(bool a,int b){bool keep=a;int unused=b;return keep;}
+int first__genesis_i64_bool(int a,bool b){int keep=a;bool unused=b;return keep;}
+bool outer__genesis_bool_i64(bool c,int d){int n=first__genesis_i64_bool(42,true);bool y=first__genesis_bool_i64(true,n);if(y){return c;}else{return c;}}
+int outer__genesis_i64_bool(int c,bool d){int n=first__genesis_i64_bool(42,true);bool y=first__genesis_bool_i64(true,n);if(y){return c;}else{return c;}}
+int main(){if(outer__genesis_bool_i64(true,1)){return outer__genesis_i64_bool(42,false);}else{return 0;}}";
+    let m = ir::lower(source).unwrap();
+    let n = ir::lower(mono).unwrap();
+    assert_eq!(m.functions.len(), n.functions.len());
+    for (x, y) in m.functions.iter().zip(&n.functions) {
+        assert_eq!(
+            (&x.name, &x.params, x.ret, &x.ops),
+            (&y.name, &y.params, y.ret, &y.ops)
+        );
+    }
+    let one =
+        ir::lower("T pick<T,U>(T a,U b){return a;} int main(){return pick::<int,bool>(42,true);}")
+            .unwrap();
+    assert!(one.functions.iter().any(|f| f.name == "pick"));
+    assert_eq!(
+        vm::execute(&one, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+}
+
+#[test]
+fn two_scalar_fails_closed_for_wrong_arity_type_inference_and_collisions() {
+    for s in [
+        "T pick<T,U>(T a,U b){return a;} int main(){return pick::<int>(42,true);}",
+        "T pick<T,U>(T a,U b){return a;} int main(){return pick::<int,bool>(42,1);}",
+        "T pick<T,U>(T a,U b){return a;} int main(){return pick(42,true);}",
+        "T pick<T,U>(T a,U b){return a;} int main(){return pick::<int,int,bool>(42,1);}",
+        "T pick<T,U>(T a,int b){return a;} int main(){return pick::<int,bool>(42,1);}",
+        "T pick<T,U>(T a,U b){return b;} int main(){return pick::<int,bool>(42,true);}",
+        "T pick<T,U>(T a,U b){return a;} T wrap<T,U>(T a,U b){return pick::<T,U>(a,b);} int main(){return wrap::<int,bool>(42,true);}",
+        "T pick<T,U>(T a,U b){return a;} int pick__genesis_i64_i64(int a,int b){return a;} int main(){if(pick::<bool,bool>(true,false)){return pick::<int,int>(42,1);}else{return 0;}}",
+    ] {
+        assert!(ir::lower(s).is_err(),"accepted {s}");
+    }
+}
+
+#[test]
+fn two_parameter_expansion_limit_and_collision_checks() {
+    let source = "A first<A,B>(A a,B b){return a;} int main(){bool x=first::<bool,bool>(true,false);int y=first::<int,int>(21,0);if(first::<bool,int>(x,0)){return y+first::<int,bool>(21,false);}else{return 0;}}";
+    let mut at_limit = source.to_owned();
+    for n in 0..123 {
+        at_limit.push_str(&format!("int filler{n}(){{return 0;}}"));
+    }
+    assert_eq!(ir::lower(&at_limit).unwrap().functions.len(), 128);
+    at_limit.push_str("int excess(){return 0;}");
+    assert!(ir::lower(&at_limit)
+        .unwrap_err()
+        .contains("128 concrete functions"));
+    let collision = format!("{source} int first__genesis_i64_i64(int v){{return v;}}");
+    assert!(durc::next::check(&collision).is_ok());
+    assert!(ir::lower(&collision)
+        .unwrap_err()
+        .contains("generated name collision"));
 }

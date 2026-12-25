@@ -15,6 +15,7 @@ enum Target {
     Java,
     Zig,
     Kotlin,
+    Csharp,
 }
 impl Target {
     fn ty(self, t: ScalarType) -> &'static str {
@@ -27,7 +28,7 @@ impl Target {
             (Self::Python, ScalarType::Int) => "int",
             (Self::Javascript | Self::Typescript, ScalarType::Int) => "bigint",
             (Self::Typescript | Self::Java, ScalarType::Bool) => "boolean",
-            (Self::Java, ScalarType::Int) => "long",
+            (Self::Java | Self::Csharp, ScalarType::Int) => "long",
             (Self::Kotlin, ScalarType::Int) => "Long",
             (Self::Kotlin, ScalarType::Bool) => "Boolean",
             (_, ScalarType::Bool) => "bool",
@@ -43,6 +44,8 @@ impl Target {
             Self::Go => format!("int64({n})"),
             Self::Python => n.to_string(),
             Self::Javascript | Self::Typescript => format!("{n}n"),
+            Self::Csharp if n == i64::MIN => "long.MinValue".into(),
+            Self::Csharp => format!("{n}L"),
             Self::Java | Self::Kotlin if n == i64::MIN => "Long.MIN_VALUE".into(),
             Self::Java | Self::Kotlin => format!("{n}L"),
             Self::Zig => format!("@as(i64, {n})"),
@@ -69,13 +72,14 @@ impl Target {
             Self::Typescript => format!("const {name}: {} = {expr};", self.ty(ty)),
             Self::Java => format!("final {} {name} = {expr};", self.ty(ty)),
             Self::Zig => format!("const {name}: {} = {expr};", self.ty(ty)),
+            Self::Csharp => format!("{} {name} = {expr}; _ = {name};", self.ty(ty)),
             Self::Kotlin => format!("val {name}: {} = {expr}", self.ty(ty)),
             Self::Cpp => format!("[[maybe_unused]] const {} {name} = {expr};", self.ty(ty)),
         }
     }
     fn signature(self, f: &super::genesis_typed::Function) -> String {
         let name = ident(
-            if matches!(self, Self::Java | Self::Zig) {
+            if matches!(self, Self::Java | Self::Zig | Self::Csharp) {
                 "dur_impl_"
             } else {
                 "dur_fn_"
@@ -88,7 +92,7 @@ impl Target {
             .map(|(p, t)| {
                 let p = ident("dur_arg_", p);
                 match self {
-                    Self::C | Self::Cpp | Self::Java => format!("{} {p}", self.ty(*t)),
+                    Self::C | Self::Cpp | Self::Java | Self::Csharp => format!("{} {p}", self.ty(*t)),
                     Self::Go => format!("{p} {}", self.ty(*t)),
                     Self::Javascript => p,
                     _ => format!("{p}: {}", self.ty(*t)),
@@ -107,7 +111,7 @@ impl Target {
             Self::Go => format!("func {name}({args}) {ret}"),
             Self::Javascript => format!("export function {name}({args})"),
             Self::Typescript => format!("export function {name}({args}): {ret}"),
-            Self::Java => format!("private static {ret} {name}({args})"),
+            Self::Java | Self::Csharp => format!("private static {ret} {name}({args})"),
             Self::Zig => format!("fn {name}({args}) DurError!{ret}"),
             Self::Kotlin => format!("fun {name}({args}): {ret}"),
             Self::Cpp => format!("inline {ret} {name}({args})"),
@@ -677,6 +681,57 @@ const KOTLIN_ENTRY: &str = r#"
 }
 "#;
 
+// C# .NET checked export. Public object arguments are validated exactly, never coerced.
+const CSHARP_HELPERS: &str = r#"// DUR Genesis typed C# export: checked long and bool.
+#nullable enable
+using System;
+using System.Globalization;
+public static class DurProgram {
+    public enum DurError { Overflow, DivisionByZero, InvalidShift }
+    public sealed class DurTrap : Exception {
+        public DurError Kind { get; }
+        public DurTrap(DurError kind) : base(kind.ToString()) { Kind = kind; }
+    }
+    private static long dur_add(long a,long b) { try { return checked(a+b); } catch(OverflowException) { throw new DurTrap(DurError.Overflow); } }
+    private static long dur_sub(long a,long b) { try { return checked(a-b); } catch(OverflowException) { throw new DurTrap(DurError.Overflow); } }
+    private static long dur_mul(long a,long b) { try { return checked(a*b); } catch(OverflowException) { throw new DurTrap(DurError.Overflow); } }
+    private static long dur_neg(long a) { return dur_sub(0,a); }
+    private static void dur_divcheck(long a,long b) {
+        if(b==0) throw new DurTrap(DurError.DivisionByZero);
+        if(a==long.MinValue && b==-1) throw new DurTrap(DurError.Overflow);
+    }
+    private static long dur_div(long a,long b) { dur_divcheck(a,b); return a/b; }
+    private static long dur_rem(long a,long b) { dur_divcheck(a,b); return a%b; }
+    private static int dur_shiftcount(long b) { if(b<0 || b>63) throw new DurTrap(DurError.InvalidShift); return (int)b; }
+    private static long dur_shl(long a,long b) {
+        int n=dur_shiftcount(b); long v=unchecked(a<<n);
+        if((v>>n)!=a) throw new DurTrap(DurError.Overflow); return v;
+    }
+    private static long dur_shr(long a,long b) { return a>>dur_shiftcount(b); }
+    private static long dur_i64(object? v) { return v is long n ? n : throw new ArgumentException("DUR: exact long required"); }
+    private static bool dur_bool(object? v) { return v is bool n ? n : throw new ArgumentException("DUR: exact bool required"); }
+"#;
+const CSHARP_ENTRY: &str = r#"
+    public static int Main(string[] args) {
+        try { Console.WriteLine(dur_fn_main().ToString(CultureInfo.InvariantCulture)); return 0; }
+        catch(DurTrap) { Console.Error.WriteLine("DUR: arithmetic trap"); return 1; }
+    }
+}
+"#;
+fn csharp_wrapper(f: &super::genesis_typed::Function) -> String {
+    let name=ident("dur_fn_", &f.name);
+    let imp=ident("dur_impl_", &f.name);
+    let ret=Target::Csharp.ty(f.ret);
+    let mut args=Vec::new(); let mut checked=Vec::new();
+    for (p,ty) in &f.params {
+        let p=ident("dur_arg_",p);
+        args.push(format!("object? {p}"));
+        let check=match ty { ScalarType::Int=>"dur_i64",ScalarType::Bool=>"dur_bool" };
+        checked.push(format!("{check}({p})"));
+    }
+    format!("    public static {ret} {name}({}) {{ return {imp}({}); }}",args.join(", "),checked.join(", "))
+}
+
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if matches!(target, "wat" | "webassembly") {
         return super::genesis_typed_wat::emit(module);
@@ -693,6 +748,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         "java" => Target::Java,
         "zig" => Target::Zig,
         "kotlin" => Target::Kotlin,
+        "csharp" | "cs" => Target::Csharp,
         _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
     };
     let mut out = match t {
@@ -706,6 +762,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Java => JAVA_HELPERS.to_owned(),
         Target::Zig => ZIG_HELPERS.to_owned(),
         Target::Kotlin => KOTLIN_HELPERS.to_owned(),
+        Target::Csharp => CSHARP_HELPERS.to_owned(),
     };
     if t == Target::Cpp {
         out.push_str("namespace detail {\n");
@@ -720,7 +777,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         writeln!(
             out,
             "\n{}{signature}{}",
-            if matches!(t, Target::Java | Target::Kotlin) {
+            if matches!(t, Target::Java | Target::Kotlin | Target::Csharp) {
                 "    "
             } else {
                 ""
@@ -774,12 +831,12 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 boundary(
                     t,
                     &mut out,
-                    depth + usize::from(matches!(t, Target::Java | Target::Kotlin)),
+                    depth + usize::from(matches!(t, Target::Java | Target::Kotlin | Target::Csharp)),
                     is_else,
                 )
             });
             let indent = "    ".repeat(
-                1 + layout.depth() + usize::from(matches!(t, Target::Java | Target::Kotlin)),
+                1 + layout.depth() + usize::from(matches!(t, Target::Java | Target::Kotlin | Target::Csharp)),
             );
             let bad = || format!("Typed Morph: {} op {i}: invalid operand stack", f.name);
             let mut materialize = true;
@@ -838,7 +895,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             "{}{}({args})",
                             if t == Target::Zig { "try " } else { "" },
                             ident(
-                                if matches!(t, Target::Java | Target::Zig) {
+                                if matches!(t, Target::Java | Target::Zig | Target::Csharp) {
                                     "dur_impl_"
                                 } else {
                                     "dur_fn_"
@@ -861,7 +918,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             | Target::Typescript
                             | Target::Java
                             | Target::Zig
-                            | Target::Kotlin => format!("if ({v}) {{"),
+                            | Target::Kotlin
+                            | Target::Csharp => format!("if ({v}) {{"),
                             Target::Python => format!("if {v}:"),
                             _ => format!("if {v} {{"),
                         }
@@ -884,6 +942,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                                 | Target::Typescript
                                 | Target::Java
                                 | Target::Zig
+                                | Target::Csharp
                         ) {
                             ";"
                         } else {
@@ -913,7 +972,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             | Target::Javascript
                             | Target::Typescript
                             | Target::Java
-                            | Target::Zig => {
+                            | Target::Zig
+                            | Target::Csharp => {
                                 format!("~({v})")
                             }
                         },
@@ -1003,12 +1063,12 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             boundary(
                 t,
                 &mut out,
-                depth + usize::from(matches!(t, Target::Java | Target::Kotlin)),
+                depth + usize::from(matches!(t, Target::Java | Target::Kotlin | Target::Csharp)),
                 is_else,
             )
         });
         if t != Target::Python {
-            out.push_str(if matches!(t, Target::Java | Target::Kotlin) {
+            out.push_str(if matches!(t, Target::Java | Target::Kotlin | Target::Csharp) {
                 "    }\n"
             } else {
                 "}\n"
@@ -1026,6 +1086,9 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             writeln!(out, "{}", java_wrapper(f)).unwrap();
         }
     }
+    if t == Target::Csharp {
+        for f in &module.functions { writeln!(out,"{}",csharp_wrapper(f)).unwrap(); }
+    }
     if t == Target::Zig {
         for f in &module.functions {
             writeln!(out, "{}", zig_wrapper(f)).unwrap();
@@ -1042,6 +1105,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Java=>JAVA_ENTRY,
         Target::Zig=>ZIG_ENTRY,
         Target::Kotlin=>KOTLIN_ENTRY,
+        Target::Csharp=>CSHARP_ENTRY,
     });
     Ok(out)
 }
@@ -1059,7 +1123,7 @@ fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
     let args = b.map_or_else(|| a.to_owned(), |b| format!("{a}, {b}"));
     match t {
         Target::C => format!("dur_take(dur_{name}({args}))"),
-        Target::Cpp | Target::Java | Target::Kotlin => format!("dur_{name}({args})"),
+        Target::Cpp | Target::Java | Target::Kotlin | Target::Csharp => format!("dur_{name}({args})"),
         Target::Zig => format!("try dur_{name}({args})"),
         Target::Go => {
             let mut chars = name.chars();

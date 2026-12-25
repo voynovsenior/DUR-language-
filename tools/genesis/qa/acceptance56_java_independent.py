@@ -73,8 +73,13 @@ BAD=[
  'DurProgram.dur_fn_blend((Number)1L,2L)','DurProgram.dur_fn_blend(1L)','DurProgram.dur_fn_blend(1L,2L,3L)',
  'DurProgram.dur_fn_blend("1",2L)','DurProgram.dur_fn_blend((Object)1L,2L)',
  'DurProgram.dur_fn_guarded(1L,1L,2L)','DurProgram.dur_fn_guarded(1,1L,2L)']
-def exact_capability_append(previous,new_export):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False):
     names=json.loads(previous)['export']
+    if allow_generic_two_scalar_delta:
+        old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
+        new=b'"generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
     assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
     assert len(names)==len(set(names))
@@ -85,7 +90,7 @@ def exact_capability_append(previous,new_export):
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,java,examples,host_java21=False,reference_supports_java=False,new_export=None,allow_js_realpath_delta=False):
+def qualify(exe,other,ref,java,examples,host_java21=False,reference_supports_java=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     jroot=java.parent.parent
     pins={java:'4b384afb65f3d79edb5b8d0a089e7d50073c954e7a0b2775fc4c47ca50355d70',jroot/'lib/modules':'04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac',jroot/'lib/server/libjvm.so':'62f54c53f8befe1cb98609dbca52fd70088f86656ccbcbb8d76328af1b7e6eea',jroot/'release':'7c62f38a96da5ad023e5884844cf1b64b05d01b346065ae234d3b330995a7a11'}
@@ -108,11 +113,11 @@ def qualify(exe,other,ref,java,examples,host_java21=False,reference_supports_jav
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_java:
-            expected,old_targets=exact_capability_append(previous,new_export)
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta)
             assert 'java' in old_targets and typed(exe,'capabilities')==expected
         else:
             assert new_export is None
-            expected,old_targets=exact_capability_append(previous,'java')
+            expected,old_targets=exact_capability_append(previous,'java',allow_generic_two_scalar_delta)
             assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -170,4 +175,4 @@ def qualify(exe,other,ref,java,examples,host_java21=False,reference_supports_jav
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','java','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--host-java21',action='store_true');p.add_argument('--reference-supports-java',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.examples_dir.resolve(),u.host_java21,u.reference_supports_java,u.new_export,u.allow_js_realpath_delta),indent=2)+'\n')
+    p.add_argument('--host-java21',action='store_true');p.add_argument('--reference-supports-java',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.examples_dir.resolve(),u.host_java21,u.reference_supports_java,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta),indent=2)+'\n')

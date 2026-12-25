@@ -1,0 +1,29 @@
+module hmac_sha256;
+
+// Standard HMAC-SHA256 composition using existing SHA-256 primitive.
+// This code implements HMAC framing only, not a new hash algorithm.
+pure Bytes one(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pub pure Result<Bytes,int> tag(Bytes key,Bytes message) {
+    if(bytes_len(key)>256) { return Result<Bytes,int>::Err(190); }
+    if(bytes_len(message)>1024) { return Result<Bytes,int>::Err(191); }
+    // SHA-256 block size is 64 bytes. Hash longer keys, zero-pad shorter.
+    mut Bytes normalized=key;
+    if(bytes_len(key)>64) { normalized=sha256(key); }
+    int length=bytes_len(normalized);
+    mut Bytes inner_pad=bytes_from_hex("");
+    mut Bytes outer_pad=bytes_from_hex("");
+    for(int i in 0..64) {
+        mut int value=0;
+        if(i<length) { value=bytes_get(normalized,i); }
+        inner_pad=bytes_concat(inner_pad,one(value^54));
+        outer_pad=bytes_concat(outer_pad,one(value^92));
+    }
+    Bytes inner=sha256(bytes_concat(inner_pad,message));
+    return Result<Bytes,int>::Ok(sha256(bytes_concat(outer_pad,inner)));
+}
+// Full 256-bit tags only. No timing/secure-memory guarantees from this API.
+pub pure Result<bool,int> verify(Bytes key,Bytes message,Bytes expected) {
+    if(bytes_len(expected)!=32) { return Result<bool,int>::Err(192); }
+    Bytes actual=tag(key,message)?;
+    return Result<bool,int>::Ok(bytes_eq(expected,actual));
+}

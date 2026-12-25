@@ -15,7 +15,7 @@ const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}e
 const recovered='int main(){return 42;}\n';
 async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
 test('strict import enums, byte limits and metadata required before subprocess',async()=>{
-  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['source','ts']])assert.throws(()=>core.importChoice(m,l));
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['source','ts'],['source','kt']])assert.throws(()=>core.importChoice(m,l));
   for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
     ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
     await assert.rejects(()=>core.importTyped('unused',...args));
@@ -62,9 +62,9 @@ test('preload permits only exact mode/language no paths or flags',()=>{
   vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
     assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
   }});
-  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');
-  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['source','ts']])assert.throws(()=>publicApi.importTypedFiles(...args));
-  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript']]);
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');publicApi.importTypedFiles('source','kotlin');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['metadata','kotlin'],['source','ts'],['source','kt']])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript'],['dur:importTypedFiles','source','kotlin']]);
 });
 test('import panel read-only and stale or malformed result discarded',async()=>{
   const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
@@ -190,4 +190,24 @@ test('provisioned tsc5.9.3 strict TypeScript original primitive fixture42 and re
  assert.equal(execFileSync(process.execPath,[driver],{encoding:'utf8'}),'42\n');
  const recovered=await core.importTyped(binary,'source','typescript',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);
  assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
+});
+
+test('Kotlin source-only mode disables metadata, preserves other modes and never executes',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+ const obj=Object.fromEntries(['panel','toggle','mode','language','kotlinOption','start','status','output','hint'].map(n=>[n,make()]));obj.mode.value='source';obj.language.value='kotlin';const calls=[];
+ const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return {ok:true,status:'imported',mode:'source',language:'kotlin',stdout:recovered,stderr:'',elapsed:0};}}});
+ panel.open();assert.equal(obj.start.disabled,false);assert.match(obj.hint.textContent,/Long\/Boolean/);await panel.run();assert.equal(obj.output.textContent,recovered);
+ obj.mode.value='metadata';obj.mode.onchange();assert.equal(obj.kotlinOption.disabled,true);assert.equal(obj.start.disabled,true);assert.equal(obj.output.textContent,'');assert.equal(obj.status.className,'error');await panel.run();assert.deepEqual(calls,[['source','kotlin']]);obj.mode.value='source';obj.mode.onchange();assert.equal(obj.kotlinOption.disabled,false);
+});
+test('actual scalar Kotlin source recovery VM42; generated Kotlin, coercive source, import and metadata refused',{skip:!bin},async()=>{
+ const binary=path.resolve(bin),source='fun bits(a:Long):Long { return a xor 1L; }\nfun main():Long { return bits(43L); }\n';
+ const r=await core.importTyped(binary,'source','kotlin',Buffer.from(source));assert.equal(r.ok,true,r.stderr);assert.match(r.stdout,/int bits/);assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+ const generated=await core.morphPreview(binary,'typed:kotlin','int main(){return 42;}');for(const rejected of [generated.stdout,'fun main():Long {return 42;}','fun main() = 42L','package bad\nfun main():Long {return 42L;}','//comment\nfun main():Long {return 42L;}']){const bad=await core.importTyped(binary,'source','kotlin',Buffer.from(rejected));assert.equal(bad.ok,false);assert.equal(bad.stdout,'');}
+ await assert.rejects(()=>core.importTyped(binary,'metadata','kotlin',Buffer.from(source),Buffer.from('IR8')));
+});
+test('provisioned Kotlin2.2.21 native fixture and recovered DUR VM both return42',{skip:!bin||!process.env.DUR_KOTLINC_PATH||!process.env.DUR_JAVA_PATH},async t=>{
+ const dir=await temp(t),binary=path.resolve(bin),tool=path.resolve(process.env.DUR_KOTLINC_PATH),java=await fs.realpath(process.env.DUR_JAVA_PATH),env={...process.env,JAVA_HOME:path.dirname(path.dirname(java))};
+ const text='fun bits(a:Long):Long { return a xor 1L; }\nfun main():Long { return bits(43L); }\n',source=path.join(dir,'Scalar.kt'),driver=path.join(dir,'Driver.kt'),jar=path.join(dir,'program.jar');await fs.writeFile(source,text);await fs.writeFile(driver,'fun main(args:Array<String>) { if(args.size!=0) throw IllegalArgumentException(); println(main()) }\n');
+ const {spawnSync}=require('node:child_process'),v=spawnSync(tool,['-version'],{encoding:'utf8',env});assert.equal(v.status,0);assert.match(v.stdout+v.stderr,/kotlinc-jvm 2\.2\.21/);execFileSync(tool,['-Werror','-jvm-target','21','-include-runtime',source,driver,'-d',jar],{env,timeout:120000});assert.equal(execFileSync(java,['-cp',jar,'DriverKt'],{encoding:'utf8'}),'42\n');
+ const recovered=await core.importTyped(binary,'source','kotlin',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
 });

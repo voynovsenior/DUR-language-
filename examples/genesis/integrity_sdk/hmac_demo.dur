@@ -1,0 +1,36 @@
+module hmac_demo scoped;
+import hmac_sha256;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<13 || length>1327) { return Result<string,int>::Err(193); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44484d31"))) { return Result<string,int>::Err(193); }
+    int mode=bytes_get(data,4);
+    int key_length=i64_from_le(bytes_slice(data,5,13));
+    if(key_length<0 || key_length>256) { return Result<string,int>::Err(190); }
+    if(mode==1) {
+        if(length<13+key_length) { return Result<string,int>::Err(193); }
+        Bytes result=hmac_sha256.tag(bytes_slice(data,13,13+key_length),bytes_slice(data,13+key_length,length))?;
+        return Result<string,int>::Ok(text_concat("TAG ",bytes_to_hex(result)));
+    }
+    if(mode==2) {
+        if(length<45+key_length) { return Result<string,int>::Err(193); }
+        bool result=hmac_sha256.verify(bytes_slice(data,13,13+key_length),bytes_slice(data,45+key_length,length),bytes_slice(data,13+key_length,45+key_length))?;
+        if(result) { return Result<string,int>::Ok("MATCH"); }
+        return Result<string,int>::Ok("MISMATCH");
+    }
+    return Result<string,int>::Err(193);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"hmac.dhm");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

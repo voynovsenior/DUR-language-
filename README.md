@@ -214,3 +214,5 @@ Phase68: [checked comptime, Go project Morph, Base64 and bounded module equivale
 Phase69: [local standard sums, Go native project Trinity, UTC calendar and independent module receipt replay](docs/GENESIS-PHASE69-EVIDENCE.md).
 
 Phase70: [lexical blocks, pinned Go source-project import, native signed varint and checked-neg L5](docs/GENESIS-PHASE70-EVIDENCE.md).
+
+Phase71: [checked array_get, bounded Kotlin source import, native HMAC-SHA256 and selected conditional machine validation](docs/GENESIS-PHASE71-EVIDENCE.md).

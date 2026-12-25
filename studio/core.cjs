@@ -89,6 +89,8 @@ function importChoice(mode,language) {
     return {mode,language,extension:'java',sourceLimit:LIMIT};
   if(mode==='source'&&language==='typescript')
     return {mode,language,extension:'mts',extensions:['ts','mts'],sourceLimit:LIMIT};
+  if(mode==='source'&&language==='kotlin')
+    return {mode,language,extension:'kt',sourceLimit:LIMIT};
 
   if (!['source','metadata'].includes(mode)||!IMPORT_LANGUAGES.has(language))
     throw Error('Неизвестный режим или язык импорта.');

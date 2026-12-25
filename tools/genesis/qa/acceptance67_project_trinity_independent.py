@@ -70,7 +70,12 @@ def qualify(exe,dur,ref,cc,rustc,allow_scalar_match_delta=False,reference_pre_pr
        repeated=trinity(b,args,'MATCHED_TESTS');assert repeated==r and snap(root)==before,'new Go private builds must reproduce COMPLETE receipt incl artifact hash'
        counts['prior_go_receipt_exact_except_evidenced_artifact_reproducibility']+=1;counts['current_go_full_repeat_exact']+=1
        compatibility_artifact_hashes.append(dict(manifest_format=version,cli=b.name,reference_artifact_sha256=old_hash,current_artifact_sha256=new_hash,repeated_current_artifact_sha256=repeated[field]))
-      else:assert r==old_native;counts['prior_project_trinity_exact']+=1
+      else:
+       assert r==old_native;counts['prior_project_trinity_exact']+=1
+       if target=='go':
+        repeated=trinity(b,args,'MATCHED_TESTS');assert repeated==r and snap(root)==before,'strict reference and current private builds must reproduce COMPLETE Go receipt'
+        counts['current_go_full_repeat_exact']+=1
+        compatibility_artifact_hashes.append(dict(manifest_format=version,cli=b.name,reference_artifact_sha256=old_native['native_artifact_sha256'],current_artifact_sha256=r['native_artifact_sha256'],repeated_current_artifact_sha256=repeated['native_artifact_sha256']))
      assert r['compiler_invoked'] and r['compiler_pin_rechecked'] and r['native_executed'] and r['reason']is None and r['matched']==r['vector_count']==len(rows)
      assert r['lock_sha256']==pin and r['ir_sha256']==digest(artifact)and r['morph_manifest_sha256']==digest(meta)and r['vectors_sha256']==digest(vectors)and r['compiler_sha256']==digest(compiler)and re.fullmatch('[0-9a-f]{64}',r['native_artifact_sha256']);assert r['native_trap_contract']=='generic arithmetic trap exit1 stderr; coarse trap-class comparison only'
      for i,(obs,(name,av),want)in enumerate(zip(r['observations'],rows,wants)):

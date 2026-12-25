@@ -63,6 +63,7 @@ pub mod genesis_typed_import_rust;
 pub mod genesis_typed_import_python;
 pub mod genesis_typed_import_go;
 pub mod genesis_typed_import_js;
+pub mod genesis_typed_import_kotlin;
 mod genesis_typed_specialize;
 mod genesis_typed_trait;
 mod genesis_typed_tuple;

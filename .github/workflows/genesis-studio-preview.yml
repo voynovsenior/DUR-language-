@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase70 native installers and pinned Go source project import preview
+name: DUR Studio Genesis phase71 native installers and checked Kotlin source import preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase70]
+    branches: [dev/dur-3.0-genesis-phase71]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase70'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase71'
     strategy:
       fail-fast: false
       matrix:

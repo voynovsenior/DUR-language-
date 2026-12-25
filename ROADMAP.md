@@ -70,3 +70,5 @@ Phase68: [checked compile-time pure calls, offline Go project conversion/verify,
 Phase69: [bounded local Option/Result, Linux native Go project differential, canonical UTC calendar and module receipt replay](docs/GENESIS-PHASE69-EVIDENCE.md).
 
 Phase70: [bounded lexical blocks, Go source-project import, signed SLEB/ZigZag and scoped checked-neg machine validation](docs/GENESIS-PHASE70-EVIDENCE.md).
+
+Phase71: [safe optional dynamic local index, Kotlin source-only primitive import, HMAC-SHA256 and scoped L5 selected arithmetic](docs/GENESIS-PHASE71-EVIDENCE.md).

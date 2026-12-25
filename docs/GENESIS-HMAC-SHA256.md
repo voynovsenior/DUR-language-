@@ -1,0 +1,9 @@
+# Experimental bounded HMAC-SHA256 using the existing SHA-256 primitive
+
+Native pure DUR `hmac_sha256` implements the standard HMAC framing (RFC 2104, RFC 4231) with existing SHA-256 (Rust sha2 host primitive): hash key if longer than 64 bytes, zero-pad to 64, XOR ipad 0x36/opad 0x5c, compute SHA256(opad || SHA256(ipad || message)). No newly designed hash or cryptographic algorithm. Keys 0..256 bytes, messages 0..1024 bytes (empty accepted by mathematical HMAC; empty/weak keys are unsuitable for security). `tag` returns full 32 bytes; `verify` requires exact full tag length and returns true/false. Errors190 key bound,191 message bound,192 invalid expected tag length. This example does **not** guarantee constant-time comparison, side-channel resistance, secure-memory handling/zeroization, random key generation, key storage, protocol security or authentication without a trusted secret key. Never use public fixture keys in production. No encryption or signature claim.
+
+Read-only demo `hmac.dhm`: ASCII DHM1, mode byte 1 tag / 2 verify, signed LE i64 key length, key bytes, 32-byte expected tag (mode2 only), message bytes. Bounded adapter total 13..1327; malformed frame error193. Outputs TAG lowercase hex, MATCH/MISMATCH, ERR, or -1/-2 absent capability/file. Fixture uses public deterministic test keys only; this read-only file mechanism is not production key storage. Independent Python `hmac`/`hashlib` oracle with six complete public RFC4231 SHA-256 vectors and one truncation prefix (full native tag separately reference-compared); tests key-length normalization boundaries and message bounds, actual native tags fed into native verification, changed messages/keys/tags, malformed frames, direct API full-tag-length requirement. No native writes.
+
+```sh
+python3 tools/genesis/qa/hmac_oracle.py path/to/dur-next
+```

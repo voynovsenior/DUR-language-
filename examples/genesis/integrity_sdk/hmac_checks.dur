@@ -1,0 +1,20 @@
+module hmac_checks scoped;
+import hmac_sha256;
+int main() {
+    Bytes key=bytes_from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+    Bytes message=bytes_from_utf8("Hi There");
+    Bytes expected=bytes_from_hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+    match(hmac_sha256.verify(key,message,expected)) {
+        Result::Ok(value) => { if(!value) { return 1; } },
+        Result::Err(code) => { return code; }
+    }
+    match(hmac_sha256.verify(key,message,bytes_from_hex(""))) {
+        Result::Ok(value) => { return 2; },
+        Result::Err(code) => { if(code!=192) { return 3; } }
+    }
+    match(hmac_sha256.verify(key,message,bytes_slice(expected,0,31))) {
+        Result::Ok(value) => { return 4; },
+        Result::Err(code) => { if(code!=192) { return 5; } }
+    }
+    return 42;
+}

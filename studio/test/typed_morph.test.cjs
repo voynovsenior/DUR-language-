@@ -227,14 +227,15 @@ test('provisioned Zig 0.14.1 compiles actual preview and executes typed wrappers
   execFileSync(tool,['test','check.zig','-O','ReleaseSafe','--cache-dir',path.join(dir,'cache'),'--global-cache-dir',process.env.DUR_ZIG_CACHE||path.join(dir,'global')],{cwd:dir,timeout:120000,stdio:'pipe'});
 });
 
-test('actual Kotlin/JVM typed preview matches exact CLI; explicit no import or legacy fallback',{skip:!genesis},async t=>{
+test('actual Kotlin/JVM typed preview matches exact CLI; generated export refused by source-only import, metadata unavailable',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-kotlin-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:kotlin',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','kotlin'],{encoding:'utf8'}));
   assert.match(actual.stdout,/typed Kotlin\/JVM export/);assert.match(actual.stdout,/object DurProgram/);assert.match(actual.stdout,/fun dur_fn_main\(\): Long/);assert.match(actual.stdout,/Boolean/);assert.match(actual.stdout,/DurTrap/);
   const refused=await core.morphPreview(genesis,'typed:kotlin','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  assert.throws(()=>core.importChoice('source','kotlin'));assert.throws(()=>core.importChoice('metadata','kotlin'));
+  assert.equal(core.importChoice('source','kotlin').extension,'kt');assert.throws(()=>core.importChoice('metadata','kotlin'));
+  const generatedRefusal=await core.importTyped(genesis,'source','kotlin',Buffer.from(actual.stdout));assert.equal(generatedRefusal.ok,false);assert.equal(generatedRefusal.stdout,'');
 });
 test('provisioned Kotlin 2.2.21/JVM compiles actual preview and executes Long/Boolean wrappers with checked traps',{skip:!genesis||!process.env.DUR_KOTLINC_PATH||!process.env.DUR_JAVA_PATH},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-kotlin-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

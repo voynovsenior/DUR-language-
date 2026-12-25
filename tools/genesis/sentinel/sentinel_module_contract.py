@@ -18,6 +18,7 @@ import verify_source
 PROFILE="dur3-sentinel-module-contract-report-v1"
 MANIFEST="dur3-module-contract-manifest-v1"
 NULLARY="dur3-nullary-contract-v1"
+NULLARY_OUTCOME="dur3-nullary-outcome-contract-v2"
 SCOPE=("L3 per-function coverage of the entire admitted bounded pure canonical IR8 module; explicit satisfiable "
        "argument domains, no arithmetic trap and explicit return constraint. Calls fully expanded, no callee contract assumptions. "
        "Solver-relative. No proof of inputs outside domains, callsite contract adherence, source lowering, memory, machine instructions, "
@@ -31,8 +32,8 @@ def contract_spec(raw,types,result):
     require(type(raw) is bytes and 0<len(raw)<=s.MAX_SPEC,"nullary contract size")
     doc=s.strict_json(raw)
     require(type(doc) is dict and set(doc)=={"profile","preconditions","postcondition"} and
-            doc["profile"]==NULLARY and doc["preconditions"]==[],"explicit nullary postcondition contract required")
-    post=s.constraint(doc["postcondition"],result,False)
+            doc["profile"] in (NULLARY,NULLARY_OUTCOME) and doc["preconditions"]==[],"explicit nullary postcondition contract required")
+    post=s.outcome_constraint(doc["postcondition"],[],result) if doc["profile"]==NULLARY_OUTCOME else s.constraint(doc["postcondition"],result,False)
     canonical=json.dumps(doc,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
     return [],post,[],canonical
 
@@ -50,7 +51,8 @@ def query(before,after,fn,raw_spec,mode,timeout):
     pre="(and "+" ".join(clauses)+")" if len(clauses)>1 else clauses[0] if clauses else "true"
     lines += [f"(assert {pre})","(check-sat)"]
     enc,(v,e,_)=calls.encode(program,types,result,"m");lines+=enc
-    lines += [f"(assert (or (distinct {e} {tree.OK}) (and (= {e} {tree.OK}) (not {s.expr_constraint(v,result,post)}))))","(check-sat)"]
+    if isinstance(post,dict):lines += [f"(assert (not {s.outcome_expr(v,e,result,post)}))","(check-sat)"]
+    else:lines += [f"(assert (or (distinct {e} {tree.OK}) (and (= {e} {tree.OK}) (not {s.expr_constraint(v,result,post)}))))","(check-sat)"]
     smt=("\n".join(lines)+"\n").encode("ascii");require(len(smt)<=pin.MAX_SMT,"SMT size bound")
     return smt,types,result,program,cs,post,witness,canonical,relations
 
@@ -80,6 +82,7 @@ def inspect_function(ir,name,raw,blob,compiler_sha,library,timeout,entry):
         except (sentinel.Unknown,ValueError,TypeError,UnicodeError,RecursionError) as err:
             r.update(status="UNSUPPORTED",reason="contract or query outside profile: "+str(err)[:180]);return r
         r.update(contract=s.strict_json(canonical),contract_sha256=pin.digest(canonical),query_sha256=pin.digest(smt),precondition_witness=s.serial_values(witness))
+        if isinstance(post,dict):r["outcome_contract"]=post["outcome"]
         solved=run_solver(ir,name,raw,library,timeout)
         require(type(solved) is dict and set(solved)=={"precondition_status","status","model","query_sha256","z3_sha256","z3_version"} and
                 solved["query_sha256"]==r["query_sha256"] and solved["z3_sha256"]==pin.Z3_SHA256 and
@@ -94,7 +97,7 @@ def inspect_function(ir,name,raw,blob,compiler_sha,library,timeout,entry):
         require(type(args) is list and len(args)==len(types) and all(s.satisfying(x,t,c) for x,t,c in zip(args,types,cs)) and
                 s.relations_satisfying(args,relations),"counterexample outside precondition or type")
         outcome=calls.concrete(program,args)
-        require(outcome[0]=="trapped" or (outcome[0]=="returned" and not s.satisfying(outcome[1],result,post)),"solver model does not violate contract")
+        require(not s.outcome_satisfying(outcome,result,post,args),"solver model does not violate contract")
         require(tree.vm_outcome(blob,ir,name,args,result)==outcome,"original VM witness mismatch")
         r.update(status="FAILED",kind="counterexample-replayed-on-pinned-original-VM",args=s.serial_values(args),
                  violation=s.serial_outcome(outcome),vm_sha256=compiler_sha)
@@ -121,6 +124,9 @@ def inspect(path,raw_manifest,*,compiler=None,compiler_sha256=None,z3_library=No
                 specs,canonical=manifest_parse(raw_manifest,entries)
             except (sentinel.Unknown,ValueError,TypeError,UnicodeError,RecursionError) as err:
                 report.update(status="UNSUPPORTED",reason=str(err)[:256]);return report
+            if any(type(s.strict_json(v)) is dict and s.strict_json(v).get("profile") in (s.SPEC_OUTCOME,NULLARY_OUTCOME) for v in specs.values()):
+                report["scope"]=report["scope"].replace("no arithmetic trap and explicit return constraint",
+                    "explicit return/no-trap value or argument relations, or exact first arithmetic trap category")
             report.update(manifest_sha256=pin.digest(raw_manifest),canonical_manifest_sha256=pin.digest(canonical),timeout_ms=timeout,
                           expanded_operations=sum(v[2]["expanded"] for v in entries.values()))
             require(z3_library is not None,"explicit pinned Z3 library required")

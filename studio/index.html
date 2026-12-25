@@ -73,6 +73,13 @@
 <button id="dpmMorphVerify" disabled>Проверить неизменённый экспорт…</button>
 <p>Проверка всех файлов по исходному lock. Нужна чистая папка без артефактов сборки; только чтение.</p>
 </details>
+<details id="dpmDepsControls" hidden><summary>DPM · Локальные зависимости</summary>
+<p>Введи независимый SHA-256 lock и бюджет выше. Только проверка явно закреплённых пакетов, без связывания, запуска и поиска уязвимостей.</p>
+<label for="dpmDepsRows">План · до 8 строк NAME VERSION SHA256</label><textarea id="dpmDepsRows" maxlength="4096" rows="3" spellcheck="false" placeholder="package-name 1.0.0 SHA256"></textarea>
+<button id="dpmDepsPlan" disabled>Выбрать реестр и получить план</button>
+<label for="dpmDepsPin">Независимый SHA-256 существующего dur.deps</label><input id="dpmDepsPin" maxlength="64" spellcheck="false" autocomplete="off">
+<button id="dpmDepsAudit" disabled>Выбрать реестр и проверить dur.deps</button>
+</details>
 <section id="dpmPackageControls" hidden aria-label="Запуск независимо проверенного пакета">
 <strong>ПАКЕТ · Ограниченная VM</strong>
 <button id="dpmPackagePick" disabled>Выбрать .durpkg</button> <span id="dpmPackageName">Пакет не выбран</span>

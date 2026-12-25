@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Independent terminal signed literal pattern match qualification."""
+import argparse,collections,hashlib,itertools,json,random,tempfile,subprocess,sys
+from pathlib import Path
+import acceptance32 as a
+from acceptance46_registry import snap
+from acceptance53_js_independent import exact_capability_append
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import trinity_ir8 as tr
+MIN=-(1<<63);MAX=(1<<63)-1
+SOURCE='''int identity(int n){return n;} int quotient(int a,int b){return a/b;}
+int classify(int n){match(identity(n)){-9223372036854775808=>{return 11;},-1=>{return 1/0;},0=>{return 42;},1=>{return 9223372036854775807+1;},9223372036854775807=>{return -3;},_=>{return n^7;}}}
+int dividematch(int a,int b){match(quotient(a,b)){-1=>{return -5;},0=>{return 2;},2=>{return a<<b;},_=>{return a;}}}
+int spell(int n){match(n){0x1=>{return 7;},0x2=>{return 9;},_=>{return 8;}}}
+bool bit(bool f){match(f){true=>{return false;},false=>{return true;}}}
+int main(){return classify(0);}
+'''
+def oracle(name,args,mut):
+ try:
+  if name=='classify':
+   x,=args
+   if x==MIN:return 12 if mut else 11
+   if x==-1:return 'division_by_zero'
+   if x==0:return 42
+   if x==1:return 'overflow'
+   if x==MAX:return -3
+   return x^7
+  if name=='dividematch':
+   x,y=args;q=tr.div(x,y)
+   if q==-1:return -5
+   if q==0:return 2
+   if q==2:return tr.shl(x,y)
+   return x
+  if name=='spell':return {1:7,2:9}.get(args[0],8)
+  if name=='bit':return not args[0]
+  if name=='main':return 42
+  raise AssertionError(name)
+ except tr.ArithmeticTrap as e:return str(e)
+def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
+def qualify(exe,dur,ref,cc,rustc,go,skip_native=False,allow_project_trinity_delta=False,reference_supports_scalar_match=False,allow_comptime_calls_delta=False,allow_project_go_delta=False):
+ counts=collections.Counter();rng=random.Random(67114);pins=[digest(x)for x in(exe,dur,ref)];tr.BOOL_FNS={'bit'}
+ edges=[MIN,MIN+1,-9007199254740993,-64,-3,-2,-1,0,1,2,3,7,63,64,9007199254740993,MAX-1,MAX];pairs=list(itertools.product(edges,(-3,-1,0,1,2,3,63,64)))+[(rng.randint(MIN,MAX),rng.choice(edges))for _ in range(32)];rows=[('classify',(x,))for x in edges+[rng.randint(MIN,MAX)for _ in range(32)]]+[('dividematch',v)for v in pairs]+[('spell',(x,))for x in edges]+[('bit',(True,)),('bit',(False,)),('main',())]
+ with tempfile.TemporaryDirectory()as td:
+  root=Path(td)
+  def call(b,*args,reject=False,typed=True):
+   p=subprocess.run([b,*(['typed']if typed else []),*args],cwd=root,capture_output=True,timeout=60)
+   if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   return p.stdout
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_scalar_match_delta=not reference_supports_scalar_match,allow_project_trinity_delta=allow_project_trinity_delta,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=allow_project_go_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  # Old Bool syntax must remain exact and legacy integer match continues refusing.
+  old=root/'bool.dur';old.write_text('bool f(bool x){match(x){true=>{return false;},_=>{return true;}}}int main(){if(f(false)){return 42;}else{return 0;}}')
+  for args in (('ir',old),('run',old),*(('convert',old,'--to',x)for x in json.loads(call(ref,'capabilities'))['export'])):assert call(exe,*args)==call(ref,*args);counts['prior_bool_exact']+=1
+  for mut in (False,True):
+   wd=root/str(mut);wd.mkdir();source=wd/'source.dur';source.write_text(SOURCE.replace('return 11;','return 12;')if mut else SOURCE);before=snap(wd);no=wd/'absent.durir'
+   if reference_supports_scalar_match:old_wire=call(ref,'ir',source);assert snap(wd)==before
+   else:call(ref,'ir',source,'--out',no,reject=True);assert snap(wd)==before;counts['prior_integer_match_refused']+=1
+   for b in (exe,dur):call(b,'ir',source,'--out',no,reject=True,typed=False);assert snap(wd)==before;counts['legacy_integer_match_refused']+=1
+   wire=wd/'source.durir';wire.write_bytes(call(exe,'ir',source))
+   if reference_supports_scalar_match:assert wire.read_bytes()==old_wire;counts['prior_integer_match_wire_exact']+=1
+   assert call(dur,'ir',source)==wire.read_bytes() and call(exe,'ir',wire)==wire.read_bytes();recovered=wd/'recover.dur';recovered.write_bytes(call(exe,'recover',wire));assert a.structural(call(exe,'ir',recovered))==a.structural(wire.read_bytes())
+   wants=[oracle(n,p,mut)for n,p in rows];changed=sum(oracle(n,p,False)!=w for(n,p),w in zip(rows,wants));assert bool(changed)==mut
+   def check(label,obs,coarse=False):
+    exp=['arithmetic_trap'if type(v)is str else v for v in wants]if coarse else wants;assert len(obs)==len(exp)and all(a.same(x,y)for x,y in zip(obs,exp)),(label,[(x,y)for x,y in zip(obs,exp)if not a.same(x,y)][:6]);counts[('mutant_'if mut else 'original_')+label]+=len(exp)
+    if mut:counts['expected_changes']+=changed
+   for b,f in ((exe,source),(exe,wire),(exe,recovered),(dur,wire)):
+    reports=[a.vm(b,f,a.Case(n,p,w),trace=512)for(n,p),w in zip(rows,wants)];check('vm',[a.value(r)for r in reports]);
+    for (n,p),r in zip(rows,reports):
+     selector={'classify':'identity','dividematch':'quotient'}.get(n)
+     if selector is None:continue
+     assert not r['trace_truncated'];assert sum(e['function']==selector and e['pc']==0 and e['phase']=='before'for e in r['trace'])==1;counts['single_scrutinee_trace']+=1
+   if not skip_native:
+    cases=[tr.Case(n,p,w)for(n,p),w in zip(rows,wants)]
+    for target in ('c','rust','go','python'):check('native_'+target,tr.native_results(exe,wire,cases,target,cc,rustc,go),True)
+  bad=['int main(){match(1){1=>{return 1;}}}','int main(){match(1){1=>{return 1;},0x1=>{return 2;},_=>{return 3;}}}','int main(){match(1){0=>{return 1;},-0=>{return 2;},_=>{return 3;}}}','int main(){match(1){1=>{return 1;},_=>{return 3;},2=>{return 2;}}}','int main(){match(true){1=>{return 1;},_=>{return 3;}}}','int main(){match(1){1=>{return true;},_=>{return 3;}}}','int main(){match(1){1=>{int a=1;return a;},_=>{return 3;}}}','int main(){if(true){match(1){1=>{return 1;},_=>{return 3;}}}else{return 0;}}','int main(){match(1){_=>{return 3;}}}','int main(){match(1){9223372036854775808=>{return 1;},_=>{return 3;}}}','int main(){match(1){'+''.join(str(i)+'=>{return '+str(i)+';},'for i in range(9))+'_=>{return 3;}}}',''.join('int f'+str(i)+'(int x){match(x){1=>{return 1;},_=>{return 0;}}}'for i in range(9))+'int main(){return 0;}']
+  for i,s in enumerate(bad):
+   f=root/f'bad{i}.dur';f.write_text(s);before=snap(root)
+   for b in (exe,dur):call(b,'ir',f,'--out',root/'no.durir',reject=True);assert snap(root)==before;counts['unsupported_no_write']+=1
+ assert [digest(x)for x in(exe,dur,ref)]==pins
+ return dict(candidate_sha256=pins[0],dur_sha256=pins[1],reference_sha256=pins[2],counts=dict(counts),proof=False,unexpected=0)
+if __name__=='__main__':
+ p=argparse.ArgumentParser()
+ for n in ('dur','genesis','reference','rustc','go','report'):p.add_argument('--'+n,type=Path,required=True)
+ p.add_argument('--cc',default='cc');p.add_argument('--skip-native',action='store_true');p.add_argument('--allow-project-trinity-delta',action='store_true');p.add_argument('--reference-supports-scalar-match',action='store_true');p.add_argument('--allow-comptime-calls-delta',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.cc,u.rustc.resolve(),u.go.resolve(),u.skip_native,u.allow_project_trinity_delta,u.reference_supports_scalar_match,u.allow_comptime_calls_delta,u.allow_project_go_delta),indent=2)+'\n')

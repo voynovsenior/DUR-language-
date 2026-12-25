@@ -17,7 +17,7 @@ def oracle(name,args):
  if name=='both':return args[0]and args[1]
  raise AssertionError(name)
 def digest(x):return hashlib.sha256(x.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,project_morph=False,reference_supports_flow=False,allow_async_source_delta=False,allow_project_morph_verify_delta=False,allow_scalar_match_delta=False):
+def qualify(exe,dur,ref,project_morph=False,reference_supports_flow=False,allow_async_source_delta=False,allow_project_morph_verify_delta=False,allow_scalar_match_delta=False,allow_project_trinity_delta=False,allow_comptime_calls_delta=False,allow_project_go_delta=False):
  counts=collections.Counter();rng=random.Random(65123);pins=[digest(x)for x in(exe,dur,ref)]
  with tempfile.TemporaryDirectory()as td:
   root=Path(td)
@@ -26,7 +26,7 @@ def qualify(exe,dur,ref,project_morph=False,reference_supports_flow=False,allow_
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_task_flow_delta=not reference_supports_flow,allow_project_morph_delta=project_morph,allow_async_source_delta=allow_async_source_delta,allow_project_morph_verify_delta=allow_project_morph_verify_delta,allow_scalar_match_delta=allow_scalar_match_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_task_flow_delta=not reference_supports_flow,allow_project_morph_delta=project_morph,allow_async_source_delta=allow_async_source_delta,allow_project_morph_verify_delta=allow_project_morph_verify_delta,allow_scalar_match_delta=allow_scalar_match_delta,allow_project_trinity_delta=allow_project_trinity_delta,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=allow_project_go_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   src=root/'source.dur';src.write_text(SOURCE);wire=root/'source.durir';wire.write_bytes(call(exe,'ir',src));assert wire.read_bytes()==call(ref,'ir',src)
   jobs=root/'jobs';parallel=root/'parallel';parallel.write_text('DURJOBS 1\njob add 1 2\njob div 9 0\njob pos 4\n')
   for b in (exe,dur):assert call(b,'parallel',wire,'--jobs',parallel,'--workers','2')==call(ref,'parallel',wire,'--jobs',parallel,'--workers','2');counts['old_parallel_exact']+=1
@@ -78,4 +78,4 @@ def qualify(exe,dur,ref,project_morph=False,reference_supports_flow=False,allow_
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--allow-project-morph-delta',action='store_true');p.add_argument('--reference-supports-flow',action='store_true');p.add_argument('--allow-async-source-delta',action='store_true');p.add_argument('--allow-project-morph-verify-delta',action='store_true');p.add_argument('--allow-scalar-match-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.allow_project_morph_delta,u.reference_supports_flow,u.allow_async_source_delta,u.allow_project_morph_verify_delta,u.allow_scalar_match_delta),indent=2)+'\n')
+ p.add_argument('--allow-project-morph-delta',action='store_true');p.add_argument('--reference-supports-flow',action='store_true');p.add_argument('--allow-async-source-delta',action='store_true');p.add_argument('--allow-project-morph-verify-delta',action='store_true');p.add_argument('--allow-scalar-match-delta',action='store_true');p.add_argument('--allow-project-trinity-delta',action='store_true');p.add_argument('--allow-comptime-calls-delta',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.allow_project_morph_delta,u.reference_supports_flow,u.allow_async_source_delta,u.allow_project_morph_verify_delta,u.allow_scalar_match_delta,u.allow_project_trinity_delta,u.allow_comptime_calls_delta,u.allow_project_go_delta),indent=2)+'\n')

@@ -6,7 +6,7 @@ from acceptance46_registry import snap
 from acceptance53_js_independent import exact_capability_append
 
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
-def qualify(exe,dur,ref,allow_async_source_delta=False):
+def qualify(exe,dur,ref,allow_async_source_delta=False,reference_supports_project_verify=False,allow_scalar_match_delta=False,allow_project_trinity_delta=False,allow_comptime_calls_delta=False,allow_project_go_delta=False):
  counts=collections.Counter();pins=[digest(x)for x in(exe,dur,ref)]
  with tempfile.TemporaryDirectory()as td:
   root=Path(td)
@@ -15,7 +15,7 @@ def qualify(exe,dur,ref,allow_async_source_delta=False):
    if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_async_source_delta=allow_async_source_delta,allow_project_morph_verify_delta=True);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_async_source_delta=allow_async_source_delta,allow_project_morph_verify_delta=not reference_supports_project_verify,allow_scalar_match_delta=allow_scalar_match_delta,allow_project_trinity_delta=allow_project_trinity_delta,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=allow_project_go_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   for version in (2,3):
    p=root/f'p{version}';p.mkdir();manifest=p/'dur.project';src=p/'main.dur';util=p/'math-util.dur';module='int f(int x){mut int y=x;if(x>0){y^=3;}else{y^=1;}return y;}\n';entry='int main(){return f(41);}\n'
    manifest.write_text(f'DURPROJECT {version}\nname morphqa\nversion 0.1.0\nprofile typed\nentry main.dur\n'+('module math-util.dur\n'if version==3 else ''));src.write_text(entry if version==3 else module+entry)
@@ -24,14 +24,17 @@ def qualify(exe,dur,ref,allow_async_source_delta=False):
    lock=p/'dur.lock';artifact=p/'project.durir';pin=digest(lock);frozen=snap(p)
    for target in ('c','rust'):
     out=root/f'out{version}-{target}';old_report=call(ref,'project','convert',p,'--to',target,'--lock-sha256',pin,'--into',out);old_bytes={f.name:f.read_bytes()for f in out.iterdir()};assert (out/'morph.json').read_bytes()==old_report
-    args=['project','verify-morph',p,'--to',target,'--lock-sha256',pin,'--target-dir',out];before=snap(root);call(ref,*args,reject=True);assert snap(root)==before;counts['prior_verify_refused']+=1
+    args=['project','verify-morph',p,'--to',target,'--lock-sha256',pin,'--target-dir',out];before=snap(root)
+    if reference_supports_project_verify:old_verification=call(ref,*args);assert snap(root)==before
+    else:call(ref,*args,reject=True);assert snap(root)==before;counts['prior_verify_refused']+=1
     def verify(b):
      before=snap(root);raw=call(b,*args);assert snap(root)==before;report=json.loads(raw);assert report['target']==target and report['lock_sha256']==pin and report['morph_manifest_sha256']==digest(out/'morph.json')
      assert report['verified'] is True and report['exact_membership'] is True and report['executed'] is False and report['proof'] is False and report['wrote_files'] is False
      assert report['export']==json.loads(old_report) and report['file_count']==len(old_bytes) and report['total_bytes']==sum(map(len,old_bytes.values()));assert {m['file']for m in report['members']}==set(old_bytes)
      for m in report['members']:f=out/m['file'];assert m['bytes']==f.stat().st_size and m['sha256']==digest(f);counts['member_hash_recomputed']+=1
      counts['read_only_verified']+=1;return raw
-    assert verify(exe)==verify(dur);counts['both_cli_exact']+=1
+    verified=verify(exe);assert verified==verify(dur);counts['both_cli_exact']+=1
+    if reference_supports_project_verify:assert verified==old_verification;counts['prior_project_verify_exact']+=1
     # Candidate converter must still produce exact prior bytes, not just matching metadata.
     duplicate=root/(out.name+'-current');report=call(exe,'project','convert',p,'--to',target,'--lock-sha256',pin,'--into',duplicate);assert report==old_report and {f.name:f.read_bytes()for f in duplicate.iterdir()}==old_bytes;counts['prior_export_bytes_exact']+=1
     def refuse(label,override=None):
@@ -58,4 +61,4 @@ def qualify(exe,dur,ref,allow_async_source_delta=False):
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--allow-async-source-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.allow_async_source_delta),indent=2)+'\n')
+ p.add_argument('--allow-async-source-delta',action='store_true');p.add_argument('--reference-supports-project-verify',action='store_true');p.add_argument('--allow-scalar-match-delta',action='store_true');p.add_argument('--allow-project-trinity-delta',action='store_true');p.add_argument('--allow-comptime-calls-delta',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.allow_async_source_delta,u.reference_supports_project_verify,u.allow_scalar_match_delta,u.allow_project_trinity_delta,u.allow_comptime_calls_delta,u.allow_project_go_delta),indent=2)+'\n')

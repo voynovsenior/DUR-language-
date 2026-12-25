@@ -262,7 +262,18 @@ fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) ->
 /// Recompute the entire canonical target from independently pinned original
 /// source/build bytes. Do not trust target metadata or use it to choose paths.
 fn typed_project_verify_morph(root: &Path, target: &str, pin: &str, exported: &Path) -> R<String> {
-    let MorphArtifactSet { files, report } = typed_project_morph_artifacts(root, target, pin)?;
+    let (_, report) = typed_project_verified_artifacts(root, target, pin, exported)?;
+    Ok(report)
+}
+fn typed_project_verified_artifacts(
+    root: &Path,
+    target: &str,
+    pin: &str,
+    exported: &Path,
+) -> R<(MorphArtifactSet, String)> {
+    let artifacts = typed_project_morph_artifacts(root, target, pin)?;
+    let files = &artifacts.files;
+    let report = &artifacts.report;
     root_directory(exported)?;
     let expected: std::collections::BTreeSet<&str> =
         files.iter().map(|(name, _)| name.as_str()).collect();
@@ -288,7 +299,7 @@ fn typed_project_verify_morph(root: &Path, target: &str, pin: &str, exported: &P
     }
     let mut total = 0usize;
     let mut members = Vec::new();
-    for (name, bytes) in &files {
+    for (name, bytes) in files {
         let observed = read_regular(&exported.join(name), bytes.len())?;
         if observed != *bytes {
             return Err(format!(
@@ -307,10 +318,11 @@ fn typed_project_verify_morph(root: &Path, target: &str, pin: &str, exported: &P
     let export_report = report
         .strip_suffix('\n')
         .ok_or("Typed Morph project: invalid export report framing")?;
-    Ok(format!(
+    let verification = format!(
         r#"{{"profile":"genesis-typed-project-morph-verified-v1","target":"{target}","lock_sha256":"{pin}","morph_manifest_sha256":"{}","verified":true,"exact_membership":true,"executed":false,"proof":false,"wrote_files":false,"scope":"regenerated exact target bytes; not authentication or semantic equivalence proof","file_count":{},"total_bytes":{total},"members":[{}],"export":{export_report}}}"#,
         digest(report.as_bytes()),
         members.len(),
         members.join(",")
-    ) + "\n")
+    ) + "\n";
+    Ok((artifacts, verification))
 }

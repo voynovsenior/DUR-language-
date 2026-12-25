@@ -565,6 +565,8 @@ struct Parser<'a> {
     tokens: Vec<Spanned<'a>>,
     pos: usize,
     in_default: bool,
+    genesis_integer_match: bool,
+    genesis_match_count: usize,
     scoped_exports: Option<BTreeSet<String>>,
     binding_scopes: Vec<BTreeMap<String, ParsedBinding>>,
     track_bindings: bool,
@@ -1644,11 +1646,65 @@ impl<'a> Parser<'a> {
         Ok(Stmt::If { cond: value, cond_range, yes, no })
     }
 
+    fn genesis_int_match_statement(&mut self, value: Expr, range: TextRange, depth: usize) -> Result<Stmt, SyntaxError> {
+        let at = self.cursor().byte;
+        self.genesis_match_count += 1;
+        if self.genesis_match_count > 8 {
+            return Err(error(at, "Genesis integer match count exceeds 8"));
+        }
+        // Generated names are inaccessible in source and deterministically
+        // collision-checked before revealing them to the ordinary checker.
+        let public_name = format!("dur_genesis_match_{at}");
+        if self.tokens.iter().any(|t| matches!(t.token, Token::Name(n) if n==public_name)) {
+            return Err(error(at,"Genesis integer match temporary name collision"));
+        }
+        let hidden = format!("@match:{public_name}");
+        let arms = self.separated(9, "}", "Genesis integer match arms", true, |p| {
+            let label = p.take();
+            let value = match label.token {
+                Token::Name("_") => None,
+                Token::Int(n) => Some(n),
+                Token::Sym("-") => match p.take().token {
+                    Token::Int(n) => Some(-n),
+                    Token::IntMinMagnitude => Some(i64::MIN),
+                    _ => return Err(error(label.byte,"Genesis integer match requires signed i64 literal")),
+                },
+                _ => return Err(error(label.byte,"Genesis integer match requires signed i64 literal or final '_'")),
+            };
+            p.sym("=>")?;
+            let body = p.block(depth+1)?;
+            Ok((label.byte,value,body))
+        })?;
+        let mut seen = BTreeSet::new();
+        let mut literals = Vec::new();
+        let mut fallback = None;
+        for (byte,label,body) in arms {
+            if fallback.is_some() {return Err(error(byte,"Genesis integer match default must be last"));}
+            if let Some(n)=label {
+                if !seen.insert(n) {return Err(error(byte,"duplicate Genesis integer match literal"));}
+                literals.push((n,body));
+            } else { fallback=Some(body); }
+        }
+        let mut tail=fallback.ok_or_else(||error(at,"Genesis integer match requires final '_'"))?;
+        if literals.is_empty() || literals.len()>8 {
+            return Err(error(at,"Genesis integer match requires 1..8 literal arms"));
+        }
+        for (n,body) in literals.into_iter().rev() {
+            // Negative literal syntax matches ordinary parsing/recovery.
+            let literal=if n<0 && n!=i64::MIN {Expr::Unary(Unary::Neg,Box::new(Expr::Int(-n)))} else {Expr::Int(n)};
+            tail=vec![Stmt::If{cond:Expr::Binary(Binary::Eq,Box::new(Expr::Name(hidden.clone(),range)),Box::new(literal)),cond_range:range,yes:body,no:tail}];
+        }
+        Ok(Stmt::Block(vec![Stmt::Let{mutable:false,ty:Type::Int,name:hidden,value,initializer_range:range,binding_range:range},tail.pop().expect("at least one literal")]))
+    }
+
     fn match_statement(&mut self, depth: usize) -> Result<Stmt, SyntaxError> {
         let (value, range) = self.condition()?;
         self.sym("{")?;
         if matches!(self.peek(), Token::Name("true" | "false")) {
             return self.bool_match_statement(value, range, depth);
+        }
+        if self.genesis_integer_match && matches!(self.peek(),Token::Int(_) | Token::Sym("-")) {
+            return self.genesis_int_match_statement(value,range,depth);
         }
         let arms = self.separated(MAX_VARIANTS, "}", "match arms", true, |p| {
             if p.peek() == Token::Name("_") && p.next_token() == Token::Sym("=>") {
@@ -2833,6 +2889,15 @@ pub fn parse(source: &str) -> Result<Program, String> {
     Ok(program)
 }
 
+/// Genesis-only extension; regular DUR parser remains unchanged.
+pub(super) fn parse_genesis(source: &str) -> Result<Program, String> {
+    let mut program = parse_unlinked_mode(source, true).map_err(|why| why.to_string())?;
+    materialize_defaults(&mut program);
+    super::associated::normalize_projections(&mut program)?;
+    generic_records::materialize(&mut program)?;
+    Ok(program)
+}
+
 fn tokens_need_numeric_bindings(tokens: &[Spanned<'_>]) -> bool {
     tokens.iter().any(|token| match token.token {
         Token::Name(name) => matches!(
@@ -2845,12 +2910,18 @@ fn tokens_need_numeric_bindings(tokens: &[Spanned<'_>]) -> bool {
 }
 
 pub(super) fn parse_unlinked(source: &str) -> Result<Program, SyntaxError> {
+    parse_unlinked_mode(source, false)
+}
+
+fn parse_unlinked_mode(source: &str, genesis_integer_match: bool) -> Result<Program, SyntaxError> {
     let tokens = lex(source)?;
     Parser {
         track_bindings: source.contains("const") || tokens_need_numeric_bindings(&tokens),
         tokens,
         pos: 0,
         in_default: false,
+        genesis_integer_match,
+        genesis_match_count: 0,
         scoped_exports: None,
         binding_scopes: Vec::new(),
         numeric_return: None,
@@ -2876,6 +2947,8 @@ pub(super) fn parse_unlinked_scoped(
         tokens,
         pos: 0,
         in_default: false,
+        genesis_integer_match: false,
+        genesis_match_count: 0,
         scoped_exports: Some(BTreeSet::new()),
         binding_scopes: Vec::new(),
         numeric_return: None,

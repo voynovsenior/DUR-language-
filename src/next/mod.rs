@@ -47,6 +47,7 @@ mod genesis_import_shift;
 pub mod genesis_chain;
 pub mod genesis_project;
 pub mod genesis_typed;
+mod genesis_typed_match;
 pub mod genesis_typed_vm;
 pub mod genesis_typed_parallel;
 pub mod genesis_typed_flow;

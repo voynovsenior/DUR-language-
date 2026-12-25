@@ -22,6 +22,8 @@ import conditional_scalar_calls as calls
 REPORT="dur3-sentinel-conditional-report-v1"
 SPEC="dur3-explicit-preconditions-v1"
 SPEC_REL="dur3-explicit-preconditions-v2"
+SPEC_OUTCOME="dur3-explicit-outcome-contract-v3"
+TRAP_CODES={"overflow":pin.OVERFLOW,"division_by_zero":pin.ZERO,"invalid_shift":pin.SHIFT}
 REL_SMT={"eq":"=","ne":"distinct","lt":"bvslt","le":"bvsle","gt":"bvsgt","ge":"bvsge"}
 SCOPES={
  "contract":"L3: selected pure bounded IR8 scalar function, explicit satisfiable argument constraints; return without arithmetic trap and satisfy explicit return constraint. Solver-relative; no caller or invariant proof, L2/L5, effects, source correctness, fuel/trace, whole-program proof or certificate.",
@@ -66,7 +68,7 @@ def satisfying(value,typ,c):
 def relations_parse(spec,types):
     if spec["profile"]==SPEC:return []
     rows=spec["relations"]
-    require(type(rows) is list and 1<=len(rows)<=4,"one to four explicit relations required")
+    require(type(rows) is list and (0 if spec["profile"]==SPEC_OUTCOME else 1)<=len(rows)<=4,"explicit relation count outside bound")
     result=[]
     for row in rows:
         require(type(row) is dict and set(row)=={"left","op","right"},"relation keys")
@@ -99,13 +101,44 @@ def relation_witness(types,cs,relations):
         if relations_satisfying(values,relations):return list(values)
     raise sentinel.Unknown("relational precondition has no constructive satisfying witness")
 
+def outcome_constraint(doc,types,result):
+    require(type(doc) is dict,"explicit outcome constraint must be object")
+    if doc.get("outcome")=="trapped":
+        require(set(doc)=={"outcome","kind"} and type(doc["kind"]) is str and doc["kind"] in TRAP_CODES,"unsupported exact trap category")
+        return {"outcome":"trapped","kind":doc["kind"]}
+    require(doc.get("outcome")=="returned" and set(doc)=={"outcome","value","relations"},"invalid return outcome constraint")
+    value=constraint(doc["value"],result)
+    rows=doc["relations"];require(type(rows) is list and len(rows)<=4 and (value is not None or rows),"explicit return bound or relation required")
+    rels=[]
+    for row in rows:
+        require(type(row) is dict and set(row)=={"op","arg"},"return relation keys")
+        op,i=row["op"],row["arg"]
+        require(type(i) is int and 0<=i<len(types) and type(op) is str and op in REL_SMT and
+                result==types[i] and (result=="i64" or op in ("eq","ne")),"return relation type/operator/index")
+        require((op,i) not in rels,"duplicate return relation");rels.append((op,i))
+    return {"outcome":"returned","value":value,"relations":rels}
+
+def outcome_satisfying(outcome,result,post,args):
+    if not isinstance(post,dict):
+        return outcome[0]=="returned" and satisfying(outcome[1],result,post)
+    if post["outcome"]=="trapped":return outcome==("trapped",post["kind"])
+    if outcome[0]!="returned" or not satisfying(outcome[1],result,post["value"]):return False
+    return relations_satisfying([outcome[1]]+list(args),[(0,op,i+1) for op,i in post["relations"]])
+
+def outcome_expr(value,error,result,post):
+    if post["outcome"]=="trapped":return f"(= {error} {TRAP_CODES[post['kind']]})"
+    clauses=[f"(= {error} {tree.OK})",expr_constraint(value,result,post["value"])]
+    clauses.extend(f"({REL_SMT[op]} {value} a{i})" for op,i in post["relations"])
+    return "(and "+" ".join(clauses)+")"
+
 def spec_parse(raw,types,result,mode):
     require(type(raw) is bytes and 0<len(raw)<=MAX_SPEC,"explicit contract size bound")
     spec=strict_json(raw)
     require(type(spec) is dict and mode in SCOPES,"invalid contract or mode")
     keys={"profile","preconditions","postcondition"} if mode=="contract" else {"profile","preconditions"}
     profile=spec.get("profile")
-    require(profile in (SPEC,SPEC_REL) and set(spec)==(keys|{"relations"} if profile==SPEC_REL else keys),
+    require(profile in (SPEC,SPEC_REL,SPEC_OUTCOME) and (profile!=SPEC_OUTCOME or mode=="contract") and
+            set(spec)==(keys|{"relations"} if profile!=SPEC else keys),
             "invalid contract profile or keys")
     pre=spec["preconditions"]
     require(type(pre) is list and len(pre)==len(types),"precondition argument count")
@@ -113,7 +146,8 @@ def spec_parse(raw,types,result,mode):
     relations=relations_parse(spec,types)
     require(relations or any(c is not None and (t=="bool" or c!=(pin.MIN,pin.MAX)) for t,c in zip(types,cs)),
             "at least one substantive argument constraint required")
-    post=constraint(spec["postcondition"],result,False) if mode=="contract" else None
+    post=(outcome_constraint(spec["postcondition"],types,result) if profile==SPEC_OUTCOME else
+          constraint(spec["postcondition"],result,False)) if mode=="contract" else None
     witness=[(False if t=="bool" else 0) if c is None else c if t=="bool" else c[0] for t,c in zip(types,cs)]
     if relations:witness=relation_witness(types,cs,relations)
     require(all(satisfying(x,t,c) for x,t,c in zip(witness,types,cs)) and relations_satisfying(witness,relations),
@@ -157,6 +191,7 @@ def query(before,after,fn,raw_spec,mode,timeout):
     if mode=="equiv":
         r,(rv,re_,_)=encode_program(right,types,result,"r");lines+=r
         violation=f"(or (distinct {le} {re_}) (and (= {le} {tree.OK}) (= {re_} {tree.OK}) (distinct {lv} {rv})))"
+    elif isinstance(post,dict):violation=f"(not {outcome_expr(lv,le,result,post)})"
     else:
         violation=f"(or (distinct {le} {tree.OK}) (and (= {le} {tree.OK}) (not {expr_constraint(lv,result,post)})))"
     lines += [f"(assert {violation})","(check-sat)"]
@@ -249,6 +284,10 @@ def inspect(mode,before,after,raw_spec,*,compiler=None,compiler_sha256=None,func
                 smt,types,result,left,right,cs,post,witness,canonical=query(ir_a,ir_b,function,raw_spec,mode,timeout)
             except (sentinel.Unknown,ValueError,TypeError,UnicodeError,RecursionError) as err:
                 report.update(status="UNSUPPORTED",reason="contract or IR outside profile: "+str(err)[:180]);return report
+            if isinstance(post,dict):
+                report["scope"]=report["scope"].replace("return without arithmetic trap and satisfy explicit return constraint",
+                    "satisfy explicit returned value/argument relation without trap, or exact first arithmetic trap category")
+                report["outcome_contract"]=post["outcome"]
             if isinstance(left,dict) or isinstance(right,dict):
                 report["scope"]+=" Bounded acyclic pure calls (up to 8 non-main functions, 8 call frames, 1024 syntactically expanded operations); first argument trap before callee, selected branch only."
                 report["call_expansion"]={"before":left["expanded"] if isinstance(left,dict) else None,
@@ -289,7 +328,7 @@ def inspect(mode,before,after,raw_spec,*,compiler=None,compiler_sha256=None,func
                 require(tree.vm_outcome(blob,ir_b,function,args,result)==b,"counterexample second original VM mismatch")
                 violation={"before":serial_outcome(a),"after":serial_outcome(b)}
             else:
-                require(a[0]=="trapped" or (a[0]=="returned" and not satisfying(a[1],result,post)),"solver model does not violate postcondition")
+                require(not outcome_satisfying(a,result,post,args),"solver model does not violate postcondition")
                 violation={"before":serial_outcome(a),"postcondition_satisfied":False}
             report.update(status="FAILED",kind="counterexample-replayed-on-pinned-original-VM",
                           args=serial_values(args),violation=violation,vm_sha256=compiler_sha256)

@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase66 native installers and project Morph verification preview
+name: DUR Studio Genesis phase67 native installers and local dependency audit preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase66]
+    branches: [dev/dur-3.0-genesis-phase67]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase66'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase67'
     strategy:
       fail-fast: false
       matrix:

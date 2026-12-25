@@ -395,6 +395,19 @@ handle('verifyProjectPinned',async (...args)=>{
 });
 const registry=require('./registry_core.cjs');
 const {convertProject,verifyProjectMorph}=require('./project_morph_core.cjs');
+const {dependencyAction,parseRows}=require('./dependency_core.cjs');
+let smokeDependencyRegistries=null;
+handle('projectDependencies',async(...args)=>{
+  if(args.length!==5||args[0]!=='typed'||!['plan','audit'].includes(args[1])||!validProjectPin(args[2],args[3])||typeof args[4]!=='string'||args[4].length>4096)throw Error('Недопустимая проверка зависимостей.');
+  const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Проверка не подтверждена.'});
+  const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
+  try{if(args[1]==='plan')parseRows(args[4]);else if(!/^[a-f0-9]{64}$/.test(args[4]))return fail();}catch{return fail();}
+  invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
+  const current=async()=>!dirty&&version===dirtyVersion&&epoch===inventoryEpoch&&await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  try{if(!await current())return fail();const picked=smokeDependencyRegistries!==null?(smokeDependencyRegistries.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title:'Локальный реестр закреплённых пакетов',properties:['openDirectory']});
+    if(picked.canceled)return fail('cancelled');if(picked.filePaths?.length!==1||!await current())return fail();const reg=await registry.identity(await fs.realpath(picked.filePaths[0]),'root');return await dependencyAction(genesisBin,selected.root,reg,args[1],args[2],args[3],args[4],current);
+  }catch{return fail();}finally{testBusy=false;}
+});
 let smokeMorphParents=null,smokeMorphVerifySelections=null;
 handle('verifyMorphProject',async(...args)=>{
   if(args.length!==3||args[0]!=='typed'||!['c','rust'].includes(args[1])||!validProjectPin(args[2],'1'))throw Error('Недопустимая проверка проекта.');
@@ -1676,6 +1689,33 @@ async function smokeProjectMorph(){
     console.log('Project Morph: pinned C11/Rust multi-source exports, source and output digests, wrong pin denied, no execution');
   }finally{smokeSelections=null;smokeMorphParents=null;smokeMorphVerifySelections=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeDependencies(){
+  const temp=await pickerFixtureDir('dur-deps-smoke-'),src=path.join(temp,'app'),pkg=path.join(temp,'pkg'),reg=path.join(temp,'registry');
+  try{await fs.mkdir(reg);const {execFileSync}=require('node:child_process'),cli=(...args)=>execFileSync(genesisBin,args,{timeout:10000,windowsHide:true,encoding:'utf8'}),hash=b=>createHash('sha256').update(b).digest('hex');
+    async function create(folder,name){await fs.mkdir(folder);await fs.writeFile(path.join(folder,'dur.project'),'DURPROJECT 2\nname '+name+'\nversion 1.0.0\nprofile typed\nentry main.dur\n');await fs.writeFile(path.join(folder,'main.dur'),'int main(){return 42;}\n');cli('typed','project','lock',folder);return hash(await fs.readFile(path.join(folder,'dur.lock')));}
+    const pin=await create(src,'app'),pkgLock=await create(pkg,'pkg');cli('typed','project','build',pkg);cli('typed','project','pack',pkg,'--lock-sha256',pkgLock,'--budget','100');const raw=await fs.readFile(path.join(pkg,'project.durpkg')),pkgPin=hash(raw),row='pkg 1.0.0 '+pkgPin;await fs.writeFile(path.join(reg,pkgPin+'.durpkg'),raw);
+    // Existing independently pinned audit fixture; GUI plan itself never writes it.
+    const deps='DURDEPS 1\nproject-lock '+pin+'\npackage '+row+'\n',depsPin=hash(deps);await fs.writeFile(path.join(src,'dur.deps'),deps);
+    const original=await Promise.all((await fs.readdir(src)).map(async file=>[file,await fs.readFile(path.join(src,file))]));
+    smokeSelections=[{canceled:false,filePaths:[src]}];smokeDependencyRegistries=[{canceled:false,filePaths:[reg]},{canceled:false,filePaths:[reg]},{canceled:false,filePaths:[reg]},{canceled:true,filePaths:[]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
+      const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),plan=by('dpmDepsPlan'),audit=by('dpmDepsAudit'),controls=by('dpmDepsControls'),pin=by('dpmPin'),budget=by('dpmBudget'),rows=by('dpmDepsRows'),depsPin=by('dpmDepsPin'),status=by('dpmStatus'),results=by('dpmResults');
+      const change=(e,v,event='input')=>{e.value=v;e.dispatchEvent(new Event(event,{bubbles:true}));};
+      const wait=async(f,l)=>{for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+status.textContent);};
+      toggle.click();change(profile,'legacy','change');if(!controls.hidden||!plan.disabled||!audit.disabled)throw Error('Legacy dependencies enabled');
+      change(profile,'typed','change');pick.click();await wait(()=>!pick.disabled&&by('dpmSelected').textContent==='app','deps project');controls.open=true;
+      if(!plan.disabled||!audit.disabled||results.textContent)throw Error('Dependency action ran automatically');change(pin,${JSON.stringify(pin)});change(budget,'100');change(rows,${JSON.stringify(row)});plan.click();await wait(()=>!plan.disabled&&status.className==='ok','deps plan');
+      if(!results.textContent.includes('DURDEPS 1')||!results.textContent.includes('pkg 1.0.0')||depsPin.value!=='')throw Error('Plan preview missing or auto-pin');
+      change(depsPin,${JSON.stringify(depsPin)});audit.click();await wait(()=>!audit.disabled&&status.className==='ok'&&status.textContent.includes('Список проверен'),'deps audit');
+      if(!results.textContent.includes('IR8:')||!results.textContent.includes('Без связывания')||!results.textContent.includes(${JSON.stringify(pkgPin)}))throw Error('Audit receipt missing');
+      change(depsPin,'0'.repeat(64));audit.click();await wait(()=>!audit.disabled&&status.className==='error','deps wrong pin');if(results.textContent)throw Error('Stale dependency receipt');
+      change(depsPin,${JSON.stringify(depsPin)});audit.click();await wait(()=>!audit.disabled&&status.textContent.includes('отменена'),'deps cancel');toggle.click();
+    })()`);
+    if(smokeSelections.length||smokeDependencyRegistries.length)throw Error('Dependency chooser sequence incomplete');for(const [file,bytes] of original)if(!(await fs.readFile(path.join(src,file))).equals(bytes))throw Error('Dependency actions modified files');if(!(await fs.readFile(path.join(reg,pkgPin+'.durpkg'))).equals(raw))throw Error('Dependency actions modified package');
+    console.log('DPM dependencies: real local plan and audit, no auto-pin, wrong pin denied and cancel, no writes/linking/execution');
+  }finally{smokeSelections=null;smokeDependencyRegistries=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeProjectFormat(){
   const temp=await pickerFixtureDir('dur-format-smoke-'),original=[];
   const clean=path.join(temp,'fmt-clean'),needed=path.join(temp,'fmt-needed');
@@ -2173,9 +2213,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-project-morph-verify' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-dependency-plan-audit' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

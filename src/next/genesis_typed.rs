@@ -627,7 +627,8 @@ fn terminal_span(stmt: &Stmt, depth: usize) -> Result<(u32, u32), String> {
 }
 
 pub fn lower(source: &str) -> Result<Module, String> {
-    let mut ast = super::parse::parse(source)?;
+    let mut ast = super::parse::parse_genesis(source)?;
+    super::genesis_typed_match::flatten(&mut ast)?;
     if !ast.static_methods.is_empty() {
         super::genesis_typed_trait::lower(&mut ast)?;
     }

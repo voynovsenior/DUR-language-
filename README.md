@@ -206,3 +206,5 @@ Genesis Phase64 preview: actual bounded independent pure VM jobs on up to eight 
 Phase65 checkpoint: [locked multi-source C/Rust project Morph, task DAG, cache and module contracts](docs/GENESIS-PHASE65-EVIDENCE.md). [Full brief status in Russian](docs/GENESIS-REQUIREMENTS-STATUS-RU.md).
 
 Phase66: [structured async source, exact Morph project verification, pinned local dependency audit and Sentinel receipt recheck](docs/GENESIS-PHASE66-EVIDENCE.md).
+
+Phase67: [native project Trinity, scalar match, dependency planning and Sentinel outcome contracts](docs/GENESIS-PHASE67-EVIDENCE.md).

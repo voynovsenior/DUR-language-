@@ -24,6 +24,8 @@ SCOPES={
     "shield":"Pinned compiler static pure-scalar resource/effect envelope; not OS isolation or L2 proof.",
 }
 PROFILES={
+    "x86-i64-checked-composition":"sentinel_typed_checked_composition_elf",
+    "arm64-i64-checked-composition":"sentinel_typed_checked_composition_macho",
     "x86-i64-bitwise-tri":"sentinel_typed_bitwise_tri_elf",
     "arm64-i64-bitwise-tri":"sentinel_typed_bitwise_tri_macho",
     "x86-i64-bitwise-composition":"sentinel_typed_bitwise_composition_elf",

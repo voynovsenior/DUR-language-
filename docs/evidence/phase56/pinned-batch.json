@@ -1,0 +1,30 @@
+{
+  "actual_separate_native_rows": 1164,
+  "authority_checks": 3,
+  "cases": 876,
+  "compiler_sha256": "987c487356a313e0f884d00f840f1d57fe730ce6544c316092413d893a50888f",
+  "counts": {
+    "ERR 100": 4,
+    "ERR 101": 4,
+    "ERR 102": 6,
+    "ERR 103": 49,
+    "ERR 104": 4,
+    "ERR 105": 5,
+    "ERR 11": 24,
+    "i64": 195,
+    "int8": 195,
+    "relu_i64": 195,
+    "relu_int8": 195
+  },
+  "native_sha256": "114f153f1a280613e6a0f16f63e80400e0f9c15794f127987e30177ea409b18a",
+  "output_scalars": 47968,
+  "passed": true,
+  "prior_single_native_sha256": "c6a695ad087d3a123f92f2aea65c284e2af619f6b1c5b036e861aea17c3dc477",
+  "profile": "native-dur-next-durq1-batch",
+  "source_sha256": {
+    "quantized_batch.dur": "059bc7883af8cd008823a242b6ead021e8878051839292a16f97751f4ce48e81",
+    "quantized_batch_demo.dur": "fff513575fb4e48cd2241a0a86170d11a6d8a188c44b9e5ba9ee920e3eaafef9",
+    "quantized_model.dur": "fe48c3f01880d84d7731bd0fb705e1f33e6cc904333393f1a816a2ddc9cdd01e",
+    "quantized_two_layer.dur": "ce7ec7c645ddc85c7ca406b9eaa1fa1e0a4439aeb3a756f56fe5eaf8a721e3da"
+  }
+}

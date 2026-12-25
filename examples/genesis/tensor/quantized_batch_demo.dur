@@ -1,0 +1,27 @@
+module quantized_batch_demo scoped;
+import quantized_batch;
+pure Result<string,int> calculate(Bytes model,Bytes request) {
+    int length=bytes_len(request);
+    if(length<38 || length>1062) { return Result<string,int>::Err(104); }
+    if(!bytes_eq(bytes_slice(request,0,5),bytes_from_hex("4455524932"))) { return Result<string,int>::Err(104); }
+    int count=bytes_get(request,37);
+    Bytes out=quantized_batch.infer_batch(model,bytes_slice(request,5,37),count,bytes_slice(request,38,length))?;
+    return Result<string,int>::Ok(text_concat("BATCH ",bytes_to_hex(out)));
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult m=storage_read_with(cap,"model.durq");
+            if(!bytes_result_ok(m)) { return -2; }
+            BytesResult r=storage_read_with(cap,"request.durb");
+            if(!bytes_result_ok(r)) { return -3; }
+            Bytes model=bytes_result_or(m,bytes_from_hex(""));
+            Bytes request=bytes_result_or(r,bytes_from_hex(""));
+            match(calculate(model,request)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

@@ -1,0 +1,27 @@
+{
+  "candidate_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+  "dur_sha256": "ce7d29e8a3fd2b9af5513ff2a9eb79c3df362d8dd2caaaefc20f2ca2b4ed0c44",
+  "reference_sha256": "9bdbb6e96399c42e2848fc92439523d22d08aaafeacf37a6caded6606535931d",
+  "java_version": "openjdk 21.0.13.1 2026-11-17",
+  "java_modules_sha256": "04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac",
+  "counts": {
+    "capabilities_exact_except_new_export": 1,
+    "prior_wire_exact": 19,
+    "prior_exports_exact": 133,
+    "deterministic_same_export": 8,
+    "boundary_compile_fail": 20,
+    "null_rejected": 2,
+    "original_java_default": 761,
+    "original_java_Xint": 761,
+    "original_vm": 3044,
+    "no_write_import_refusal": 4,
+    "no_clobber": 2,
+    "old_target_refused": 2,
+    "mutant_java_default": 761,
+    "expected_changes": 378,
+    "mutant_java_Xint": 761,
+    "mutant_vm": 3044
+  },
+  "proof": false,
+  "unexpected": 0
+}

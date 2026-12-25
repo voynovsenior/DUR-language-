@@ -12,6 +12,7 @@ enum Target {
     Javascript,
     Cpp,
     Typescript,
+    Java,
 }
 impl Target {
     fn ty(self, t: ScalarType) -> &'static str {
@@ -23,7 +24,8 @@ impl Target {
             (Self::Go, ScalarType::Int) => "int64",
             (Self::Python, ScalarType::Int) => "int",
             (Self::Javascript | Self::Typescript, ScalarType::Int) => "bigint",
-            (Self::Typescript, ScalarType::Bool) => "boolean",
+            (Self::Typescript | Self::Java, ScalarType::Bool) => "boolean",
+            (Self::Java, ScalarType::Int) => "long",
             (_, ScalarType::Bool) => "bool",
         }
     }
@@ -37,6 +39,8 @@ impl Target {
             Self::Go => format!("int64({n})"),
             Self::Python => n.to_string(),
             Self::Javascript | Self::Typescript => format!("{n}n"),
+            Self::Java if n == i64::MIN => "Long.MIN_VALUE".into(),
+            Self::Java => format!("{n}L"),
             Self::Cpp if n == i64::MIN => "std::int64_t{INT64_MIN}".into(),
             Self::Cpp if n < 0 => format!("std::int64_t{{-INT64_C({})}}", -n),
             Self::Cpp => format!("std::int64_t{{INT64_C({n})}}"),
@@ -58,18 +62,26 @@ impl Target {
             Self::Go => format!("var {name} {} = {expr}; _ = {name}", self.ty(ty)),
             Self::Javascript => format!("const {name} = {expr};"),
             Self::Typescript => format!("const {name}: {} = {expr};", self.ty(ty)),
+            Self::Java => format!("final {} {name} = {expr};", self.ty(ty)),
             Self::Cpp => format!("[[maybe_unused]] const {} {name} = {expr};", self.ty(ty)),
         }
     }
     fn signature(self, f: &super::genesis_typed::Function) -> String {
-        let name = ident("dur_fn_", &f.name);
+        let name = ident(
+            if self == Self::Java {
+                "dur_impl_"
+            } else {
+                "dur_fn_"
+            },
+            &f.name,
+        );
         let args = f
             .params
             .iter()
             .map(|(p, t)| {
                 let p = ident("dur_arg_", p);
                 match self {
-                    Self::C | Self::Cpp => format!("{} {p}", self.ty(*t)),
+                    Self::C | Self::Cpp | Self::Java => format!("{} {p}", self.ty(*t)),
                     Self::Go => format!("{p} {}", self.ty(*t)),
                     Self::Javascript => p,
                     _ => format!("{p}: {}", self.ty(*t)),
@@ -88,6 +100,7 @@ impl Target {
             Self::Go => format!("func {name}({args}) {ret}"),
             Self::Javascript => format!("export function {name}({args})"),
             Self::Typescript => format!("export function {name}({args}): {ret}"),
+            Self::Java => format!("private static {ret} {name}({args})"),
             Self::Cpp => format!("inline {ret} {name}({args})"),
         }
     }
@@ -444,6 +457,91 @@ fn cpp_strict_overloads(f: &super::genesis_typed::Function) -> String {
     format!("template<class... Args, std::enable_if_t<std::is_same_v<std::tuple<std::decay_t<Args>...>, std::tuple<{params}>>, int> = 0> inline {ret} {name}(Args&&... args) {{ return detail::{name}(static_cast<Args&&>(args)...); }}\ntemplate<class... Args, std::enable_if_t<!std::is_same_v<std::tuple<std::decay_t<Args>...>, std::tuple<{params}>>, int> = 0> {ret} {name}(Args&&...) = delete;")
 }
 
+// Java primitive implementation keeps i64 and Bool exact. Public boxed
+// Long/Boolean wrappers permit exact primitive boxing but no widening int
+// to long or coercion from Number, and reject null at their boundary.
+const JAVA_HELPERS: &str = r#"// DUR Genesis typed Java export: checked long i64 and boolean.
+public final class DurProgram {
+    private DurProgram() {}
+    public enum TrapKind { overflow, division_by_zero, invalid_shift }
+    public static final class DurTrap extends ArithmeticException {
+        private static final long serialVersionUID = 1L;
+        public final TrapKind kind;
+        public DurTrap(TrapKind kind) {
+            super("DUR: arithmetic trap");
+            this.kind = kind;
+        }
+    }
+    private static DurTrap durOverflow() { return new DurTrap(TrapKind.overflow); }
+    private static long dur_add(long a,long b) {
+        try { return Math.addExact(a,b); }
+        catch (ArithmeticException e) { throw durOverflow(); }
+    }
+    private static long dur_sub(long a,long b) {
+        try { return Math.subtractExact(a,b); }
+        catch (ArithmeticException e) { throw durOverflow(); }
+    }
+    private static long dur_mul(long a,long b) {
+        try { return Math.multiplyExact(a,b); }
+        catch (ArithmeticException e) { throw durOverflow(); }
+    }
+    private static long dur_neg(long a) {
+        try { return Math.negateExact(a); }
+        catch (ArithmeticException e) { throw durOverflow(); }
+    }
+    private static void dur_divcheck(long a,long b) {
+        if (b==0L) throw new DurTrap(TrapKind.division_by_zero);
+        if (a==Long.MIN_VALUE && b==-1L) throw durOverflow();
+    }
+    private static long dur_div(long a,long b) { dur_divcheck(a,b); return a/b; }
+    private static long dur_rem(long a,long b) { dur_divcheck(a,b); return a%b; }
+    private static int dur_shiftcount(long b) {
+        if (b<0L || b>63L) throw new DurTrap(TrapKind.invalid_shift);
+        return (int)b;
+    }
+    private static long dur_shl(long a,long b) {
+        final int n=dur_shiftcount(b);
+        final long shifted=a<<n;
+        if ((shifted>>n)!=a) throw durOverflow();
+        return shifted;
+    }
+    private static long dur_shr(long a,long b) { return a>>dur_shiftcount(b); }
+"#;
+const JAVA_ENTRY: &str = r#"
+    public static void main(String[] args) {
+        try {
+            System.out.println(dur_fn_main());
+        } catch (DurTrap trap) {
+            System.err.println("DUR: arithmetic trap");
+            System.exit(1);
+        }
+    }
+}
+"#;
+fn java_wrapper(f: &super::genesis_typed::Function) -> String {
+    let name = ident("dur_fn_", &f.name);
+    let imp = ident("dur_impl_", &f.name);
+    let ret = Target::Java.ty(f.ret);
+    let mut args = Vec::new();
+    let mut checked = Vec::new();
+    for (p, ty) in &f.params {
+        let p = ident("dur_arg_", p);
+        let (boxed, accessor) = match ty {
+            ScalarType::Int => ("Long", "longValue"),
+            ScalarType::Bool => ("Boolean", "booleanValue"),
+        };
+        args.push(format!("{boxed} {p}"));
+        checked.push(format!(
+            "java.util.Objects.requireNonNull({p}, \"DUR: null scalar argument\").{accessor}()"
+        ));
+    }
+    format!(
+        "    public static {ret} {name}({}) {{ return {imp}({}); }}",
+        args.join(", "),
+        checked.join(", ")
+    )
+}
+
 pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     module.validate()?;
     let t = match target {
@@ -454,6 +552,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         "javascript" | "js" => Target::Javascript,
         "cpp" | "c++" => Target::Cpp,
         "typescript" | "ts" => Target::Typescript,
+        "java" => Target::Java,
         _ => return Err(format!("Typed Morph: unsupported target {target:?}")),
     };
     let mut out = match t {
@@ -464,6 +563,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Javascript => JS_HELPERS.to_owned(),
         Target::Cpp => CPP_HELPERS.to_owned(),
         Target::Typescript => TS_HELPERS.to_owned(),
+        Target::Java => JAVA_HELPERS.to_owned(),
     };
     if t == Target::Cpp {
         out.push_str("namespace detail {\n");
@@ -477,7 +577,8 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         let signature = t.signature(f);
         writeln!(
             out,
-            "\n{signature}{}",
+            "\n{}{signature}{}",
+            if t == Target::Java { "    " } else { "" },
             if t == Target::Python { ":" } else { " {" }
         )
         .unwrap();
@@ -515,8 +616,10 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             }
         }
         for (i, op) in f.ops.iter().enumerate() {
-            layout.advance(i, |depth, is_else| boundary(t, &mut out, depth, is_else));
-            let indent = "    ".repeat(1 + layout.depth());
+            layout.advance(i, |depth, is_else| {
+                boundary(t, &mut out, depth + usize::from(t == Target::Java), is_else)
+            });
+            let indent = "    ".repeat(1 + layout.depth() + usize::from(t == Target::Java));
             let bad = || format!("Typed Morph: {} op {i}: invalid operand stack", f.name);
             let mut materialize = true;
             let (expr, ty) = match op {
@@ -564,7 +667,17 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         .collect::<Vec<_>>()
                         .join(", ");
                     (
-                        format!("{}({args})", ident("dur_fn_", &callee.name)),
+                        format!(
+                            "{}({args})",
+                            ident(
+                                if t == Target::Java {
+                                    "dur_impl_"
+                                } else {
+                                    "dur_fn_"
+                                },
+                                &callee.name
+                            )
+                        ),
                         callee.ret,
                     )
                 }
@@ -574,8 +687,11 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                         out,
                         "{indent}{}",
                         match t {
-                            Target::C | Target::Javascript | Target::Cpp | Target::Typescript =>
-                                format!("if ({v}) {{"),
+                            Target::C
+                            | Target::Javascript
+                            | Target::Cpp
+                            | Target::Typescript
+                            | Target::Java => format!("if ({v}) {{"),
                             Target::Python => format!("if {v}:"),
                             _ => format!("if {v} {{"),
                         }
@@ -596,6 +712,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                                 | Target::Javascript
                                 | Target::Cpp
                                 | Target::Typescript
+                                | Target::Java
                         ) {
                             ";"
                         } else {
@@ -620,7 +737,10 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                             Target::Cpp => format!("dur_from_bits(~static_cast<U64>({v}))"),
                             Target::Rust => format!("!({v})"),
                             Target::Go => format!("^({v})"),
-                            Target::Python | Target::Javascript | Target::Typescript => {
+                            Target::Python
+                            | Target::Javascript
+                            | Target::Typescript
+                            | Target::Java => {
                                 format!("~({v})")
                             }
                         },
@@ -699,16 +819,21 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             }
         }
         layout.advance(f.ops.len(), |depth, is_else| {
-            boundary(t, &mut out, depth, is_else)
+            boundary(t, &mut out, depth + usize::from(t == Target::Java), is_else)
         });
         if t != Target::Python {
-            out.push_str("}\n");
+            out.push_str(if t == Target::Java { "    }\n" } else { "}\n" });
         }
     }
     if t == Target::Cpp {
         out.push_str("} // namespace detail\n");
         for f in &module.functions {
             writeln!(out, "{}", cpp_strict_overloads(f)).unwrap();
+        }
+    }
+    if t == Target::Java {
+        for f in &module.functions {
+            writeln!(out, "{}", java_wrapper(f)).unwrap();
         }
     }
     out.push_str(match t {
@@ -719,6 +844,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Javascript=>JS_ENTRY,
         Target::Cpp=>CPP_ENTRY,
         Target::Typescript=>"",
+        Target::Java=>JAVA_ENTRY,
     });
     Ok(out)
 }
@@ -736,7 +862,7 @@ fn arith(t: Target, name: &str, a: &str, b: Option<&str>) -> String {
     let args = b.map_or_else(|| a.to_owned(), |b| format!("{a}, {b}"));
     match t {
         Target::C => format!("dur_take(dur_{name}({args}))"),
-        Target::Cpp => format!("dur_{name}({args})"),
+        Target::Cpp | Target::Java => format!("dur_{name}({args})"),
         Target::Go => {
             let mut chars = name.chars();
             let cap = chars.next().unwrap().to_ascii_uppercase();

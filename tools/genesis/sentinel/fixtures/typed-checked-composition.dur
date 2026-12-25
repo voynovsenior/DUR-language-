@@ -1,0 +1,5 @@
+int addadd(int a,int b,int c){return (a+b)+c;}
+int addsub(int a,int b,int c){return (a+b)-c;}
+int subadd(int a,int b,int c){return (a-b)+c;}
+int subsub(int a,int b,int c){return (a-b)-c;}
+int main(){return 0;}

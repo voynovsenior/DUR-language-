@@ -1,0 +1,274 @@
+{
+  "compiler_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+  "host": "Linux x86_64",
+  "iterations_per_run": 2000000,
+  "kernel": "6.18.64",
+  "kernels": {
+    "majority": {
+      "expected_checksum": "13677580336504620480",
+      "results": {
+        "C++17": {
+          "compile": {
+            "max_direct_child_rss_bytes": 15204352,
+            "median_wall_ms": 29.374,
+            "observed_wall_ms": [
+              24.464,
+              23.255,
+              130.561,
+              34.442,
+              29.374
+            ]
+          },
+          "executable_bytes": 16216,
+          "link": {
+            "max_direct_child_rss_bytes": 7331840,
+            "median_wall_ms": 31.593,
+            "observed_wall_ms": [
+              18.888,
+              46.006,
+              61.082,
+              22.751,
+              31.593
+            ]
+          },
+          "median_ns_per_call": 4.53,
+          "object_bytes": 1104,
+          "runtime_ns": [
+            9037019,
+            9351422,
+            8808104,
+            9060975,
+            9651696
+          ],
+          "runtime_rss_bytes": [
+            524288,
+            524288,
+            524288,
+            524288,
+            524288
+          ]
+        },
+        "DUR IR8 + LLVM": {
+          "compile": {
+            "max_direct_child_rss_bytes": 35311616,
+            "median_wall_ms": 61.315,
+            "observed_wall_ms": [
+              77.765,
+              61.315,
+              67.483,
+              55.364,
+              57.534
+            ]
+          },
+          "executable_bytes": 16248,
+          "link": {
+            "max_direct_child_rss_bytes": 7331840,
+            "median_wall_ms": 18.866,
+            "observed_wall_ms": [
+              24.823,
+              18.646,
+              18.851,
+              20.647,
+              18.866
+            ]
+          },
+          "median_ns_per_call": 4.882,
+          "object_bytes": 608,
+          "runtime_ns": [
+            13077775,
+            11187779,
+            9007755,
+            8738679,
+            9763062
+          ],
+          "runtime_rss_bytes": [
+            524288,
+            524288,
+            524288,
+            524288,
+            524288
+          ]
+        },
+        "Rust": {
+          "compile": {
+            "max_direct_child_rss_bytes": 82296832,
+            "median_wall_ms": 23.142,
+            "observed_wall_ms": [
+              39.287,
+              20.662,
+              24.267,
+              23.142,
+              21.797
+            ]
+          },
+          "executable_bytes": 16280,
+          "link": {
+            "max_direct_child_rss_bytes": 7372800,
+            "median_wall_ms": 20.849,
+            "observed_wall_ms": [
+              20.849,
+              19.04,
+              18.604,
+              24.262,
+              21.455
+            ]
+          },
+          "median_ns_per_call": 4.903,
+          "object_bytes": 992,
+          "runtime_ns": [
+            9771796,
+            12635333,
+            8686312,
+            9806743,
+            11643253
+          ],
+          "runtime_rss_bytes": [
+            524288,
+            524288,
+            524288,
+            524288,
+            524288
+          ]
+        }
+      }
+    },
+    "mask": {
+      "expected_checksum": "6985131695283485824",
+      "results": {
+        "C++17": {
+          "compile": {
+            "max_direct_child_rss_bytes": 15073280,
+            "median_wall_ms": 24.429,
+            "observed_wall_ms": [
+              30.746,
+              26.034,
+              21.716,
+              24.359,
+              24.429
+            ]
+          },
+          "executable_bytes": 16216,
+          "link": {
+            "max_direct_child_rss_bytes": 7331840,
+            "median_wall_ms": 17.879,
+            "observed_wall_ms": [
+              18.048,
+              17.133,
+              17.879,
+              17.606,
+              20.812
+            ]
+          },
+          "median_ns_per_call": 5.155,
+          "object_bytes": 1096,
+          "runtime_ns": [
+            9045491,
+            9133694,
+            11479066,
+            10334012,
+            10310197
+          ],
+          "runtime_rss_bytes": [
+            524288,
+            524288,
+            524288,
+            524288,
+            524288
+          ]
+        },
+        "DUR IR8 + LLVM": {
+          "compile": {
+            "max_direct_child_rss_bytes": 35307520,
+            "median_wall_ms": 53.137,
+            "observed_wall_ms": [
+              55.906,
+              55.204,
+              51.983,
+              53.137,
+              52.617
+            ]
+          },
+          "executable_bytes": 16248,
+          "link": {
+            "max_direct_child_rss_bytes": 7331840,
+            "median_wall_ms": 20.757,
+            "observed_wall_ms": [
+              21.693,
+              16.811,
+              20.757,
+              19.042,
+              24.303
+            ]
+          },
+          "median_ns_per_call": 5.101,
+          "object_bytes": 592,
+          "runtime_ns": [
+            9038862,
+            10201333,
+            10947296,
+            9744614,
+            10673203
+          ],
+          "runtime_rss_bytes": [
+            524288,
+            524288,
+            524288,
+            524288,
+            524288
+          ]
+        },
+        "Rust": {
+          "compile": {
+            "max_direct_child_rss_bytes": 82857984,
+            "median_wall_ms": 22.537,
+            "observed_wall_ms": [
+              23.372,
+              20.573,
+              22.537,
+              27.43,
+              21.531
+            ]
+          },
+          "executable_bytes": 16280,
+          "link": {
+            "max_direct_child_rss_bytes": 7335936,
+            "median_wall_ms": 18.736,
+            "observed_wall_ms": [
+              18.099,
+              18.736,
+              18.753,
+              19.356,
+              18.28
+            ]
+          },
+          "median_ns_per_call": 4.958,
+          "object_bytes": 984,
+          "runtime_ns": [
+            12716370,
+            9916234,
+            11038634,
+            9628269,
+            8969137
+          ],
+          "runtime_rss_bytes": [
+            524288,
+            524288,
+            524288,
+            524288,
+            524288
+          ]
+        }
+      }
+    }
+  },
+  "memory_metric": "wait4 ru_maxrss reported by host kernel; max command rather than total pipeline RSS",
+  "repeats": 5,
+  "scope": "two total IR8 i64 bitwise kernels; same separate C ABI driver; optimized -O2, no LTO; limited shared-host measurement",
+  "tools": {
+    "cc": "cc (Debian 14.2.0-19) 14.2.0",
+    "cpp": "c++ (Debian 14.2.0-19) 14.2.0",
+    "llvm_llc": "Debian LLVM version 19.1.7",
+    "llvm_opt": "Debian LLVM version 19.1.7",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  }
+}

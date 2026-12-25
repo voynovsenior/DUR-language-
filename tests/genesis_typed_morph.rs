@@ -61,6 +61,8 @@ fn typed_exports_and_refusal() {
         let ts = emit(&module, "typescript").unwrap();
         assert_eq!(ts, emit(&module, "ts").unwrap());
         assert!(ts.contains("export function dur_fn_main(): bigint"));
+        let java = emit(&module, "java").unwrap();
+        assert!(java.contains("public static long dur_fn_main()"));
         assert!(emit(&module, "kotlin").is_err());
     }
     let module =

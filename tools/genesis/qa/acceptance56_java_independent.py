@@ -1,0 +1,149 @@
+"""Independent strict javac and actual JVM exporter qualification, not proof."""
+import argparse,collections,itertools,json,random,subprocess,tempfile
+from pathlib import Path
+import acceptance32 as a
+from acceptance34 import checked_invoke
+from acceptance46_registry import snap
+MIN=-(1<<63);MAX=(1<<63)-1
+SOURCE='''int blend(int a,int b){return (a^b)&-1;}
+int ordering(int a,int b){int x=a+1;return x+(1/b);}
+int remshift(int a,int b){int x=a%b;return x<<b;}
+bool guarded(bool flag,int a,int b){return flag && (a/b)>1;}
+bool guardor(bool flag,int a,int b){return flag || (a<<b)==0;}
+int choose(bool flag,int a,int b){if(flag){return -a;}else{return a-b;}}
+int right(int a,int b){return a>>b;}
+int mixed(int a,bool b){mut int x=a;for(int i in -3..2){x^=i;}if(b){x|=16;}else{x&=-8;}for(int j in 1..4){x^=j;}return x;}
+int main(){return blend(42,0);}
+'''
+class Trap(Exception):pass
+def chk(n):
+    if not MIN<=n<=MAX:raise Trap('overflow')
+    return n
+def quotient(x,y):
+    if y==0:raise Trap('division_by_zero')
+    if x==MIN and y==-1:raise Trap('overflow')
+    r=abs(x)//abs(y)
+    return r if (x<0)==(y<0) else -r
+def shift(x,y,left):
+    if not 0<=y<=63:raise Trap('invalid_shift')
+    return chk(x<<y) if left else x>>y
+def oracle(name,ar,mut):
+    try:
+        if name=='blend':x,y=ar;return (x|y if mut else x^y)&-1
+        if name=='ordering':x,y=ar;return chk(chk(x+1)+quotient(1,y))
+        if name=='remshift':x,y=ar;return shift(x-quotient(x,y)*y,y,True)
+        if name=='guarded':b,x,y=ar;return b and quotient(x,y)>1
+        if name=='guardor':b,x,y=ar;return b or shift(x,y,True)==0
+        if name=='choose':b,x,y=ar;return chk(-x) if b else chk(x-y)
+        if name=='right':x,y=ar;return shift(x,y,False)
+        if name=='mixed':
+            x,b=ar
+            for i in range(-3,2):x^=i
+            x=x|16 if b else x&-8
+            for j in range(1,4):x^=j
+            return x
+        if name=='main':return 42
+        assert False,name
+    except Trap as e:return str(e)
+HEADER=r"""import java.util.function.Supplier;
+public final class Driver {
+static void report(Supplier<Object> f) {
+ try {Object v=f.get(); if(v instanceof Boolean) System.out.println("b:"+v); else if(v instanceof Long) System.out.println("i:"+v); else throw new AssertionError();}
+ catch(DurProgram.DurTrap e){System.out.println("t:"+e.kind.name());}
+}
+"""
+def atom(v):
+    if type(v) is bool:return str(v).lower()
+    if v==MIN:return 'Long.MIN_VALUE'
+    return str(v)+'L'
+def driver(rows):
+    methods=[];calls=[]
+    for i in range(0,len(rows),80):
+        name='part'+str(i);calls.append(name+'();')
+        methods.append('static void '+name+'(){\n'+''.join('report(()->DurProgram.dur_fn_'+n+'('+','.join(map(atom,ar))+'));\n' for n,ar in rows[i:i+80])+'}\n')
+    return HEADER+'\n'.join(methods)+'public static void main(String[] args){'+''.join(calls)+'}}\n'
+def parse(s):
+    k,v=s.split(':',1)
+    if k=='i':return int(v)
+    if k=='b':assert v in ('true','false');return v=='true'
+    assert k=='t';return v
+BAD=[
+ 'DurProgram.dur_fn_blend(1,2L)','DurProgram.dur_fn_blend(true,2L)','DurProgram.dur_fn_blend(1.0,2L)',
+ 'DurProgram.dur_fn_blend((Number)1L,2L)','DurProgram.dur_fn_blend(1L)','DurProgram.dur_fn_blend(1L,2L,3L)',
+ 'DurProgram.dur_fn_blend("1",2L)','DurProgram.dur_fn_blend((Object)1L,2L)',
+ 'DurProgram.dur_fn_guarded(1L,1L,2L)','DurProgram.dur_fn_guarded(1,1L,2L)']
+def qualify(exe,other,ref,java,examples,host_java21=False):
+    counts=collections.Counter();rng=random.Random(53441)
+    jroot=java.parent.parent
+    pins={java:'4b384afb65f3d79edb5b8d0a089e7d50073c954e7a0b2775fc4c47ca50355d70',jroot/'lib/modules':'04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac',jroot/'lib/server/libjvm.so':'62f54c53f8befe1cb98609dbca52fd70088f86656ccbcbb8d76328af1b7e6eea',jroot/'release':'7c62f38a96da5ad023e5884844cf1b64b05d01b346065ae234d3b330995a7a11'}
+    observed={str(f.relative_to(jroot)):a.sha(f.read_bytes()) for f in pins}
+    if not host_java21:assert all(observed[str(f.relative_to(jroot))]==h for f,h in pins.items())
+    else:
+        version=subprocess.check_output([java,'--version']).decode().splitlines()[0]
+        javac_version=subprocess.check_output([java,'-m','jdk.compiler/com.sun.tools.javac.Main','-version']).decode().strip()
+        assert __import__('re').search(r'\b21(?:\.|\b)',version) and __import__('re').fullmatch(r'javac 21(?:[.][0-9]+)*(?:[-+][^ ]+)?',javac_version),(version,javac_version)
+    javac=[java,'-m','jdk.compiler/com.sun.tools.javac.Main','-Xlint:all','-Werror']
+
+    edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
+    pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
+    # Independently sample all cross-profile cases; edge stress focuses trap ordering.
+    rows=[(name,p) for p in pairs[::2] for name in ('blend','ordering','remshift','right')]
+    rows += [(name,(flag,*p)) for p in pairs[::3] for flag in (False,True) for name in ('guarded','guardor','choose')]
+    rows += [('mixed',(x,f)) for x,f in itertools.product(edge,(False,True))]+[('main',())]
+    with tempfile.TemporaryDirectory() as d:
+        wd=Path(d)
+        def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
+        previous=typed(ref,'capabilities')
+        assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp","typescript"]',b'"export":["c","rust","python","go","javascript","cpp","typescript","java"]')
+        assert typed(other,'capabilities')==typed(exe,'capabilities')
+        assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
+        counts['capabilities_exact_except_new_export']+=1
+        for p in sorted(examples.glob('typed*.dur')):
+            old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
+            if old.returncode:continue
+            assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
+            for lang in ('c','rust','go','python','javascript','cpp','typescript'):
+                assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
+                counts['prior_exports_exact']+=1
+        for mut in (False,True):
+            root=wd/str(mut);root.mkdir();src=root/'source.dur';src.write_text(SOURCE.replace('return (a^b)&-1','return (a|b)&-1') if mut else SOURCE)
+            wire=root/'source.durir';wire.write_bytes(typed(exe,'ir',src));assert typed(ref,'ir',src)==wire.read_bytes()
+            js=root/'DurProgram.java';js.write_bytes(typed(exe,'convert',wire,'--to','java'))
+            for binary in (exe,other):
+                for f in (src,wire):
+                    for alias in ('java',):
+                        assert typed(binary,'convert',f,'--to',alias)==js.read_bytes();counts['deterministic_same_export']+=1
+            recovered=root/'recovered.dur';recovered.write_bytes(typed(exe,'recover',wire));assert a.structural(typed(exe,'ir',recovered))==a.structural(wire.read_bytes())
+            checked_invoke([*javac,js],root)
+            assert checked_invoke([java,'-cp',root,'DurProgram'],root)==b'42\n'
+            for bad in BAD:
+                f=root/'Bad.java';f.write_text('public final class Bad {public static void main(String[] args){'+bad+';}}')
+                tried=subprocess.run([*javac,'-cp',root,f],capture_output=True,timeout=60)
+                assert tried.returncode!=0 and (b'incompatible types' in tried.stderr or b'cannot be applied' in tried.stderr),tried.stderr[:2000]
+                assert not (root/'Bad.class').exists();counts['boundary_compile_fail']+=1
+            nul=root/'NullControl.java';nul.write_text('public final class NullControl {public static void main(String[] a){try{DurProgram.dur_fn_blend(null,1L);throw new AssertionError();}catch(NullPointerException|IllegalArgumentException ex){System.out.println("rejected");}}}')
+            checked_invoke([*javac,'-cp',root,nul],root);assert checked_invoke([java,'-cp',root,'NullControl'],root)==b'rejected\n';counts['null_rejected']+=1
+            (root/'Driver.java').write_text(driver(rows));checked_invoke([*javac,'-cp',root,root/'Driver.java'],root)
+            wants=[oracle(name,ar,mut) for name,ar in rows];baseline=[oracle(name,ar,False) for name,ar in rows]
+            delta=sum(not a.same(x,y) for x,y in zip(wants,baseline));assert (delta>0)==mut
+            def check(label,actual):
+                assert len(actual)==len(wants) and all(a.same(x,y) for x,y in zip(actual,wants)),(label,[(x,y) for x,y in zip(actual,wants) if not a.same(x,y)][:10])
+                counts[('mutant_' if mut else 'original_')+label]+=len(wants)
+                if mut:counts['expected_changes']+=delta
+            for mode,flags in [('default',[]),('Xint',['-Xint'])]:
+                check('java_'+mode,[parse(v) for v in checked_invoke([java,*flags,'-cp',root,'Driver'],root).decode().splitlines()])
+            # exact source/wire/recovered VM and original reference VM as independent oracle check
+            for b,f in ((exe,src),(exe,wire),(exe,recovered),(ref,src)):
+                check('vm',[a.value(a.vm(b,f,a.Case(n,ar,w))) for (n,ar),w in zip(rows,wants)])
+            for language in ('java',):
+                for mode in ('import-source','import'):
+                    dest=root/'bad.dur';args=[mode,js,'--from',language,*(['--ir',wire] if mode=='import' else []),'--out',dest]
+                    before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
+            # Existing destination must not be overwritten; old export intentionally refuses.
+            before=snap(root);typed(exe,'convert',wire,'--to','java','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
+            typed(ref,'convert',wire,'--to','java','--out',root/'old.java',reject=True);assert not (root/'old.java').exists();counts['old_target_refused']+=1
+    return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'java_version':subprocess.check_output([java,'--version']).decode().splitlines()[0],'java_modules_sha256':observed['lib/modules'],'jdk_pin_mode':'host-java21-observed' if host_java21 else 'exact-local-debian','jdk_observed_sha256':observed,'counts':dict(counts),'proof':False,'unexpected':0}
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    for flag in ('dur','genesis','reference','report','java','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
+    p.add_argument('--host-java21',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.java.resolve(),u.examples_dir.resolve(),u.host_java21),indent=2)+'\n')

@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','java','typed:Java','typed:java --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -45,6 +45,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   const a=JSON.parse(js.stdout);assert.deepEqual([a[0],a[1],...a.slice(3)],['typed','convert','--to','javascript']);assert.equal(path.basename(a[2]),'buffer.dur');
   const cpp=await core.morphPreview(fixture,'typed:cpp',typedSource);const c=JSON.parse(cpp.stdout);assert.deepEqual([c[0],c[1],...c.slice(3)],['typed','convert','--to','cpp']);
   const ts=await core.morphPreview(fixture,'typed:typescript',typedSource);const tsArgs=JSON.parse(ts.stdout);assert.deepEqual([tsArgs[0],tsArgs[1],...tsArgs.slice(3)],['typed','convert','--to','typescript']);
+  const java=await core.morphPreview(fixture,'typed:java',typedSource);const javaArgs=JSON.parse(java.stdout);assert.deepEqual([javaArgs[0],javaArgs[1],...javaArgs.slice(3)],['typed','convert','--to','java']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -137,4 +138,35 @@ test('provisioned tsc5.9.3 strict TypeScript fixture and Node actual bigint/trap
   const runner=path.join(dir,'runner.mjs');
   await fs.writeFile(runner,"import {dur_fn_main} from './returned.mjs';import {dur_fn_main as trap,DurTrap} from './trapped.mjs';if(dur_fn_main()!==42n)throw Error('wrong bigint');try{trap();throw Error('missing trap')}catch(e){if(!(e instanceof DurTrap)||e.kind!=='overflow')throw e}console.log('42 and overflow');");
   assert.equal(execFileSync(process.execPath,[runner],{encoding:'utf8'}),'42 and overflow\n');
+});
+
+test('actual typed Java export exactly matches CLI, fixed public class and no Java import',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-java-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:java',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','java'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/public final class DurProgram/);assert.match(actual.stdout,/dur_fn_main\(\)/);assert.match(actual.stdout,/Boolean/);assert.match(actual.stdout,/DurTrap/);
+  const refused=await core.morphPreview(genesis,'typed:java','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  assert.throws(()=>core.importChoice('source','java'));assert.throws(()=>core.importChoice('metadata','java'));
+});
+test('native JVM javac module compiles Java fixtures with checked result and trap',{skip:!genesis||process.platform!=='linux'},async t=>{
+  const {spawnSync}=require('node:child_process'),java=process.env.DUR_JAVA_PATH||'java';
+  const compiler=['-m','jdk.compiler/com.sun.tools.javac.Main'];
+  const version=spawnSync(java,[...compiler,'--version'],{encoding:'utf8'});
+  if(version.status!==0&&!process.env.DUR_JAVA_PATH){t.skip('JDK compiler module unavailable');return;}
+  assert.equal(version.status,0,version.stderr);
+  if(process.env.DUR_JAVA_VERSION)assert.equal(version.stdout.trim(),'javac '+process.env.DUR_JAVA_VERSION);
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-java-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  for(const [name,source,exit,stdout,stderr] of [['returned','int add(int a){return a+1;} bool flip(bool b){return !b;} int main(){if(flip(false)){return add(41);}else{return 0;}}',0,'42\n',''],['trapped','int main(){return 9223372036854775807+1;}',1,'','DUR: arithmetic trap\n']]){
+    const folder=path.join(dir,name);await fs.mkdir(folder);const file=path.join(folder,'DurProgram.java');
+    const actual=await core.morphPreview(genesis,'typed:java',source);assert.equal(actual.ok,true,actual.stderr);await fs.writeFile(file,actual.stdout);
+    const compiled=spawnSync(java,[...compiler,'-Xlint:all','-Werror','-d',folder,file],{encoding:'utf8',timeout:30000});assert.equal(compiled.status,0,compiled.stderr);
+    const result=spawnSync(java,['-cp',folder,'DurProgram'],{encoding:'utf8',timeout:15000});
+    assert.equal(result.status,exit);assert.equal(result.stdout,stdout);assert.equal(result.stderr,stderr);
+    if(name==='returned'){
+      const driver=path.join(folder,'Driver.java');await fs.writeFile(driver,'public final class Driver { public static void main(String[] args) { if(DurProgram.dur_fn_add(Long.valueOf(41L))!=42L || !DurProgram.dur_fn_flip(Boolean.FALSE)) throw new AssertionError(); }}');
+      const outside=spawnSync(java,[...compiler,'-Xlint:all','-Werror','-cp',folder,'-d',folder,driver],{encoding:'utf8',timeout:30000});assert.equal(outside.status,0,outside.stderr);
+      assert.equal(spawnSync(java,['-cp',folder,'Driver'],{encoding:'utf8',timeout:15000}).status,0);
+    }
+  }
 });

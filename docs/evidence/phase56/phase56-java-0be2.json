@@ -1,0 +1,20 @@
+{
+  "candidate_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+  "baseline_sha256": "9bdbb6e96399c42e2848fc92439523d22d08aaafeacf37a6caded6606535931d",
+  "javac_version": "21.0.13.1",
+  "java_module_sha256": "04c6a3549da9ce4b86d5c84c786709531dec5cb1f28389b719ec64bd75e023ac",
+  "native_compiles": 2,
+  "compile_fail_cases": 8,
+  "vectors_per_variant": 2865,
+  "native_java_observations": 11460,
+  "vm_observations": 5730,
+  "legacy_exact_wire": 19,
+  "legacy_exact_exports": 133,
+  "negative_import_refusals": 4,
+  "trap_kinds": {
+    "overflow": 428,
+    "division_by_zero": 90,
+    "invalid_shift": 404
+  },
+  "intended_mutations": 90
+}

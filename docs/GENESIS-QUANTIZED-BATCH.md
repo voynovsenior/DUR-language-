@@ -1,0 +1,11 @@
+# Experimental bounded DURQ1 batch inference
+
+`quantized_batch.infer_batch(model,trusted_pin,count,inputs)` uses the unchanged canonical DURQ1 model and existing two-layer signed-int8 CPU APIs. Independently trusted SHA-256 pin is required and checked once over the model before parsing. Model is decoded once; no model-supplied pin, executable code, dynamic extension or arbitrary computation graph. Count 1..16 and exactly count×I signed-int8 input bytes in row order. Every row evaluates the same model with its explicit independent scales, biases, ReLU/clamp and output mode. Checked overflow or malformed inputs stop the entire operation; first arithmetic error in row order, no successful prefix returned, no partial output. Error105 for invalid batch count/length; existing 103 pin, 102 framing, 100 model shape, 101 scale, 11 overflow. Validation order: pin length, size, pin match, model header/shape, batch shape, exact model length, then arithmetic. No GPU, LLM, ONNX or training claims.
+
+Canonical output ASCII DURB1, exact model mode byte, batch count byte, output dimension byte, then ordered contiguous row payloads (mode1/2 signed LE i64, mode3/4 exact int8). Header 8 bytes; total 8+count×O×width, bounded at 2056 bytes. Native adapter reads model.durq and separate request.durb: ASCII DURI2, caller pin32, count byte, then flat input bytes. Length 38..1062 before semantic validation. Missing authority/model/request returns -1/-2/-3. Malformed request error104. Output BATCH lowercase hex or ERR code. Nothing is written; this fixture's separate request represents caller-supplied test trust only, production trust pins must come from independently authenticated state.
+
+Oracle uses independent Python bigint scalar reference from Phase55 and its own canonical batch encoder/parser. It also executes the actual preserved native single-input executable on selected ordered rows and compares concatenated results to actual native batch output; tests mixed shapes, all counts, all modes, duplicates/permutations, malformed model/request/pins, scale and overflow in first/middle/last row in either layer, and checks both files unchanged on every native invocation.
+
+```sh
+python3 tools/genesis/qa/quantized_batch_oracle.py path/to/dur-next
+```

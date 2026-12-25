@@ -226,3 +226,8 @@ pub pure string run_graph(Bytes bundle,Bytes args) {
         }
     }
 }
+
+// Expose the same validated, immutable layout to the separate metered adapter.
+pub pure Result<IntVec,string> validated_layout(Bytes bundle) {
+    return validate(bundle);
+}

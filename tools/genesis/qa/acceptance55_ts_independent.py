@@ -65,7 +65,7 @@ const cases=[
  [()=>m.dur_fn_guarded(0n,1n,2n),'TypeError'],[()=>m.dur_fn_guarded(Object(false),1n,2n),'TypeError']];
 for(const [f,want] of cases){try{f();throw Error('accepted invalid input');}catch(e){if(e.name!==want)throw e;console.log(want);}}
 """
-def qualify(exe,other,ref,node,tsc,archive,examples):
+def qualify(exe,other,ref,node,tsc,archive,examples,reference_supports_ts=False):
     counts=collections.Counter();rng=random.Random(53441)
     checks={archive:'10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3',tsc:'8d5fa5bd883fec0979fc2004f1fe1d99aef40570155d550eadc0b03b55513bf0',tsc.parent.parent/'lib/tsc.js':'2cffde0b8c6760dfb0b5b0382bbb7e00ba6a8b2d981b9205b256a700a481d983',tsc.parent.parent/'lib/_tsc.js':'e8f349eabd48486bdb2bf9dc1a00c89d58297270c54b745838879e2859194419'}
     assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
@@ -82,7 +82,11 @@ def qualify(exe,other,ref,node,tsc,archive,examples):
         wd=Path(d)
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
-        assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp"]',b'"export":["c","rust","python","go","javascript","cpp","typescript"]')
+        if reference_supports_ts:
+            expected=previous.replace(b'"export":["c","rust","python","go","javascript","cpp","typescript"]',b'"export":["c","rust","python","go","javascript","cpp","typescript","java"]')
+            assert typed(exe,'capabilities') in (previous,expected)
+        else:
+            assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp"]',b'"export":["c","rust","python","go","javascript","cpp","typescript"]')
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
         counts['capabilities_exact_except_new_export']+=1
@@ -90,7 +94,7 @@ def qualify(exe,other,ref,node,tsc,archive,examples):
             old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
             if old.returncode:continue
             assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
-            for lang in ('c','rust','go','python','javascript','cpp'):
+            for lang in ('c','rust','go','python','javascript','cpp','typescript') if reference_supports_ts else ('c','rust','go','python','javascript','cpp'):
                 assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
                 counts['prior_exports_exact']+=1
         for mut in (False,True):
@@ -142,9 +146,12 @@ def qualify(exe,other,ref,node,tsc,archive,examples):
                     before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
             # Existing destination must not be overwritten; old export intentionally refuses.
             before=snap(root);typed(exe,'convert',wire,'--to','ts','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
-            typed(ref,'convert',wire,'--to','ts','--out',root/'old.mts',reject=True);assert not (root/'old.mts').exists();counts['old_target_refused']+=1
+            if reference_supports_ts:
+                assert typed(ref,'convert',wire,'--to','ts')==js.read_bytes();counts['prior_ts_exact']+=1
+            else:
+                typed(ref,'convert',wire,'--to','ts','--out',root/'old.mts',reject=True);assert not (root/'old.mts').exists();counts['old_target_refused']+=1
     return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'node_version':subprocess.check_output([node,'--version']).decode().strip(),'tsc_version':'5.9.3','tsc_archive_sha256':checks[archive],'counts':dict(counts),'proof':False,'unexpected':0}
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','node','tsc','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.tsc.resolve(),u.archive.resolve(),u.examples_dir.resolve()),indent=2)+'\n')
+    p.add_argument('--reference-supports-ts',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.tsc.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.reference_supports_ts),indent=2)+'\n')

@@ -1,0 +1,281 @@
+{
+  "compiler_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+  "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+  "counts": {
+    "source_cli_matches": 9,
+    "wire_cli_matches": 9,
+    "mutant_expected_changes": 1,
+    "mutant_matched": 8,
+    "invalid_vectors_refused": 6,
+    "invalid_source": 1,
+    "wrong_compiler_pin_not_executed": 1,
+    "wrong_node_pin_not_executed": 1,
+    "unknown_function_refused": 1,
+    "symlink_input_refused": 1,
+    "child_bound_refused": 2
+  },
+  "proof": false,
+  "match_receipt": {
+    "profile": "genesis-trinity-vectors-js-v1",
+    "scope": "finite selected tests only; not mathematical equivalence or OS isolation",
+    "proof": false,
+    "status": "MATCHED_TESTS",
+    "compiler_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+    "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+    "vector_count": 9,
+    "matched": 9,
+    "mismatches": [],
+    "observations": [
+      {
+        "index": 0,
+        "function": "foo_bar",
+        "vm": [
+          "i64",
+          "0"
+        ],
+        "node": [
+          "i64",
+          "0"
+        ]
+      },
+      {
+        "index": 1,
+        "function": "foo_bar",
+        "vm": [
+          "i64",
+          "3"
+        ],
+        "node": [
+          "i64",
+          "3"
+        ]
+      },
+      {
+        "index": 2,
+        "function": "add",
+        "vm": [
+          "i64",
+          "9007199254740995"
+        ],
+        "node": [
+          "i64",
+          "9007199254740995"
+        ]
+      },
+      {
+        "index": 3,
+        "function": "add",
+        "vm": [
+          "trap",
+          "overflow"
+        ],
+        "node": [
+          "trap",
+          "overflow"
+        ]
+      },
+      {
+        "index": 4,
+        "function": "divi",
+        "vm": [
+          "trap",
+          "division_by_zero"
+        ],
+        "node": [
+          "trap",
+          "division_by_zero"
+        ]
+      },
+      {
+        "index": 5,
+        "function": "left",
+        "vm": [
+          "trap",
+          "invalid_shift"
+        ],
+        "node": [
+          "trap",
+          "invalid_shift"
+        ]
+      },
+      {
+        "index": 6,
+        "function": "lazy",
+        "vm": [
+          "bool",
+          true
+        ],
+        "node": [
+          "bool",
+          true
+        ]
+      },
+      {
+        "index": 7,
+        "function": "lazy",
+        "vm": [
+          "trap",
+          "division_by_zero"
+        ],
+        "node": [
+          "trap",
+          "division_by_zero"
+        ]
+      },
+      {
+        "index": 8,
+        "function": "main",
+        "vm": [
+          "i64",
+          "42"
+        ],
+        "node": [
+          "i64",
+          "42"
+        ]
+      }
+    ],
+    "source_sha256": "a9ec21c60972dd2a7b10e3f0018b1b94a8af83791103c8dc010ee146ba038276",
+    "vectors_sha256": "6a0cb84e3b6978ba7c1780900ae80ec3cc874a51b77f6f226abe7651b8b2fd6c",
+    "ir_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+    "javascript_sha256": "efb096b9dcb4b8fa80f18a84c1318f054bccef91286a4400614b8a2178c28ca0"
+  },
+  "mutant_receipt": {
+    "profile": "genesis-trinity-vectors-js-v1",
+    "scope": "finite selected tests only; not mathematical equivalence or OS isolation",
+    "proof": false,
+    "status": "FAILED",
+    "compiler_sha256": "0be2ff25caef2d7e8bc3dcbe0f36b31a18ecc818c8d02e8a811c3ae4ac9c3cce",
+    "node_sha256": "564f3d4289b0ce68b048c6ec3555e7b37154ff4419409c7f1319ab211609d9cd",
+    "vector_count": 9,
+    "matched": 8,
+    "mismatches": [
+      {
+        "index": 0,
+        "function": "foo_bar",
+        "vm": [
+          "i64",
+          "0"
+        ],
+        "node": [
+          "i64",
+          "1"
+        ]
+      }
+    ],
+    "observations": [
+      {
+        "index": 0,
+        "function": "foo_bar",
+        "vm": [
+          "i64",
+          "0"
+        ],
+        "node": [
+          "i64",
+          "1"
+        ]
+      },
+      {
+        "index": 1,
+        "function": "foo_bar",
+        "vm": [
+          "i64",
+          "3"
+        ],
+        "node": [
+          "i64",
+          "3"
+        ]
+      },
+      {
+        "index": 2,
+        "function": "add",
+        "vm": [
+          "i64",
+          "9007199254740995"
+        ],
+        "node": [
+          "i64",
+          "9007199254740995"
+        ]
+      },
+      {
+        "index": 3,
+        "function": "add",
+        "vm": [
+          "trap",
+          "overflow"
+        ],
+        "node": [
+          "trap",
+          "overflow"
+        ]
+      },
+      {
+        "index": 4,
+        "function": "divi",
+        "vm": [
+          "trap",
+          "division_by_zero"
+        ],
+        "node": [
+          "trap",
+          "division_by_zero"
+        ]
+      },
+      {
+        "index": 5,
+        "function": "left",
+        "vm": [
+          "trap",
+          "invalid_shift"
+        ],
+        "node": [
+          "trap",
+          "invalid_shift"
+        ]
+      },
+      {
+        "index": 6,
+        "function": "lazy",
+        "vm": [
+          "bool",
+          true
+        ],
+        "node": [
+          "bool",
+          true
+        ]
+      },
+      {
+        "index": 7,
+        "function": "lazy",
+        "vm": [
+          "trap",
+          "division_by_zero"
+        ],
+        "node": [
+          "trap",
+          "division_by_zero"
+        ]
+      },
+      {
+        "index": 8,
+        "function": "main",
+        "vm": [
+          "i64",
+          "42"
+        ],
+        "node": [
+          "i64",
+          "42"
+        ]
+      }
+    ],
+    "source_sha256": "a9ec21c60972dd2a7b10e3f0018b1b94a8af83791103c8dc010ee146ba038276",
+    "vectors_sha256": "6a0cb84e3b6978ba7c1780900ae80ec3cc874a51b77f6f226abe7651b8b2fd6c",
+    "ir_sha256": "c24d0875296f53e288df91ae733665c8ea3286e5d44957365b9fc3a2403faa80",
+    "javascript_sha256": "7ccae0380ba59b42fbcdbcb8bc1546354935891bd414a9944d628dd55b17e95b"
+  }
+}

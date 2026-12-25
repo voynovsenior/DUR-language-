@@ -1,0 +1,16 @@
+module typed_graph_meter_wire scoped;
+import typed_graph_meter;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult bundle=storage_read_with(cap,"program.cib8");
+            if (!bytes_result_ok(bundle)) { return -2; }
+            BytesResult args=storage_read_with(cap,"args.cia8");
+            if (!bytes_result_ok(args)) { return -3; }
+            BytesResult fuel=storage_read_with(cap,"fuel.cif8");
+            if (!bytes_result_ok(fuel)) { return -4; }
+            return print_text(typed_graph_meter.run_graph(bytes_result_or(bundle,bytes_from_utf8("")),bytes_result_or(args,bytes_from_utf8("")),bytes_result_or(fuel,bytes_from_utf8(""))));
+        }
+    }
+}

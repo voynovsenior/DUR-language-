@@ -1,0 +1,37 @@
+DURIR 8 i64-bool-checked
+fn addadd 37 44 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+add
+arg 2
+add
+ret
+end
+fn addsub 84 91 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+add
+arg 2
+sub
+ret
+end
+fn main 206 207 i64
+const 0
+ret
+end
+fn subadd 131 138 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+sub
+arg 2
+add
+ret
+end
+fn subsub 178 185 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+sub
+arg 2
+sub
+ret
+end

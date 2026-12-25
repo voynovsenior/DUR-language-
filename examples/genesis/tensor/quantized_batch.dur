@@ -1,0 +1,53 @@
+module quantized_batch;
+import quantized_two_layer;
+
+pure IntVec biases(Bytes data,int start,int count) {
+    mut IntVec result=vec_new();
+    for(int row in 0..count) {
+        int at=start+row*8;
+        result=vec_push(result,i64_from_le(bytes_slice(data,at,at+8)));
+    }
+    return result;
+}
+// Check the model hash and decode model fields once, then evaluate ordered
+// rows. No partial output when any row fails; count 1..16.
+pub pure Result<Bytes,int> infer_batch(Bytes model,Bytes trusted_pin,int count,Bytes inputs) {
+    int length=bytes_len(model);
+    if(bytes_len(trusted_pin)!=32) { return Result<Bytes,int>::Err(103); }
+    if(length<60 || length>1578) { return Result<Bytes,int>::Err(102); }
+    if(!bytes_eq(sha256(model),trusted_pin)) { return Result<Bytes,int>::Err(103); }
+    if(!bytes_eq(bytes_slice(model,0,5),bytes_from_hex("4455525131"))) { return Result<Bytes,int>::Err(102); }
+    int mode=bytes_get(model,5);
+    int flag=bytes_get(model,6);
+    if(mode<1 || mode>4 || flag>1) { return Result<Bytes,int>::Err(102); }
+    int ni=bytes_get(model,7);
+    int nh=bytes_get(model,8);
+    int no=bytes_get(model,9);
+    if(ni<1 || ni>64 || nh<1 || nh>16 || no<1 || no>16) { return Result<Bytes,int>::Err(100); }
+    if(count<1 || count>16 || bytes_len(inputs)!=count*ni) { return Result<Bytes,int>::Err(105); }
+    int p1=42+ni*nh;
+    int p2=p1+nh*no;
+    int p3=p2+nh*8;
+    if(length!=p3+no*8) { return Result<Bytes,int>::Err(100); }
+    int n1=i64_from_le(bytes_slice(model,10,18));
+    int d1=i64_from_le(bytes_slice(model,18,26));
+    int n2=i64_from_le(bytes_slice(model,26,34));
+    int d2=i64_from_le(bytes_slice(model,34,42));
+    Bytes w1=bytes_slice(model,42,p1);
+    Bytes w2=bytes_slice(model,p1,p2);
+    IntVec b1=biases(model,p2,nh);
+    IntVec b2=biases(model,p3,no);
+    Bytes header=bytes_concat(bytes_from_hex("4455524231"),bytes_concat(bytes_concat(bytes_slice(i64_to_le(mode),0,1),bytes_slice(i64_to_le(count),0,1)),bytes_slice(i64_to_le(no),0,1)));
+    mut Bytes result=header;
+    for(int row in 0..count) {
+        Bytes input=bytes_slice(inputs,row*ni,row*ni+ni);
+        if(mode==1 || mode==2) {
+            IntVec vals=quantized_two_layer.run_i64(w1,w2,ni,nh,no,input,b1,b2,n1,d1,n2,d2,flag==1,mode==2)?;
+            for(int i in 0..no) { result=bytes_concat(result,i64_to_le(vec_get(vals,i))); }
+        } else {
+            Bytes vals=quantized_two_layer.run_int8(w1,w2,ni,nh,no,input,b1,b2,n1,d1,n2,d2,flag==1,mode==4)?;
+            result=bytes_concat(result,vals);
+        }
+    }
+    return Result<Bytes,int>::Ok(result);
+}

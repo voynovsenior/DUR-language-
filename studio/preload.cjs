@@ -48,6 +48,15 @@ for(const name of ['pickPackage','invalidatePackage'])api[name]=(...args)=>{
   if(args.length)throw Error('Недопустимый запрос.');
   return ipcRenderer.invoke('dur:'+name);
 };
+for(const name of ['pickRegistryRoot','pickRegistryPackage','invalidateRegistry'])api[name]=(...args)=>{
+  if(args.length)throw Error('Недопустимый запрос реестра.');
+  return ipcRenderer.invoke('dur:'+name);
+};
+api.registryAction=(...args)=>{
+  if(args.length!==3||!['publish','verify','run-verified'].includes(args[0])||typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1])||
+     typeof args[2]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[2])||Number(args[2])>65536)throw Error('Недопустимый запрос реестра.');
+  return ipcRenderer.invoke('dur:registryAction',...args);
+};
 api.runPinnedPackage=(...args)=>{
   if(args.length!==3||typeof args[0]!=='string'||!/^[a-f0-9-]{36}$/.test(args[0])||
     typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1])||typeof args[2]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[2])||Number(args[2])>65536)throw Error('Недопустимые аргументы пакета.');

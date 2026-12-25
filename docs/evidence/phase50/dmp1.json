@@ -1,0 +1,20 @@
+{
+  "authority_checks": 2,
+  "cases": 4103,
+  "compiler_sha256": "b13db75ac1f8abc3d3f1de175db4b9dbbfa9729e149421037b0a7d6043e907a1",
+  "counts": {
+    "changed_input": 1904,
+    "encode": 272,
+    "malformed": 1385,
+    "roundtrip": 272,
+    "wrong_claim": 270
+  },
+  "native_sha256": "bfd69d92ac4870939611e2fd2e8801ccde5cd3747d116047a05020ace0a3caf2",
+  "passed": true,
+  "profile": "native-dur-next-merkle-wire",
+  "source_sha256": {
+    "merkle_sdk.dur": "024a151ca529e9ae6aaa9dcda142043a720f187cdb495b48ff5047b1a18fc5f9",
+    "merkle_wire.dur": "51fdff4df7aa36d1f9b4bbcd135bac09d52a4031a06d62ab524af5dd3f505c51",
+    "wire_demo.dur": "fe7ab04201cfe64df5ef75a280c7b61a4ec7f40b57409150e79d509867c874cf"
+  }
+}

@@ -74,7 +74,7 @@ def qualify(exe,old,cc,rustc,go,prior_ranges=False):
             dst=root/'unexpected.dur';checked_invoke([exe,'typed','import-source',p,'--from','python','--out',dst],root,reject=True);assert not dst.exists();counts['refused_no_write']+=1
         # Older code including terminal/conditional writes must be byte-identical.
         for p in sorted((Path(__file__).resolve().parents[3]/'examples/genesis/import').glob('typed*.py')):
-            if p.name=='typed_python_ranges.py':continue
+            if p.name in ("typed_python_ranges.py","typed_python_range_joins.py"):continue
             outputs=[checked_invoke([b,'typed','import-source',p,'--from','python'],root) for b in (exe,old)];assert outputs[0]==outputs[1]
             f=root/'old.dur';f.write_bytes(outputs[0]);assert checked_invoke([exe,'typed','ir',f],root)==checked_invoke([old,'typed','ir',f],root)
             counts['prior_source_wire_byte_exact']+=1

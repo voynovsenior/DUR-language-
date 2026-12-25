@@ -1,0 +1,28 @@
+module merkle_wire;
+import merkle_sdk;
+
+// DMP1: magic4, count i64 LE, index i64 LE, commitment32, siblings128.
+// A trusted root is always an independent argument, never taken from the wire.
+pub pure Result<Bytes,int> encode(int count,int index,Bytes commitments) {
+    if(count<1 || count>16) { return Result<Bytes,int>::Err(90); }
+    if(index<0 || index>=count) { return Result<Bytes,int>::Err(92); }
+    Bytes siblings=merkle_sdk.prove(count,index,commitments)?;
+    Bytes header=bytes_concat(bytes_concat(bytes_from_hex("444d5031"),i64_to_le(count)),i64_to_le(index));
+    Bytes leaf=bytes_slice(commitments,index*32,index*32+32);
+    return Result<Bytes,int>::Ok(bytes_concat(bytes_concat(header,leaf),siblings));
+}
+
+pub pure Result<bool,int> verify_claim(Bytes wire,int expected_count,int expected_index,Bytes expected_leaf,Bytes trusted_root) {
+    if(expected_count<1 || expected_count>16) { return Result<bool,int>::Err(90); }
+    if(expected_index<0 || expected_index>=expected_count) { return Result<bool,int>::Err(92); }
+    if(bytes_len(expected_leaf)!=32 || bytes_len(trusted_root)!=32) { return Result<bool,int>::Err(91); }
+    if(bytes_len(wire)!=180) { return Result<bool,int>::Err(94); }
+    if(!bytes_eq(bytes_slice(wire,0,4),bytes_from_hex("444d5031"))) { return Result<bool,int>::Err(94); }
+    int count=i64_from_le(bytes_slice(wire,4,12));
+    int index=i64_from_le(bytes_slice(wire,12,20));
+    if(count<1 || count>16) { return Result<bool,int>::Err(90); }
+    if(index<0 || index>=count) { return Result<bool,int>::Err(92); }
+    Bytes leaf=bytes_slice(wire,20,52);
+    if(count!=expected_count || index!=expected_index || !bytes_eq(leaf,expected_leaf)) { return Result<bool,int>::Ok(false); }
+    return merkle_sdk.verify(count,index,leaf,bytes_slice(wire,52,180),trusted_root);
+}

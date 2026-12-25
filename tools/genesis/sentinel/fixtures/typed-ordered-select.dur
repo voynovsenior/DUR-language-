@@ -1,0 +1,5 @@
+int lt(int a,int b){if(a<b){return a;}else{return b;}}
+int le(int a,int b){if(a<=b){return a;}else{return b;}}
+int gt(int a,int b){if(a>b){return a;}else{return b;}}
+int ge(int a,int b){if(a>=b){return a;}else{return b;}}
+int main(){return 0;}

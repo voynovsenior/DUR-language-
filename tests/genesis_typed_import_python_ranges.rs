@@ -127,7 +127,6 @@ fn python_literal_range_refusal_and_exact_iteration_witnesses() {
         "x: int = 0\n    for i in range(2):\n        i = 1\n    return x",
         "x: int = 0\n    for seed in range(2):\n        x += 1\n    return x",
         "x: int = 0\n    for i in range(2):\n        x += 1\n    else:\n        x = 0\n    return x",
-        "x: int = 0\n    for i in range(2):\n        x += 1\n    for j in range(2):\n        x += 1\n    return x",
         "x: int = 0\n    for i in range(2):\n        for j in range(2):\n            x += 1\n    return x",
         "x: int = 0\n    for i in range(2):\n        break\n    return x",
         "x: int = 0\n    for i in range(2):\n        y: int = 0\n        x += y\n    return x",

@@ -2,7 +2,7 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>DUR Studio</title>
-<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="dpm_panel.js"></script><script defer src="execution_panel.js"></script><script defer src="import_panel.js"></script><script defer src="inspect_panel.js"></script><script defer src="time_panel.js"></script><script defer src="diagnostic_panel.js"></script><script defer src="find_panel.js"></script><script defer src="goto_panel.js"></script><script defer src="bracket_nav.js"></script><script defer src="indent_editor.js"></script><script defer src="sentinel_panel.js"></script><script defer src="shield_panel.js"></script><script defer src="renderer.js"></script></head>
+<link rel="stylesheet" href="theme.css"><script defer src="morph_scheduler.js"></script><script defer src="dpm_panel.js"></script><script defer src="execution_panel.js"></script><script defer src="import_panel.js"></script><script defer src="inspect_panel.js"></script><script defer src="time_panel.js"></script><script defer src="diagnostic_panel.js"></script><script defer src="find_panel.js"></script><script defer src="goto_panel.js"></script><script defer src="bracket_nav.js"></script><script defer src="indent_editor.js"></script><script defer src="sentinel_panel.js"></script><script defer src="shield_panel.js"></script><script defer src="registry_panel.js"></script><script defer src="renderer.js"></script></head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="i-tree" viewBox="0 0 24 24"><path d="M4 5h6l2 3h8v11H4z"/></symbol>
@@ -22,6 +22,7 @@
 <button id="importToggle" aria-expanded="false" aria-controls="importPanel" title="Явный импорт Typed Morph"><svg><use href="#i-file"/></svg>Morph · импорт</button>
 <button id="diagnosticToggle" aria-expanded="false" aria-controls="diagnosticPanel" title="Живая диагностика typed IR8 — без выполнения кода">Диагностика</button>
 <button id="shieldToggle" aria-expanded="false" aria-controls="shieldPanel" title="Статическая проверка и ограниченный VM запуск">Shield</button><button id="sentinelToggle" aria-expanded="false" aria-controls="sentinelPanel" title="Открыть отчёт Sentinel без проверки доказательств">Sentinel</button><button id="timeToggle" aria-expanded="false" aria-controls="timePanel" title="Time Machine: просмотр записанных снимков typed VM">Time Machine</button>
+<button id="registryToggle" aria-expanded="false" aria-controls="registryPanel">DPM · реестр</button>
 <button id="dpmToggle" aria-expanded="false" aria-controls="dpmPanel" title="Тесты локального проекта DPM"><svg><use href="#i-check"/></svg>DPM · тесты</button>
 <div class="execution-profile"><label for="executionProfile">Режим</label><select id="executionProfile" title="Выбор компилятора для проверки и запуска. Без автоматического переключения."><option value="legacy" selected>DUR · обычный</option><option value="typed">Genesis · IR8 Bool</option></select></div>
 <button id="check" title="Проверить в выбранном режиме"><svg><use href="#i-check"/></svg>Проверить</button>
@@ -103,6 +104,17 @@
 <div id="timeStatus" role="status" aria-live="polite"></div><div id="timeSummary"></div>
 <div class="time-snapshot"><strong>Событие VM</strong><pre id="timeEvent"></pre><strong>Стек значений</strong><pre id="timeStack"></pre><strong>Локальные слоты</strong><pre id="timeLocals"></pre></div>
 </section>
+<section id="registryPanel" hidden aria-label="Локальный реестр DPM" aria-busy="false">
+<div class="dpm-head"><strong>DPM · ЛОКАЛЬНЫЙ РЕЕСТР</strong><span>SHA-256</span></div>
+<div class="registry-controls">
+<p>Локальные пакеты по хэшу. Не сеть, не подпись. Публикация создаёт один новый .durpkg без перезаписи; проверка и запуск не пишут файлы.</p>
+<button id="registryRootPick">Выбрать папку реестра</button><span id="registryRootName">Не выбрана</span>
+<button id="registryPackagePick">Выбрать .durpkg</button><span id="registryPackageName">Для публикации</span>
+<label for="registryPin">Независимый SHA-256 пакета</label><input id="registryPin" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 строчных hex-символа">
+<label for="registryBudget">Fuel 1–65536</label><input id="registryBudget" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="Укажи бюджет">
+<button id="registryPublish" disabled>Опубликовать локально</button><button id="registryVerify" disabled>Проверить — без запуска</button>
+<button id="registryRun" class="primary" disabled>Проверить и запустить VM</button>
+</div><div id="registryStatus" role="status" aria-live="polite"></div><div id="registryResults"></div></section>
 <section id="shieldPanel" hidden aria-label="Shield — лимиты typed IR8">
 <div class="dpm-head"><strong>SHIELD · ЛИМИТЫ IR8</strong><span>main()</span></div>
 <div class="shield-controls"><p>Логические живые скалярные слоты VM, не байты RAM. Pure typed IR; не изоляция ОС и не машинная сертификация.</p>

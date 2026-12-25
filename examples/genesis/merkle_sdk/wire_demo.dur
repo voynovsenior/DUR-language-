@@ -1,0 +1,35 @@
+module merkle_wire_demo scoped;
+import merkle_wire;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<21 || length>533) { return Result<string,int>::Err(93); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("444d5731"))) { return Result<string,int>::Err(93); }
+    int mode=bytes_get(data,4);
+    int count=i64_from_le(bytes_slice(data,5,13));
+    int index=i64_from_le(bytes_slice(data,13,21));
+    if(mode==1) {
+        Bytes wire=merkle_wire.encode(count,index,bytes_slice(data,21,length))?;
+        return Result<string,int>::Ok(text_concat("WIRE ",bytes_to_hex(wire)));
+    }
+    if(mode==2) {
+        if(length<85) { return Result<string,int>::Err(93); }
+        bool valid=merkle_wire.verify_claim(bytes_slice(data,85,length),count,index,bytes_slice(data,21,53),bytes_slice(data,53,85))?;
+        if(valid) { return Result<string,int>::Ok("MATCH"); }
+        return Result<string,int>::Ok("MISMATCH");
+    }
+    return Result<string,int>::Err(93);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"merkle.dmw");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

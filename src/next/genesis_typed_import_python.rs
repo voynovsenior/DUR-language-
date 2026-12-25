@@ -918,7 +918,7 @@ impl<'a> Parser<'a> {
         // Python resolves range at runtime and binds a for-target in the
         // whole function, unlike DUR's local induction variable. Refuse all
         // other module occurrences of the name range and any use/rebinding
-        // of this induction name outside the exact body in its function.
+        // of induction names outside their exact scoped loop bodies.
         if self.lines.iter().any(|line| {
             let occurrences = line.words.iter().filter(|w| **w == "range").count();
             occurrences != 0
@@ -948,13 +948,35 @@ impl<'a> Parser<'a> {
         let function_end = (body_end..self.lines.len())
             .find(|&at| self.lines[at].indent == 0)
             .unwrap_or(self.lines.len());
-        if (function_start..header)
-            .chain(body_end..function_end)
-            .any(|at| self.lines[at].words.contains(&index))
-        {
-            return Err(
-                "typed Python range induction must not escape or shadow other function uses".into(),
-            );
+        // A Python induction binding persists after every nonempty iteration.
+        // We may erase that lifetime only if all observed reads of this name
+        // occur inside a root range whose own header binds precisely it.
+        // This permits sequential same-name reuse with no use between loops;
+        // it does not permit reading the previous loop's final index from a
+        // different range (or from its header, a join, or continuation).
+        let mut at = function_start;
+        while at < function_end {
+            let line = &self.lines[at];
+            let scoped_header = line.indent == 4
+                && line.words.first() == Some(&"for")
+                && line.words.get(1) == Some(&index)
+                && line.words.get(2) == Some(&"in")
+                && line.words.get(3) == Some(&"range")
+                && line.words.iter().filter(|w| **w == index).count() == 1;
+            if scoped_header {
+                at += 1;
+                while at < function_end && self.lines[at].indent > 4 {
+                    at += 1;
+                }
+                continue;
+            }
+            if line.words.contains(&index) {
+                return Err(
+                    "typed Python range induction must not escape or shadow other function uses"
+                        .into(),
+                );
+            }
+            at += 1;
         }
         self.append(&format!("    for(int {index} in {start}..{end}) {{\n"))?;
         let body_out = self.out.len();
@@ -1057,18 +1079,13 @@ impl<'a> Parser<'a> {
         let mut scalar_roots = BTreeSet::new();
         let mut assigned = BTreeSet::new();
         let mut declarations = Vec::new();
-        let mut has_range = false;
         while self
             .lines
             .get(self.at)
             .is_some_and(|l| l.indent == 4 && l.words[0] != "return")
         {
             if self.lines[self.at].words[0] == "for" {
-                if has_range {
-                    return Err("typed Python only one root range per function".into());
-                }
                 self.root_range(&mut scope, &scalar_roots, &mut assigned)?;
-                has_range = true;
                 continue;
             }
             if self.lines[self.at].words[0] == "if" {

@@ -1,0 +1,41 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {execFileSync}=require('node:child_process'),{createHash}=require('node:crypto'),R=require('../registry_core.cjs'),{createRegistryPanel}=require('../registry_panel.js');
+const digest=b=>createHash('sha256').update(b).digest('hex');
+test('real registry publish, verify, explicit VM, refusal and no clobber', {skip:!process.env.DUR_GENESIS_PATH},async t=>{
+  const dir=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'registry-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const bin=process.env.DUR_GENESIS_PATH,cli=args=>execFileSync(bin,args,{encoding:'utf8'}),project=path.join(dir,'registry-test'),root=path.join(dir,'registry');
+  await fs.mkdir(root);cli(['typed','new',project]);await fs.writeFile(path.join(project,'main.dur'),'int main(){return 42;}');
+  await fs.unlink(path.join(project,'dur.lock')).catch(()=>{});cli(['typed','project','lock',project]);cli(['typed','project','build',project]);
+  cli(['typed','project','pack',project,'--lock-sha256',digest(await fs.readFile(path.join(project,'dur.lock'))),'--budget','100']);
+  const file=path.join(project,'project.durpkg'),bytes=await fs.readFile(file),pin=digest(bytes);
+  const r=await R.identity(root,'root'),f=await R.identity(file,'package'),call=(mode,sha=pin,budget='100')=>R.runRegistry(bin,mode,r,f,sha,budget,()=>true);
+  assert.equal((await call('verify')).ok,false);assert.deepEqual(await fs.readdir(root),[]);
+  assert.equal((await call('publish','0'.repeat(64))).ok,false);assert.deepEqual(await fs.readdir(root),[]);
+  const published=await call('publish');assert.equal(published.report.action,'registry-published');assert.equal(published.report.executed,false);
+  const object=path.join(root,pin+'.durpkg');assert.deepEqual(await fs.readFile(object),bytes);
+  assert.equal((await call('publish')).ok,false);assert.deepEqual(await fs.readFile(object),bytes);
+  assert.equal((await call('verify')).report.executed,false);assert.equal((await call('run-verified')).report.value.int,'42');
+  assert.equal((await call('run-verified',pin,'1')).ok,false);assert.deepEqual(await fs.readdir(root),[pin+'.durpkg']);
+  assert.deepEqual(await fs.readFile(object),bytes);await fs.writeFile(file,'tamper');
+  assert.equal(await R.same(f,'package'),false);assert.equal((await call('publish')).ok,false);assert.deepEqual(await fs.readFile(object),bytes);
+});
+test('canonical registry report does not imply execution or signature',()=>{
+  const pin='a'.repeat(64),r={profile:'genesis-typed-package-v1',action:'registry-published',project:'sample',version:'0.1.0',manifest_format:2,source_count:1,package_sha256:pin,lock_sha256:pin,ir_sha256:pin,budget:100,max_fuel:4,max_call_depth:1,max_frame_stack:2,max_frame_locals:0,executed:false};
+  const json=x=>JSON.stringify(x)+'\n';assert.deepEqual(R.validateRegistry(json(r),'publish',pin,'100'),r);
+  for(const delta of [{action:'verified'},{executed:true},{signature_verified:true},{max_fuel:101},{package_sha256:'b'.repeat(64)},{source_count:2}])
+    assert.throws(()=>R.validateRegistry(json({...r,...delta}),'publish',pin,'100'));
+  assert.throws(()=>R.validateRegistry(json(r)+'\n','publish',pin,'100'));
+});
+function node(){return {textContent:'',value:'',children:[],setAttribute(){},addEventListener(n,f){this[n]=f;},replaceChildren(){this.children=[];},append(...x){this.children.push(...x);}};}
+test('panel requires explicit independent inputs, clears stale result and never auto-publishes',async()=>{
+  const ids=['panel','toggle','rootPick','rootName','packagePick','packageName','pin','budget','publish','verify','run','status','results'];
+  const els=Object.fromEntries(ids.map(n=>[n,node()]));const calls=[];let resolve;
+  const api={invalidateRegistry(){},async pickRegistryRoot(){return {selected:true,name:'root'};},async pickRegistryPackage(){return {selected:true,name:'package.durpkg'};},registryAction(...args){calls.push(args);return new Promise(r=>resolve=r);}};
+  const panel=createRegistryPanel({...els,api,doc:{createElement:node}});panel.open();assert.equal(els.publish.disabled,true);
+  await els.rootPick.onclick();await els.packagePick.onclick();assert.equal(els.pin.value,'');assert.equal(calls.length,0);
+  els.pin.value='a'.repeat(64);els.pin.input();els.budget.value='100';els.budget.input();assert.equal(calls.length,0);assert.equal(els.publish.disabled,false);
+  const pending=els.publish.onclick();assert.deepEqual(calls[0],['publish','a'.repeat(64),'100']);panel.close();
+  resolve({ok:true,status:'registry-published',report:{package_sha256:'a'.repeat(64),budget:100,executed:false,action:'registry-published'}});
+  await pending;assert.equal(els.results.children.length,0);assert.equal(els.panel.hidden,true);
+});

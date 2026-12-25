@@ -1,0 +1,45 @@
+DURIR 8 i64-bool-checked
+fn ge 189 218 i64 a:i64 b:i64
+arg 0
+arg 1
+ge
+brfalse 6
+arg 0
+ret
+arg 1
+ret
+end
+fn gt 134 162 i64 a:i64 b:i64
+arg 0
+arg 1
+gt
+brfalse 6
+arg 0
+ret
+arg 1
+ret
+end
+fn le 78 107 i64 a:i64 b:i64
+arg 0
+arg 1
+le
+brfalse 6
+arg 0
+ret
+arg 1
+ret
+end
+fn lt 23 51 i64 a:i64 b:i64
+arg 0
+arg 1
+lt
+brfalse 6
+arg 0
+ret
+arg 1
+ret
+end
+fn main 240 241 i64
+const 0
+ret
+end

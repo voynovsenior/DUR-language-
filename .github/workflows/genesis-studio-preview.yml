@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase49 native installers preview
+name: DUR Studio Genesis phase50 native installers and registry preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase49]
+    branches: [dev/dur-3.0-genesis-phase50]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase49'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase50'
     strategy:
       fail-fast: false
       matrix:

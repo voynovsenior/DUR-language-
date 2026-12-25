@@ -31,7 +31,33 @@ pure int comparison(int op,int x,int y) {
         (op==10 && x>y) || (op==11 && x>=y)) { return 1; }
     return 0;
 }
-pure string evaluate(IntVec ir) {
+// Format one recorded pre-instruction snapshot. Only live stack entries are
+// included; stale backing-vector cells never appear in the trace.
+pure string typed_cells(IntVec values,IntVec kinds,int count) {
+    mut string out="[";
+    for (int j in 0..count) {
+        if (j>0) { out=text_concat(out,","); }
+        out=text_concat(out,int_to_decimal_text(vec_get(kinds,j)));
+        out=text_concat(out,":");
+        out=text_concat(out,int_to_decimal_text(vec_get(values,j)));
+    }
+    return text_concat(out,"]");
+}
+pure string snapshot(int tick,int pc,int op,int arg,IntVec values,IntVec kinds,int depth,IntVec locals,IntVec local_types) {
+    mut string out=text_concat("EVENT ",int_to_decimal_text(tick));
+    out=text_concat(text_concat(out," PC "),int_to_decimal_text(pc));
+    out=text_concat(text_concat(out," OP "),int_to_decimal_text(op));
+    out=text_concat(text_concat(out," ARG "),int_to_decimal_text(arg));
+    out=text_concat(text_concat(out," STACK "),typed_cells(values,kinds,depth));
+    out=text_concat(text_concat(out," LOCALS "),typed_cells(locals,local_types,vec_len(locals)));
+    return text_concat(out,"\n");
+}
+pure string finish(bool trace,string forward,string backward,string terminal) {
+    if (!trace) { return terminal; }
+    string out=text_concat(text_concat("CIB3-TRACE-v1\nFORWARD\n",forward),text_concat("TERMINAL ",terminal));
+    return text_concat(text_concat(out,"\nBACKWARD\n"),backward);
+}
+pure string evaluate(IntVec ir,bool trace) {
     int count=vec_len(ir)/2;
     mut int else_pc=-1;
     mut int end_pc=-1;
@@ -45,10 +71,17 @@ pure string evaluate(IntVec ir) {
     mut IntVec local_types=vec_new();
     mut int pc=0;
     mut int depth=0;
+    mut string forward="";
+    mut string backward="";
     for (int tick in 0..count) {
         if (pc>=count) { return "ERR IR return"; }
         int op=vec_get(ir,pc*2);
         int arg=vec_get(ir,pc*2+1);
+        if (trace) {
+            string event=snapshot(tick,pc,op,arg,values,kinds,depth,locals,local_types);
+            forward=text_concat(forward,event);
+            backward=text_concat(event,backward);
+        }
         if (op==16) {
             depth=0;
             if (vec_get(values,0)==0) { pc=else_pc+1; } else { pc+=1; }
@@ -58,9 +91,9 @@ pure string evaluate(IntVec ir) {
         if (op==18) { pc+=1; continue; }
         if (op==15) {
             int value=vec_get(values,0);
-            if (vec_get(kinds,0)==1) { return text_concat("RESULT I64 ",int_to_decimal_text(value)); }
-            if (value==0) { return "RESULT BOOL false"; }
-            return "RESULT BOOL true";
+            if (vec_get(kinds,0)==1) { return finish(trace,forward,backward,text_concat("RESULT I64 ",int_to_decimal_text(value))); }
+            if (value==0) { return finish(trace,forward,backward,"RESULT BOOL false"); }
+            return finish(trace,forward,backward,"RESULT BOOL true");
         }
         if (op==1 || op==5 || op==12) {
             mut int value=arg;
@@ -81,7 +114,7 @@ pure string evaluate(IntVec ir) {
             int x=vec_get(values,depth-2); int y=vec_get(values,depth-1);
             if (op<=4) {
                 match (arithmetic(op,x,y)) {
-                    Result::Err(code) => { return text_concat("TRAP overflow ",int_to_decimal_text(pc)); },
+                    Result::Err(code) => { return finish(trace,forward,backward,text_concat("TRAP overflow ",int_to_decimal_text(pc))); },
                     Result::Ok(value) => { values=vec_set(values,depth-2,value); kinds=vec_set(kinds,depth-2,1); }
                 }
             } else {
@@ -97,6 +130,12 @@ pure string evaluate(IntVec ir) {
 pub pure string run_wire(Bytes wire) {
     match (typed_branch_bytecode.decode(wire)) {
         Result::Err(message) => { return message; },
-        Result::Ok(ir) => { return evaluate(ir); }
+        Result::Ok(ir) => { return evaluate(ir,false); }
+    }
+}
+pub pure string trace_wire(Bytes wire) {
+    match (typed_branch_bytecode.decode(wire)) {
+        Result::Err(message) => { return message; },
+        Result::Ok(ir) => { return evaluate(ir,true); }
     }
 }

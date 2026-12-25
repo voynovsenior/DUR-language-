@@ -357,6 +357,35 @@ handle('verifyProjectPinned',async (...args)=>{
   }catch{return failed('Не удалось проверить сборку.');}
   finally{testBusy=false;}
 });
+const registry=require('./registry_core.cjs');
+let registryRoot=null,registryPackage=null,registryEpoch=0,smokeRegistrySelections=null;
+handle('invalidateRegistry',(...args)=>{
+  if(args.length)throw Error('Недопустимый запрос.');
+  registryRoot=registryPackage=null;registryEpoch++;
+});
+for(const kind of ['root','package'])handle(kind==='root'?'pickRegistryRoot':'pickRegistryPackage',async(...args)=>{
+  if(args.length)throw Error('Недопустимый запрос.');
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return {selected:false};
+  const epoch=++registryEpoch;testPicking=true;
+  if(kind==='root')registryRoot=registryPackage=null;else registryPackage=null;
+  try{
+    const selected=smokeRegistrySelections!==null?(smokeRegistrySelections.shift()||{canceled:true}):
+      await dialog.showOpenDialog(win,kind==='root'?{properties:['openDirectory']}:{properties:['openFile'],filters:[{name:'DUR package',extensions:['durpkg']}]});
+    if(selected.canceled||epoch!==registryEpoch||selected.filePaths?.length!==1)return {selected:false};
+    const record=await registry.identity(selected.filePaths[0],kind);
+    if(epoch!==registryEpoch)return {selected:false};
+    if(kind==='root')registryRoot=record;else registryPackage=record;
+    return {selected:true,name:path.basename(record.file).slice(0,128)};
+  }catch{return {selected:false};}finally{testPicking=false;}
+});
+handle('registryAction',async(...args)=>{
+  if(args.length!==3||!['publish','verify','run-verified'].includes(args[0])||!validProjectPin(args[1],args[2]))throw Error('Недопустимый запрос.');
+  if(!registryRoot||(args[0]==='publish'&&!registryPackage)||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return {ok:false,report:null,status:'error'};
+  const root=registryRoot,file=registryPackage,epoch=registryEpoch;
+  testBusy=true;
+  try{return await registry.runRegistry(genesisBin,args[0],root,file,args[1],args[2],()=>epoch===registryEpoch);}
+  finally{testBusy=false;}
+});
 let packageSelection=null,packageEpoch=0,smokePackageSelections=null;
 async function packageIdentity(file){
   if(typeof file!=='string'||!path.isAbsolute(file)||!file.endsWith('.durpkg'))throw Error('package');
@@ -917,6 +946,40 @@ async function smokePinnedPackage(){
     })()`);
     for(const f of fixtures)if(await snap(f.root)!==f.before)throw Error('Package run modified fixture');
   }finally{smokePackageSelections=null;packageSelection=null;packageEpoch++;await fs.rm(temp,{recursive:true,force:true});}
+}
+async function smokeRegistry(){
+  const temp=await pickerFixtureDir('studio-registry-smoke-');
+  const root=path.join(temp,'registry'),project=path.join(temp,'project'),hash=x=>createHash('sha256').update(x).digest('hex');
+  const cli=args=>require('node:child_process').execFileSync(genesisBin,args,{encoding:'utf8',timeout:10000,maxBuffer:16384,windowsHide:true});
+  try{
+    await fs.mkdir(root);cli(['typed','new',project]);
+    await fs.writeFile(path.join(project,'main.dur'),'int main(){return 42;}');
+    await fs.unlink(path.join(project,'dur.lock')).catch(()=>{});cli(['typed','project','lock',project]);cli(['typed','project','build',project]);
+    cli(['typed','project','pack',project,'--lock-sha256',hash(await fs.readFile(path.join(project,'dur.lock'))),'--budget','100']);
+    const file=path.join(project,'project.durpkg'),bytes=await fs.readFile(file),pin=hash(bytes);
+    smokeRegistrySelections=[{canceled:false,filePaths:[root]},{canceled:false,filePaths:[file]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('registryToggle'),rootPick=by('registryRootPick'),packagePick=by('registryPackagePick'),
+        pin=by('registryPin'),budget=by('registryBudget'),pub=by('registryPublish'),verify=by('registryVerify'),run=by('registryRun'),
+        status=by('registryStatus'),results=by('registryResults');
+      const set=(el,value)=>{el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));};
+      const wait=async(pred,label)=>{for(let i=0;i<200;i++){if(pred())return;await new Promise(r=>setTimeout(r,50));}throw Error(label+': '+status.textContent);};
+      const action=async(button,ok,label)=>{button.click();await wait(()=>!button.disabled&&status.className===(ok?'ok':'error'),label);};
+      toggle.click();if(!pub.disabled||!run.disabled||results.textContent)throw Error('Registry ran on open');
+      rootPick.click();await wait(()=>!packagePick.disabled,'Registry root picker');
+      packagePick.click();await wait(()=>by('registryPackageName').textContent==='project.durpkg','Registry package picker');
+      if(pin.value||!pub.disabled||!run.disabled||results.textContent)throw Error('Registry inferred pin or auto ran');
+      set(pin,'0'.repeat(64));set(budget,'100');await action(pub,false,'Wrong pin refuses');if(results.textContent)throw Error('Wrong pin exposed report');
+      set(pin,${JSON.stringify(pin)});await action(verify,false,'Absent object refuses');if(results.textContent)throw Error('Missing object exposed report');
+      await action(pub,true,'Actual publish');if(!status.textContent.includes('Код не запускался')||!results.textContent.includes(pin.value+'.durpkg'))throw Error('Publish report mismatch');
+      await action(pub,false,'Duplicate publish refuses');if(results.textContent)throw Error('Duplicate report');
+      await action(verify,true,'Actual read-only verification');if(!status.textContent.includes('Код не запускался'))throw Error('Verify executed');
+      await action(run,true,'Actual registry VM');if(status.textContent!=='VM вернула: 42'||!results.textContent.includes('42'))throw Error('Wrong VM value');
+      set(budget,'1');if(results.textContent)throw Error('Old report retained');await action(run,false,'Budget refuses');
+      toggle.click();if(!by('registryPanel').hidden||results.textContent)throw Error('Registry not cleared');
+    })()`);
+    if((await fs.readdir(root)).join(',')!==pin+'.durpkg'||!(await fs.readFile(path.join(root,pin+'.durpkg'))).equals(bytes)||!(await fs.readFile(file)).equals(bytes))throw Error('Registry mutated package or unexpected file');
+  }finally{smokeRegistrySelections=null;registryRoot=registryPackage=null;registryEpoch++;await fs.rm(temp,{recursive:true,force:true});}
 }
 async function smokeShieldSlots(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
@@ -1576,9 +1639,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-shield-slots' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-local-registry' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

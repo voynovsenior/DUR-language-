@@ -322,7 +322,21 @@ GO_BAD_MAIN=[('bool_main','func main() bool { return true }'),
              ('missing_main','func f(a bool) bool { return a }')]
 
 
-def qualify(binary,reference,go):
+def exact_source_inventory(caps,js=False,java=False,older_reference=False):
+    if java and not js:raise AssertionError('Java source import was introduced after JavaScript')
+    expected=['c','rust','python','go']+(['javascript'] if js else [])+(['java'] if java else [])
+    inventory=caps.get('source_import_languages',[])
+    if older_reference and not js and not java:
+        inventory_ok=inventory in (['c','rust'],expected)
+    else:inventory_ok=inventory==expected
+    js_description='canonical JSDoc bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary JS or metadata import'
+    java_description='one public final class of public static primitive long/boolean methods; explicit locals, static checked L-suffixed arithmetic, signed bitwise, root scalar writes/joins; no Java objects, coercion or metadata import'
+    return (inventory_ok and (caps.get('source_import_javascript')==js_description if js else 'source_import_javascript' not in caps)
+            and (caps.get('source_import_java')==java_description if java else 'source_import_java' not in caps)
+            and (caps.get('metadata_import')==['c','rust','python','go'] if js or java else True))
+
+
+def qualify(binary,reference,go,candidate_supports_js_import=False,candidate_supports_java_import=False,reference_supports_js_import=False,reference_supports_java_import=False):
     binary=binary.resolve(strict=True);reference=reference.resolve(strict=True)
     counts=collections.Counter();observations={}
     def check(ok,category,detail):
@@ -337,9 +351,9 @@ def qualify(binary,reference,go):
             for a in args:flags.extend(['--arg',str(a).lower()])
             return value(json.loads(typed('run',path,*flags)))
         caps=json.loads(typed('capabilities'));oldcaps=json.loads(typed('capabilities',exe=reference))
-        check(caps.get('source_import') is True and set(caps.get('source_import_languages',[]))=={'c','rust','python','go'} and caps.get('machine_certification') is False,'boundary','new restricted language inventory')
+        check(caps.get('source_import') is True and exact_source_inventory(caps,candidate_supports_js_import,candidate_supports_java_import) and caps.get('machine_certification') is False,'boundary','new restricted language inventory')
         oldlangs=set(oldcaps.get('source_import_languages',[]))
-        check(oldlangs in ({'c','rust'},{'c','rust','python','go'}),'boundary','known reference source-only inventory')
+        check(exact_source_inventory(oldcaps,reference_supports_js_import,reference_supports_java_import,older_reference=True),'boundary','exact ordered reference source-only inventory')
         for lang,text in [('python',PYTHON),('go',GO)]:
             rows=cases(lang)
             for mutation in (False,True):
@@ -447,7 +461,9 @@ def qualify(binary,reference,go):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--dur',type=Path,required=True);p.add_argument('--reference',type=Path,required=True)
     p.add_argument('--go',required=True);p.add_argument('--report',type=Path)
-    args=p.parse_args();result=qualify(args.dur,args.reference,args.go);output=json.dumps(result,sort_keys=True,indent=2)+'\n'
+    for side in ('candidate','reference'):
+        for lang in ('js','java'):p.add_argument('--'+side+'-supports-'+lang+'-import',action='store_true')
+    args=p.parse_args();result=qualify(args.dur,args.reference,args.go,args.candidate_supports_js_import,args.candidate_supports_java_import,args.reference_supports_js_import,args.reference_supports_java_import);output=json.dumps(result,sort_keys=True,indent=2)+'\n'
     if args.report:
         with args.report.open('x') as file:file.write(output)
     print(output,end='')

@@ -81,6 +81,11 @@ const IMPORT_LANGUAGES = new Map([['c','c'],['rust','rs'],['python','py'],['go',
 const IMPORT_TARGET_LIMIT = 2 * 1024 * 1024;
 const IMPORT_IR_LIMIT = 262144;
 function importChoice(mode,language) {
+  // JavaScript has only restricted annotated source import. Its exported ESM
+  // is deliberately not accepted as that source profile or metadata import.
+  if(mode==='source'&&language==='javascript')
+    return {mode,language,extension:'mjs',extensions:['js','mjs'],sourceLimit:LIMIT};
+
   if (!['source','metadata'].includes(mode)||!IMPORT_LANGUAGES.has(language))
     throw Error('Неизвестный режим или язык импорта.');
   return {mode,language,extension:IMPORT_LANGUAGES.get(language),

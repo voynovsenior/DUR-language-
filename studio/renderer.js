@@ -13,7 +13,7 @@
     pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),documentation:$('#dpmDocumentation'),createLock:$('#dpmCreateLock'),verifyControls:$('#dpmVerifyControls'),packageControls:$('#dpmPackageControls'),packagePick:$('#dpmPackagePick'),packageName:$('#dpmPackageName'),packagePin:$('#dpmPackagePin'),packageBudget:$('#dpmPackageBudget'),packageRun:$('#dpmPackageRun'),pinInput:$('#dpmPin'),budgetInput:$('#dpmBudget'),verify:$('#dpmVerify'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults'),getEditorSnapshot:()=>active?{name:active.name,text:source.value}:null});
   const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
-    mode:$('#importMode'),language:$('#importLanguage'),start:$('#importStart'),status:$('#importStatus'),
+    mode:$('#importMode'),language:$('#importLanguage'),jsOption:$('#importJsOption'),start:$('#importStart'),status:$('#importStatus'),
     output:$('#importCode'),hint:$('#importHint')});
   const inspector=window.createInspectPanel({api,panel:$('#inspectPanel'),toggle:$('#inspectToggle'),
     mode:$('#inspectMode'),start:$('#inspectStart'),save:$('#inspectSave'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active,spanSelect:$('#inspectSpan'),jump:$('#inspectJump'),
@@ -198,19 +198,21 @@
     task:$('#task'),state,log,report,getActive:()=>active});
   const command=execution.command;
   $('#new').onclick=add;$('#open').onclick=guard(async()=>current(await api.openFile()));
-  $('#genericExample').onclick=guard(async()=>{
-    const button=$('#genericExample');if(button.disabled)return;button.disabled=true;
+  async function openCheckedExample(button,request,base,label){
+    if(button.disabled)return;button.disabled=true;
     try{
-      const fixture=await api.openGenericExample();
-      if(!fixture||fixture.ok!==true||typeof fixture.content!=='string')throw Error('Пример Generics ×2 не подтверждён локальным компилятором Genesis.');
-      let name='generic-two.dur';if(docs.some(x=>x.name===name))name='generic-two-'+(counter++)+'.dur';
+      const fixture=await request();
+      if(!fixture||fixture.ok!==true||typeof fixture.content!=='string')throw Error('Пример '+label+' не подтверждён локальным компилятором Genesis.');
+      let name=base+'.dur';if(docs.some(x=>x.name===name))name=base+'-'+(counter++)+'.dur';
       const d=draft(name,fixture.content);docs.push(d);select(d);
       // The explicit example click chooses Typed IR8; never runs code.
       const profile=$('#executionProfile');profile.value='typed';profile.dispatchEvent(new Event('change',{bubbles:true}));
       if(morphOpen){morphProfile.value='typed';refreshMorph();}
-      state('Пример проверен · Generics ×2 · запуск только по кнопке');
+      state('Пример проверен · '+label+' · запуск только по кнопке');
     }finally{button.disabled=false;}
-  });
+  }
+  $('#genericExample').onclick=guard(()=>openCheckedExample($('#genericExample'),()=>api.openGenericExample(),'generic-two','Generics ×2'));
+  $('#markerExample').onclick=guard(()=>openCheckedExample($('#markerExample'),()=>api.openMarkerExample(),'generic-marker','Маркер'));
 
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');

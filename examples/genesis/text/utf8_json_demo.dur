@@ -1,0 +1,43 @@
+module utf8_json_demo scoped;
+import utf8_json;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<5 || length>525) { return Result<string,int>::Err(133); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44555431"))) { return Result<string,int>::Err(133); }
+    int mode=bytes_get(data,4);
+    Bytes payload=bytes_slice(data,5,length);
+    if(mode==1) {
+        IntVec vals=utf8_json.decode(payload)?;
+        mut string out=text_concat("SCALARS ",int_to_decimal_text(vec_len(vals)));
+        for(int i in 0..vec_len(vals)) { out=text_concat(text_concat(out,"\n"),int_to_decimal_text(vec_get(vals,i))); }
+        return Result<string,int>::Ok(out);
+    }
+    if(mode==2) {
+        int bytes=bytes_len(payload);
+        if(bytes%8!=0) { return Result<string,int>::Err(133); }
+        if(bytes/8>64) { return Result<string,int>::Err(130); }
+        mut IntVec scalars=vec_new();
+        for(int i in 0..bytes/8) { int p=i*8; scalars=vec_push(scalars,i64_from_le(bytes_slice(payload,p,p+8))); }
+        Bytes result=utf8_json.encode(scalars)?;
+        return Result<string,int>::Ok(text_concat("UTF8 ",bytes_to_hex(result)));
+    }
+    if(mode==3) {
+        Bytes result=utf8_json.quote_json_string(payload)?;
+        return Result<string,int>::Ok(text_concat("JSON ",bytes_to_hex(result)));
+    }
+    return Result<string,int>::Err(133);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"text.dut");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

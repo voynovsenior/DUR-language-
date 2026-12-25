@@ -72,3 +72,15 @@ test('actual main blocks concurrent import and preserves selected snapshot while
   h.queue.push(h.pick(h.source));assert.equal((await h.invoke('source','c')).ok,true);
   assert.equal(h.calls[1][3].toString(),'new source');
 });
+
+test('actual main native chooser admits .js and .mjs only for restricted JS source mode, metadata blocked before dialog',async t=>{
+ const h=await harness(t),dir=path.dirname(h.source),js=path.join(dir,'source.js'),mjs=path.join(dir,'source.mjs');
+ await fs.writeFile(js,'annotated js\n');await fs.writeFile(mjs,'annotated mjs\n');
+ await assert.rejects(h.invoke('metadata','javascript'));assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);
+ h.queue.push(h.pick(js),h.pick(mjs),h.pick(h.wrong),h.cancel);
+ assert.equal((await h.invoke('source','javascript')).ok,true);assert.equal((await h.invoke('source','javascript')).ok,true);
+ assert.equal((await h.invoke('source','javascript')).status,'error');assert.equal((await h.invoke('source','javascript')).status,'cancelled');
+ assert.equal(h.calls.length,2);assert.equal(h.calls[0][3].toString(),'annotated js\n');assert.equal(h.calls[1][3].toString(),'annotated mjs\n');
+ for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['js','mjs']);
+ for(const c of h.calls){assert.equal(c[0],h.pinned);assert.equal(c[1],'source');assert.equal(c[2],'javascript');assert.equal(c[4],null);}
+});

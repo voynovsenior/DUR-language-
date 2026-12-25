@@ -1,0 +1,77 @@
+module utf8_json;
+
+pure bool scalar_valid(int x) { return x>=0 && x<=1114111 && (x<55296 || x>57343); }
+pure Bytes one(int b) { return bytes_slice(i64_to_le(b),0,1); }
+// Strict UTF-8 bytes -> Unicode scalar values. No replacement or normalization.
+pub pure Result<IntVec,int> decode(Bytes data) {
+    int length=bytes_len(data);
+    if(length>256) { return Result<IntVec,int>::Err(130); }
+    mut IntVec result=vec_new();
+    mut int cursor=0;
+    for(int i in 0..length) {
+        if(i==cursor) {
+            int lead=bytes_get(data,i);
+            mut int width=1;
+            mut int value=lead;
+            mut int minimum=0;
+            if(lead>=128) {
+                if(lead>=194 && lead<=223) { width=2; value=lead-192; minimum=128; }
+                else if(lead>=224 && lead<=239) { width=3; value=lead-224; minimum=2048; }
+                else if(lead>=240 && lead<=244) { width=4; value=lead-240; minimum=65536; }
+                else { return Result<IntVec,int>::Err(131); }
+            }
+            if(i+width>length) { return Result<IntVec,int>::Err(131); }
+            for(int j in 1..width) {
+                int next=bytes_get(data,i+j);
+                if(next<128 || next>191) { return Result<IntVec,int>::Err(131); }
+                value=value*64+(next-128);
+            }
+            if(value<minimum || !scalar_valid(value)) { return Result<IntVec,int>::Err(131); }
+            if(vec_len(result)==64) { return Result<IntVec,int>::Err(130); }
+            result=vec_push(result,value);
+            cursor=i+width;
+        }
+    }
+    return Result<IntVec,int>::Ok(result);
+}
+pub pure Result<Bytes,int> encode(IntVec scalars) {
+    int count=vec_len(scalars);
+    if(count>64) { return Result<Bytes,int>::Err(130); }
+    mut Bytes out=bytes_from_hex("");
+    for(int i in 0..count) {
+        int x=vec_get(scalars,i);
+        if(!scalar_valid(x)) { return Result<Bytes,int>::Err(132); }
+        if(x<128) { out=bytes_concat(out,one(x)); }
+        else if(x<2048) { out=bytes_concat(out,bytes_concat(one(192+x/64),one(128+x%64))); }
+        else if(x<65536) { out=bytes_concat(out,bytes_concat(bytes_concat(one(224+x/4096),one(128+(x/64)%64)),one(128+x%64))); }
+        else { out=bytes_concat(out,bytes_concat(bytes_concat(bytes_concat(one(240+x/262144),one(128+(x/4096)%64)),one(128+(x/64)%64)),one(128+x%64))); }
+    }
+    return Result<Bytes,int>::Ok(out);
+}
+pure Bytes hex_digit(int n) { if(n<10) { return one(48+n); } return one(87+n); }
+pure Bytes u16_escape(int x) {
+    Bytes prefix=bytes_from_hex("5c75");
+    return bytes_concat(bytes_concat(bytes_concat(bytes_concat(prefix,hex_digit(x/4096)),hex_digit((x/256)%16)),hex_digit((x/16)%16)),hex_digit(x%16));
+}
+// Canonical ASCII-only JSON string literal, not a general JSON parser.
+pub pure Result<Bytes,int> quote_json_string(Bytes utf8) {
+    IntVec scalars=decode(utf8)?;
+    mut Bytes out=bytes_from_hex("22");
+    for(int i in 0..vec_len(scalars)) {
+        int x=vec_get(scalars,i);
+        if(x==34) { out=bytes_concat(out,bytes_from_hex("5c22")); }
+        else if(x==92) { out=bytes_concat(out,bytes_from_hex("5c5c")); }
+        else if(x==8) { out=bytes_concat(out,bytes_from_hex("5c62")); }
+        else if(x==9) { out=bytes_concat(out,bytes_from_hex("5c74")); }
+        else if(x==10) { out=bytes_concat(out,bytes_from_hex("5c6e")); }
+        else if(x==12) { out=bytes_concat(out,bytes_from_hex("5c66")); }
+        else if(x==13) { out=bytes_concat(out,bytes_from_hex("5c72")); }
+        else if(x>=32 && x<=126) { out=bytes_concat(out,one(x)); }
+        else if(x<=65535) { out=bytes_concat(out,u16_escape(x)); }
+        else {
+            int offset=x-65536;
+            out=bytes_concat(out,bytes_concat(u16_escape(55296+offset/1024),u16_escape(56320+offset%1024)));
+        }
+    }
+    return Result<Bytes,int>::Ok(bytes_concat(out,bytes_from_hex("22")));
+}

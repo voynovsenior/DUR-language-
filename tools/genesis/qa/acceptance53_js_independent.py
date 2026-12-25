@@ -66,11 +66,21 @@ const cases=[
  [()=>m.dur_fn_guarded(0n,1n,2n),'TypeError'],[()=>m.dur_fn_guarded(Object(false),1n,2n),'TypeError']];
 for(const [f,want] of cases){try{f();throw Error('accepted invalid input');}catch(e){if(e.name!==want)throw e;console.log(want);}}
 """
-def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False):
     names=json.loads(previous)['export']
     if allow_generic_two_scalar_delta:
         old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
         new=b'"generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
+    if allow_generic_marker_delta:
+        old=b'"generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls"'
+        new=old[:-1]+b'; empty scalar marker bounds"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
+    if allow_js_import_delta:
+        old=b'"source_import_languages":["c","rust","python","go"],'
+        new=b'"source_import_languages":["c","rust","python","go","javascript"],"source_import_javascript":"canonical JSDoc bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary JS or metadata import",'
         assert previous.count(old)==1 and new not in previous
         previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
@@ -83,7 +93,7 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,node,examples,reference_supports_js=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False):
+def qualify(exe,other,ref,node,examples,reference_supports_js=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
     pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
@@ -96,11 +106,11 @@ def qualify(exe,other,ref,node,examples,reference_supports_js=False,new_export=N
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_js:
-            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta)
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta)
             assert 'javascript' in old_targets and typed(exe,'capabilities')==expected
         else:
             assert new_export is None
-            expected,old_targets=exact_capability_append(previous,'javascript',allow_generic_two_scalar_delta)
+            expected,old_targets=exact_capability_append(previous,'javascript',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta)
             assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -141,7 +151,12 @@ def qualify(exe,other,ref,node,examples,reference_supports_js=False,new_export=N
             for language in ('javascript','js'):
                 for mode in ('import-source','import'):
                     dest=root/'bad.dur';args=[mode,js,'--from',language,*(['--ir',wire] if mode=='import' else []),'--out',dest]
-                    before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
+                    before=snap(root)
+                    if allow_js_import_delta or 'javascript' in json.loads(previous)['source_import_languages']:
+                        r=subprocess.run([exe,'typed',*args],cwd=wd,capture_output=True,timeout=30)
+                        assert r.returncode==1 and not r.stdout and r.stderr.startswith((b'DUR Genesis: ',b'DUR: Typed JS import ',b'DUR: usage: dur-genesis typed ir|check')),(args,r.stderr)
+                    else:typed(exe,*args,reject=True)
+                    assert before==snap(root);counts['no_write_import_refusal']+=1
             # Existing destination must not be overwritten; old export intentionally refuses.
             before=snap(root);typed(exe,'convert',wire,'--to','js','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
             if reference_supports_js:
@@ -154,4 +169,4 @@ def qualify(exe,other,ref,node,examples,reference_supports_js=False,new_export=N
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','node','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-js',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.examples_dir.resolve(),u.reference_supports_js,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta),indent=2)+'\n')
+    p.add_argument('--reference-supports-js',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.examples_dir.resolve(),u.reference_supports_js,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta),indent=2)+'\n')

@@ -177,7 +177,72 @@ fn concrete(f: &mut Function, choice: &[Scalar], name: String) -> R<()> {
         }
     }
     f.type_params.clear();
+    f.type_bounds.clear();
     f.name = name;
+    Ok(())
+}
+
+type MarkerImpls = BTreeSet<(String, Scalar)>;
+
+fn collect_markers(program: &Program) -> R<MarkerImpls> {
+    if !program.trait_parents.is_empty()
+        || !program.static_methods.is_empty()
+        || !program.associated_types.is_empty()
+    {
+        return Err("IR8 supports only empty marker trait bounds".into());
+    }
+    let used: BTreeSet<_> = program
+        .functions
+        .iter()
+        .flat_map(|f| f.type_bounds.iter().map(|(_, marker)| marker.as_str()))
+        .collect();
+    if program
+        .traits
+        .iter()
+        .any(|marker| !used.contains(marker.as_str()))
+        || used
+            .iter()
+            .any(|marker| !program.traits.iter().any(|name| name == marker))
+    {
+        return Err("IR8 marker declarations must be used by a generic bound".into());
+    }
+    let mut result = MarkerImpls::new();
+    for imp in &program.impls {
+        if !imp.methods.is_empty()
+            || !imp.associated_types.is_empty()
+            || !used.contains(imp.trait_name.as_str())
+        {
+            return Err("IR8 supports only empty direct marker implementations".into());
+        }
+        let scalar = match imp.ty {
+            Type::Bool => Scalar::Bool,
+            Type::Int => Scalar::Int,
+            _ => return Err("IR8 marker implementations require Bool or i64".into()),
+        };
+        if !result.insert((imp.trait_name.clone(), scalar)) {
+            return Err("IR8 duplicate marker implementation".into());
+        }
+    }
+    Ok(result)
+}
+
+fn verify_marker_choice(f: &Function, choice: &[Scalar], impls: &MarkerImpls) -> R<()> {
+    for (param, marker) in &f.type_bounds {
+        let index = f
+            .type_params
+            .iter()
+            .position(|name| name == param)
+            .ok_or("IR8 marker bound references unknown parameter")?;
+        let concrete = choice
+            .get(index)
+            .ok_or("IR8 marker specialization arity mismatch")?;
+        if !impls.contains(&(marker.clone(), *concrete)) {
+            return Err(format!(
+                "IR8 specialization {} does not satisfy marker trait {marker}",
+                f.name
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -186,6 +251,10 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
     // or rewrite any selection before the original generic frontend succeeds.
     super::check_program(program).map_err(|why| why.message)?;
 
+    // Only compile-time empty marker declarations and direct scalar impls
+    // are erasable. Non-empty method/associated/inherited traits remain
+    // outside the typed IR8 profile even after ordinary validation.
+    let marker_impls = collect_markers(program)?;
     let templates: BTreeSet<_> = program
         .functions
         .iter()
@@ -193,7 +262,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
         .map(|f| f.name.clone())
         .collect();
     let mut choices = Choices::new();
-    let mut reserved = BTreeSet::new();
+    let mut reserved: BTreeSet<String> = program.traits.iter().cloned().collect();
 
     for f in &mut program.functions {
         let generic = templates.contains(&f.name);
@@ -205,7 +274,6 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
         }));
         if generic
             && (!(1..=2).contains(&f.type_params.len())
-                || !f.type_bounds.is_empty()
                 || !f.bound_equalities.is_empty()
                 || f.return_borrow.is_some()
                 || f.has_concrete_projections
@@ -215,7 +283,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
                         .any(|(ty, _)| matches!(ty, Type::Param(t)|Type::Named(t) if t==name))
                 }))
         {
-            return Err("IR8 generic specialization requires one or two unbounded direct scalar input parameters".into());
+            return Err("IR8 generic specialization requires one or two direct scalar input parameters with empty marker bounds only".into());
         }
 
         let template_name = f.name.clone();
@@ -283,6 +351,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
         if templates.contains(&f.name) {
             let set = &choices[&f.name];
             for choice in set {
+                verify_marker_choice(f, choice, &marker_impls)?;
                 // Source locations are not synthesized: both concrete
                 // functions retain the verified original template locations.
                 let mut instance = f.clone();
@@ -309,5 +378,9 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
         }
     }
     program.functions = functions;
+    // All marker obligations were checked on the original program and again
+    // on every concrete instance; no runtime meaning remains in empty markers.
+    program.traits.clear();
+    program.impls.clear();
     Ok(())
 }

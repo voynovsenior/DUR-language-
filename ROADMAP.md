@@ -50,3 +50,5 @@ Phase58: [Zig export; finite Trinity UI; bounded gradient and graph admission; o
 Phase59: [Kotlin export, JavaScript path fix, checked loss/gradient, graph evidence and affine machine validation](docs/GENESIS-PHASE59-EVIDENCE.md). Full general Core, ownership/concurrency and certification remain gated.
 
 Phase60: [two scalar type parameters, C# export, FIFO and explicit formal preconditions](docs/GENESIS-PHASE60-EVIDENCE.md). General traits, ownership/concurrency, arbitrary equivalence and complete certification remain gated.
+
+Phase61: [annotated JS import, empty scalar marker bounds, UTF-8 and conditional receipt replay](docs/GENESIS-PHASE61-EVIDENCE.md). Full general traits, ownership/concurrency, arbitrary import and general certification remain gated.

@@ -71,11 +71,21 @@ BAD_RUNTIME=[
  'DurProgram.dur_fn_blend((short)1,2L)','DurProgram.dur_fn_blend((decimal)1,2L)',
  'DurProgram.dur_fn_guarded(1L,1L,2L)','DurProgram.dur_fn_guarded(null,1L,2L)']
 BAD_COMPILE=['DurProgram.dur_fn_blend(1L);','DurProgram.dur_fn_blend(1L,2L,3L);','int x=DurProgram.dur_fn_blend(1L,2L);','long x=DurProgram.dur_fn_guarded(true,1L,2L);']
-def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False):
     names=json.loads(previous)['export']
     if allow_generic_two_scalar_delta:
         old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
         new=b'"generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
+    if allow_generic_marker_delta:
+        old=b'"generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls"'
+        new=old[:-1]+b'; empty scalar marker bounds"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
+    if allow_js_import_delta:
+        old=b'"source_import_languages":["c","rust","python","go"],'
+        new=b'"source_import_languages":["c","rust","python","go","javascript"],"source_import_javascript":"canonical JSDoc bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary JS or metadata import",'
         assert previous.count(old)==1 and new not in previous
         previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
@@ -88,7 +98,7 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,dotnet,archive,examples,allow_generic_two_scalar_delta=False):
+def qualify(exe,other,ref,dotnet,archive,examples,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,reference_supports_csharp=False,new_export=None):
     counts=collections.Counter();rng=random.Random(53441)
     sdk=dotnet.parent;csc=sdk/'sdk/10.0.405/Roslyn/bincore/csc.dll'
     runtime=sdk/'shared/Microsoft.NETCore.App/10.0.16';refdir=sdk/'packs/Microsoft.NETCore.App.Ref/10.0.16/ref/net10.0'
@@ -108,7 +118,12 @@ def qualify(exe,other,ref,dotnet,archive,examples,allow_generic_two_scalar_delta
         wd=Path(d)
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
-        expected,old_targets=exact_capability_append(previous,'csharp',allow_generic_two_scalar_delta)
+        if reference_supports_csharp:
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta)
+            assert 'csharp' in old_targets
+        else:
+            assert new_export is None
+            expected,old_targets=exact_capability_append(previous,'csharp',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta)
         assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -165,7 +180,10 @@ def qualify(exe,other,ref,dotnet,archive,examples,allow_generic_two_scalar_delta
                     before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
             # Existing destination must not be overwritten; old export intentionally refuses.
             before=snap(root);typed(exe,'convert',wire,'--to','csharp','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
-            typed(ref,'convert',wire,'--to','csharp','--out',root/'old.cs',reject=True);assert not (root/'old.cs').exists();counts['old_target_refused']+=1
+            if reference_supports_csharp:
+                assert typed(ref,'convert',wire,'--to','csharp')==js.read_bytes();counts['prior_csharp_exact']+=1
+            else:
+                typed(ref,'convert',wire,'--to','csharp','--out',root/'old.cs',reject=True);assert not (root/'old.cs').exists();counts['old_target_refused']+=1
         if allow_generic_two_scalar_delta:
             generic_root=wd/'two-scalar';generic_root.mkdir()
             g=generic_root/'generic.dur';g.write_text("A keep<A,B>(A a,B b){return a;} bool ready(){return keep::<bool,bool>(true,false);} int main(){if(ready()&&keep::<bool,int>(true,7)){return keep::<int,bool>(keep::<int,int>(42,1),false);}else{return 0;}}")
@@ -183,4 +201,4 @@ def qualify(exe,other,ref,dotnet,archive,examples,allow_generic_two_scalar_delta
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','dotnet','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--allow-generic-two-scalar-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.dotnet.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.allow_generic_two_scalar_delta),indent=2)+'\n')
+    p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');p.add_argument('--reference-supports-csharp',action='store_true');p.add_argument('--new-export');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.dotnet.resolve(),u.archive.resolve(),u.examples_dir.resolve(),u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta,u.reference_supports_csharp,u.new_export),indent=2)+'\n')

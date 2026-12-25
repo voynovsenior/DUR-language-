@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase60 native installers and CSharp, two scalar generics and Trinity preview
+name: DUR Studio Genesis phase61 native installers and annotated JavaScript import and scalar marker preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase60]
+    branches: [dev/dur-3.0-genesis-phase61]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase60'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase61'
     strategy:
       fail-fast: false
       matrix:

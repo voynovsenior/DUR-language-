@@ -1,0 +1,14 @@
+// Genesis typed IR8: empty scalar marker constraints.
+// These traits have no methods; their direct impls are checked at compile time.
+trait Numeric {}
+trait Flag {}
+impl Numeric for int {}
+impl Flag for bool {}
+
+T first<T:Numeric,U:Flag>(T x, U y) {
+    U y2 = y;
+    return x;
+}
+int main() {
+    return first::<int,bool>(42, true);
+}

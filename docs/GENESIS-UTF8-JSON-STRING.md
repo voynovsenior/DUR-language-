@@ -1,0 +1,11 @@
+# Experimental strict UTF-8 scalar codec and deterministic JSON string quoting
+
+Native pure DUR `utf8_json` supplements existing text scalar helpers and separate integer vector wire. `decode(Bytes)` validates external raw bytes, returns exact Unicode scalar values; `encode(IntVec)` turns valid Unicode scalar values into shortest canonical UTF-8 bytes. Strict RFC3629-style scalar range 0..U+10FFFF excluding surrogate range U+D800..DFFF. Reject overlong forms, continuation misuse, truncation, invalid leading bytes, surrogates, out-of-range scalars. NUL, noncharacters, combining marks, BOM and valid scalar sequences are preserved exactly; no normalization, replacement, grapheme or language-specific case claim. Empty valid. Bound 256 input UTF-8 bytes and 64 decoded/encoded scalars, chosen to remain inside the existing native host handle arena for the longest escaping path; first failure in scan order, no partial result. Error130 bound,131 invalid UTF-8,132 invalid scalar.
+
+`quote_json_string(Bytes utf8)` validates first, then emits deterministic ASCII-only JSON string literal bytes: quotes/backslash escaped, short escapes for backspace/tab/LF/formfeed/CR, printable ASCII 0x20..0x7E literal except quotes/backslash, all other BMP scalars lowercase `\uXXXX`, supplementary scalars canonical UTF-16 surrogate pair escapes. Forward slash not escaped. Max 770 output bytes. This is a string quoting profile, not a complete JSON parser/serializer, Unicode normalization, RFC8785 JSON canonicalization or security sanitizer for HTML/other contexts.
+
+Native read-only `text.dut` adapter: ASCII DUT1, mode byte (1 decode raw UTF-8,2 encode concatenated signed LE i64 scalars,3 quote UTF-8), remaining payload; wire ≤525. Error133 malformed adapter. Outputs SCALARS count plus decimal values, UTF8/JSON lowercase hex, ERR, or -1/-2 absent capability/file. No input write. Independent Python strict incremental codec and `json.dumps(ensure_ascii=True)` oracle across ASCII/Unicode boundaries, multi-language, combining and supplementary scalars, random valid and invalid bytes, overlong/invalid surrogate/truncated sequences, bound/errors and actual encoder/decoder roundtrips.
+
+```sh
+python3 tools/genesis/qa/utf8_json_oracle.py path/to/dur-next
+```

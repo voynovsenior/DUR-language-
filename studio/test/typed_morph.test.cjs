@@ -84,7 +84,7 @@ test('actual typed refusal does not auto-fallback, legacy remains intact',
   }
 });
 
-test('actual typed JavaScript export equals CLI and Node checked BigInt execution; no JS import', {skip:!genesis},async t=>{
+test('actual typed JavaScript export equals CLI and Node checked BigInt execution; generated ESM not admitted as annotated JS source', {skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-js-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur'),output=path.join(dir,'output.mjs');
   const actual=await core.morphPreview(genesis,'typed:javascript',typedSource);assert.equal(actual.ok,true,actual.stderr);
@@ -97,7 +97,8 @@ test('actual typed JavaScript export equals CLI and Node checked BigInt executio
   const trap=require('node:child_process').spawnSync(process.execPath,[output],{encoding:'utf8'});
   assert.equal(trap.status,1);assert.equal(trap.stdout,'');assert.equal(trap.stderr,'DUR: arithmetic trap\n');
   const invalid=await core.morphPreview(genesis,'typed:javascript','int main(){return unknown;}');assert.equal(invalid.ok,false);assert.equal(invalid.stdout,'');
-  assert.throws(()=>core.importChoice('source','javascript'));assert.throws(()=>core.importChoice('metadata','javascript'));
+  assert.deepEqual(core.importChoice('source','javascript').extensions,['js','mjs']);assert.throws(()=>core.importChoice('metadata','javascript'));
+  const generated=await core.importTyped(genesis,'source','javascript',Buffer.from(actual.stdout));assert.equal(generated.ok,false);assert.equal(generated.stdout,'');
 });
 
 test('actual typed C++17 export exactly matches CLI, restricted to typed export only',{skip:!genesis},async t=>{

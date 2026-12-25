@@ -15,7 +15,7 @@ const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}e
 const recovered='int main(){return 42;}\n';
 async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
 test('strict import enums, byte limits and metadata required before subprocess',async()=>{
-  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null]])assert.throws(()=>core.importChoice(m,l));
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js']])assert.throws(()=>core.importChoice(m,l));
   for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
     ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
     await assert.rejects(()=>core.importTyped('unused',...args));
@@ -62,9 +62,9 @@ test('preload permits only exact mode/language no paths or flags',()=>{
   vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
     assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
   }});
-  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');
-  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}]])assert.throws(()=>publicApi.importTypedFiles(...args));
-  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go']]);
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js']])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript']]);
 });
 test('import panel read-only and stale or malformed result discarded',async()=>{
   const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
@@ -100,4 +100,27 @@ test('real Python/Go typed source import returns 42',{skip:!bin},async()=>{
     const r=await core.importTyped(binary,'source',lang,Buffer.from(text));assert.equal(r.ok,true,r.stderr);
     assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
   }
+});
+
+test('JS source-only profile explicitly disables metadata in real panel and never requests it',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+ const obj=Object.fromEntries(['panel','toggle','mode','language','jsOption','start','status','output','hint'].map(n=>[n,make()]));
+ obj.mode.value='source';obj.language.value='javascript';const calls=[];
+ const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return {ok:true,status:'imported',mode:'source',language:'javascript',stdout:recovered,stderr:'',elapsed:0};}}});
+ panel.open();assert.equal(obj.start.disabled,false);assert.match(obj.hint.textContent,/JSDoc/);await panel.run();assert.equal(obj.output.textContent,recovered);
+ obj.mode.value='metadata';obj.mode.onchange();assert.equal(obj.jsOption.disabled,true);assert.equal(obj.start.disabled,true);assert.equal(obj.output.textContent,'');assert.equal(obj.status.className,'error');
+ await panel.run();assert.deepEqual(calls,[['source','javascript']]);
+ obj.mode.value='source';obj.mode.onchange();assert.equal(obj.jsOption.disabled,false);assert.equal(obj.start.disabled,false);
+});
+test('real annotated JavaScript source imports via fixed profile; actual Node reference and recovered VM42; generated ESM, missing annotations, metadata refused',{skip:!bin},async t=>{
+ const dir=await temp(t),binary=path.resolve(bin);
+ const source='/** @param {bigint} a @returns {bigint} */\nfunction bits(a){ return a ^ 1n; }\n/** @returns {bigint} */\nfunction main(){ return bits(43n); }\n';
+ const file=path.join(dir,'reference.mjs');await fs.writeFile(file,source+'console.log(String(main()));\n');assert.equal(execFileSync(process.execPath,[file],{encoding:'utf8'}),'42\n');
+ const r=await core.importTyped(binary,'source','javascript',Buffer.from(source));assert.equal(r.ok,true,r.stderr);assert.match(r.stdout,/int bits/);
+ assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+ const generated=await core.morphPreview(binary,'typed:javascript','int main(){return 42;}');
+ for(const rejected of [generated.stdout,'function main(){return 42n;}','/** @returns {bigint} */ function main(){ return 42; }']){
+   const bad=await core.importTyped(binary,'source','javascript',Buffer.from(rejected));assert.equal(bad.ok,false);assert.equal(bad.stdout,'');
+ }
+ await assert.rejects(()=>core.importTyped(binary,'metadata','javascript',Buffer.from(source),Buffer.from('IR8')));
 });

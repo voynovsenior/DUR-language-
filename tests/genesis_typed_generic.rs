@@ -376,3 +376,54 @@ fn two_parameter_expansion_limit_and_collision_checks() {
         .unwrap_err()
         .contains("generated name collision"));
 }
+
+#[test]
+fn empty_marker_bounds_are_validated_then_erased() {
+    let source="trait Ready{} impl Ready for int{} impl Ready for bool{} T keep<T:Ready>(T x){return x;} int main(){if(keep::<bool>(true)){return keep::<int>(42);}else{return 0;}}";
+    let mono="bool keep__genesis_bool(bool x){return x;} int keep__genesis_i64(int x){return x;} int main(){if(keep__genesis_bool(true)){return keep__genesis_i64(42);}else{return 0;}}";
+    assert!(durc::next::check(source).is_ok());
+    let m = ir::lower(source).unwrap();
+    let n = ir::lower(mono).unwrap();
+    for (x, y) in m.functions.iter().zip(&n.functions) {
+        assert_eq!(
+            (&x.name, &x.params, x.ret, &x.ops),
+            (&y.name, &y.params, y.ret, &y.ops)
+        );
+    }
+    assert_eq!(m, ir::decode(&m.encode()).unwrap());
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+}
+
+#[test]
+fn two_scalar_params_validate_independent_marker_bounds() {
+    let source="trait Numeric{}trait Flag{}impl Numeric for int{}impl Flag for bool{} T first<T:Numeric,U:Flag>(T x,U y){U y2=y;return x;} int main(){return first::<int,bool>(42,true);}";
+    let m = ir::lower(source).unwrap();
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+    let multiple="trait A{}trait B{}impl A for int{}impl B for int{} T keep<T:A+B>(T a){return a;}int main(){return keep::<int>(42);}";
+    let m = ir::lower(multiple).unwrap();
+    assert_eq!(
+        vm::execute(&m, "main", &[], 65536, 0).unwrap().outcome,
+        vm::Outcome::Value(vm::Value::Int(42))
+    );
+}
+
+#[test]
+fn marker_bounds_fail_closed_for_unfulfilled_and_non_marker_features() {
+    for s in [
+        "trait Ready{} T keep<T:Ready>(T a){return a;}int main(){return keep::<int>(42);}",
+        "trait Ready{} impl Ready for bool{} T keep<T:Ready>(T a){return a;}int main(){return keep::<int>(42);}",
+        "trait A{}trait B{}impl A for int{} T keep<T:A+B>(T a){return a;}int main(){return keep::<int>(42);}",
+        "trait A{}trait B{}impl A for int{}impl B for bool{} T first<T:A,U:B>(T a,U b){return a;}int main(){if(first::<bool,int>(true,42)){return 1;}else{return 0;}}",
+        "trait Ready{}impl Ready for int{} T keep<T:Ready>(T a){return a;}int main(){return keep(42);}",
+        "trait Ready{}impl Ready for int{} T keep<T>(T a){return a;}int main(){return keep::<int>(42);}",
+        "trait A{}trait B:A{}impl A for int{}impl B for int{} T keep<T:B>(T a){return a;}int main(){return keep::<int>(42);}",
+        "trait A{}impl A for int{}impl A for uint64{} T keep<T:A>(T a){return a;}int main(){return keep::<int>(42);}",
+        "trait Ready{pure static int m(Self x);}impl Ready for int{pure static int m(int x){return x;}} T keep<T:Ready>(T a){return a;}int main(){return keep::<int>(42);}",
+    ] { assert!(ir::lower(s).is_err(),"accepted {s}"); }
+}

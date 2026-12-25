@@ -17,7 +17,7 @@ for (const name of ['pickTestProject','testProject'])
     return ipcRenderer.invoke('dur:' + name,...args);
   };
 api.importTypedFiles=(...args)=>{
-  if(args.length!==2||!['source','metadata'].includes(args[0])||!['c','rust','python','go'].includes(args[1]))
+  if(args.length!==2||!['source','metadata'].includes(args[0])||!(['c','rust','python','go'].includes(args[1])||(args[0]==='source'&&args[1]==='javascript')))
     throw Error('Недопустимые аргументы импорта.');
   return ipcRenderer.invoke('dur:importTypedFiles',...args);
 };
@@ -119,4 +119,5 @@ for(const name of ['trinitySupported','invalidateTrinity'])api[name]=(...args)=>
 api.pickTrinity=(...args)=>{if(args.length!==1||!['vectors','node'].includes(args[0]))throw Error('Некорректный выбор Trinity.');return ipcRenderer.invoke('dur:pickTrinity',args[0]);};
 api.runTrinity=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1]))throw Error('Некорректный запрос Trinity.');return ipcRenderer.invoke('dur:runTrinity',...args);};
 api.openGenericExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openGenericExample');};
+api.openMarkerExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openMarkerExample');};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

@@ -1,4 +1,6 @@
 # The DUR Book
+
+[Практическая русскоязычная глава Genesis IR8 (проверенные примеры Phase61)](GENESIS-RU.md). Ниже — историческая проектная книга.
 All examples beyond the small integer interpreter are proposed syntax.
 ## 1. Hello world
 ```c

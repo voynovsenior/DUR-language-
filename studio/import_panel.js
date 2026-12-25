@@ -2,26 +2,28 @@
 // Recovered source is a read-only text preview. Never pass it to the active
 // editor, build/run path, clipboard, or file writer implicitly.
 (function(root){
-  const LANGS=['c','rust','python','go'],MODES=['source','metadata'];
-  function createImportPanel({api,panel,toggle,mode,language,start,status,output,hint}){
+  const LANGS=['c','rust','python','go','javascript'],MODES=['source','metadata'];
+  function createImportPanel({api,panel,toggle,mode,language,jsOption,start,status,output,hint}){
     let visible=false,busy=false,revision=0;
     function setStatus(text,cls=''){status.textContent=text;status.className=cls;}
     function clear(){output.textContent='';}
     function sync(){
       panel.hidden=!visible;panel.setAttribute('aria-busy',String(busy));
       toggle.setAttribute('aria-expanded',String(visible));
-      start.disabled=mode.disabled=language.disabled=!visible||busy;
+      mode.disabled=language.disabled=!visible||busy;
+      if(jsOption)jsOption.disabled=mode.value==='metadata';
+      start.disabled=!visible||busy||(mode.value==='metadata'&&language.value==='javascript');
       hint.textContent=mode.value==='metadata'
         ?'Неизменённый экспорт до 2 МиБ и соответствующий .durir до 256 КиБ.'
-        :'Поддерживаемое подмножество исходного языка, файл до 64 КиБ.';
+        :language.value==='javascript'?'Только канонические JSDoc bigint/boolean, .js или .mjs до 64 КиБ, без запуска. Произвольный JS и обычный экспорт не импортируются.':'Поддерживаемое подмножество исходного языка, файл до 64 КиБ.';
     }
-    function open(){visible=true;revision++;clear();setStatus('Выбери режим и язык.');sync();}
+    function open(){visible=true;revision++;clear();setStatus(mode.value==='metadata'&&language.value==='javascript'?'JavaScript: только аннотированный исходник, без IR8 metadata.':'Выбери режим и язык.',mode.value==='metadata'&&language.value==='javascript'?'error':'');sync();}
     function close(){visible=false;revision++;clear();setStatus('');sync();}
-    function changed(){revision++;clear();setStatus('Выбери файлы заново.');sync();}
+    function changed(){revision++;clear();setStatus(mode.value==='metadata'&&language.value==='javascript'?'JavaScript: только аннотированный исходник, без IR8 metadata.':'Выбери файлы заново.',mode.value==='metadata'&&language.value==='javascript'?'error':'');sync();}
     async function run(){
       if(!visible||busy)return;
       const selectedMode=mode.value,selectedLanguage=language.value;
-      if(!MODES.includes(selectedMode)||!LANGS.includes(selectedLanguage)){
+      if(!MODES.includes(selectedMode)||!LANGS.includes(selectedLanguage)||(selectedMode==='metadata'&&selectedLanguage==='javascript')){
         clear();setStatus('Недопустимый режим или язык.','error');return;
       }
       const ticket=++revision;busy=true;clear();

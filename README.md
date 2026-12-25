@@ -200,3 +200,5 @@ Genesis Phase61 preview: annotated checked JavaScript source-only import, direct
 Genesis Phase62 preview: restricted Java source-only import, actual explicit pure static scalar trait method dispatch, native DTR1 tagged record, and conditional proofs across bounded pure calls. [Evidence](docs/GENESIS-PHASE62-EVIDENCE.md). No full language/stable release claim.
 
 Genesis Phase63 preview: all **13 requested editable checked scalar target exports** now implemented and exercised including genuine Swift 6.2.3. Also two direct pure static methods, canonical tagged JSON bridge and conditional first-trap eager-local proofs. [Evidence](docs/GENESIS-PHASE63-EVIDENCE.md). This is not arbitrary project conversion or a complete import matrix.
+
+Genesis Phase64 preview: actual bounded independent pure VM jobs on up to eight scoped host threads, restricted TypeScript source-only import, actual non-writing DPM fmt-check, and conditional relational preconditions. [Evidence](docs/GENESIS-PHASE64-EVIDENCE.md). No general async or language-wide race freedom claim.

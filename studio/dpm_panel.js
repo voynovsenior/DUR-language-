@@ -25,7 +25,7 @@
     }
     return {equal:locked===editor,removed,added,rows};
   }
-  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, createLock, verifyControls,pinInput,budgetInput,verify, packageControls,packagePick,packageName,packagePin,packageBudget,packageRun, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, format, createLock, verifyControls,pinInput,budgetInput,verify, packageControls,packagePick,packageName,packagePin,packageBudget,packageRun, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
     let packageToken=null,packageLabel='';
     let receipt=null,previewButtons=[],previewBox=null,diffBox=null,verifyResult=false;
@@ -37,7 +37,7 @@
       status.textContent=message;
     };
     const clear=()=>{
-      const revoke=receipt!==null||busy==='inventory'||busy==='preview'||busy==='lock'||busy==='verify'||busy==='doc';
+      const revoke=receipt!==null||busy==='inventory'||busy==='preview'||busy==='lock'||busy==='verify'||busy==='doc'||busy==='fmt';
       receipt=null;previewButtons=[];previewBox=null;diffBox=null;verifyResult=false;results.replaceChildren();
       if(revoke)Promise.resolve(api.invalidateInventory?.()).catch(()=>{});
     };
@@ -45,7 +45,7 @@
       if(busy) setStatus(busy==='pick'?'Выбор папки…':'Предыдущая операция завершается…');
       else if(dirty) setStatus('Есть несохранённые файлы. Сохрани их перед запуском.');
       else if(selected) setStatus('Проект выбран · Запусти тесты');
-      else setStatus('Выбери папку проекта DPM с готовым lock-файлом.');
+      else setStatus(profile==='typed'?'Выбери папку Typed DPM; формат можно проверить до lock.':'Выбери папку проекта DPM с готовым lock-файлом.');
     }
     const validPin=()=>typeof pinInput?.value==='string'&&/^[a-f0-9]{64}$/.test(pinInput.value)&&
       typeof budgetInput?.value==='string'&&/^[1-9][0-9]{0,4}$/.test(budgetInput.value)&&Number(budgetInput.value)<=65536;
@@ -82,6 +82,7 @@
       if(verify)verify.disabled=!!busy||!visible||!selected||dirty||profile!=='typed'||!validPin();
       if(createLock)createLock.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       if(documentation)documentation.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
+      if(format)format.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       if(inventory)inventory.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';
       for(const button of previewButtons)button.disabled=!!busy||!visible||dirty||profile!=='typed'||receipt===null;
       panel.setAttribute('aria-busy',String(!!busy));
@@ -333,6 +334,24 @@
         sync();
       }
     }
+    async function checkFormat(){
+      if(!visible||busy||dirty||!selected||profile!=='typed')return;
+      clear();busy='fmt';const request=++revision;setStatus('Компилятор проверяет оформление сохранённых файлов…');sync();
+      try{
+        const r=await api.formatProject('typed');if(!visible||request!==revision||dirty)return;
+        const p=r?.report;
+        if(r?.profile!=='typed'||!['clean','format_needed'].includes(r.status)||r.ok!==(r.status==='clean')||p?.profile!=='genesis-typed-project-fmt-check-v1'||p.scope!=='layout-only'||p.lock_checked!==false||p.type_checked!==false||p.wrote_files!==false||p.clean!==r.ok||!Array.isArray(p.sources)||p.sources.length<1||p.sources.length>8||r.stderr!==''){
+          setStatus('Формат не подтверждён: '+clipped(r?.stderr||'Некорректный отчёт.'),'error');return;
+        }
+        setStatus(r.ok?'Формат чист · Только оформление':'Требуется форматирование · Файлы не изменены',r.ok?'ok':'error');
+        results.append(make('p','dpm-verify-scope','Без lock · Без проверки типов · Без запуска · Только чтение'));
+        results.append(make('div','dpm-report-heading',clipped(p.project)+' · '+clipped(p.version)+' · DURPROJECT '+p.manifest_format));
+        for(const row of p.sources){
+          const group=make('div','dpm-inventory-digest');group.append(make('strong','',clipped(row.file)+' · '+(row.status==='clean'?'чист':'нужен формат')),make('code','dpm-verify-value','Исходный SHA-256: '+clipped(row.source_sha256)),make('code','dpm-verify-value','Предложенный SHA-256: '+clipped(row.formatted_sha256)));results.append(group);
+        }
+      }catch{if(visible&&request===revision)setStatus('Не удалось проверить формат.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
     async function showDocumentation(){
       if(!visible||busy||dirty||!selected||profile!=='typed')return;
       clear();busy='doc';const request=++revision;setStatus('Компилятор проверяет lock и формирует справочник…');sync();
@@ -386,7 +405,7 @@
     if(packageRun)packageRun.onclick=executePackage;
     if(packagePin)packagePin.oninput=packageChanged;
     if(packageBudget)packageBudget.oninput=packageChanged;
-    if(documentation)documentation.onclick=showDocumentation;pick.onclick=choose;run.onclick=execute;if(createLock)createLock.onclick=lockProject;if(verify)verify.onclick=verifyPinned;if(pinInput)pinInput.oninput=pinChanged;if(budgetInput)budgetInput.oninput=pinChanged;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
+    if(documentation)documentation.onclick=showDocumentation;if(format)format.onclick=checkFormat;pick.onclick=choose;run.onclick=execute;if(createLock)createLock.onclick=lockProject;if(verify)verify.onclick=verifyPinned;if(pinInput)pinInput.oninput=pinChanged;if(budgetInput)budgetInput.oninput=pinChanged;if(inventory)inventory.onclick=inspectInventory;profileSelect.onchange=changeProfile;sync();
     return Object.freeze({open,close,setDirty,invalidateComparison});
   }
   if(typeof module==='object'&&module.exports)module.exports={createDpmPanel,sourceDiff};

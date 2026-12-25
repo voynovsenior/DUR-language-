@@ -15,7 +15,7 @@ const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}e
 const recovered='int main(){return 42;}\n';
 async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
 test('strict import enums, byte limits and metadata required before subprocess',async()=>{
-  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java']])assert.throws(()=>core.importChoice(m,l));
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['source','ts']])assert.throws(()=>core.importChoice(m,l));
   for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
     ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
     await assert.rejects(()=>core.importTyped('unused',...args));
@@ -62,9 +62,9 @@ test('preload permits only exact mode/language no paths or flags',()=>{
   vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
     assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
   }});
-  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');
-  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java']])assert.throws(()=>publicApi.importTypedFiles(...args));
-  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java']]);
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');publicApi.importTypedFiles('source','typescript');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java'],['metadata','typescript'],['source','ts']])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java'],['dur:importTypedFiles','source','typescript']]);
 });
 test('import panel read-only and stale or malformed result discarded',async()=>{
   const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
@@ -156,5 +156,38 @@ test('provisioned javac JVM original primitive Java fixture42 and recovered VM42
  execFileSync(java,['-m','jdk.compiler/com.sun.tools.javac.Main','-Xlint:all','-Werror','-d',dir,source,driver],{timeout:120000});
  assert.equal(execFileSync(java,['-cp',dir,'Fixture'],{encoding:'utf8'}),'42\n');
  const recovered=await core.importTyped(binary,'source','java',Buffer.from(text),null,'JavaScalar.java');assert.equal(recovered.ok,true,recovered.stderr);
+ assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
+});
+
+test('TypeScript source-only mode explicitly disables metadata and never requests it',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+ const obj=Object.fromEntries(['panel','toggle','mode','language','jsOption','javaOption','tsOption','start','status','output','hint'].map(n=>[n,make()]));
+ obj.mode.value='source';obj.language.value='typescript';const calls=[];
+ const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return {ok:true,status:'imported',mode:'source',language:'typescript',stdout:recovered,stderr:'',elapsed:0};}}});
+ panel.open();assert.equal(obj.start.disabled,false);assert.match(obj.hint.textContent,/bigint\/boolean/);await panel.run();assert.equal(obj.output.textContent,recovered);
+ obj.mode.value='metadata';obj.mode.onchange();assert.equal(obj.tsOption.disabled,true);assert.equal(obj.start.disabled,true);assert.equal(obj.output.textContent,'');assert.equal(obj.status.className,'error');
+ await panel.run();assert.deepEqual(calls,[['source','typescript']]);
+ obj.mode.value='source';obj.mode.onchange();assert.equal(obj.tsOption.disabled,false);
+});
+test('real scalar TypeScript source-only recovery VM42; generated TS, coercive/untyped source and metadata refused',{skip:!bin},async()=>{
+ const binary=path.resolve(bin);
+ const source='export function bits(a:bigint):bigint { return a ^ 1n; }\nexport function main():bigint { return bits(43n); }\n';
+ const r=await core.importTyped(binary,'source','typescript',Buffer.from(source));assert.equal(r.ok,true,r.stderr);assert.match(r.stdout,/int bits/);
+ assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+ const generated=await core.morphPreview(binary,'typed:typescript','int main(){return 42;}');
+ for(const rejected of [generated.stdout,'function main(){return 42n;}','function main():bigint {return 42;}','function main():number {return 42;}']){
+   const bad=await core.importTyped(binary,'source','typescript',Buffer.from(rejected));assert.equal(bad.ok,false);assert.equal(bad.stdout,'');
+ }
+ await assert.rejects(()=>core.importTyped(binary,'metadata','typescript',Buffer.from(source),Buffer.from('IR8')));
+});
+test('provisioned tsc5.9.3 strict TypeScript original primitive fixture42 and recovered VM42',{skip:!bin||!process.env.DUR_TSC_PATH},async t=>{
+ const dir=await temp(t),binary=path.resolve(bin),tsc=path.resolve(process.env.DUR_TSC_PATH);
+ const text='export function bits(a:bigint):bigint {return a ^ 1n;}\nexport function main():bigint {return bits(43n);}\n';
+ const source=path.join(dir,'reference.mts'),driver=path.join(dir,'run.mjs');
+ await fs.writeFile(source,text);await fs.writeFile(driver,'import {main} from "./reference.mjs";console.log(String(main()));');
+ assert.equal(execFileSync(process.execPath,[tsc,'--version'],{encoding:'utf8'}).trim(),'Version 5.9.3');
+ execFileSync(process.execPath,[tsc,'--strict','--target','ES2020','--module','NodeNext','--moduleResolution','NodeNext','--noEmitOnError',source],{timeout:30000});
+ assert.equal(execFileSync(process.execPath,[driver],{encoding:'utf8'}),'42\n');
+ const recovered=await core.importTyped(binary,'source','typescript',Buffer.from(text));assert.equal(recovered.ok,true,recovered.stderr);
  assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
 });

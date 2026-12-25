@@ -17,7 +17,7 @@ for (const name of ['pickTestProject','testProject'])
     return ipcRenderer.invoke('dur:' + name,...args);
   };
 api.importTypedFiles=(...args)=>{
-  if(args.length!==2||!['source','metadata'].includes(args[0])||!(['c','rust','python','go'].includes(args[1])||(args[0]==='source'&&['javascript','java'].includes(args[1]))))
+  if(args.length!==2||!['source','metadata'].includes(args[0])||!(['c','rust','python','go'].includes(args[1])||(args[0]==='source'&&['javascript','java','typescript'].includes(args[1]))))
     throw Error('Недопустимые аргументы импорта.');
   return ipcRenderer.invoke('dur:importTypedFiles',...args);
 };
@@ -82,6 +82,7 @@ api.openSentinelReport=(...args)=>{
   if(args.length)throw Error('Недопустимый запрос отчёта.');
   return ipcRenderer.invoke('dur:openSentinelReport');
 };
+api.formatProject=(...args)=>{if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль формата.');return ipcRenderer.invoke('dur:formatProject','typed');};
 api.docProject=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль документации.');
   return ipcRenderer.invoke('dur:docProject','typed');

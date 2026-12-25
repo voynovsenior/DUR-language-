@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase63 native installers and Swift and two static methods preview
+name: DUR Studio Genesis phase64 native installers and TypeScript import, DPM format and parallel jobs preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase63]
+    branches: [dev/dur-3.0-genesis-phase64]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase63'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase64'
     strategy:
       fail-fast: false
       matrix:

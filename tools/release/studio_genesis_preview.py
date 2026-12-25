@@ -147,11 +147,11 @@ def docs(folder,win):
         "и экспериментальный dur-genesis (Live Morph).\n"
         "Откройте example/hello.dur и нажмите Run: 42.\n"
         "Откройте example/ir6.dur, example/ir7.dur, example/logical.dur или example/bool.dur, нажмите Live Morph и выберите C11, Rust, Python 3 или Go. "
-        "Для example/typed.dur выберите Genesis IR8 Bool для запуска/проверки или профиль IR8 Bool в панели Live Morph и целевой язык. JavaScript/BigInt (Node ESM), TypeScript (.mts), C++17, Java (DurProgram.java) WebAssembly (.wat) Zig 0.14 (.zig) Kotlin/JVM (DurProgram.kt) C#/.NET (DurProgram.cs) и Swift 6 (DurProgram.swift) — только текстовый экспорт IR8; бинарный экспорт .wasm недоступен. JavaScript: импорт только ограниченных аннотированных JSDoc исходников .js/.mjs, не сгенерированного ESM или metadata; Java: импорт только одного public final class с public static long/boolean методами (не сгенерированный DurProgram.java и не metadata); импорт прочих новых языков недоступен. "
+        "Для example/typed.dur выберите Genesis IR8 Bool для запуска/проверки или профиль IR8 Bool в панели Live Morph и целевой язык. JavaScript/BigInt (Node ESM), TypeScript (.mts), C++17, Java (DurProgram.java) WebAssembly (.wat) Zig 0.14 (.zig) Kotlin/JVM (DurProgram.kt) C#/.NET (DurProgram.cs) и Swift 6 (DurProgram.swift) — только текстовый экспорт IR8; бинарный экспорт .wasm недоступен. JavaScript: импорт только ограниченных аннотированных JSDoc исходников .js/.mjs, не сгенерированного ESM или metadata; Java: импорт только одного public final class с public static long/boolean методами (не сгенерированный DurProgram.java и не metadata); TypeScript: импорт только явно типизированных bigint/boolean исходников .ts/.mts, не generated ESM или metadata; импорт прочих новых языков недоступен. "
         "Кнопка «Пример · Generics ×2» открывает проверенный исходник из поставки без запуска; выберите явный Run, чтобы получить 42; IR8 показывает четыре независимые int/bool специализации. «Пример · Маркер» показывает пустые прямые scalar marker trait-ограничения; они проверяются при компиляции, не добавляют методы, стираются в IR8. «Пример · Static trait» показывает один явный pure static scalar-метод для int/bool, без динамического dispatch, объектов и default-методов. «Пример · Trait ×2» показывает два метода, явные int/bool реализации и ациклические межметодные вызовы; четыре конкретные функции в IR8. "
          "Правая панель только для чтения; не запускает сгенерированный код. "
         "Панель IR8 / LLVM показывает канонический IR8 или LLVM для выбранной архитектуры, не машинный код и не доказательство корректности. Кнопка «Сохранить как…» создаёт новый .durir/.ll без перезаписи; исходник и редактор не меняются. В режиме DURIR 8 можно выбрать функцию и перейти к её терминальному диапазону только в текущем снимке редактора; это не трассировка и не карта нескольких файлов. "
-        "Панель Typed Import принимает исходные C/Rust/Python/Go ограниченный аннотированный JavaScript и примитивный Java, или точный экспорт C/Rust/Python/Go с IR8 sidecar, показывает восстановленный DUR отдельно, не запускает и не перезаписывает код. "
+        "Кнопка «Проверить формат» в Typed DPM читает сохранённые явно перечисленные файлы до lock, только оформление; не проверяет типы, не запускает и не изменяет файлы. Панель Typed Import принимает исходные C/Rust/Python/Go ограниченный аннотированный JavaScript примитивный Java и явный скалярный TypeScript, или точный экспорт C/Rust/Python/Go с IR8 sidecar, показывает восстановленный DUR отдельно, не запускает и не перезаписывает код. "
         "IR6/IR7-пример не является гарантией поддержки старой кнопкой Run.\n"
         "Для реального запуска DPM-тестов выберите папку example/studio-dpm-demo в панели тестов и нажмите запуск. "
         "Выберите Legacy IR1–7 для studio-dpm-demo, или Typed IR8 и папку example/studio-typed-demo. Оба проекта имеют действующий dur.lock; тесты только читают сохранённый код. Ожидается 2/2. Также в Typed IR8 откройте example/studio-typed-v3-demo: «Проверить lock / состав» покажет три исходника и SHA-256, тесты 1/1. Проверка не меняет файлы. Кнопка «Просмотр» у исходника повторно сверяет весь lock и SHA-256 выбранного файла, показывает текст отдельно только для чтения; редактор не меняется.\n"
@@ -289,7 +289,7 @@ def compiler_smoke(legacy,genesis,work):
         require(b"flip" in out and needle.encode() in out,"typed conversion missing expected output")
     typed_caps=json.loads(run([genesis,"typed","capabilities"],capture_output=True).stdout)
     require(set(typed_caps.get("export",[]))==set(EXPECTED_TARGETS)|{"javascript","cpp","typescript","java","wat","zig","kotlin","csharp","swift"} and
-            set(typed_caps.get("source_import_languages",[]))==set(EXPECTED_TARGETS)|{"javascript","java"} and
+            set(typed_caps.get("source_import_languages",[]))==set(EXPECTED_TARGETS)|{"javascript","java","typescript"} and
             set(typed_caps.get("metadata_import",[]))==set(EXPECTED_TARGETS),
             "typed source/metadata import language scope differs")
     js=run([genesis,"typed","convert",typed,"--to","javascript"],capture_output=True).stdout
@@ -311,6 +311,14 @@ def compiler_smoke(legacy,genesis,work):
     require(value.get("outcome")=="returned" and value.get("value")=={"int":"42"},"scalar Java source import VM mismatch")
     nope_java=subprocess.run([str(genesis),"typed","import",str(scalar_java),"--from","java","--ir",str(side)],capture_output=True,timeout=30)
     require(nope_java.returncode!=0 and not nope_java.stdout,"Java metadata unexpectedly accepted")
+    scalar_ts=work/"scalar preview.mts"
+    scalar_ts.write_text("export function bits(a:bigint):bigint { return a ^ 1n; }\nexport function main():bigint { return bits(43n); }\n",encoding="utf-8")
+    ts_recovered=run([genesis,"typed","import-source",scalar_ts,"--from","typescript"],capture_output=True).stdout
+    ts_recovered_file=work/"recovered scalar ts.dur";ts_recovered_file.write_bytes(ts_recovered)
+    value=json.loads(run([genesis,"typed","run",ts_recovered_file],capture_output=True).stdout)
+    require(value.get("outcome")=="returned" and value.get("value")=={"int":"42"},"scalar TypeScript source import VM mismatch")
+    nope_ts=subprocess.run([str(genesis),"typed","import",str(scalar_ts),"--from","typescript","--ir",str(side)],capture_output=True,timeout=30)
+    require(nope_ts.returncode!=0 and not nope_ts.stdout,"TypeScript metadata unexpectedly accepted")
     # Execute only a known bundled test fixture in CI, never arbitrary user-generated JS inside Studio.
     generated=work/"typed preview.mjs";generated.write_bytes(js)
     output=run(["node",generated],capture_output=True).stdout
@@ -410,6 +418,22 @@ def compiler_smoke(legacy,genesis,work):
     report=json.loads(run([genesis,"typed","project","test",project],capture_output=True).stdout)
     require(obs.get("value")=={"int":"42"} and report.get("profile")=="genesis-typed-project-test-v1"
             and report.get("passed")==1,"typed DPM package smoke failed")
+    fmt_root=work/"format-preview";fmt_root.mkdir()
+    manifest=b"DURPROJECT 2\nname fmt-preview\nversion 1.0.0\nprofile typed\nentry main.dur\n"
+    fmt_file=fmt_root/"main.dur";(fmt_root/"dur.project").write_bytes(manifest)
+    clean=b"int main() {\n    return unresolved;\n}\n";fmt_file.write_bytes(clean)
+    clean_r=json.loads(run([genesis,"typed","project","fmt-check",fmt_root],capture_output=True).stdout)
+    require(clean_r.get("profile")=="genesis-typed-project-fmt-check-v1" and clean_r.get("clean") is True
+            and clean_r.get("type_checked") is False and clean_r.get("lock_checked") is False and clean_r.get("wrote_files") is False,
+            "DPM clean layout-only report mismatch")
+    dirty=b"  int main() {\n\treturn 42;   \n    }\n";fmt_file.write_bytes(dirty)
+    fmt_lock=fmt_root/"dur.lock";fmt_lock.write_bytes(b"stale lock ignored")
+    raw=subprocess.run([str(genesis),"typed","project","fmt-check",str(fmt_root)],capture_output=True,timeout=30)
+    report=json.loads(raw.stdout)
+    require(raw.returncode==1 and report.get("clean") is False and report.get("sources",[{}])[0].get("status")=="format_needed"
+            and report.get("wrote_files") is False and fmt_file.read_bytes()==dirty and fmt_lock.read_bytes()==b"stale lock ignored"
+            and (fmt_root/"dur.project").read_bytes()==manifest and sorted(x.name for x in fmt_root.iterdir())==["dur.lock","dur.project","main.dur"],
+            "DPM formatting-needed report or no-write invariant failed")
     print("Bundled typed IR8: VM42 and Bool true; C/Rust/Python/Go/JavaScript/C++17/TypeScript/Java/WAT/Zig/Kotlin/C#/Swift text export, Node ESM fixture42; typed DPM run/test",flush=True)
 
 
@@ -436,7 +460,7 @@ def ui_smoke(executable,folder,work):
     except subprocess.TimeoutExpired:
         failure="UI timeout"
     observed=LEGACY.read_smoke_log(marker).strip()
-    if failure or observed!="ok:genesis-swift-two-static-methods":
+    if failure or observed!="ok:genesis-ts-import-dpm-format":
         print(f"Preview UI smoke: process={failure or 'exit 0'}; marker={observed or 'no marker'}\n{LEGACY.read_smoke_log(logfile)}",flush=True)
         raise RuntimeError("extracted Studio did not confirm both compiler UI paths")
     print("Extracted desktop app: Run 42; real IR6+IR7+logical+Boolean Live Morph C/Rust/Python/Go; explicit typed IR8 Morph and actual typed Check/Run/trap/recovery, bad buffer rejected; real legacy and typed DPM project tests; typed source and metadata imports; read-only typed IR8 and LLVM inspection; exclusive Save As with exact output and no clobber; IR8 UTF-8 source-span navigator; actual read-only typed DPM v2/v3 inventory and SHA-bound source preview and exact bounded read-only editor snapshot comparison; explicit Typed DPM first-lock creation with cancellation, no overwrite and actual verified inventory; explicit independent SHA-256 pin and budget verification of existing artifact, no execution; explicit Time Machine typed VM recording and exact reversible snapshot navigation, trap and truncated prefix; opt-in typed live compiler diagnostics with actual UTF-8 byte caret and stale-result clearing; active document literal search with exact Unicode selection and stale-offset clearing; locked Typed DPM documentation with exact lock and signature display; explicit independently pinned pure typed package VM, returned and trapped outcomes; exact editor line and Unicode column navigation; lexical paired bracket navigation with comment and malformed-group refusal; real editor multiline indent and unindent with undo; imported recorded Sentinel status viewer only, no proof verification; actual Shield fuel and logical scalar slot preflight and explicitly bounded VM return/trap; content-addressed registry publish, verify, explicit VM return, wrong pin, no clobber and low-budget refusal.",flush=True)
@@ -523,7 +547,7 @@ def build(variant,legacy,genesis,commit,out):
         record={"status":"native_smoke_passed","version":VERSION,"commit":commit,
                 "platform":variant,"archive_sha256":digest,"archive_bytes":pending.stat().st_size,
                 "compiler_sha256":{"dur":hashes[0],"dur-genesis":hashes[1]},
-                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-export-only","ui-typed-typescript-export-only","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-export-only","ui-typed-kotlin-export-only","ui-typed-csharp-export-only","ui-typed-swift-export-only","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused",
+                "checks":["legacy-run-42","ir6-vm-7","ir6-c-rust-python","ir7-vm-22","ir7-c-rust-python","logical-vm-42","logical-c-rust-python","bool-vm-42","bool-c-rust-python","ui-live-morph-bool","locked-dpm-example-2-of-2","ui-dpm-tests","ui-live-morph-go","typed-vm-42-bool","ui-live-morph-typed","ui-typed-check-run-trap-and-legacy","typed-dpm-cli","ui-typed-dpm-project","locked-typed-dpm-demo-2-of-2","typed-lazy-return-cli","ui-typed-source-metadata-import","ui-typed-ir8-llvm-inspection","ui-typed-ir8-llvm-save-as","ui-typed-ir8-source-spans","ui-typed-dpm-v2-v3-inventory","ui-dpm-format-layout-only-pre-lock-no-write","locked-typed-v3-demo-inventory","ui-typed-dpm-verified-source-preview","ui-local-dpm-registry-publish-verify-run-no-clobber","ui-registry-restore-editable-locked-project-byte-exact","ui-registry-inventory-local-self-consistency-no-pin","ui-typed-javascript-export-and-annotated-source-only-import","ui-typed-cpp17-export-only","ui-typed-typescript-export-and-restricted-scalar-source-only-import","ui-typed-java-export-and-restricted-scalar-source-only-import","ui-typed-wat-text-export-only","ui-typed-zig-export-only","ui-typed-kotlin-export-only","ui-typed-csharp-export-only","ui-typed-swift-export-only","ui-real-two-generic-parameter-example-vm42-four-specializations","ui-real-empty-scalar-marker-example-vm42-missing-impl-refused","ui-real-explicit-static-trait-example-vm42-auto-refused","ui-real-two-static-methods-example-vm42-cycle-refused",
                           "ui-trinity-platform-unsupported" if variant.startswith("Windows") else "ui-trinity-native-vm-node-finite-tests"],
                 "scope":"native CI host only; not a stable release, notarization or publisher signature"}
         pending_report=work/report.name

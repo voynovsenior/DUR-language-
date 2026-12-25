@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
-const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, runPinnedPackage, PACKAGE_LIMIT, recordTypedTimeline, diagnoseTyped, validShieldBudget, runTypedShield } = require('./core.cjs');
+const { SAMPLE, validateText, execute, executeTyped, morphPreview, indexProject, load, runProjectTests, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, runProjectInventory, runProjectDoc, runProjectFormat, previewProjectSource, createProjectLock, validProjectPin, verifyProjectPinned, runPinnedPackage, PACKAGE_LIMIT, recordTypedTimeline, diagnoseTyped, validShieldBudget, runTypedShield } = require('./core.cjs');
 const { pickerFixtureDir } = require('./smoke_temp.cjs');
 const indexPath = path.join(__dirname, 'index.html');
 const smoke = process.argv.includes('--dur-studio-smoke');
@@ -311,6 +311,26 @@ handle('docProject',async (...args)=>{
     if(!await stillCurrent()){if(testSelection===selected)testSelection=null;return failed('Проект или буфер изменился.');}
     return {ok:r.ok,status:r.status,report:r.report,stderr:r.stderr,elapsed:r.elapsed,profile:'typed'};
   }catch{return failed('Не удалось проверить состав проекта.');}
+  finally{testBusy=false;}
+});
+// Explicit pre-lock layout-only check; same selected canonical project and
+// dirty-version gates, no lock/artifact reads, no code execution or writes.
+handle('formatProject',async (...args)=>{
+  if(args.length!==1||args[0]!=='typed')throw Error('Формат доступен только для выбранного Typed DPM.');
+  const failed=msg=>({...testError(msg),profile:'typed'});
+  if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return failed('Компилятор или выбор папки уже работает.');
+  if(dirty)return failed('Сначала сохрани или закрой изменённый буфер; формат читается с диска.');
+  const selected=testSelection;
+  if(!selected||selected.profile!=='typed')return failed('Выбери папку Typed DPM.');
+  const version=dirtyVersion;invalidateProjectInventory();const epoch=inventoryEpoch;testBusy=true;
+  const stillCurrent=async()=>!dirty&&version===dirtyVersion&&epoch===inventoryEpoch&&await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  try{
+    if(!await stillCurrent())return failed('Проект или буфер изменился.');
+    if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())return failed('DUR Genesis не установлен в этой сборке Studio.');
+    const r=await runProjectFormat(genesisBin,selected.root,stillCurrent);
+    if(!await stillCurrent())return failed('Проект или буфер изменился.');
+    return {ok:r.ok,status:r.status,report:r.report,stderr:r.stderr,elapsed:r.elapsed,profile:'typed'};
+  }catch{return failed('Не удалось проверить формат проекта.');}
   finally{testBusy=false;}
 });
 // Only first-lock creation, with a native confirmation tied to the
@@ -631,7 +651,7 @@ handle('importTypedFiles',async (...args)=>{
       const bytes=await readImportSnapshot(picked.filePaths[0],actual,limit);
       return withName?{bytes,name:path.basename(picked.filePaths[0])}:bytes;
     }
-    const selected=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':language==='java'?'Примитивный Java (.java)':'Исходный файл '+language,choice.sourceLimit,language==='java');
+    const selected=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':language==='java'?'Примитивный Java (.java)':language==='typescript'?'Типизированный TypeScript (.ts/.mts)':'Исходный файл '+language,choice.sourceLimit,language==='java');
     if(selected===null)return result('cancelled');
     if(language==='java')return await importTyped(genesisBin,mode,language,selected.bytes,null,selected.name);
     const source=selected;
@@ -983,6 +1003,43 @@ async function smokeScalarJavaImport(){
     for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Scalar Java import modified source');
     if((await fs.readdir(temp)).length!==original.length)throw Error('Scalar Java import added files');
     console.log('Scalar Java .java import: read-only actual source recovery VM42; metadata/generated/extension refusal, cancel');
+  }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
+}
+// Real restricted TypeScript source-only import via native picker; no execution.
+async function smokeScalarTsImport(){
+  const temp=await pickerFixtureDir('dur-ts-import-smoke-');
+  const source='export function bits(a:bigint):bigint { return a ^ 1n; }\nexport function main():bigint { return bits(43n); }\n';
+  const original=[];
+  async function put(name,text){const file=path.join(temp,name);await fs.writeFile(file,text,{flag:'wx'});original.push([file,text]);return {canceled:false,filePaths:[file]};}
+  try{
+    const generated=await morphPreview(genesisBin,'typed:typescript','int main(){return 42;}');
+    if(!generated.ok)throw Error('TS generated fixture failed');
+    smokeImportSelections=[await put('scalar.ts',source),await put('scalar.mts',source),await put('generated.mts',generated.stdout),await put('wrong.txt',source),{canceled:true,filePaths:[]}];
+    const recovered=await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('importToggle'),panel=by('importPanel'),mode=by('importMode'),lang=by('importLanguage'),option=by('importTsOption'),start=by('importStart'),status=by('importStatus'),code=by('importCode'),editor=by('source');
+      const original=editor.value,tabs=by('tabs').textContent,values=[];
+      const choose=(e,v)=>{e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}));};
+      async function run(expected){start.click();for(let i=0;i<200&&start.disabled;i++)await new Promise(r=>setTimeout(r,50));
+        if(start.disabled||status.className!==expected)throw Error('Scalar TS result mismatch: '+status.textContent);
+        if(expected==='ok'){if(!code.textContent.includes('main')||!code.textContent.includes('43'))throw Error('Recovered TS source missing');values.push(code.textContent);}
+        else if(code.textContent)throw Error('TS failure retained stale source');
+        if(editor.value!==original||by('tabs').textContent!==tabs)throw Error('TS import modified editor');
+      }
+      toggle.click();choose(mode,'source');choose(lang,'typescript');
+      if(option.disabled||start.disabled||!by('importHint').textContent.includes('bigint/boolean'))throw Error('Scalar TS source profile unavailable');
+      await run('ok');await run('ok');
+      choose(mode,'metadata');
+      if(!option.disabled||!start.disabled||code.textContent||status.className!=='error')throw Error('TS metadata must be explicitly unavailable');
+      choose(mode,'source');choose(lang,'typescript');
+      await run('error');await run('error');await run('');if(!status.textContent.includes('отменён'))throw Error('TS picker cancellation not reported');
+      toggle.click();if(!panel.hidden||code.textContent)throw Error('TS import panel not cleared');
+      return values;
+    })()`);
+    if(!Array.isArray(recovered)||recovered.length!==2||smokeImportSelections.length)throw Error('Scalar TS picker sequence incomplete');
+    for(const text of recovered){const r=await executeTyped(genesisBin,'run',text);if(!r.ok||r.value?.int!=='42')throw Error('Recovered scalar TS VM mismatch');}
+    for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Scalar TS import modified source');
+    if((await fs.readdir(temp)).length!==original.length)throw Error('Scalar TS import added files');
+    console.log('Scalar TypeScript .ts/.mts import: read-only actual source recovery VM42; metadata/generated/extension refusal, cancel');
   }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
 // Smoke only: save actual inspection output through the real renderer and
@@ -1554,6 +1611,37 @@ async function smokeCreateProjectLock(){
     for(const [file,text] of originals)if(await fs.readFile(file,'utf8')!==text)throw Error('Lock creation changed source');
   }finally{smokeSelections=null;smokeLockConfirmations=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeProjectFormat(){
+  const temp=await pickerFixtureDir('dur-format-smoke-'),original=[];
+  const clean=path.join(temp,'fmt-clean'),needed=path.join(temp,'fmt-needed');
+  async function put(folder,name,text){const file=path.join(folder,name);await fs.writeFile(file,text,{flag:'wx',mode:0o600});original.push([file,text]);}
+  try{
+    await fs.mkdir(clean);await fs.mkdir(needed);
+    const manifest=name=>'DURPROJECT 2\nname '+name+'\nversion 1.0.0\nprofile typed\nentry main.dur\n';
+    await put(clean,'dur.project',manifest('fmt-clean'));await put(clean,'main.dur','int main() {\n    return undefined_name;\n}\n');
+    await put(needed,'dur.project',manifest('fmt-needed'));await put(needed,'main.dur','  int main() {\n\treturn 42;   \n    }\n');await put(needed,'dur.lock','stale lock ignored');
+    smokeSelections=[{canceled:false,filePaths:[clean]},{canceled:false,filePaths:[needed]},{canceled:true,filePaths:[]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
+      const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),format=by('dpmFormat'),selected=by('dpmSelected'),status=by('dpmStatus'),results=by('dpmResults');
+      const choose=v=>{profile.value=v;profile.dispatchEvent(new Event('change',{bubbles:true}));};
+      const wait=async(f,l)=>{for(let i=0;i<200;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+status.textContent);};
+      toggle.click();choose('legacy');if(!format.disabled)throw Error('Legacy format enabled');
+      choose('typed');pick.click();await wait(()=>!format.disabled&&selected.textContent==='fmt-clean','format picker');
+      if(results.textContent)throw Error('Format ran on selection');format.click();await wait(()=>!format.disabled&&status.className==='ok','format clean');
+      if(!status.textContent.includes('Формат чист')||!results.textContent.includes('main.dur')||!results.textContent.includes('Без lock'))throw Error('Format clean lexical-only report missing');
+      pick.click();await wait(()=>!format.disabled&&selected.textContent==='fmt-needed','format dirty picker');
+      format.click();await wait(()=>!format.disabled&&status.className==='error','format needed');
+      if(!status.textContent.includes('Требуется форматирование')||!results.textContent.includes('main.dur')||!results.textContent.includes('Без lock'))throw Error('Format needed report missing');
+      pick.click();await wait(()=>format.disabled&&!pick.disabled&&selected.textContent==='Проект не выбран','format cancel');
+      if(results.textContent)throw Error('Format stale receipt retained');toggle.click();
+    })()`);
+    if(smokeSelections.length)throw Error('Format picker sequence incomplete');
+    for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Format check modified project bytes');
+    if((await fs.readdir(clean)).sort().join(',')!=='dur.project,main.dur'||(await fs.readdir(needed)).sort().join(',')!=='dur.lock,dur.project,main.dur')throw Error('Format check wrote project files');
+    console.log('DPM fmt-check: no lock required; clean layout with unresolved identifier; formatting needed; stale lock untouched; no writes');
+  }finally{smokeSelections=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeProjectInventory(){
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dur-studio-inventory-smoke-'));
   const sha=text=>createHash('sha256').update(text,'utf8').digest('hex');
@@ -2020,9 +2108,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-swift-two-static-methods' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ts-import-dpm-format' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

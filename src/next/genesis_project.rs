@@ -1116,6 +1116,54 @@ pub fn typed_test_project(dir: &str) -> R<TestSuiteReport> {
     typed_suite_report(&typed_locked(&normalized_root(dir)?)?, FUEL)
 }
 
+/// Read-only lexical formatting check of every explicitly listed typed source.
+/// No lock, type admission, execution, write or automatic project discovery.
+pub struct ProjectFormatReport {
+    pub json: String,
+    pub clean: bool,
+}
+
+pub fn typed_format_project(dir: &str) -> R<ProjectFormatReport> {
+    let root = normalized_root(dir)?;
+    root_directory(&root)?;
+    let raw_manifest = read_regular(&root.join(MANIFEST), MAX_MANIFEST)?;
+    let (version, name, release, files) = if raw_manifest.starts_with(b"DURPROJECT 3\n") {
+        let manifest = parse_multi_manifest(&raw_manifest)?;
+        (3, manifest.name, manifest.version, manifest.files)
+    } else {
+        let manifest = parse_typed_manifest(&raw_manifest)?;
+        (2, manifest.name, manifest.version, vec![manifest.entry])
+    };
+    let mut budget = MAX_SOURCE;
+    let mut formatted_budget = MAX_SOURCE;
+    let mut clean = true;
+    let mut rows = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        if index != 0 {
+            budget = budget.checked_sub(1).ok_or("DPM fmt: aggregate source byte limit")?;
+            formatted_budget = formatted_budget.checked_sub(1).ok_or("DPM fmt: formatted aggregate source byte limit")?;
+        }
+        let source = read_regular(&root.join(file), budget)?;
+        budget -= source.len();
+        let text = std::str::from_utf8(&source).map_err(|_| format!("DPM fmt: {file}: invalid UTF-8"))?;
+        let formatted = super::format_source(text).map_err(|why| format!("DPM fmt: {file}: {why}"))?;
+        formatted_budget = formatted_budget.checked_sub(formatted.len()).ok_or("DPM fmt: formatted aggregate source byte limit")?;
+        let repeated = super::format_source(&formatted).map_err(|why| format!("DPM fmt: {file}: {why}"))?;
+        if repeated != formatted { return Err(format!("DPM fmt: {file}: non-idempotent formatter result")); }
+        let same = source == formatted.as_bytes();
+        clean &= same;
+        rows.push(format!(
+            r#"{{"file":"{file}","status":"{}","source_sha256":"{}","formatted_sha256":"{}"}}"#,
+            if same { "clean" } else { "format_needed" }, digest(&source), digest(formatted.as_bytes())
+        ));
+    }
+    let json = format!(
+        r#"{{"profile":"genesis-typed-project-fmt-check-v1","project":"{name}","version":"{release}","manifest_format":{version},"manifest_sha256":"{}","clean":{clean},"sources":[{}],"scope":"layout-only","lock_checked":false,"type_checked":false,"wrote_files":false}}"#,
+        digest(&raw_manifest), rows.join(",")
+    ) + "\n";
+    Ok(ProjectFormatReport { json, clean })
+}
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {

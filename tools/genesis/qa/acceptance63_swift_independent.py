@@ -34,17 +34,31 @@ def parse(s):
  if k=='i':return int(v)
  if k=='b':assert v in ('true','false');return v=='true'
  assert k=='t';return v
-def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,archive=None):
+def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,archive=None,preverified_archive_sha256=None,reference_supports_swift=False,new_export=None,allow_parallel_jobs_delta=False,allow_ts_import_delta=False):
  counts=collections.Counter();rng=random.Random(53441)
  version=subprocess.check_output([swift,'--version']).decode().strip();assert 'Swift version 6.2.3' in version,version
  pins={swift:'9f3f9b90c97f25a4038d4988ba886a794ee735f556cad10b94cbf8d39d4b6ba5',swift.parent/'swift-frontend':'5028a44502bcc4d9e0085797fc502322c446bf4108936266a5503fe25e0fbfbc',swift.parent.parent/'lib/swift/linux/libswiftCore.so':'a01acc1b67ce1474487279ca72da8e814929d6f19dc6446020e5a558deb46329',swift.parent/'clang':'93c1194cde7368acc5486a9627f46d12f0f410063f21d3964f3dc459c3277f48'}
  assert all(a.sha(f.read_bytes())==h for f,h in pins.items())
+ import hashlib
+ assert (archive is None)!=(preverified_archive_sha256 is None),'exactly one archive verification mode'
+ if archive:
+  with archive.open('rb') as raw:archive_sha=hashlib.file_digest(raw,'sha256').hexdigest()
+  archive_mode='actual-archive-hashed-before-test'
+ else:
+  archive_sha=preverified_archive_sha256;archive_mode='previously-hashed-authenticated-archive-removed-for-storage'
+ assert archive_sha=='d47b7416f68e75b3b8ed538c939dc6e5a9e9a8de2d605389661d2ef31e75b772'
  edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX];pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX))for _ in range(14)]
  rows=[(name,p)for p in pairs[::2]for name in ('blend','ordering','remshift','right')];rows +=[(name,(flag,*p))for p in pairs[::3]for flag in (False,True)for name in ('guarded','guardor','choose')];rows +=[('mixed',(x,f))for x,f in itertools.product(edge,(False,True))]+[('main',())];rows.sort(key=lambda t:t[0])
  with tempfile.TemporaryDirectory() as d:
   wd=Path(d); common=[swift,'-swift-version','6','-warnings-as-errors','-module-cache-path',wd/'cache']
   def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
-  previous=typed(ref,'capabilities');expected,old_targets=exact_capability_append(previous,'swift',allow_two_trait_methods_delta=allow_two_trait_methods_delta);assert typed(exe,'capabilities')==typed(other,'capabilities')==expected
+  previous=typed(ref,'capabilities')
+  if reference_supports_swift:
+   expected,old_targets=exact_capability_append(previous,new_export,allow_two_trait_methods_delta=allow_two_trait_methods_delta,allow_parallel_jobs_delta=allow_parallel_jobs_delta,allow_ts_import_delta=allow_ts_import_delta);assert 'swift' in old_targets
+  else:
+   assert new_export is None
+   expected,old_targets=exact_capability_append(previous,'swift',allow_two_trait_methods_delta=allow_two_trait_methods_delta,allow_parallel_jobs_delta=allow_parallel_jobs_delta,allow_ts_import_delta=allow_ts_import_delta)
+  assert typed(exe,'capabilities')==typed(other,'capabilities')==expected
   assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
   for p in sorted(examples.glob('typed*.dur')):
    old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
@@ -73,14 +87,12 @@ def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,arc
    for mode in ('import-source','import'):
     dest=root/'bad.dur';args=[mode,code,'--from','swift',*(['--ir',wire]if mode=='import'else []),'--out',dest];typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
    typed(exe,'convert',wire,'--to','swift','--out',code,reject=True);assert before==snap(root);counts['no_clobber']+=1
-   typed(ref,'convert',wire,'--to','swift','--out',root/'old.swift',reject=True);assert not (root/'old.swift').exists();counts['old_target_refused']+=1
+   if reference_supports_swift:assert typed(ref,'convert',wire,'--to','swift')==code.read_bytes();counts['prior_swift_exact']+=1
+   else:typed(ref,'convert',wire,'--to','swift','--out',root/'old.swift',reject=True);assert not (root/'old.swift').exists();counts['old_target_refused']+=1
  report=dict(candidate_sha256=a.sha(exe.read_bytes()),dur_sha256=a.sha(other.read_bytes()),reference_sha256=a.sha(ref.read_bytes()),swiftc_sha256=a.sha(swift.read_bytes()),swift_version=version,tool_pins={str(f.name):h for f,h in pins.items()},counts=dict(counts),proof=False,unexpected=0)
- assert archive is not None, 'authenticated official archive required'
- import hashlib
- with archive.open('rb') as raw:report['swift_archive_sha256']=hashlib.file_digest(raw,'sha256').hexdigest()
- assert report['swift_archive_sha256']=='d47b7416f68e75b3b8ed538c939dc6e5a9e9a8de2d605389661d2ef31e75b772'
+ report['swift_archive_sha256']=archive_sha;report['swift_archive_verification_mode']=archive_mode
  return report
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','swiftc','examples-dir','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--archive',type=Path,required=True);p.add_argument('--allow-two-trait-methods-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.swiftc.absolute(),u.examples_dir.resolve(),u.allow_two_trait_methods_delta,u.archive),indent=2)+'\n')
+ g=p.add_mutually_exclusive_group(required=True);g.add_argument('--archive',type=Path);g.add_argument('--preverified-archive-sha256');p.add_argument('--allow-two-trait-methods-delta',action='store_true');p.add_argument('--reference-supports-swift',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-parallel-jobs-delta',action='store_true');p.add_argument('--allow-ts-import-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.swiftc.absolute(),u.examples_dir.resolve(),u.allow_two_trait_methods_delta,u.archive,u.preverified_archive_sha256,u.reference_supports_swift,u.new_export,u.allow_parallel_jobs_delta,u.allow_ts_import_delta),indent=2)+'\n')

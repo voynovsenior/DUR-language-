@@ -48,6 +48,7 @@ pub mod genesis_chain;
 pub mod genesis_project;
 pub mod genesis_typed;
 pub mod genesis_typed_vm;
+pub mod genesis_typed_parallel;
 pub mod genesis_typed_aux;
 pub mod genesis_typed_morph;
 mod genesis_typed_wat;

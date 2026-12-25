@@ -93,3 +93,15 @@ test('actual main native chooser admits .java only for scalar Java source mode, 
  assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar java\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'java');assert.equal(h.calls[0][4],null);assert.equal(h.calls[0][5],'source.java');
  for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['java']);
 });
+
+test('actual main native chooser admits .ts/.mts only for scalar TypeScript source mode, metadata blocked before dialog',async t=>{
+ const h=await harness(t),dir=path.dirname(h.source),ts=path.join(dir,'source.ts'),mts=path.join(dir,'source.mts');
+ await fs.writeFile(ts,'scalar ts\n');await fs.writeFile(mts,'scalar mts\n');
+ await assert.rejects(h.invoke('metadata','typescript'));assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);
+ h.queue.push(h.pick(ts),h.pick(mts),h.pick(h.wrong),h.cancel);
+ assert.equal((await h.invoke('source','typescript')).ok,true);assert.equal((await h.invoke('source','typescript')).ok,true);
+ assert.equal((await h.invoke('source','typescript')).status,'error');assert.equal((await h.invoke('source','typescript')).status,'cancelled');
+ assert.equal(h.calls.length,2);assert.equal(h.calls[0][3].toString(),'scalar ts\n');assert.equal(h.calls[1][3].toString(),'scalar mts\n');
+ for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['ts','mts']);
+ for(const c of h.calls){assert.equal(c[0],h.pinned);assert.equal(c[1],'source');assert.equal(c[2],'typescript');assert.equal(c[4],null);}
+});

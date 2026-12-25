@@ -56,3 +56,5 @@ Phase61: [annotated JS import, empty scalar marker bounds, UTF-8 and conditional
 Phase62: [Java source import, explicit static scalar trait method, DTR1 and conditional call proofs](docs/GENESIS-PHASE62-EVIDENCE.md). General trait dispatch, concurrency, memory and general machine certification remain gated.
 
 Phase63: [Swift, two static methods, DTR1/JSON and conditional eager local proof](docs/GENESIS-PHASE63-EVIDENCE.md). All 13 requested target export text profiles now exist for checked scalar IR8; broader project migration and complete import matrix remain separate goals.
+
+Phase64: [bounded real parallel VM jobs, explicit TS import, DPM fmt-check and relational proof](docs/GENESIS-PHASE64-EVIDENCE.md). General shared-state concurrency, async/await and arbitrary program proofs remain gated.

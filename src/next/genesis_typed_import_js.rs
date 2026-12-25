@@ -1,4 +1,4 @@
-//! Strict JS BigInt/Bool and Java long/boolean source-only fragments. Never executes input.
+//! Strict JS/TypeScript BigInt/Bool and Java long/boolean source-only fragments. Never executes input.
 //! Parse JavaScript precedence before handing exact parenthesized expressions to
 //! the existing checked witness/type admission. JS truthiness/coercion is refused.
 use super::genesis_typed_import_rust;
@@ -9,7 +9,7 @@ struct Token<'a> {
     text: &'a str,
     offset: usize,
 }
-fn lex(s: &str) -> R<Vec<Token<'_>>> {
+fn lex(s: &str, allow_colon: bool) -> R<Vec<Token<'_>>> {
     if s.len() > LIMIT || !s.is_ascii() {
         return Err("Typed JS import: ASCII source <=65536 bytes required".into());
     }
@@ -62,6 +62,8 @@ fn lex(s: &str) -> R<Vec<Token<'_>>> {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                 i += 1;
             }
+        } else if allow_colon && b[i] == b':' {
+            i += 1;
         } else if let Some(op) = OPS.iter().find(|op| s[i..].starts_with(**op)) {
             i += op.len();
         } else {
@@ -154,6 +156,33 @@ fn name_ok(s: &str) -> bool {
 enum Language {
     Js,
     Java,
+    Typescript,
+}
+fn ts_name_ok(n: &str) -> bool {
+    const EXTRA: &[&str] = &[
+        "type",
+        "namespace",
+        "declare",
+        "abstract",
+        "satisfies",
+        "infer",
+        "keyof",
+        "readonly",
+        "unknown",
+        "never",
+        "number",
+        "string",
+        "symbol",
+        "object",
+        "any",
+        "as",
+        "asserts",
+        "is",
+        "unique",
+        "override",
+        "using",
+    ];
+    name_ok(n) && !EXTRA.contains(&n)
 }
 fn java_name_ok(n: &str) -> bool {
     // Java keywords and restricted/contextual identifiers, and inherited Object
@@ -215,10 +244,10 @@ impl<'a> Parser<'a> {
     fn err(&self, s: &str) -> String {
         format!(
             "Typed {} import at byte {}: {s}",
-            if self.language == Language::Java {
-                "Java"
-            } else {
-                "JS"
+            match self.language {
+                Language::Java => "Java",
+                Language::Typescript => "TypeScript",
+                Language::Js => "JS",
             },
             self.t[self.i].offset
         )
@@ -240,10 +269,10 @@ impl<'a> Parser<'a> {
     }
     fn name(&mut self) -> R<&'a str> {
         let n = self.peek();
-        if !(if self.language == Language::Java {
-            java_name_ok(n)
-        } else {
-            name_ok(n)
+        if !(match self.language {
+            Language::Java => java_name_ok(n),
+            Language::Typescript => ts_name_ok(n),
+            Language::Js => name_ok(n),
         }) {
             return Err(self.err("expected nonreserved simple identifier"));
         }
@@ -261,6 +290,15 @@ impl<'a> Parser<'a> {
         };
         self.need("}")?;
         Ok(k)
+    }
+    fn ts_ty(&mut self) -> R<&'static str> {
+        if self.eat("bigint") {
+            Ok("i64")
+        } else if self.eat("boolean") {
+            Ok("bool")
+        } else {
+            Err(self.err("exact TypeScript bigint or boolean type required"))
+        }
     }
     fn java_ty(&mut self) -> R<&'static str> {
         if self.eat("long") {
@@ -285,8 +323,8 @@ impl<'a> Parser<'a> {
                 "|" => (3, "|"),
                 "^" => (4, "^"),
                 "&" => (5, "&"),
-                "===" if self.language == Language::Js => (6, "=="),
-                "!==" if self.language == Language::Js => (6, "!="),
+                "===" if self.language != Language::Java => (6, "=="),
+                "!==" if self.language != Language::Java => (6, "!="),
                 "==" if self.language == Language::Java => (6, "=="),
                 "!=" if self.language == Language::Java => (6, "!="),
                 "<" => (7, "<"),
@@ -417,7 +455,24 @@ impl<'a> Parser<'a> {
             if self.peek().is_empty() {
                 return Err(self.err("unterminated block"));
             }
-            if self.language == Language::Java
+            if self.language == Language::Typescript && matches!(self.peek(), "let" | "const") {
+                if depth != 0 {
+                    return Err(self.err("only root local declarations supported"));
+                }
+                let m = if self.eat("let") {
+                    "mut "
+                } else {
+                    self.need("const")?;
+                    ""
+                };
+                let n = self.name()?;
+                self.need(":")?;
+                let ty = self.ts_ty()?;
+                self.need("=")?;
+                let e = self.expression(1, 0)?;
+                self.need(";")?;
+                out.push_str(&format!("let {m}{n}:{ty}={e};\n"));
+            } else if self.language == Language::Java
                 && matches!(self.peek(), "final" | "long" | "boolean")
             {
                 if depth != 0 {
@@ -452,7 +507,7 @@ impl<'a> Parser<'a> {
             } else if self.eat("return") {
                 let prev = self.t[self.i - 1];
                 let gap = &self.s[prev.offset + prev.text.len()..self.t[self.i].offset];
-                if self.language == Language::Js && gap.contains(['\n', '\r']) {
+                if self.language != Language::Java && gap.contains(['\n', '\r']) {
                     return Err(
                         self.err("line terminator after return would alter JS ASI semantics")
                     );
@@ -489,6 +544,32 @@ impl<'a> Parser<'a> {
         }
         out.push_str("}\n");
         Ok(())
+    }
+    fn ts_function(&mut self, out: &mut String) -> R<()> {
+        self.eat("export");
+        self.need("function")?;
+        let name = self.name()?;
+        self.need("(")?;
+        let mut p = Vec::new();
+        if !self.eat(")") {
+            loop {
+                if p.len() >= 16 {
+                    return Err(self.err("too many parameters"));
+                }
+                let n = self.name()?;
+                self.need(":")?;
+                let t = self.ts_ty()?;
+                p.push(format!("{n}:{t}"));
+                if self.eat(")") {
+                    break;
+                }
+                self.need(",")?;
+            }
+        }
+        self.need(":")?;
+        let ret = self.ts_ty()?;
+        out.push_str(&format!("fn {name}({})->{ret} ", p.join(",")));
+        self.block(out, 0)
     }
     fn java_function(&mut self, out: &mut String) -> R<()> {
         self.need("public")?;
@@ -553,7 +634,7 @@ impl<'a> Parser<'a> {
 pub fn import_js(source: &str) -> R<String> {
     let mut p = Parser {
         s: source,
-        t: lex(source)?,
+        t: lex(source, false)?,
         i: 0,
         language: Language::Js,
     };
@@ -588,7 +669,8 @@ fn import_java_with_name(source: &str, file_stem: Option<&str>) -> R<String> {
     {
         return Err("Typed Java import: lexical escapes/control characters unsupported".into());
     }
-    let t = lex(source).map_err(|why| why.replacen("Typed JS import", "Typed Java import", 1))?;
+    let t = lex(source, false)
+        .map_err(|why| why.replacen("Typed JS import", "Typed Java import", 1))?;
     let mut p = Parser {
         s: source,
         t,
@@ -615,5 +697,27 @@ fn import_java_with_name(source: &str, file_stem: Option<&str>) -> R<String> {
     }
     genesis_typed_import_rust::import_rust(&rust).map_err(|why| {
         format!("Typed Java import: checked scalar subset rejected normalized program: {why}")
+    })
+}
+
+/// Explicit TypeScript primitive annotations, not a general TS compiler.
+pub fn import_typescript(source: &str) -> R<String> {
+    let t = lex(source, true)
+        .map_err(|why| why.replacen("Typed JS import", "Typed TypeScript import", 1))?;
+    let mut p = Parser {
+        s: source,
+        t,
+        i: 0,
+        language: Language::Typescript,
+    };
+    let mut rust = String::new();
+    while !p.peek().is_empty() {
+        p.ts_function(&mut rust)?;
+        if rust.len() > LIMIT {
+            return Err(p.err("translated source too large"));
+        }
+    }
+    genesis_typed_import_rust::import_rust(&rust).map_err(|why| {
+        format!("Typed TypeScript import: checked scalar subset rejected normalized program: {why}")
     })
 }

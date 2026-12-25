@@ -87,6 +87,8 @@ function importChoice(mode,language) {
     return {mode,language,extension:'mjs',extensions:['js','mjs'],sourceLimit:LIMIT};
   if(mode==='source'&&language==='java')
     return {mode,language,extension:'java',sourceLimit:LIMIT};
+  if(mode==='source'&&language==='typescript')
+    return {mode,language,extension:'mts',extensions:['ts','mts'],sourceLimit:LIMIT};
 
   if (!['source','metadata'].includes(mode)||!IMPORT_LANGUAGES.has(language))
     throw Error('Неизвестный режим или язык импорта.');
@@ -813,6 +815,79 @@ async function runProjectInventory(binary,selectedRoot) {
   }));
 }
 
+// Layout-only DPM preflight: independent exact bounded source snapshot,
+// no lock/artifact read, no type check, no source writes.
+const fmtSha=x=>require('node:crypto').createHash('sha256').update(x).digest('hex');
+async function fmtRead(file,limit){
+  const before=await fs.lstat(file,{bigint:true});
+  if(!before.isFile()||before.size>BigInt(limit))throw Error('Файл недоступен или слишком большой.');
+  const c=require('node:fs').constants,handle=await fs.open(file,c.O_RDONLY|(c.O_NOFOLLOW||0)|(c.O_NONBLOCK||0));
+  try{
+    const st=await handle.stat({bigint:true});
+    if(!st.isFile()||st.dev!==before.dev||st.ino!==before.ino||st.size!==before.size)throw Error('Файл изменился.');
+    const b=Buffer.alloc(Number(st.size)+1);let n=0;
+    while(n<b.length){const r=await handle.read(b,n,b.length-n,n);if(!r.bytesRead)break;n+=r.bytesRead;}
+    const end=await handle.stat({bigint:true}),named=await fs.lstat(file,{bigint:true});
+    if(n!==Number(st.size)||!named.isFile()||end.size!==st.size||end.mtimeNs!==st.mtimeNs||end.ctimeNs!==st.ctimeNs||named.dev!==st.dev||named.ino!==st.ino||named.size!==st.size||named.mtimeNs!==st.mtimeNs||named.ctimeNs!==st.ctimeNs)throw Error('Файл изменился.');
+    const bytes=b.subarray(0,n);new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);return bytes;
+  }finally{await handle.close();}
+}
+async function formatSnapshot(root){
+  const raw=await fmtRead(path.join(root,'dur.project'),1024);
+  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw);
+  if(!text.endsWith('\n'))throw Error('Манифест.');
+  const lines=text.slice(0,-1).split('\n'),version=lines[0]==='DURPROJECT 2'?2:lines[0]==='DURPROJECT 3'?3:0;
+  if(!version||lines[3]!=='profile typed'||!lines[1]?.startsWith('name ')||!lines[2]?.startsWith('version ')||!lines[4]?.startsWith('entry '))throw Error('Манифест.');
+  const project=lines[1].slice(5),release=lines[2].slice(8),files=[lines[4].slice(6)];
+  if(!projectName(project)||!versionName(release)||(version===2?lines.length!==5:lines.length<6||lines.length>12))throw Error('Манифест.');
+  for(const line of lines.slice(5)){if(!line.startsWith('module '))throw Error('Манифест.');files.push(line.slice(7));}
+  const seen=new Set();let budget=65536;const sources=[];
+  for(let i=0;i<files.length;i++){
+    const file=files[i];
+    if(!file.endsWith('.dur')||!projectName(file.slice(0,-4))||seen.has(file)||(i>1&&files[i-1]>=file))throw Error('Манифест.');
+    seen.add(file);budget-=i?1:0;if(budget<0)throw Error('Лимит.');
+    const bytes=await fmtRead(path.join(root,file),budget);budget-=bytes.length;
+    sources.push({file,source_sha256:fmtSha(bytes)});
+  }
+  return {project,version:release,manifest_format:version,manifest_sha256:fmtSha(raw),sources};
+}
+function validateProjectFormat(raw,exit,expected){
+  const fail=()=>{throw Error('Некорректный отчёт формата DPM.');};
+  if(typeof raw!=='string'||Buffer.byteLength(raw)>16384)fail();
+  let r;try{r=JSON.parse(raw);}catch{fail();}
+  if(raw!==JSON.stringify(r)+'\n'&&raw!==JSON.stringify(r)+'\r\n')fail();
+  const sha=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  if(!exactFields(r,['profile','project','version','manifest_format','manifest_sha256','clean','sources','scope','lock_checked','type_checked','wrote_files'])||
+     r.profile!=='genesis-typed-project-fmt-check-v1'||r.project!==expected.project||r.version!==expected.version||r.manifest_format!==expected.manifest_format||r.manifest_sha256!==expected.manifest_sha256||
+     r.scope!=='layout-only'||r.lock_checked!==false||r.type_checked!==false||r.wrote_files!==false||typeof r.clean!=='boolean'||exit!==(r.clean?0:1)||!Array.isArray(r.sources)||r.sources.length!==expected.sources.length)fail();
+  for(let i=0;i<r.sources.length;i++){
+    const row=r.sources[i],x=expected.sources[i];
+    if(!exactFields(row,['file','status','source_sha256','formatted_sha256'])||row.file!==x.file||row.source_sha256!==x.source_sha256||
+      !sha(row.formatted_sha256)||!['clean','format_needed'].includes(row.status)||(row.status==='clean')!==(row.source_sha256===row.formatted_sha256))fail();
+  }
+  if(r.clean!==r.sources.every(x=>x.status==='clean'))fail();return r;
+}
+async function runProjectFormat(binary,selectedRoot,stillCurrent=()=>true){
+  const started=Date.now(),fail=stderr=>({ok:false,status:'error',report:null,stderr,elapsed:Date.now()-started});
+  if(typeof binary!=='string'||!binary||typeof selectedRoot!=='string'||!path.isAbsolute(selectedRoot)||typeof stillCurrent!=='function')return fail('Сначала выбери проект и установи DUR Genesis.');
+  try{
+    const file=path.resolve(binary),folder=path.resolve(selectedRoot),fileBefore=await fs.lstat(file,{bigint:true}),rootBefore=await fs.lstat(folder,{bigint:true});
+    if(!fileBefore.isFile()||!rootBefore.isDirectory())return fail('Нужны обычный компилятор и папка проекта.');
+    const exe=await fs.realpath(file),root=await fs.realpath(folder);
+    const same=async()=>{const f=await fs.lstat(exe,{bigint:true}),r=await fs.lstat(root,{bigint:true});return root===folder&&f.isFile()&&r.isDirectory()&&f.dev===fileBefore.dev&&f.ino===fileBefore.ino&&r.dev===rootBefore.dev&&r.ino===rootBefore.ino&&await stillCurrent();};
+    if(!await same())return fail('Проект изменился.');
+    const before=await formatSnapshot(root);
+    if(!await same())return fail('Проект изменился.');
+    const child=await new Promise(resolve=>execFile(exe,['typed','project','fmt-check',root],{cwd:path.dirname(exe),timeout:10000,maxBuffer:16384,encoding:'buffer',shell:false,windowsHide:true},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    const {error,stdout,stderr}=child;
+    if(error&&(error.code!==1||error.killed||error.signal))return fail('Проверка формата прервана.');
+    const decode=x=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(x),err=decode(stderr),code=error?1:0;
+    if(code===0?err!=='':!/^DUR Genesis: DPM: typed project needs formatting\r?\n$/.test(err))return fail('Компилятор не подтвердил формат.');
+    const report=validateProjectFormat(decode(stdout),code,before);
+    if(!await same()||JSON.stringify(await formatSnapshot(root))!==JSON.stringify(before)||!await same())return fail('Снимок проекта изменился.');
+    return {ok:report.clean,status:report.clean?'clean':'format_needed',report,stderr:'',elapsed:Date.now()-started};
+  }catch{return fail('Не удалось подтвердить формат сохранённых источников Typed DPM.');}
+}
 const DOC_LIMIT=65536;
 function validateProjectDoc(raw,inventory){
   const prefix=`# ${inventory.project} ${inventory.version}\n\nTyped DPM function reference (DURPROJECT ${inventory.manifest_format}).\n\nLock SHA-256: \`${inventory.lock_sha256}\`\n\n## Sources\n\n${inventory.sources.map(x=>'- \`'+x.file+'\`\n').join('')}\n## Lowered functions\n\nConcrete IR signatures, including generated helpers when present.\n\n`;
@@ -1053,4 +1128,4 @@ async function indexProject(root) {
   await visit(root, 0);
   return { entries, truncated };
 }
-module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, validateProjectDoc, runProjectDoc, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validatePackageRun, runPinnedPackage, PACKAGE_LIMIT, validShieldBudget, validateShieldSlots, validateShieldRun, runTypedShield, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };
+module.exports = { SAMPLE, validateText, execute, morphPreview, indexProject, load, runProjectTests, validateProjectTestReport, classifyProjectTestResult, executeTyped, classifyTypedResult, importChoice, readImportSnapshot, importTyped, IMPORT_IR_LIMIT, inspectTyped, validateInspectionOutput, inspectionExtension, saveInspectionOutput, inspectionSourceSpans, validateProjectInventory, runProjectInventory, validateProjectDoc, runProjectDoc, runProjectFormat, validateProjectFormat, previewProjectSource, createProjectLock, validProjectPin, validateProjectVerification, verifyProjectPinned, validatePackageRun, runPinnedPackage, PACKAGE_LIMIT, validShieldBudget, validateShieldSlots, validateShieldRun, runTypedShield, validateTypedTimeline, recordTypedTimeline, classifyTypedDiagnostic, diagnoseTyped };

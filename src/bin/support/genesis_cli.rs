@@ -7,7 +7,7 @@ use durc::next::{
     genesis, genesis_go, genesis_import_c, genesis_import_python, genesis_import_rust,
     genesis_llvm, genesis_morph, genesis_morph_import, genesis_project, genesis_chain, genesis_python,
     genesis_recover, genesis_shield, genesis_vm,
-    genesis_typed, genesis_typed_vm, genesis_typed_aux, genesis_typed_morph, genesis_typed_llvm,
+    genesis_typed, genesis_typed_vm, genesis_typed_parallel, genesis_typed_aux, genesis_typed_morph, genesis_typed_llvm,
     genesis_typed_morph_import, genesis_typed_import_c, genesis_typed_import_rust, genesis_typed_import_python, genesis_typed_import_go, genesis_typed_import_js,
 };
 use std::{
@@ -15,7 +15,7 @@ use std::{
     io::{self, Read, Write},
 };
 
-const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N | --slot-budget N] | typed convert INPUT --to c|rust|python|go|javascript|js|cpp|c++|typescript|ts|java|wat|webassembly|zig|kotlin|csharp|cs|swift | typed recover INPUT.durir | typed import TARGET --from c|rust|python|go --ir INPUT.durir | typed import-source TARGET --from c|rust|python|go|javascript|js|java | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed object INPUT --target arm64-macos|arm64-linux|x86_64-linux --llc ABSOLUTE_PATH --llc-sha256 HEX --out NEW.o | typed shield INPUT [--function NAME] [--budget N] [--slot-budget N] | typed new DIR | typed project lock|check|inventory|doc|build|run|test DIR | typed project verify|run-verified DIR --lock-sha256 HEX --budget N [--slot-budget N] | typed project pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N [--slot-budget N] | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify|run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N] | typed trinity INPUT --to javascript --vectors FILE --node ABSOLUTE_PATH --node-sha256 HEX | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
+const TYPED_USAGE: &str = "usage: dur-genesis typed ir|check INPUT.dur|INPUT.durir | typed run INPUT [--function NAME] [--arg true|false|I64 ...] [--fuel N] [--trace N | --slot-budget N] | typed parallel INPUT --jobs JOBS --workers N [--fuel N] [--slot-budget N] | typed convert INPUT --to c|rust|python|go|javascript|js|cpp|c++|typescript|ts|java|wat|webassembly|zig|kotlin|csharp|cs|swift | typed recover INPUT.durir | typed import TARGET --from c|rust|python|go --ir INPUT.durir | typed import-source TARGET --from c|rust|python|go|javascript|js|java|typescript|ts | typed llvm INPUT --target arm64-macos|arm64-linux|x86_64-linux | typed object INPUT --target arm64-macos|arm64-linux|x86_64-linux --llc ABSOLUTE_PATH --llc-sha256 HEX --out NEW.o | typed shield INPUT [--function NAME] [--budget N] [--slot-budget N] | typed new DIR | typed project lock|check|inventory|doc|build|run|test|fmt-check DIR | typed project verify|run-verified DIR --lock-sha256 HEX --budget N [--slot-budget N] | typed project pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N [--slot-budget N] | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify|run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N] | typed trinity INPUT --to javascript --vectors FILE --node ABSOLUTE_PATH --node-sha256 HEX | typed capabilities (optional --out NEW_FILE for emitted/reported results)";
 
 pub const USAGE: &str = "usage: dur-genesis new DIR | dur-genesis project lock|check|build|run|test DIR | dur-genesis test DIR | dur-genesis run FILE [--function NAME] [--arg I64 ...] [--fuel N] [--trace N] [--out NEW.json] | dur-genesis shield FILE [--function NAME] [--budget N] [--out NEW.json] | dur-genesis check INPUT.dur|INPUT.durir | dur-genesis capabilities | dur-genesis ir INPUT.dur [--out NEW.durir] | dur-genesis convert INPUT.dur|INPUT.durir --to c|rust|python|go [--out NEW_FILE] | dur-genesis recover INPUT.durir [--out NEW.dur] | dur-genesis import TARGET.c|TARGET.rs --from c|rust --ir INPUT.durir [--out NEW.dur] | dur-genesis import-source TARGET.c|TARGET.rs|TARGET.py --from c|rust|python [--out NEW.dur] | dur-genesis llvm INPUT.dur|INPUT.durir --target arm64-macos|arm64-linux|x86_64-linux [--out NEW.ll] | dur-genesis --version | dur-genesis typed --help | dur-genesis chain (init|batch|replay|verify)";
 
@@ -278,6 +278,43 @@ fn typed_run(input: &str, flags: &[&str]) -> Result<String, String> {
     Ok(typed_report_json(&report))
 }
 
+fn typed_parallel(input: &str, flags: &[&str]) -> Result<String, String> {
+    let mut jobs_path = None;
+    let mut workers = None;
+    let mut fuel = None;
+    let mut slots = None;
+    let (pairs,remainder)=flags.as_chunks::<2>();
+    if !remainder.is_empty(){return Err(TYPED_USAGE.into());}
+    for entry in pairs {
+        match entry {
+            ["--jobs",v] if jobs_path.is_none()=>jobs_path=Some(*v),
+            ["--workers",v] if workers.is_none()=>workers=Some(usize::try_from(unsigned(v,"workers")?).map_err(|_|"invalid worker count")?),
+            ["--fuel",v] if fuel.is_none()=>fuel=Some(unsigned(v,"fuel")?),
+            ["--slot-budget",v] if slots.is_none()=>slots=Some(usize::try_from(unsigned(v,"slot budget")?).map_err(|_|"invalid slot budget")?),
+            _=>return Err(TYPED_USAGE.into()),
+        }
+    }
+    let text=read_text(jobs_path.ok_or(TYPED_USAGE)?,16_384)?;
+    let text=text.strip_suffix('\n').ok_or("Genesis parallel jobs must end in LF")?;
+    let mut lines=text.split('\n');
+    if lines.next()!=Some("DURJOBS 1"){return Err("Genesis parallel jobs bad magic".into());}
+    let mut jobs=Vec::new();
+    for line in lines {
+        if jobs.len()>=genesis_typed_parallel::MAX_JOBS{return Err("Genesis parallel requires 1..64 jobs".into());}
+        let parts=line.split(' ').collect::<Vec<_>>();
+        if parts.len()<2 || parts.len()>18 || parts[0]!="job" || parts.iter().any(|s|s.is_empty()){
+            return Err("Genesis parallel jobs malformed row".into());
+        }
+        let args=parts[2..].iter().map(|s|typed_arg(s)).collect::<Result<Vec<_>,_>>()?;
+        jobs.push(genesis_typed_parallel::Job{function:parts[1].into(),args});
+    }
+    let batch=genesis_typed_parallel::execute(&load_typed(input)?,&jobs,workers.ok_or(TYPED_USAGE)?,fuel.unwrap_or(65536),slots.unwrap_or(4096))?;
+    let rows=batch.rows.iter().map(|r|format!(r#"{{"index":{},"worker":{},"function":{},"static_live_scalar_slots":{},"peak_live_scalar_slots":{},"result":{}}}"#,
+        r.index,r.worker,quote(&jobs[r.index].function),r.result.static_bound,r.result.peak_slots,typed_report_json(&r.result.report).trim_end())).collect::<Vec<_>>().join(",");
+    Ok(format!(r#"{{"profile":"genesis-typed-parallel-v1","scope":"independent pure scalar VM jobs; no shared mutable user state","workers_started":{},"job_fuel":{},"job_slot_budget":{},"total_fuel_limit":{},"concurrent_slot_limit":{},"rows":[{}]}}"#,
+        batch.workers_started,batch.job_fuel,batch.job_slot_budget,batch.total_fuel_limit,batch.concurrent_slot_limit,rows)+"\n")
+}
+
 fn typed_shield(input: &str, flags: &[&str]) -> Result<String,String> {
     let mut function=None;
     let mut budget=None;
@@ -306,10 +343,11 @@ fn typed_shield(input: &str, flags: &[&str]) -> Result<String,String> {
 fn typed_command(args:&[&str],out:Option<&str>)->Result<String,String>{
     match args {
         ["--help"|"-h"] if out.is_none()=>Ok(format!("{TYPED_USAGE}\n")),
-        ["capabilities"] if out.is_none()=>Ok(concat!(r#"{"stage":"experimental","format":"DURIR 8 i64-bool-checked","types":["i64","bool"],"source":"typed signatures, immutable root bindings, bounded linear mutable scalar local rewrites, direct bounded calls and terminal branches; no implicit conversions; short-circuit terminal conditions and Bool returns only","export":["c","rust","python","go","javascript","cpp","typescript","java","wat","zig","kotlin","csharp","swift"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"reference_executor":"genesis-typed-vm-v1","shield":"pure typed scalar envelope; not OS isolation","legacy_compatibility":"separate explicit command; IR1-7 bytes unchanged","source_import":true,"source_import_languages":["c","rust","python","go","javascript","java"],"source_import_java":"one public final class of public static primitive long/boolean methods; explicit locals, static checked L-suffixed arithmetic, signed bitwise, root scalar writes/joins; no Java objects, coercion or metadata import","source_import_javascript":"canonical JSDoc bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary JS or metadata import","source_import_python":"explicit Bool/int, immutable local witnesses and nested local tuple literals with scalar constant projections, checked i64 arithmetic and shifts, floor division/remainder only when truncation agrees","source_import_go":"explicit Bool/int64; immutable local witnesses, checked static arithmetic, division/remainder/shifts and signed bitwise","source_import_c":"explicit Bool/int64_t; immutable local witnesses and checked static arithmetic/div/rem/nonnegative safe shifts","source_import_rust":"explicit Bool/i64; immutable local witnesses and fixed scalar literal arrays with in-range literal projections, checked static arithmetic, division/remainder/shifts and signed bitwise","local_tuples":"explicit immutable tuple tree up to 3 levels, 1..8 per node, 32 Bool/i64 leaves; scalar projections only","local_records":"explicit immutable used non-generic root records 1..8 scalar fields, 32 declarations; literal written-order evaluation; no ABI","local_arrays":"explicit immutable root int/Bool arrays 1..64, constant literal in-bounds indices only; no ABI","linear_mutation":"explicit initialized scalar root mut locals, linear checked assignments rewritten to eager immutable slots, no loops/references or aggregate mixtures","conditional_join":"one bounded root nonterminal scalar if/else, assignments to initialized scalar mutable roots and common continuation via selected generated helper; no nested joins, early return or loops","generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls; empty scalar marker bounds","static_trait_dispatch":"one or two explicit pure static scalar value methods; Bool/i64 implementations; no dynamic dispatch or defaults","metadata_import":["c","rust","python","go"],"project_manager":true,"project_inventory":true,"project_pinned_verification":true,"portable_pinned_package":true,"local_data_chain":true,"project_profile":"DURPROJECT 2 single-entry or 3 explicitly listed flat multi-source; typed scalar locked; no dependency execution","machine_certification":false}"#,"\n").into()),
+        ["capabilities"] if out.is_none()=>Ok(concat!(r#"{"stage":"experimental","format":"DURIR 8 i64-bool-checked","types":["i64","bool"],"source":"typed signatures, immutable root bindings, bounded linear mutable scalar local rewrites, direct bounded calls and terminal branches; no implicit conversions; short-circuit terminal conditions and Bool returns only","export":["c","rust","python","go","javascript","cpp","typescript","java","wat","zig","kotlin","csharp","swift"],"llvm_targets":["arm64-macos","arm64-linux","x86_64-linux"],"reference_executor":"genesis-typed-vm-v1","shield":"pure typed scalar envelope; not OS isolation","legacy_compatibility":"separate explicit command; IR1-7 bytes unchanged","source_import":true,"source_import_languages":["c","rust","python","go","javascript","java","typescript"],"source_import_typescript":"explicit bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary TypeScript or metadata import","source_import_java":"one public final class of public static primitive long/boolean methods; explicit locals, static checked L-suffixed arithmetic, signed bitwise, root scalar writes/joins; no Java objects, coercion or metadata import","source_import_javascript":"canonical JSDoc bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary JS or metadata import","source_import_python":"explicit Bool/int, immutable local witnesses and nested local tuple literals with scalar constant projections, checked i64 arithmetic and shifts, floor division/remainder only when truncation agrees","source_import_go":"explicit Bool/int64; immutable local witnesses, checked static arithmetic, division/remainder/shifts and signed bitwise","source_import_c":"explicit Bool/int64_t; immutable local witnesses and checked static arithmetic/div/rem/nonnegative safe shifts","source_import_rust":"explicit Bool/i64; immutable local witnesses and fixed scalar literal arrays with in-range literal projections, checked static arithmetic, division/remainder/shifts and signed bitwise","local_tuples":"explicit immutable tuple tree up to 3 levels, 1..8 per node, 32 Bool/i64 leaves; scalar projections only","local_records":"explicit immutable used non-generic root records 1..8 scalar fields, 32 declarations; literal written-order evaluation; no ABI","local_arrays":"explicit immutable root int/Bool arrays 1..64, constant literal in-bounds indices only; no ABI","linear_mutation":"explicit initialized scalar root mut locals, linear checked assignments rewritten to eager immutable slots, no loops/references or aggregate mixtures","conditional_join":"one bounded root nonterminal scalar if/else, assignments to initialized scalar mutable roots and common continuation via selected generated helper; no nested joins, early return or loops","generic_specialization":"explicit Bool and/or i64 for one or two independent scalar parameters per template; deterministic multi names; nested concrete calls; empty scalar marker bounds","static_trait_dispatch":"one or two explicit pure static scalar value methods; Bool/i64 implementations; no dynamic dispatch or defaults","parallel_jobs":"bounded actual host workers for independent pure typed VM jobs; deterministic input order; no shared mutable user state","metadata_import":["c","rust","python","go"],"project_manager":true,"project_inventory":true,"project_pinned_verification":true,"portable_pinned_package":true,"local_data_chain":true,"project_profile":"DURPROJECT 2 single-entry or 3 explicitly listed flat multi-source; typed scalar locked; no dependency execution","machine_certification":false}"#,"\n").into()),
         ["check",input] if out.is_none()=>{let m=load_typed(input)?;Ok(format!("OK DURIR 8 i64-bool-checked ({} functions; no machine certification)\n",m.functions.len()))},
         ["ir",input]=>Ok(load_typed(input)?.encode()),
         ["run",input,flags @ ..]=>typed_run(input,flags),
+        ["parallel",input,flags @ ..]=>typed_parallel(input,flags),
         ["shield",input,flags @ ..]=>typed_shield(input,flags),
         ["convert",input,"--to",target @ ("c"|"rust"|"python"|"go"|"javascript"|"js"|"cpp"|"c++"|"typescript"|"ts"|"java"|"wat"|"webassembly"|"zig"|"kotlin"|"csharp"|"cs"|"swift")]=>genesis_typed_morph::emit(&load_typed(input)?,target),
         ["recover",input]=>genesis_typed_aux::recover(&genesis_typed::decode(&ir_text(input)?)?),
@@ -319,12 +357,12 @@ fn typed_command(args:&[&str],out:Option<&str>)->Result<String,String>{
             if ext!=Some(expected){return Err("Typed Morph metadata import: unexpected target extension".into());}
             genesis_typed_morph_import::import_verified(&read_text(input,32*1024*1024)?,&ir_text(ir)?,target)
         },
-        ["import-source",input,"--from",target @ ("c"|"rust"|"python"|"go"|"javascript"|"js"|"java")]=>{
+        ["import-source",input,"--from",target @ ("c"|"rust"|"python"|"go"|"javascript"|"js"|"java"|"typescript"|"ts")]=>{
             let ext=std::path::Path::new(input).extension().and_then(|v|v.to_str());
-            let expected=match *target {"c"=>"c","rust"=>"rs","python"=>"py","go"=>"go","javascript"|"js"=>"js","java"=>"java",_=>unreachable!()};
-            if ext!=Some(expected)&&!(expected=="js"&&ext==Some("mjs")){return Err("Typed Morph source import: unexpected target extension".into());}
+            let expected=match *target {"c"=>"c","rust"=>"rs","python"=>"py","go"=>"go","javascript"|"js"=>"js","java"=>"java","typescript"|"ts"=>"ts",_=>unreachable!()};
+            if ext!=Some(expected)&&!(expected=="js"&&ext==Some("mjs"))&&!(expected=="ts"&&ext==Some("mts")){return Err("Typed Morph source import: unexpected target extension".into());}
             let source=read_text(input,65_536)?;
-            match *target {"c"=>genesis_typed_import_c::import_c(&source),"rust"=>genesis_typed_import_rust::import_rust(&source),"python"=>genesis_typed_import_python::import_python(&source),"go"=>genesis_typed_import_go::import_go(&source),"java"=>genesis_typed_import_js::import_java_named(&source,std::path::Path::new(input).file_stem().and_then(|v|v.to_str()).ok_or("Typed Java import: invalid filename")?),_=>genesis_typed_import_js::import_js(&source)}
+            match *target {"c"=>genesis_typed_import_c::import_c(&source),"rust"=>genesis_typed_import_rust::import_rust(&source),"python"=>genesis_typed_import_python::import_python(&source),"go"=>genesis_typed_import_go::import_go(&source),"java"=>genesis_typed_import_js::import_java_named(&source,std::path::Path::new(input).file_stem().and_then(|v|v.to_str()).ok_or("Typed Java import: invalid filename")?),"typescript"|"ts"=>genesis_typed_import_js::import_typescript(&source),_=>genesis_typed_import_js::import_js(&source)}
         },
         ["llvm",input,"--target",target @ ("arm64-macos"|"arm64-linux"|"x86_64-linux")]=>genesis_typed_llvm::emit(&load_typed(input)?,target),
         _=>Err(TYPED_USAGE.into()),
@@ -352,6 +390,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
             output(&receipt,None)?; return Ok(());
         },
         ["chain", rest @ ..] if out.is_none() => genesis_chain::command(rest)?,
+        ["typed","project","fmt-check",dir] if out.is_none() => {
+            let report=genesis_project::typed_format_project(dir)?;
+            output(&report.json,None)?;
+            return if report.clean { Ok(()) } else { Err("DPM: typed project needs formatting".into()) };
+        }
         ["typed","project","test",dir] if out.is_none() => {
             let report=genesis_project::typed_test_project(dir)?;
             output(&report.json,None)?;

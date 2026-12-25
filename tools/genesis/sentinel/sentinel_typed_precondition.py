@@ -3,6 +3,7 @@ import argparse
 import base64
 import ctypes
 import json
+import itertools
 import os
 from pathlib import Path
 import platform
@@ -20,6 +21,8 @@ import conditional_scalar_calls as calls
 
 REPORT="dur3-sentinel-conditional-report-v1"
 SPEC="dur3-explicit-preconditions-v1"
+SPEC_REL="dur3-explicit-preconditions-v2"
+REL_SMT={"eq":"=","ne":"distinct","lt":"bvslt","le":"bvsle","gt":"bvsgt","ge":"bvsge"}
 SCOPES={
  "contract":"L3: selected pure bounded IR8 scalar function, explicit satisfiable argument constraints; return without arithmetic trap and satisfy explicit return constraint. Solver-relative; no caller or invariant proof, L2/L5, effects, source correctness, fuel/trace, whole-program proof or certificate.",
  "equiv":"L4: selected pure bounded IR8 scalar functions, explicit satisfiable argument constraints; equal returned value or first arithmetic trap category. Solver-relative; no proof outside preconditions, callers, L2/L5, effects, source correctness, fuel/trace, whole-program proof or certificate."
@@ -60,20 +63,61 @@ def satisfying(value,typ,c):
     if typ=="bool":return type(value) is bool and (c is None or value is c)
     return type(value) is int and pin.MIN<=value<=pin.MAX and (c is None or c[0]<=value<=c[1])
 
+def relations_parse(spec,types):
+    if spec["profile"]==SPEC:return []
+    rows=spec["relations"]
+    require(type(rows) is list and 1<=len(rows)<=4,"one to four explicit relations required")
+    result=[]
+    for row in rows:
+        require(type(row) is dict and set(row)=={"left","op","right"},"relation keys")
+        i,op,j=row["left"],row["op"],row["right"]
+        require(type(i) is int and type(j) is int and 0<=i<len(types) and 0<=j<len(types) and i!=j,
+                "relation requires two distinct positional parameters")
+        require(type(op) is str and op in REL_SMT and types[i]==types[j] and
+                (types[i]=="i64" or op in ("eq","ne")),"relation type or operator")
+        r=(i,op,j);require(r not in result,"duplicate relation");result.append(r)
+    return result
+
+def relations_satisfying(values,relations):
+    for i,op,j in relations:
+        a,b=values[i],values[j]
+        if not {"eq":a==b,"ne":a!=b,"lt":a<b,"le":a<=b,"gt":a>b,"ge":a>=b}[op]:return False
+    return True
+
+def relation_witness(types,cs,relations):
+    # Every feasible total preorder of at most four i64 variables can use
+    # a lower endpoint plus at most n-1 unit steps. Assign each equality
+    # class its smallest feasible value above the preceding strict class.
+    require(1<=len(types)<=pin.MAX_ARGS,"relation witness arity")
+    lows=[(c[0] if c is not None else pin.MIN) for t,c in zip(types,cs) if t=="i64"]
+    candidates=sorted({lo+k for lo in lows for k in range(len(lows)) if lo+k<=pin.MAX})
+    domains=[]
+    for t,c in zip(types,cs):
+        domain=(False,True) if t=="bool" else candidates
+        domains.append([v for v in domain if satisfying(v,t,c)])
+    for values in itertools.product(*domains):
+        if relations_satisfying(values,relations):return list(values)
+    raise sentinel.Unknown("relational precondition has no constructive satisfying witness")
+
 def spec_parse(raw,types,result,mode):
     require(type(raw) is bytes and 0<len(raw)<=MAX_SPEC,"explicit contract size bound")
     spec=strict_json(raw)
     require(type(spec) is dict and mode in SCOPES,"invalid contract or mode")
-    require(set(spec)==({"profile","preconditions","postcondition"} if mode=="contract" else {"profile","preconditions"})
-            and spec["profile"]==SPEC,"invalid contract profile or keys")
+    keys={"profile","preconditions","postcondition"} if mode=="contract" else {"profile","preconditions"}
+    profile=spec.get("profile")
+    require(profile in (SPEC,SPEC_REL) and set(spec)==(keys|{"relations"} if profile==SPEC_REL else keys),
+            "invalid contract profile or keys")
     pre=spec["preconditions"]
     require(type(pre) is list and len(pre)==len(types),"precondition argument count")
     cs=[constraint(v,t) for v,t in zip(pre,types)]
-    require(any(c is not None and (t=="bool" or c!=(pin.MIN,pin.MAX)) for t,c in zip(types,cs)),
+    relations=relations_parse(spec,types)
+    require(relations or any(c is not None and (t=="bool" or c!=(pin.MIN,pin.MAX)) for t,c in zip(types,cs)),
             "at least one substantive argument constraint required")
     post=constraint(spec["postcondition"],result,False) if mode=="contract" else None
     witness=[(False if t=="bool" else 0) if c is None else c if t=="bool" else c[0] for t,c in zip(types,cs)]
-    require(all(satisfying(x,t,c) for x,t,c in zip(witness,types,cs)),"precondition witness invalid")
+    if relations:witness=relation_witness(types,cs,relations)
+    require(all(satisfying(x,t,c) for x,t,c in zip(witness,types,cs)) and relations_satisfying(witness,relations),
+            "precondition witness invalid")
     canonical=json.dumps(spec,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
     return cs,post,witness,canonical
 
@@ -105,7 +149,9 @@ def query(before,after,fn,raw_spec,mode,timeout):
     require(type(timeout) is int and 1<=timeout<=pin.MAX_TIMEOUT_MS,"timeout outside bound")
     lines=["(set-logic QF_BV)",f"(set-option :timeout {timeout})","(set-option :produce-models true)"]
     lines += [f"(declare-const a{i} {tree.sort(t)})" for i,t in enumerate(types)]
-    pre="(and "+" ".join(expr_constraint(f"a{i}",t,c) for i,(t,c) in enumerate(zip(types,cs)))+")"
+    clauses=[expr_constraint(f"a{i}",t,c) for i,(t,c) in enumerate(zip(types,cs))]
+    clauses.extend(f"({REL_SMT[op]} a{i} a{j})" for i,op,j in relations_parse(strict_json(canonical),types))
+    pre="(and "+" ".join(clauses)+")"
     lines += [f"(assert {pre})","(check-sat)"] # explicitly prove nonvacuous assumptions
     l,(lv,le,_)=encode_program(left,types,result,"l");lines+=l
     if mode=="equiv":
@@ -212,6 +258,10 @@ def inspect(mode,before,after,raw_spec,*,compiler=None,compiler_sha256=None,func
                 if any(local_counts.values()):
                     report["scope"]+=" Up to eight sequential immutable eager root bindings per function, including checked initializers; unused initializer traps preserved; no branch-local bindings or mutation."
                     report["local_bindings"]=local_counts
+            relations=relations_parse(strict_json(canonical),types)
+            if relations:
+                report["scope"]+=" Up to four same-type positional argument relations conjoined with intervals/Bool constraints; signed i64 ordered comparisons, Bool equality/inequality; constructive nonvacuity witness."
+                report["argument_relations"]=len(relations)
             report.update(spec_sha256=pin.digest(raw_spec),canonical_spec_sha256=pin.digest(canonical),spec=strict_json(canonical),
                           precondition_witness=serial_values(witness),query_sha256=pin.digest(smt))
             require(z3_library is not None,"explicit pinned Z3 library required")
@@ -230,8 +280,8 @@ def inspect(mode,before,after,raw_spec,*,compiler=None,compiler_sha256=None,func
                 report.update(status="VERIFIED",kind="solver-relative-conditional-unsat-no-certificate");return report
             if solved["status"]!="sat":report["reason"]="solver unknown";return report
             args=solved["model"]
-            require(type(args) is list and len(args)==len(types) and all(satisfying(x,t,c) for x,t,c in zip(args,types,cs)),
-                    "counterexample violates precondition or argument type")
+            require(type(args) is list and len(args)==len(types) and all(satisfying(x,t,c) for x,t,c in zip(args,types,cs))
+                    and relations_satisfying(args,relations),"counterexample violates precondition or argument type")
             a=concrete_program(left,args)
             require(tree.vm_outcome(blob,ir_a,function,args,result)==a,"counterexample original VM mismatch")
             if mode=="equiv":

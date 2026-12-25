@@ -123,14 +123,15 @@ test('native Linux C++17 fixture42 and overflow trap when C++ compiler is presen
   }
 });
 
-test('actual typed TypeScript export matches CLI, strict types and no TS import',{skip:!genesis},async t=>{
+test('actual typed TypeScript export matches CLI, strict types; generated TS refused by source subset',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-ts-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:typescript',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','typescript'],{encoding:'utf8'}));
   assert.match(actual.stdout,/typed TypeScript ESM export/);assert.match(actual.stdout,/dur_fn_main\(\): bigint/);assert.match(actual.stdout,/boolean/);assert.match(actual.stdout,/DurTrapKind/);
   const refused=await core.morphPreview(genesis,'typed:typescript','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  assert.throws(()=>core.importChoice('source','typescript'));assert.throws(()=>core.importChoice('metadata','typescript'));
+  assert.deepEqual(core.importChoice('source','typescript').extensions,['ts','mts']);assert.throws(()=>core.importChoice('metadata','typescript'));
+  const generated=await core.importTyped(genesis,'source','typescript',Buffer.from(actual.stdout));assert.equal(generated.ok,false);assert.equal(generated.stdout,'');
 });
 test('provisioned tsc5.9.3 strict TypeScript fixture and Node actual bigint/trap execution',{skip:!genesis||!process.env.DUR_TSC_PATH},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-ts-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

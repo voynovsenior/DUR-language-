@@ -15,17 +15,73 @@ async function same(record,kind){
   catch{return false;}
 }
 function validateRegistry(raw,mode,pin,budget){
-  if(!['publish','verify','run-verified','restore'].includes(mode)||!validProjectPin(pin,budget)||typeof raw!=='string'||Buffer.byteLength(raw)>16384)throw Error('report');
+  if(!['publish','verify','run-verified','restore','inventory-entry'].includes(mode)||!validProjectPin(pin,budget)||typeof raw!=='string'||Buffer.byteLength(raw)>16384)throw Error('report');
   if(mode==='run-verified')return validatePackageRun(raw,pin,budget);
   const r=JSON.parse(raw),keys=['profile','action','project','version','manifest_format','source_count','package_sha256','lock_sha256','ir_sha256','budget','max_fuel','max_call_depth','max_frame_stack','max_frame_locals','executed'];
   if(!r||Object.keys(r).join(',')!==keys.join(',')||JSON.stringify(r)+'\n'!==raw||r.profile!=='genesis-typed-package-v1'||
-     r.action!==(mode==='publish'?'registry-published':mode==='restore'?'registry-restored':'verified')||r.executed!==false||r.package_sha256!==pin||
+     r.action!==(mode==='publish'?'registry-published':mode==='restore'?'registry-restored':mode==='inventory-entry'?'self-consistent-local-object':'verified')||r.executed!==false||r.package_sha256!==pin||
      !sha(r.lock_sha256)||!sha(r.ir_sha256)||typeof r.project!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/.test(r.project)||/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(r.project)||
      typeof r.version!=='string'||r.version.length>32||!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(r.version)||!r.version.split('.').every(x=>range(Number(x),0,0xffffffff))||
      ![2,3].includes(r.manifest_format)||!range(r.source_count,1,r.manifest_format===2?1:8)||
      r.budget!==Number(budget)||!range(r.max_fuel,1,r.budget)||!range(r.max_call_depth,1,32)||
      !range(r.max_frame_stack,1,4096)||!range(r.max_frame_locals,0,4096))throw Error('report');
   return r;
+}
+const INVENTORY_LIMIT=32768,MAX_REGISTRY_ENTRIES=32,MAX_REGISTRY_BYTES=4*1024*1024;
+function validBudget(budget){return validProjectPin('0'.repeat(64),budget);}
+function validateRegistryInventory(raw,budget){
+  if(!validBudget(budget)||typeof raw!=='string'||Buffer.byteLength(raw)>INVENTORY_LIMIT)throw Error('inventory');
+  const r=JSON.parse(raw);
+  if(!r||Object.keys(r).join(',')!=='profile,scope,signature_verified,executed,entry_count,total_bytes,entries'||
+     JSON.stringify(r)+'\n'!==raw||r.profile!=='genesis-typed-registry-inventory-v1'||
+     r.scope!=='local self-consistency only; no trusted external pins'||r.signature_verified!==false||r.executed!==false||
+     !range(r.entry_count,0,MAX_REGISTRY_ENTRIES)||!Array.isArray(r.entries)||r.entries.length!==r.entry_count||
+     !range(r.total_bytes,r.entry_count,MAX_REGISTRY_BYTES)||(r.entry_count===0&&r.total_bytes!==0))throw Error('inventory');
+  let previous='';
+  for(const entry of r.entries){
+    if(!entry||!sha(entry.package_sha256)||entry.package_sha256<=previous||
+       (entry.manifest_format===3&&entry.source_count<2))throw Error('entry order');
+    validateRegistry(JSON.stringify(entry)+'\n','inventory-entry',entry.package_sha256,budget);
+    previous=entry.package_sha256;
+  }
+  return r;
+}
+async function registrySnapshot(root){
+  if(!await same(root,'root'))throw Error('root');
+  const entries=[];
+  const dir=await fs.opendir(root.file);
+  for await(const entry of dir){
+    if(entries.length>=MAX_REGISTRY_ENTRIES||!entry.isFile()||!/^[a-f0-9]{64}\.durpkg$/.test(entry.name))throw Error('member');
+    const record=await identity(path.join(root.file,entry.name),'package');
+    entries.push({name:entry.name,record});
+  }
+  entries.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  const bytes=entries.reduce((n,x)=>n+Number(x.record.size),0);
+  if(bytes>MAX_REGISTRY_BYTES||!await same(root,'root'))throw Error('limit');
+  return {entries,bytes};
+}
+async function registryInventory(binary,root,budget,stillCurrent){
+  const failed=()=>({ok:false,report:null,status:'error',message:'Локальный состав не подтверждён: проверь имена, целостность объектов и бюджет.'});
+  if(!validBudget(budget)||typeof binary!=='string'||!binary||typeof stillCurrent!=='function')return failed();
+  try{
+    const exe=path.resolve(binary);
+    if(!(await fs.lstat(exe)).isFile()||await fs.realpath(exe)!==exe||!await stillCurrent())return failed();
+    const before=await registrySnapshot(root);
+    if(!await stillCurrent())return failed();
+    const r=await new Promise(resolve=>execFile(exe,['typed','registry','inventory',root.file,'--budget',budget],{
+      cwd:path.dirname(exe),shell:false,windowsHide:true,timeout:10000,maxBuffer:INVENTORY_LIMIT,encoding:'buffer'
+    },(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+    if(r.error||r.stderr.length||!await stillCurrent())return failed();
+    const report=validateRegistryInventory(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(r.stdout),budget);
+    const after=await registrySnapshot(root);
+    if(!await stillCurrent()||before.bytes!==after.bytes||before.entries.length!==after.entries.length||
+       report.total_bytes!==after.bytes||report.entry_count!==after.entries.length)return failed();
+    for(let i=0;i<after.entries.length;i++){
+      const a=before.entries[i],b=after.entries[i];
+      if(a.name!==b.name||Object.keys(a.record).some(k=>a.record[k]!==b.record[k])||report.entries[i].package_sha256+'.durpkg'!==b.name)return failed();
+    }
+    return {ok:true,status:'self-consistent',report,message:''};
+  }catch{return failed();}
 }
 function validRestoreName(name){return typeof name==='string'&&/^[a-z][a-z0-9_-]{0,63}$/.test(name)&&! /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(name);}
 async function restoreTarget(root,parent,name){
@@ -69,4 +125,4 @@ async function runRegistry(binary,mode,root,file,pin,budget,stillCurrent,dest=nu
     return {ok:true,status:mode==='run-verified'?report.outcome:report.action,report,message:''};
   }catch{return failed();}
 }
-module.exports={identity,same,validateRegistry,runRegistry,validRestoreName,restoreTarget};
+module.exports={identity,same,validateRegistry,runRegistry,validRestoreName,restoreTarget,validBudget,validateRegistryInventory,registryInventory};

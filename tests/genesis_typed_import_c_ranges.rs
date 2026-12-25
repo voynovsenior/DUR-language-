@@ -37,7 +37,6 @@ fn refuses_noncanonical_scope_and_arithmetic() {
  "for(int64_t k=-INT64_C(1);k<INT64_C(2);k++){x/=k;}",
  "for(int64_t k=INT64_C(0);k<INT64_C(3);k++){x=INT64_MAX;x+=k;}",
  "x=INT64_C(1); x++;",
- "for(int64_t k=INT64_C(0);k<INT64_C(3);k++){x=k;} for(int64_t j=INT64_C(0);j<INT64_C(2);j++){x=j;}",
  ] {
    assert!(import_c(&wrap(body)).is_err(),"{body}");
  }

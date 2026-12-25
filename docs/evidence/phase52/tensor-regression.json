@@ -1,0 +1,12 @@
+{
+  "compiler_sha256": "5bff2bc87040d5f0ce316463c5a7c862720f3b74c25f44b87a17f047de96646a",
+  "direct_api_and_authority_checks": 3,
+  "native_cases": 850,
+  "native_tensor_sha256": "a4f568170136dde2ef07de0996d29203d95e7b45f21eacdac938e88b329bbc26",
+  "overflow_rejections": 287,
+  "profile": "dur-native-int-tensor-oracle-v1",
+  "scope": "CPU checked i64 vector dot, sum and rank-two matmul; no GPU/ONNX/training",
+  "shape_wire_rejections": 91,
+  "tensor_source_sha256": "3a54fe76c38eda0f5f54e0e026046f4997f6c54e374b492290719857117963ad",
+  "valid": 472
+}

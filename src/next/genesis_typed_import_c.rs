@@ -945,16 +945,11 @@ impl<'a> Parser<'a> {
         .unwrap();
         let mut mutable_roots = BTreeSet::new();
         let mut assigned = BTreeSet::new();
-        let mut has_range = false;
         loop {
             let immutable = self.accept(Tok::Name("const"));
             if !immutable && !matches!(self.peek(), Tok::Name("_Bool" | "bool" | "int64_t")) {
                 if self.peek() == Tok::Name("for") {
-                    if has_range {
-                        return Err("typed C admits one range per function".into());
-                    }
                     self.root_range(n, &mutable_roots, &mut assigned)?;
-                    has_range = true;
                     continue;
                 }
                 if self.root_join(&mutable_roots, &mut assigned)? {

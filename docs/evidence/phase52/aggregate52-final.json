@@ -1,0 +1,16 @@
+{
+  "candidate_sha256": "02c521b5d79809cf88af548d545b41ed6126755489b2dc903d7e4fe521ea5267",
+  "dur_sha256": "f86f14a13bb0616618be0b88b8900bd768d420e0d99fefacfb68a8194a2eb7df",
+  "reference_sha256": "c1cd38540f54aece6b4ad723997cec103874ebc2249687380c0b3b805e579e99",
+  "counts": {
+    "valid_packages": 30,
+    "below_bound_admitted": 2,
+    "above_bound_refused_no_write": 2
+  },
+  "package_count": 30,
+  "first_package_bytes": 141568,
+  "source_bytes": 65000,
+  "below_bytes": 4105491,
+  "above_bytes": 4247060,
+  "proof": false
+}

@@ -1,0 +1,42 @@
+module quantized_demo scoped;
+import quantized_matvec;
+pure Result<IntVec,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<23 || length>1111) { return Result<IntVec,int>::Err(102); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44514d31"))) { return Result<IntVec,int>::Err(102); }
+    int mode=bytes_get(data,4);
+    int rows=bytes_get(data,5);
+    int cols=bytes_get(data,6);
+    if(rows<1 || rows>16 || cols<1 || cols>64) { return Result<IntVec,int>::Err(100); }
+    int end=23+rows*cols;
+    if(length!=end+cols) { return Result<IntVec,int>::Err(100); }
+    int numerator=i64_from_le(bytes_slice(data,7,15));
+    int denominator=i64_from_le(bytes_slice(data,15,23));
+    Bytes weights=bytes_slice(data,23,end);
+    Bytes activation=bytes_slice(data,end,length);
+    if(mode==1) {
+        if(numerator!=1 || denominator!=1) { return Result<IntVec,int>::Err(102); }
+        return quantized_matvec.raw(weights,rows,cols,activation);
+    }
+    if(mode==2) { return quantized_matvec.scaled(weights,rows,cols,activation,numerator,denominator); }
+    return Result<IntVec,int>::Err(102);
+}
+pure string render(IntVec data) {
+    mut string out=text_concat("OK ",int_to_decimal_text(vec_len(data)));
+    for(int i in 0..vec_len(data)) { out=text_concat(text_concat(out,"\n"),int_to_decimal_text(vec_get(data,i))); }
+    return out;
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"quantized.dqm");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(render(value)); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

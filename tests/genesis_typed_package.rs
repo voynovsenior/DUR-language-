@@ -349,3 +349,44 @@ fn registry_restores_exact_complete_editable_project() {
         assert_eq!(fs::read_dir(&registry).unwrap().count(),1);
     }
 }
+
+#[test]
+fn registry_inventory_is_bounded_sorted_and_not_authentication() {
+    let a=Fixture::new(false);let b=Fixture::new(true);
+    a.pack(&a.build(),"100").unwrap();b.pack(&b.build(),"100").unwrap();
+    let registry=a.0.join("registry");fs::create_dir(&registry).unwrap();
+    let reg=registry.to_str().unwrap();
+    let empty=typed_command(&["registry","inventory",reg,"--budget","100"]).unwrap();
+    assert!(empty.contains(r#""entry_count":0"#));
+    let mut pins=Vec::new();
+    for f in [&a,&b] {
+        let data=fs::read(f.path()).unwrap();let pin=sha(&data);
+        typed_command(&["registry","publish",reg,f.path().to_str().unwrap(),"--sha256",&pin,"--budget","100"]).unwrap();
+        pins.push((pin,data));
+    }
+    pins.sort_by(|a,b|a.0.cmp(&b.0));
+    let snapshot=||pins.iter().map(|(pin,_)|fs::read(registry.join(format!("{pin}.durpkg"))).unwrap()).collect::<Vec<_>>();
+    let before=snapshot();
+    for binary in [env!("CARGO_BIN_EXE_dur-genesis"),env!("CARGO_BIN_EXE_dur")] {
+        let call=|budget:&str,slots:&str|Command::new(binary).args(["typed","registry","inventory",reg,"--budget",budget,"--slot-budget",slots]).output().unwrap();
+        let o=call("100","100");assert!(o.status.success(),"{o:?}");
+        let report=String::from_utf8_lossy(&o.stdout);
+        assert!(report.contains(r#""entry_count":2"#));
+        assert!(report.contains(r#""signature_verified":false,"executed":false"#));
+        assert!(report.contains("local self-consistency only; no trusted external pins"));
+        assert!(report.find(&pins[0].0).unwrap()<report.find(&pins[1].0).unwrap());
+        for (budget,slots) in [("0","100"),("1","100"),("100","0")] {
+            assert!(!call(budget,slots).status.success());
+        }
+        assert_eq!(snapshot(),before);
+        let invalid=registry.join("notes.txt");fs::write(&invalid,b"keep").unwrap();
+        assert!(!call("100","100").status.success());assert_eq!(fs::read(&invalid).unwrap(),b"keep");fs::remove_file(invalid).unwrap();
+        let obj=registry.join(format!("{}.durpkg",pins[0].0));fs::write(&obj,b"corrupt").unwrap();
+        assert!(!call("100","100").status.success());assert_eq!(fs::read(&obj).unwrap(),b"corrupt");fs::write(&obj,&pins[0].1).unwrap();
+        assert_eq!(snapshot(),before);
+    }
+    for i in 0..31{fs::write(registry.join(format!("{:064x}.durpkg",i)),b"x").unwrap();}
+    let refused=typed_command(&["registry","inventory",reg,"--budget","100"]).unwrap_err();
+    assert!(refused.contains("inventory object count limit"));
+    assert_eq!(fs::read_dir(&registry).unwrap().count(),33);
+}

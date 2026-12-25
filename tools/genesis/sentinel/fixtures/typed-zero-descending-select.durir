@@ -1,0 +1,135 @@
+DURIR 8 i64-bool-checked
+fn alt 426 462 i64 a:i64 b:i64
+arg 0
+arg 1
+gt
+brfalse 6
+const 50000
+ret
+const 32768
+ret
+end
+fn eq 23 53 i64 a:i64 b:i64
+arg 0
+arg 1
+eq
+brfalse 6
+const 42
+ret
+const 7
+ret
+end
+fn ge 136 167 i64 a:i64 b:i64
+arg 0
+arg 1
+ge
+brfalse 6
+const 128
+ret
+const 0
+ret
+end
+fn gt 313 341 i64 a:i64 b:i64
+arg 0
+arg 1
+gt
+brfalse 6
+const 1
+ret
+const 0
+ret
+end
+fn le 249 286 i64 a:i64 b:i64
+arg 0
+arg 1
+le
+brfalse 6
+const 65535
+ret
+const 65534
+ret
+end
+fn lt 194 222 i64 a:i64 b:i64
+arg 0
+arg 1
+lt
+brfalse 6
+const 0
+ret
+const 5
+ret
+end
+fn main 772 773 i64
+const 0
+ret
+end
+fn ne 80 109 i64 a:i64 b:i64
+arg 0
+arg 1
+ne
+brfalse 6
+const 9
+ret
+const 8
+ret
+end
+fn p2 549 578 i64 a:i64 b:i64
+arg 0
+arg 1
+eq
+brfalse 6
+const 0
+ret
+const 2
+ret
+end
+fn p3 605 638 i64 a:i64 b:i64
+arg 0
+arg 1
+ne
+brfalse 6
+const 32768
+ret
+const 0
+ret
+end
+fn p4 665 694 i64 a:i64 b:i64
+arg 0
+arg 1
+gt
+brfalse 6
+const 0
+ret
+const 16
+ret
+end
+fn p5 721 750 i64 a:i64 b:i64
+arg 0
+arg 1
+ge
+brfalse 6
+const 4
+ret
+const 0
+ret
+end
+fn top 490 522 i64 a:i64 b:i64
+arg 0
+arg 1
+lt
+brfalse 6
+const 65535
+ret
+const 0
+ret
+end
+fn zero 370 398 i64 a:i64 b:i64
+arg 0
+arg 1
+gt
+brfalse 6
+const 0
+ret
+const 1
+ret
+end

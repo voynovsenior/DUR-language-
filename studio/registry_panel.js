@@ -1,8 +1,9 @@
 'use strict';
 (function(root){
-  function createRegistryPanel({api,panel,toggle,rootPick,rootName,packagePick,packageName,pin,budget,publish,verify,run,parentPick,parentName,restoreName,restore,status,results,doc}){
+  function createRegistryPanel({api,panel,toggle,rootPick,rootName,packagePick,packageName,pin,budget,publish,inventory,verify,run,parentPick,parentName,restoreName,restore,status,results,doc}){
     let visible=false,busy=false,epoch=0,selectedRoot=false,selectedPackage=false,selectedParent=false;
-    const valid=()=>/^[a-f0-9]{64}$/.test(pin.value)&&/^[1-9][0-9]{0,4}$/.test(budget.value)&&Number(budget.value)<=65536;
+    const validBudget=()=>/^[1-9][0-9]{0,4}$/.test(budget.value)&&Number(budget.value)<=65536;
+    const valid=()=>/^[a-f0-9]{64}$/.test(pin.value)&&validBudget();
     const validName=()=>/^[a-z][a-z0-9_-]{0,63}$/.test(restoreName.value)&&! /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(restoreName.value);
     const clear=()=>results.replaceChildren();
     const set=(s,cls='')=>{status.textContent=s;status.className=cls;};
@@ -10,7 +11,7 @@
       panel.hidden=!visible;toggle.setAttribute('aria-expanded',String(visible));panel.setAttribute('aria-busy',String(busy));
       rootPick.disabled=!visible||busy;packagePick.disabled=!visible||busy||!selectedRoot;
       pin.disabled=budget.disabled=!visible||busy;
-      verify.disabled=run.disabled=!visible||busy||!selectedRoot||!valid();publish.disabled=verify.disabled||!selectedPackage;parentPick.disabled=!visible||busy||!selectedRoot;restoreName.disabled=!visible||busy;restore.disabled=verify.disabled||!selectedParent||!validName();
+      inventory.disabled=!visible||busy||!selectedRoot||!validBudget();verify.disabled=run.disabled=!visible||busy||!selectedRoot||!valid();publish.disabled=verify.disabled||!selectedPackage;parentPick.disabled=!visible||busy||!selectedRoot;restoreName.disabled=!visible||busy;restore.disabled=verify.disabled||!selectedParent||!validName();
     }
     function reset(){
       epoch++;selectedRoot=selectedPackage=selectedParent=false;parentName.textContent='Не выбран';restoreName.value='';rootName.textContent='Не выбрана';packageName.textContent='Для публикации';
@@ -38,6 +39,30 @@
       }catch{if(visible&&ticket===epoch)set('Путь недоступен.','error');}
       finally{busy=false;sync();}
     }
+    async function list(){
+      if(inventory.disabled)return;
+      const ticket=++epoch,b=budget.value,originalPin=pin.value;clear();busy=true;
+      set('Чтение состава и проверка локальной самосогласованности…');sync();
+      const stale=()=>!visible||ticket!==epoch||budget.value!==b||pin.value!==originalPin;
+      try{
+        const r=await api.registryInventory(b);if(stale())return;
+        if(!r?.ok){set(r?.message||'Состав не подтверждён.','error');return;}
+        const report=r.report;
+        if(r.status!=='self-consistent'||report?.profile!=='genesis-typed-registry-inventory-v1'||
+           report.scope!=='local self-consistency only; no trusted external pins'||report.signature_verified!==false||
+           report.executed!==false||!Array.isArray(report.entries)||report.entries.length!==report.entry_count||
+           report.entry_count>32)throw Error('report');
+        set('Локальный состав · НЕ независимые pin · Код не запускался','ok');
+        line('Объектов / байтов',report.entry_count+' / '+report.total_bytes);
+        for(const entry of report.entries){
+          if(entry.action!=='self-consistent-local-object'||entry.executed!==false||entry.budget!==Number(b))throw Error('entry');
+          line(entry.project+' '+entry.version,entry.package_sha256);
+          line('Fuel / источники',entry.max_fuel+' / '+entry.source_count);
+        }
+        line('Доверие','Только самосогласованность; SHA можно выделить, но независимый pin вводится вручную.');
+      }catch{if(!stale()){clear();set('Состав не подтверждён.','error');}}
+      finally{busy=false;sync();}
+    }
     async function act(mode){
       if(!visible||busy||!selectedRoot||!valid()||(mode==='publish'&&!selectedPackage)||(mode==='restore'&&(!selectedParent||!validName())))return;
       const ticket=++epoch,p=pin.value,b=budget.value,name=restoreName.value;clear();busy=true;
@@ -60,7 +85,7 @@
       finally{busy=false;sync();}
     }
     rootPick.onclick=()=>pick('root');packagePick.onclick=()=>pick('package');parentPick.onclick=()=>pick('parent');restore.onclick=()=>act('restore');restoreName.addEventListener('input',input);
-    publish.onclick=()=>act('publish');verify.onclick=()=>act('verify');run.onclick=()=>act('run-verified');
+    inventory.onclick=list;publish.onclick=()=>act('publish');verify.onclick=()=>act('verify');run.onclick=()=>act('run-verified');
     pin.addEventListener('input',input);budget.addEventListener('input',input);sync();
     return {open,close};
   }

@@ -56,7 +56,7 @@ def main():
     assert tr.native_results(cand,ir,sample,lang,p.cc,str(p.rustc.resolve()),str(p.go.resolve()))==[r.result for r in sample]
     report['native_reexport_observations']+=len(sample)
   for fixture in sorted(fixtures.glob('typed*.c')):
-   if fixture.name=='typed_c_ranges.c': continue
+   if fixture.name in ('typed_c_ranges.c','typed_c_range_joins.c'): continue
    outputs=[]
    for compiler in (base,cand):
     dur=P(work)/(fixture.stem+'-'+str(len(outputs))+'.dur');ir=dur.with_suffix('.durir')

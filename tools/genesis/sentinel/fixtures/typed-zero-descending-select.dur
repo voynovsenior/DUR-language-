@@ -1,0 +1,14 @@
+int eq(int a,int b){if(a==b){return 42;}else{return 7;}}
+int ne(int a,int b){if(a!=b){return 9;}else{return 8;}}
+int ge(int a,int b){if(a>=b){return 128;}else{return 0;}}
+int lt(int a,int b){if(a<b){return 0;}else{return 5;}}
+int le(int a,int b){if(a<=b){return 65535;}else{return 65534;}}
+int gt(int a,int b){if(a>b){return 1;}else{return 0;}}
+int zero(int a,int b){if(a>b){return 0;}else{return 1;}}
+int alt(int a,int b){if(a>b){return 50000;}else{return 32768;}}
+int top(int a,int b){if(a<b){return 65535;}else{return 0;}}
+int p2(int a,int b){if(a==b){return 0;}else{return 2;}}
+int p3(int a,int b){if(a!=b){return 32768;}else{return 0;}}
+int p4(int a,int b){if(a>b){return 0;}else{return 16;}}
+int p5(int a,int b){if(a>=b){return 4;}else{return 0;}}
+int main(){return 0;}

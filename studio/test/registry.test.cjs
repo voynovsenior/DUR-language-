@@ -11,9 +11,17 @@ test('real registry publish, verify, explicit VM, refusal and no clobber', {skip
   const file=path.join(project,'project.durpkg'),bytes=await fs.readFile(file),pin=digest(bytes);
   const r=await R.identity(root,'root'),f=await R.identity(file,'package'),call=(mode,sha=pin,budget='100')=>R.runRegistry(bin,mode,r,f,sha,budget,()=>true);
   assert.equal((await call('verify')).ok,false);assert.deepEqual(await fs.readdir(root),[]);
+  const inventory=()=>R.registryInventory(bin,r,'100',()=>true);
+  const empty=await inventory();assert.equal(empty.report.entry_count,0);assert.equal(empty.report.total_bytes,0);assert.equal(empty.report.executed,false);
   assert.equal((await call('publish','0'.repeat(64))).ok,false);assert.deepEqual(await fs.readdir(root),[]);
   const published=await call('publish');assert.equal(published.report.action,'registry-published');assert.equal(published.report.executed,false);
   const object=path.join(root,pin+'.durpkg');assert.deepEqual(await fs.readFile(object),bytes);
+  const discovered=await inventory();assert.equal(discovered.report.entry_count,1);assert.equal(discovered.report.total_bytes,bytes.length);
+  assert.equal(discovered.report.signature_verified,false);assert.equal(discovered.report.executed,false);
+  assert.equal(discovered.report.entries[0].action,'self-consistent-local-object');assert.equal(discovered.report.entries[0].package_sha256,pin);
+  assert.equal((await R.registryInventory(bin,r,'1',()=>true)).ok,false);
+  await fs.writeFile(path.join(root,'unrelated.txt'),'bad');assert.equal((await inventory()).ok,false);
+  await fs.unlink(path.join(root,'unrelated.txt'));assert.deepEqual(await fs.readFile(object),bytes);
   assert.equal((await call('publish')).ok,false);assert.deepEqual(await fs.readFile(object),bytes);
   assert.equal((await call('verify')).report.executed,false);assert.equal((await call('run-verified')).report.value.int,'42');
   assert.equal((await call('run-verified',pin,'1')).ok,false);assert.deepEqual(await fs.readdir(root),[pin+'.durpkg']);
@@ -41,7 +49,7 @@ test('canonical registry report does not imply execution or signature',()=>{
 });
 function node(){return {textContent:'',value:'',children:[],setAttribute(){},addEventListener(n,f){this[n]=f;},replaceChildren(){this.children=[];},append(...x){this.children.push(...x);}};}
 test('panel requires explicit independent inputs, clears stale result and never auto-publishes',async()=>{
-  const ids=['panel','toggle','rootPick','rootName','packagePick','packageName','pin','budget','publish','verify','run','parentPick','parentName','restoreName','restore','status','results'];
+  const ids=['panel','toggle','rootPick','rootName','packagePick','packageName','pin','budget','publish','inventory','verify','run','parentPick','parentName','restoreName','restore','status','results'];
   const els=Object.fromEntries(ids.map(n=>[n,node()]));const calls=[];let resolve;
   const api={invalidateRegistry(){},async pickRegistryRoot(){return {selected:true,name:'root'};},async pickRegistryPackage(){return {selected:true,name:'package.durpkg'};},registryAction(...args){calls.push(args);return new Promise(r=>resolve=r);}};
   const panel=createRegistryPanel({...els,api,doc:{createElement:node}});panel.open();assert.equal(els.publish.disabled,true);
@@ -50,4 +58,13 @@ test('panel requires explicit independent inputs, clears stale result and never 
   const pending=els.publish.onclick();assert.deepEqual(calls[0],['publish','a'.repeat(64),'100']);panel.close();
   resolve({ok:true,status:'registry-published',report:{package_sha256:'a'.repeat(64),budget:100,executed:false,action:'registry-published'}});
   await pending;assert.equal(els.results.children.length,0);assert.equal(els.panel.hidden,true);
+});
+
+test('registry discovery receipts never assert authority, execution or unsorted hashes',()=>{
+  const pin='a'.repeat(64),entry={profile:'genesis-typed-package-v1',action:'self-consistent-local-object',project:'sample',version:'0.1.0',manifest_format:2,source_count:1,package_sha256:pin,lock_sha256:pin,ir_sha256:pin,budget:100,max_fuel:4,max_call_depth:1,max_frame_stack:2,max_frame_locals:0,executed:false};
+  const r={profile:'genesis-typed-registry-inventory-v1',scope:'local self-consistency only; no trusted external pins',signature_verified:false,executed:false,entry_count:1,total_bytes:42,entries:[entry]};
+  const raw=x=>JSON.stringify(x)+'\n';assert.deepEqual(R.validateRegistryInventory(raw(r),'100'),r);
+  for(const delta of [{signature_verified:true},{executed:true},{scope:'trusted'},{entry_count:2},{total_bytes:4194305},{entries:[{...entry,action:'verified'}]},{entries:[{...entry,executed:true}]}])
+    assert.throws(()=>R.validateRegistryInventory(raw({...r,...delta}),'100'));
+  assert.throws(()=>R.validateRegistryInventory(raw({...r,entry_count:2,entries:[{...entry,package_sha256:'b'.repeat(64)},entry]}),'100'));
 });

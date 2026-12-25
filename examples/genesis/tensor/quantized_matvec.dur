@@ -1,0 +1,38 @@
+module quantized_matvec;
+import tensor;
+
+// Two's-complement signed int8 decoded from one canonical wire byte.
+pure int signed8(int raw_byte) {
+    if(raw_byte>=128) { return raw_byte-256; }
+    return raw_byte;
+}
+// Raw exact dot products: rows 1..16, columns 1..64, each element -128..127.
+// Products and sums fit i64 by construction: abs(dot)<=64*16384=1048576.
+pub pure Result<IntVec,int> raw(Bytes weights,int rows,int cols,Bytes activation) {
+    if(rows<1 || rows>16 || cols<1 || cols>64) { return Result<IntVec,int>::Err(100); }
+    if(bytes_len(weights)!=rows*cols || bytes_len(activation)!=cols) { return Result<IntVec,int>::Err(100); }
+    mut IntVec result=vec_new();
+    for(int row in 0..rows) {
+        mut int sum=0;
+        for(int col in 0..cols) {
+            int w=signed8(bytes_get(weights,row*cols+col));
+            int a=signed8(bytes_get(activation,col));
+            int term=w*a;
+            sum=sum+term;
+        }
+        result=vec_push(result,sum);
+    }
+    return Result<IntVec,int>::Ok(result);
+}
+// Requantization to i64 units by exact rational factor numerator/denominator;
+// truncates toward zero after checked intermediate signed i64 multiplication.
+pub pure Result<IntVec,int> scaled(Bytes weights,int rows,int cols,Bytes activation,int numerator,int denominator) {
+    if(numerator<0 || denominator<=0) { return Result<IntVec,int>::Err(101); }
+    IntVec dots=raw(weights,rows,cols,activation)?;
+    mut IntVec result=vec_new();
+    for(int row in 0..rows) {
+        int product=tensor.checked_multiply(vec_get(dots,row),numerator)?;
+        result=vec_push(result,product/denominator);
+    }
+    return Result<IntVec,int>::Ok(result);
+}

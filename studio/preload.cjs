@@ -58,6 +58,10 @@ api.registryRestore=(...args)=>{
      /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(args[2]))throw Error('Недопустимый запрос восстановления.');
   return ipcRenderer.invoke('dur:registryRestore',...args);
 };
+api.registryInventory=(...args)=>{
+  if(args.length!==1||typeof args[0]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[0])||Number(args[0])>65536)throw Error('Недопустимый бюджет.');
+  return ipcRenderer.invoke('dur:registryInventory',args[0]);
+};
 api.registryAction=(...args)=>{
   if(args.length!==3||!['publish','verify','run-verified'].includes(args[0])||typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1])||
      typeof args[2]!=='string'||!/^[1-9][0-9]{0,4}$/.test(args[2])||Number(args[2])>65536)throw Error('Недопустимый запрос реестра.');

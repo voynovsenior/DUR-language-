@@ -1,0 +1,21 @@
+{
+  "candidate_sha256": "02c521b5d79809cf88af548d545b41ed6126755489b2dc903d7e4fe521ea5267",
+  "dur_sha256": "f86f14a13bb0616618be0b88b8900bd768d420e0d99fefacfb68a8194a2eb7df",
+  "reference_sha256": "c1cd38540f54aece6b4ad723997cec103874ebc2249687380c0b3b805e579e99",
+  "counts": {
+    "sorted_exact_old_receipts": 8,
+    "individual_entries": 16,
+    "empty_inventory": 2,
+    "budget_refusals": 10,
+    "noncanonical_refused": 2,
+    "uppercase_refused": 2,
+    "wrong_digest_refused": 2,
+    "malformed_repinned_refused": 2,
+    "oversize_refused": 2,
+    "count_limit_refused": 2,
+    "symlink_entry_refused": 2,
+    "directory_entry_refused": 2,
+    "symlink_root_refused": 2
+  },
+  "proof": false
+}

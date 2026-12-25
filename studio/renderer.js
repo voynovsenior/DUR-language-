@@ -39,7 +39,7 @@
       if(Number.isFinite(lineHeight))source.scrollTop=Math.max(0,line*lineHeight-source.clientHeight/3);
       syncScroll();position();return true;
     }});
-  const registry=window.createRegistryPanel({api,panel:$('#registryPanel'),toggle:$('#registryToggle'),rootPick:$('#registryRootPick'),rootName:$('#registryRootName'),packagePick:$('#registryPackagePick'),packageName:$('#registryPackageName'),pin:$('#registryPin'),budget:$('#registryBudget'),publish:$('#registryPublish'),verify:$('#registryVerify'),run:$('#registryRun'),parentPick:$('#registryParentPick'),parentName:$('#registryParentName'),restoreName:$('#registryRestoreName'),restore:$('#registryRestore'),status:$('#registryStatus'),results:$('#registryResults'),doc:document});
+  const registry=window.createRegistryPanel({api,panel:$('#registryPanel'),toggle:$('#registryToggle'),rootPick:$('#registryRootPick'),rootName:$('#registryRootName'),packagePick:$('#registryPackagePick'),packageName:$('#registryPackageName'),pin:$('#registryPin'),budget:$('#registryBudget'),publish:$('#registryPublish'),inventory:$('#registryInventory'),verify:$('#registryVerify'),run:$('#registryRun'),parentPick:$('#registryParentPick'),parentName:$('#registryParentName'),restoreName:$('#registryRestoreName'),restore:$('#registryRestore'),status:$('#registryStatus'),results:$('#registryResults'),doc:document});
   function closeRegistry(){if(registryOpen){registryOpen=false;registry.close();}}
   $('#registryToggle').onclick=()=>{
     if(registryOpen){closeRegistry();return;}

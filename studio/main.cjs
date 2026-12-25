@@ -399,6 +399,14 @@ handle('registryRestore',async(...args)=>{
   try{return await registry.runRegistry(genesisBin,'restore',root,null,args[0],args[1],()=>epoch===registryEpoch,{parent,name:args[2]});}
   finally{testBusy=false;}
 });
+handle('registryInventory',async(...args)=>{
+  if(args.length!==1||!registry.validBudget(args[0]))throw Error('Недопустимый бюджет.');
+  if(!registryRoot||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return {ok:false,report:null,status:'error'};
+  const root=registryRoot,epoch=registryEpoch;
+  testBusy=true;
+  try{return await registry.registryInventory(genesisBin,root,args[0],()=>epoch===registryEpoch);}
+  finally{testBusy=false;}
+});
 handle('registryAction',async(...args)=>{
   if(args.length!==3||!['publish','verify','run-verified'].includes(args[0])||!validProjectPin(args[1],args[2]))throw Error('Недопустимый запрос.');
   if(!registryRoot||(args[0]==='publish'&&!registryPackage)||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return {ok:false,report:null,status:'error'};
@@ -988,11 +996,18 @@ async function smokeRegistry(){
       const action=async(button,ok,label)=>{button.click();await wait(()=>!button.disabled&&status.className===(ok?'ok':'error'),label);};
       toggle.click();if(!pub.disabled||!run.disabled||results.textContent)throw Error('Registry ran on open');
       rootPick.click();await wait(()=>!packagePick.disabled,'Registry root picker');
+      const inventory=by('registryInventory');set(budget,'100');
+      if(inventory.disabled||!pub.disabled||pin.value)throw Error('Inventory incorrectly requires trust');
+      await action(inventory,true,'Actual empty inventory');if(!status.textContent.includes('НЕ независимые pin')||pin.value||!pub.disabled)throw Error('Inventory inferred trust');
       packagePick.click();await wait(()=>by('registryPackageName').textContent==='project.durpkg','Registry package picker');
       if(pin.value||!pub.disabled||!run.disabled||results.textContent)throw Error('Registry inferred pin or auto ran');
       set(pin,'0'.repeat(64));set(budget,'100');await action(pub,false,'Wrong pin refuses');if(results.textContent)throw Error('Wrong pin exposed report');
       set(pin,${JSON.stringify(pin)});await action(verify,false,'Absent object refuses');if(results.textContent)throw Error('Missing object exposed report');
       await action(pub,true,'Actual publish');if(!status.textContent.includes('Код не запускался')||!results.textContent.includes(pin.value+'.durpkg'))throw Error('Publish report mismatch');
+      const knownPin=pin.value;set(pin,'');
+      await action(inventory,true,'Actual populated inventory');
+      if(pin.value||!run.disabled||!verify.disabled||!status.textContent.includes('НЕ независимые pin')||!results.textContent.includes(knownPin))throw Error('Registry discovery populated trusted pin');
+      set(pin,knownPin);
       await action(pub,false,'Duplicate publish refuses');if(results.textContent)throw Error('Duplicate report');
       await action(verify,true,'Actual read-only verification');if(!status.textContent.includes('Код не запускался'))throw Error('Verify executed');
       await action(run,true,'Actual registry VM');if(status.textContent!=='VM вернула: 42'||!results.textContent.includes('42'))throw Error('Wrong VM value');
@@ -1672,7 +1687,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-registry-restore' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-registry-inventory' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

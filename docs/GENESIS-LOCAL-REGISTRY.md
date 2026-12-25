@@ -33,3 +33,16 @@ created by that invocation; hostile concurrent directory replacement remains
 outside the threat model. This allows source inspection/editing and ordinary
 locked project checks; restore is not a network package install or an
 atomic multi-file filesystem transaction.
+
+## Discovering local registry objects
+
+    dur typed registry inventory ./registry --budget 100 --slot-budget 20
+
+Reports up to 32 entries/4 MiB, sorted by digest, with canonical package
+metadata, verified local content hashes and resource plans. Fails rather than
+hiding noncanonical, tampered, oversized or non-regular entries. **Inventory is
+only self-consistency**: a filename is not an independent authorization or
+signature; no program executes. To use one, obtain the trusted digest
+separately and call the pinned verify/run/restore commands. Inventory may
+refuse during a concurrent publish (e.g. transient staged entry); retry only
+against a quiescent operator-owned registry.

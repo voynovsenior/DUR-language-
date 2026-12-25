@@ -962,6 +962,48 @@ fn registry_restore(root: &Path, pin: &str, budget: &str, slots: Option<usize>, 
     Ok(report)
 }
 
+/// Discover locally stored, self-consistent objects; unlike pin-based
+/// verification, the filename is not a trusted external claim. The report
+/// is intentionally unsigned/unexecuted and fails closed on any invalid entry.
+fn registry_inventory(root: &Path, budget: &str, slots: Option<usize>) -> R<String> {
+    const MAX_ENTRIES: usize = 32;
+    const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+    let budget_value = typed_pin_budget(&"0".repeat(64), budget)?;
+    root_directory(root)?;
+    let mut names = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| fs_err("list registry", root, e))? {
+        let entry = entry.map_err(|e| fs_err("read registry member", root, e))?;
+        if names.len() == MAX_ENTRIES {
+            return Err("DPM registry: inventory object count limit".into());
+        }
+        let name = entry.file_name().into_string().map_err(|_| "DPM registry: non-UTF8 member")?;
+        let pin = name.strip_suffix(".durpkg").ok_or("DPM registry: noncanonical member")?;
+        typed_pin_budget(pin, budget)?;
+        names.push(name);
+    }
+    names.sort_unstable();
+    let mut total_bytes = 0usize;
+    let mut reports = Vec::new();
+    for name in names {
+        let pin = name.strip_suffix(".durpkg").ok_or("DPM registry: noncanonical digest name")?;
+        let data = read_regular(&root.join(&name), MAX_PACKAGE)?;
+        total_bytes = total_bytes.checked_add(data.len()).ok_or("DPM registry: size overflow")?;
+        if total_bytes > MAX_TOTAL_BYTES {
+            return Err("DPM registry: inventory aggregate byte limit".into());
+        }
+        let (state, plan) = package_admit(&data, pin, budget_value)?;
+        if let Some(cap) = slots {
+            plan.require_slot_budget(cap)?;
+        }
+        let mut report = optional_slot_fields(
+            package_report(&state, pin, budget_value, &plan, "self-consistent-local-object"),
+            slots, plan.max_live_scalar_slots, None)?;
+        report.truncate(report.trim_end().len());
+        reports.push(report);
+    }
+    Ok(format!(r#"{{"profile":"genesis-typed-registry-inventory-v1","scope":"local self-consistency only; no trusted external pins","signature_verified":false,"executed":false,"entry_count":{},"total_bytes":{total_bytes},"entries":[{}]}}"#, reports.len(),reports.join(","))+"\n")
+}
+
 fn typed_initialize(root: &Path) -> R<String> {
     let name = root
         .file_name()
@@ -1100,6 +1142,8 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?),None),
         ["registry","publish",dir,file,"--sha256",sha,"--budget",budget]=>registry_publish(&normalized_root(dir)?,&normalized_root(file)?,sha,budget,None),
         ["registry","publish",dir,file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_publish(&normalized_root(dir)?,&normalized_root(file)?,sha,budget,Some(parsed_slot_budget(slots)?)),
+        ["registry","inventory",dir,"--budget",budget]=>registry_inventory(&normalized_root(dir)?,budget,None),
+        ["registry","inventory",dir,"--budget",budget,"--slot-budget",slots]=>registry_inventory(&normalized_root(dir)?,budget,Some(parsed_slot_budget(slots)?)),
         ["registry","restore",dir,"--sha256",sha,"--budget",budget,"--into",output]=>registry_restore(&normalized_root(dir)?,sha,budget,None,&normalized_root(output)?),
         ["registry","restore",dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots,"--into",output]=>registry_restore(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),&normalized_root(output)?),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget]=>registry_access(&normalized_root(dir)?,sha,budget,None,*op=="run-verified"),
@@ -1113,7 +1157,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

@@ -14,7 +14,7 @@ const langs=['c','rust','python','go'];
 
 test('typed Morph exact key allowlist cannot introduce arbitrary argv',async()=>{
   for(const key of ['typed:','typed:llvm','typed:C','typed:../c','typed:c --out x',
-    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
+    'typed:go\n','javascript','typed:js','cpp','c++','typed:c++','typed:cpp --out x','typescript','ts','typed:ts','typed:typescript --out x','typed:javascript:rust','typed:javascript --out x','typed:rust:python','__proto__','typed',null,[],new String('typed:c')]) {
     await assert.rejects(()=>core.morphPreview('unused',key,typedSource),/язык Morph/);
   }
   await assert.rejects(()=>core.morphPreview('unused','typed:c','ё'.repeat(32769)),/Размер/);
@@ -44,6 +44,7 @@ test('typed Morph routes only fixed argv and never falls back on refusal',
   const js=await core.morphPreview(fixture,'typed:javascript',typedSource);
   const a=JSON.parse(js.stdout);assert.deepEqual([a[0],a[1],...a.slice(3)],['typed','convert','--to','javascript']);assert.equal(path.basename(a[2]),'buffer.dur');
   const cpp=await core.morphPreview(fixture,'typed:cpp',typedSource);const c=JSON.parse(cpp.stdout);assert.deepEqual([c[0],c[1],...c.slice(3)],['typed','convert','--to','cpp']);
+  const ts=await core.morphPreview(fixture,'typed:typescript',typedSource);const tsArgs=JSON.parse(ts.stdout);assert.deepEqual([tsArgs[0],tsArgs[1],...tsArgs.slice(3)],['typed','convert','--to','typescript']);
   const refused=await core.morphPreview(fixture,'typed:c','REFUSE');
   assert.equal(refused.ok,false);assert.equal(refused.stdout,'');assert.match(refused.stderr,/typed refused/);
 });
@@ -113,4 +114,27 @@ test('native Linux C++17 fixture42 and overflow trap when C++ compiler is presen
     assert.equal(compiled.status,0,compiled.stderr);const run=spawnSync(out,[],{encoding:'utf8',timeout:10000});
     assert.equal(run.status,exit);assert.equal(run.stdout,stdout);assert.equal(run.stderr,stderr);
   }
+});
+
+test('actual typed TypeScript export matches CLI, strict types and no TS import',{skip:!genesis},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-ts-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
+  const actual=await core.morphPreview(genesis,'typed:typescript',typedSource);assert.equal(actual.ok,true,actual.stderr);
+  assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','typescript'],{encoding:'utf8'}));
+  assert.match(actual.stdout,/typed TypeScript ESM export/);assert.match(actual.stdout,/dur_fn_main\(\): bigint/);assert.match(actual.stdout,/boolean/);assert.match(actual.stdout,/DurTrapKind/);
+  const refused=await core.morphPreview(genesis,'typed:typescript','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
+  assert.throws(()=>core.importChoice('source','typescript'));assert.throws(()=>core.importChoice('metadata','typescript'));
+});
+test('provisioned tsc5.9.3 strict TypeScript fixture and Node actual bigint/trap execution',{skip:!genesis||!process.env.DUR_TSC_PATH},async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-ts-native-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const tsc=path.resolve(process.env.DUR_TSC_PATH);
+  assert.equal(execFileSync(process.execPath,[tsc,'--version'],{encoding:'utf8'}).trim(),'Version 5.9.3');
+  const source=path.join(dir,'returned.mts'),bad=path.join(dir,'trapped.mts');
+  for(const [file,text] of [[source,typedSource],[bad,'int main(){return 9223372036854775807+1;}']]){
+    const actual=await core.morphPreview(genesis,'typed:typescript',text);assert.equal(actual.ok,true,actual.stderr);await fs.writeFile(file,actual.stdout);
+  }
+  execFileSync(process.execPath,[tsc,'--strict','--target','ES2020','--module','NodeNext','--moduleResolution','NodeNext','--noEmitOnError',source,bad],{encoding:'utf8',timeout:30000});
+  const runner=path.join(dir,'runner.mjs');
+  await fs.writeFile(runner,"import {dur_fn_main} from './returned.mjs';import {dur_fn_main as trap,DurTrap} from './trapped.mjs';if(dur_fn_main()!==42n)throw Error('wrong bigint');try{trap();throw Error('missing trap')}catch(e){if(!(e instanceof DurTrap)||e.kind!=='overflow')throw e}console.log('42 and overflow');");
+  assert.equal(execFileSync(process.execPath,[runner],{encoding:'utf8'}),'42 and overflow\n');
 });

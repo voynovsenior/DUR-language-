@@ -1,0 +1,26 @@
+{
+  "authority_checks": 3,
+  "cases": 1834,
+  "compiler_sha256": "75746d0a093234b0b1e5fcdcc4f42599d2389d46abc070ac6d30a7c58a8973a2",
+  "counts": {
+    "ERR 100": 5,
+    "ERR 101": 32,
+    "ERR 102": 7,
+    "ERR 103": 577,
+    "ERR 104": 5,
+    "ERR 11": 24,
+    "i64": 296,
+    "int8": 296,
+    "relu_i64": 296,
+    "relu_int8": 296
+  },
+  "native_sha256": "c6a695ad087d3a123f92f2aea65c284e2af619f6b1c5b036e861aea17c3dc477",
+  "output_scalars": 7712,
+  "passed": true,
+  "profile": "native-dur-next-durq1-model",
+  "source_sha256": {
+    "quantized_model.dur": "fe48c3f01880d84d7731bd0fb705e1f33e6cc904333393f1a816a2ddc9cdd01e",
+    "quantized_model_demo.dur": "69e315fc03e179f6132181195c3563db8ab6a45e2d8f9a3e723e5b7ebfbb2ada",
+    "quantized_two_layer.dur": "ce7ec7c645ddc85c7ca406b9eaa1fa1e0a4439aeb3a756f56fe5eaf8a721e3da"
+  }
+}

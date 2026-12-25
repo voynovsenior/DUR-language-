@@ -58,6 +58,9 @@ fn typed_exports_and_refusal() {
         let cpp = emit(&module, "cpp").unwrap();
         assert_eq!(cpp, emit(&module, "c++").unwrap());
         assert!(cpp.contains("inline std::int64_t dur_fn_main()"));
+        let ts = emit(&module, "typescript").unwrap();
+        assert_eq!(ts, emit(&module, "ts").unwrap());
+        assert!(ts.contains("export function dur_fn_main(): bigint"));
         assert!(emit(&module, "kotlin").is_err());
     }
     let module =
@@ -73,7 +76,15 @@ fn typed_exports_and_refusal() {
     }
     let mut invalid = module;
     invalid.functions[0].ops = vec![Op::Const(1), Op::Ret];
-    for target in ["c", "rust", "python", "go", "javascript", "cpp"] {
+    for target in [
+        "c",
+        "rust",
+        "python",
+        "go",
+        "javascript",
+        "cpp",
+        "typescript",
+    ] {
         assert!(emit(&invalid, target).is_err());
     }
 }

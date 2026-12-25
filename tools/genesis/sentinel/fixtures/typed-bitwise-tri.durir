@@ -1,0 +1,78 @@
+DURIR 8 i64-bool-checked
+fn and3 182 187 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitand
+arg 2
+bitand
+ret
+end
+fn main 389 390 i64
+const 0
+ret
+end
+fn maj 84 101 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitand
+arg 1
+arg 2
+bitand
+bitor
+arg 0
+arg 2
+bitand
+bitor
+ret
+end
+fn mask 35 47 i64 a:i64 b:i64 c:i64
+arg 0
+arg 2
+bitand
+arg 1
+arg 2
+bitnot
+bitand
+bitor
+ret
+end
+fn mixed 268 275 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitor
+arg 2
+bitand
+ret
+end
+fn mixor 314 321 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitand
+arg 2
+bitor
+ret
+end
+fn mixxor 361 368 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitand
+arg 2
+bitxor
+ret
+end
+fn or3 224 229 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitor
+arg 2
+bitor
+ret
+end
+fn xor3 139 144 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+bitxor
+arg 2
+bitxor
+ret
+end

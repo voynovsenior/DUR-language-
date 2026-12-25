@@ -1,0 +1,150 @@
+"""Independent strict TypeScript compilation + runtime/declaration qualification."""
+import argparse,collections,itertools,json,random,subprocess,tempfile
+from pathlib import Path
+import acceptance32 as a
+from acceptance34 import checked_invoke
+from acceptance46_registry import snap
+MIN=-(1<<63);MAX=(1<<63)-1
+SOURCE='''int blend(int a,int b){return (a^b)&-1;}
+int ordering(int a,int b){int x=a+1;return x+(1/b);}
+int remshift(int a,int b){int x=a%b;return x<<b;}
+bool guarded(bool flag,int a,int b){return flag && (a/b)>1;}
+bool guardor(bool flag,int a,int b){return flag || (a<<b)==0;}
+int choose(bool flag,int a,int b){if(flag){return -a;}else{return a-b;}}
+int right(int a,int b){return a>>b;}
+int mixed(int a,bool b){mut int x=a;for(int i in -3..2){x^=i;}if(b){x|=16;}else{x&=-8;}for(int j in 1..4){x^=j;}return x;}
+int main(){return blend(42,0);}
+'''
+class Trap(Exception):pass
+def chk(n):
+    if not MIN<=n<=MAX:raise Trap('overflow')
+    return n
+def quotient(x,y):
+    if y==0:raise Trap('division_by_zero')
+    if x==MIN and y==-1:raise Trap('overflow')
+    r=abs(x)//abs(y)
+    return r if (x<0)==(y<0) else -r
+def shift(x,y,left):
+    if not 0<=y<=63:raise Trap('invalid_shift')
+    return chk(x<<y) if left else x>>y
+def oracle(name,ar,mut):
+    try:
+        if name=='blend':x,y=ar;return (x|y if mut else x^y)&-1
+        if name=='ordering':x,y=ar;return chk(chk(x+1)+quotient(1,y))
+        if name=='remshift':x,y=ar;return shift(x-quotient(x,y)*y,y,True)
+        if name=='guarded':b,x,y=ar;return b and quotient(x,y)>1
+        if name=='guardor':b,x,y=ar;return b or shift(x,y,True)==0
+        if name=='choose':b,x,y=ar;return chk(-x) if b else chk(x-y)
+        if name=='right':x,y=ar;return shift(x,y,False)
+        if name=='mixed':
+            x,b=ar
+            for i in range(-3,2):x^=i
+            x=x|16 if b else x&-8
+            for j in range(1,4):x^=j
+            return x
+        if name=='main':return 42
+        assert False,name
+    except Trap as e:return str(e)
+DRIVER="""import * as d from './module.mjs';
+import fs from 'node:fs';
+for(const row of JSON.parse(fs.readFileSync(process.argv[2],'utf8'))){
+ const args=row.args.map(v=>typeof v==='string'?BigInt(v):v);
+ try{const x=d['dur_fn_'+row.name](...args);
+ if(typeof x==='bigint') console.log(JSON.stringify(['int',x.toString()]));
+ else if(typeof x==='boolean') console.log(JSON.stringify(['bool',x]));
+ else throw Error('unexpected return type');}
+ catch(e){if(!(e instanceof d.DurTrap)) throw e; console.log(JSON.stringify(['trap',e.kind]));}}
+"""
+BOUNDARY="""import * as m from './module.mjs';
+const cases=[
+ [()=>m.dur_fn_blend(1,2n),'TypeError'],[()=>m.dur_fn_blend('1',2n),'TypeError'],
+ [()=>m.dur_fn_blend(Object(1n),2n),'TypeError'],[()=>m.dur_fn_blend(true,2n),'TypeError'],
+ [()=>m.dur_fn_blend(9223372036854775808n,2n),'RangeError'],
+ [()=>m.dur_fn_blend(-9223372036854775809n,2n),'RangeError'],
+ [()=>m.dur_fn_blend(1n),'TypeError'],[()=>m.dur_fn_blend(1n,2n,3n),'TypeError'],
+ [()=>m.dur_fn_guarded(0n,1n,2n),'TypeError'],[()=>m.dur_fn_guarded(Object(false),1n,2n),'TypeError']];
+for(const [f,want] of cases){try{f();throw Error('accepted invalid input');}catch(e){if(e.name!==want)throw e;console.log(want);}}
+"""
+def qualify(exe,other,ref,node,tsc,archive,examples):
+    counts=collections.Counter();rng=random.Random(53441)
+    checks={archive:'10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3',tsc:'8d5fa5bd883fec0979fc2004f1fe1d99aef40570155d550eadc0b03b55513bf0',tsc.parent.parent/'lib/tsc.js':'2cffde0b8c6760dfb0b5b0382bbb7e00ba6a8b2d981b9205b256a700a481d983',tsc.parent.parent/'lib/_tsc.js':'e8f349eabd48486bdb2bf9dc1a00c89d58297270c54b745838879e2859194419'}
+    assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
+    assert subprocess.check_output([node,tsc,'--version']).strip()==b'Version 5.9.3'
+    flags=['--strict','--target','ES2020','--module','NodeNext','--moduleResolution','NodeNext','--noEmitOnError','--pretty','false']
+
+    edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX]
+    pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(14)]
+    # Independently sample all cross-profile cases; edge stress focuses trap ordering.
+    rows=[(name,p) for p in pairs[::2] for name in ('blend','ordering','remshift','right')]
+    rows += [(name,(flag,*p)) for p in pairs[::3] for flag in (False,True) for name in ('guarded','guardor','choose')]
+    rows += [('mixed',(x,f)) for x,f in itertools.product(edge,(False,True))]+[('main',())]
+    with tempfile.TemporaryDirectory() as d:
+        wd=Path(d)
+        def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
+        previous=typed(ref,'capabilities')
+        assert typed(exe,'capabilities')==previous.replace(b'"export":["c","rust","python","go","javascript","cpp"]',b'"export":["c","rust","python","go","javascript","cpp","typescript"]')
+        assert typed(other,'capabilities')==typed(exe,'capabilities')
+        assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
+        counts['capabilities_exact_except_new_export']+=1
+        for p in sorted(examples.glob('typed*.dur')):
+            old=subprocess.run([ref,'typed','ir',p],capture_output=True,timeout=30)
+            if old.returncode:continue
+            assert typed(exe,'ir',p)==old.stdout;counts['prior_wire_exact']+=1
+            for lang in ('c','rust','go','python','javascript','cpp'):
+                assert typed(exe,'convert',p,'--to',lang)==typed(ref,'convert',p,'--to',lang)
+                counts['prior_exports_exact']+=1
+        for mut in (False,True):
+            root=wd/str(mut);root.mkdir();src=root/'source.dur';src.write_text(SOURCE.replace('return (a^b)&-1','return (a|b)&-1') if mut else SOURCE)
+            wire=root/'source.durir';wire.write_bytes(typed(exe,'ir',src));assert typed(ref,'ir',src)==wire.read_bytes()
+            js=root/'module.mts';js.write_bytes(typed(exe,'convert',wire,'--to','typescript'))
+            for binary in (exe,other):
+                for f in (src,wire):
+                    for alias in ('ts','typescript'):
+                        assert typed(binary,'convert',f,'--to',alias)==js.read_bytes();counts['deterministic_same_export']+=1
+            recovered=root/'recovered.dur';recovered.write_bytes(typed(exe,'recover',wire));assert a.structural(typed(exe,'ir',recovered))==a.structural(wire.read_bytes())
+            out=root/'out';checked_invoke([node,tsc,*flags,'--declaration','--outDir',out,js],root)
+            runtime=out/'module.mjs';declaration=out/'module.d.mts'
+            assert runtime.is_file() and declaration.is_file();assert b'bigint' in declaration.read_bytes() and b'boolean' in declaration.read_bytes() and b'DurTrapKind' in declaration.read_bytes()
+            # Compile the consumer in a separate directory against the generated declaration, not source.
+            consumer=root/'api';consumer.mkdir()
+            (consumer/'module.d.mts').write_bytes(declaration.read_bytes())
+            (consumer/'module.mjs').write_bytes(runtime.read_bytes())
+            good=consumer/'good.mts'
+            good.write_text("import {dur_fn_blend,dur_fn_guarded,DurTrap,type DurTrapKind} from './module.mjs';\nconst x:bigint=dur_fn_blend(9007199254740993n,0n); const y:boolean=dur_fn_guarded(false,1n,0n); const k:DurTrapKind='overflow';if(x!==9007199254740993n||y!==false||k!=='overflow')throw Error('wrong');\n")
+            checked_invoke([node,tsc,*flags,good],consumer);assert checked_invoke([node,consumer/'good.mjs'],consumer)==b''
+            counts['strict_declaration_consumer']+=1
+            cases=['dur_fn_blend(1,2n)','dur_fn_blend(true,2n)','dur_fn_blend("1",2n)','dur_fn_blend(1n)','dur_fn_blend(1n,2n,3n)','dur_fn_guarded(0n,1n,2n)','const z:number=dur_fn_blend(1n,2n)','const z:DurTrapKind="not_a_trap"']
+            bad=consumer/'bad.mts'
+            bad.write_text("import {dur_fn_blend,dur_fn_guarded,type DurTrapKind} from './module.mjs';\n"+'\n'.join(expr+';' for expr in cases))
+            # Distinct output statements, avoid duplicate local variable diagnostic.
+            bad.write_text(bad.read_text().replace('const z:DurTrapKind','const kind:DurTrapKind'))
+            failed=subprocess.run([node,tsc,*flags,bad],capture_output=True,timeout=60)
+            assert failed.returncode!=0 and not (consumer/'bad.mjs').exists()
+            codes=failed.stdout.decode().splitlines();assert len([l for l in codes if 'error TS' in l])==len(cases),codes
+            counts['compile_fail_no_emit']+=len(cases)
+            (out/'driver.mjs').write_text(DRIVER);(out/'boundary.mjs').write_text(BOUNDARY)
+            assert len(checked_invoke([node,out/'boundary.mjs'],out).splitlines())==10;counts['boundary_refusals']+=10
+            inputs=out/'inputs.json';inputs.write_text(json.dumps([{'name':name,'args':[v if type(v) is bool else str(v) for v in ar]} for name,ar in rows]))
+            wants=[oracle(name,ar,mut) for name,ar in rows];baseline=[oracle(name,ar,False) for name,ar in rows]
+            delta=sum(not a.same(x,y) for x,y in zip(wants,baseline));assert (delta>0)==mut
+            def check(label,actual):
+                assert len(actual)==len(wants) and all(a.same(x,y) for x,y in zip(actual,wants)),(label,[(x,y) for x,y in zip(actual,wants) if not a.same(x,y)][:10])
+                counts[('mutant_' if mut else 'original_')+label]+=len(wants)
+                if mut:counts['expected_changes']+=delta
+            vals=[json.loads(line) for line in checked_invoke([node,out/'driver.mjs',inputs],out).splitlines()]
+            check('node',[int(v) if k=='int' else v for k,v in vals])
+            # exact source/wire/recovered VM and original reference VM as independent oracle check
+            for b,f in ((exe,src),(exe,wire),(exe,recovered),(ref,src)):
+                check('vm',[a.value(a.vm(b,f,a.Case(n,ar,w))) for (n,ar),w in zip(rows,wants)])
+            for language in ('typescript','ts'):
+                for mode in ('import-source','import'):
+                    dest=root/'bad.dur';args=[mode,js,'--from',language,*(['--ir',wire] if mode=='import' else []),'--out',dest]
+                    before=snap(root);typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
+            # Existing destination must not be overwritten; old export intentionally refuses.
+            before=snap(root);typed(exe,'convert',wire,'--to','ts','--out',js,reject=True);assert before==snap(root);counts['no_clobber']+=1
+            typed(ref,'convert',wire,'--to','ts','--out',root/'old.mts',reject=True);assert not (root/'old.mts').exists();counts['old_target_refused']+=1
+    return {'candidate_sha256':a.sha(exe.read_bytes()),'dur_sha256':a.sha(other.read_bytes()),'reference_sha256':a.sha(ref.read_bytes()),'node_version':subprocess.check_output([node,'--version']).decode().strip(),'tsc_version':'5.9.3','tsc_archive_sha256':checks[archive],'counts':dict(counts),'proof':False,'unexpected':0}
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    for flag in ('dur','genesis','reference','report','node','tsc','archive','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
+    u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.node.resolve(),u.tsc.resolve(),u.archive.resolve(),u.examples_dir.resolve()),indent=2)+'\n')

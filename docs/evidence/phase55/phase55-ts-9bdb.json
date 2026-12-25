@@ -1,0 +1,21 @@
+{
+  "candidate_sha256": "9bdbb6e96399c42e2848fc92439523d22d08aaafeacf37a6caded6606535931d",
+  "baseline_sha256": "2ed4e80a6158694046c5c5fa06f0fc1dee011228901e9dcafdb0e0eb30ed8e6e",
+  "node_version": "v24.24.0",
+  "tsc_version": "5.9.3",
+  "tsc_implementation_sha256": "e8f349eabd48486bdb2bf9dc1a00c89d58297270c54b745838879e2859194419",
+  "strict_compiles": 2,
+  "compile_fail_cases": 8,
+  "vectors_per_variant": 2865,
+  "native_node_observations": 5730,
+  "vm_observations": 5730,
+  "legacy_exact_wire": 19,
+  "legacy_exact_exports": 114,
+  "negative_import_refusals": 4,
+  "trap_kinds": {
+    "overflow": 428,
+    "division_by_zero": 90,
+    "invalid_shift": 404
+  },
+  "intended_mutations": 90
+}

@@ -1,0 +1,9 @@
+int mask(int a,int b,int c){return (a&c)|(b&~c);}
+int maj(int a,int b,int c){return (a&b)|(b&c)|(a&c);}
+int xor3(int a,int b,int c){return a^b^c;}
+int and3(int a,int b,int c){return a&b&c;}
+int or3(int a,int b,int c){return a|b|c;}
+int mixed(int a,int b,int c){return (a|b)&c;}
+int mixor(int a,int b,int c){return (a&b)|c;}
+int mixxor(int a,int b,int c){return (a&b)^c;}
+int main(){return 0;}

@@ -1,0 +1,5 @@
+int remshl(int a,int b,int c){return (a%b)<<c;}
+int remshr(int a,int b,int c){return (a%b)>>c;}
+int shlrem(int a,int b,int c){return (a<<b)%c;}
+int shrrem(int a,int b,int c){return (a>>b)%c;}
+int main(){return 0;}

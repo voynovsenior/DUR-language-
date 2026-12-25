@@ -228,3 +228,4 @@ Phase75: [checked scoped scalar loans, bounded C++17 source import and independe
 Phase76: [terminal branch-local scalar loans, WAT source import and pinned new-project dependency activation](docs/GENESIS-PHASE76-EVIDENCE.md). All 13 requested bounded source routes are now present; arbitrary project translation is not claimed.
 
 Phase77: [pinned Rust source projects, bounded offline version resolution and native DUR CIB9 mutable bytecode](docs/GENESIS-PHASE77-EVIDENCE.md).
+Phase78: [pinned C11 source projects, offline dependency graph, and DUR-written metered while](docs/GENESIS-PHASE78-EVIDENCE.md).

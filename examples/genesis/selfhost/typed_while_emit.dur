@@ -1,0 +1,21 @@
+module typed_while_emit scoped;
+import typed_while_ir;
+import typed_while_bytecode;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"source.dur");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            match (typed_while_ir.lower(bytes_result_or(loaded,bytes_from_utf8("")))) {
+                Result::Err(message) => { return print_text(message); },
+                Result::Ok(ir) => {
+                    match (typed_while_bytecode.encode(ir)) {
+                        Result::Err(message) => { return print_text(message); },
+                        Result::Ok(wire) => { return print_text(text_concat("CIBA ",bytes_to_hex(wire))); }
+                    }
+                }
+            }
+        }
+    }
+}

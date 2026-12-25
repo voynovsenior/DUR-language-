@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benign static path-authority regression for checked Go/Rust source import."""
+"""Benign static path-authority regression for checked Go/Rust and optionally C source import."""
 import argparse,hashlib,json,os,pathlib,shutil,subprocess,tempfile
 P=pathlib.Path
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -9,7 +9,11 @@ def call(exe,src,lang,pin,dest):
  return subprocess.run([exe,'typed','project','import-source',src,'--from',lang,'--manifest-sha256',pin,'--into',dest],capture_output=True,timeout=30)
 def fixture(root,lang):
  root.mkdir()
- if lang=='rust':
+ if lang=='c':
+  example=pathlib.Path(__file__).resolve().parents[3]/'examples/genesis/import-c-project'
+  for f in ('lib.c','alpha.c','beta.c','durproject.h','c.import'):shutil.copyfile(example/f,root/f)
+  m=root/'c.import'
+ elif lang=='rust':
   (root/'lib.rs').write_text('include!("alpha.rs");\npub fn main()->i64{return answer();}\n')
   (root/'alpha.rs').write_text('pub fn answer()->i64{return 42i64;}\n')
   m=root/'rust.import';m.write_text('RUSTSOURCEPROJECT 1\nname authority-rust\nversion 0.1.0\ncrate durproject\nentry lib.rs '+digest(root/'lib.rs')+'\nmodule alpha.rs '+digest(root/'alpha.rs')+'\n')
@@ -22,15 +26,16 @@ def main():
  ap=argparse.ArgumentParser()
  for a in ('candidate','dur-cli'):ap.add_argument('--'+a,type=P,required=True)
  ap.add_argument('--baseline',type=P,help='optional prior compiler for byte-for-byte ordinary receipt comparison; otherwise compare independent current CLIs')
+ ap.add_argument('--include-c',action='store_true',help='include ordinary C11 import, supported by current compiler only')
  p=ap.parse_args();c,dur=(x.resolve() for x in (p.candidate,p.dur_cli));b=p.baseline.resolve() if p.baseline else dur
  report={'candidate_sha256':digest(c),'baseline_sha256':digest(b),'comparison':'historical-compiler' if p.baseline else 'current-second-cli','dur_cli_sha256':digest(dur),'ordinary_exact_receipts':0,'ordinary_exact_outputs':0,'static_no_write_refusals':0,'benign_resolved_alias_successes':0,'source_membership_unchanged':0,'unexpected':0}
  with tempfile.TemporaryDirectory() as td:
   t=P(td)
-  for lang in ('rust','go'):
+  for lang in (('rust','go','c') if p.include_c else ('rust','go')):
    wd=t/lang;wd.mkdir();source_parent=wd/'source-parent';source_parent.mkdir();src=source_parent/'source';pin=fixture(src,lang);before=snapshot(src)
    outside=wd/'outside';outside.mkdir();sentinel=outside/'keep';sentinel.write_text('retained')
    old=outside/'old';new=outside/'new'
-   prior=call(b,src,lang,pin,old);actual=call(c,src,lang,pin,new);assert prior.returncode==actual.returncode==0 and prior.stdout==actual.stdout and not prior.stderr and not actual.stderr
+   prior=call(dur if lang=='c' else b,src,lang,pin,old);actual=call(c,src,lang,pin,new);assert prior.returncode==actual.returncode==0 and prior.stdout==actual.stdout and not prior.stderr and not actual.stderr
    assert snapshot(old)==snapshot(new);report['ordinary_exact_receipts']+=1;report['ordinary_exact_outputs']+=1
    def reject(source,dest):
     old_src=snapshot(src);old_out=snapshot(outside);r=call(c,source,lang,pin,dest)

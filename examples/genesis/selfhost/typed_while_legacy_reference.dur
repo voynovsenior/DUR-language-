@@ -1,0 +1,7 @@
+pure int sum(int n) {
+    mut int i=0;
+    mut int x=0;
+    while(i<n){x=x+i;i=i+1;}
+    return x;
+}
+int main() { return sum(10); }

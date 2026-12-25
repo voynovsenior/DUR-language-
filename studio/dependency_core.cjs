@@ -198,4 +198,51 @@ async function resolutionAction(binary,root,registry,mode,pin,budget,catalogPin,
  }catch{return fail();}
 }
 
-module.exports={parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction,activationDelta,activationAction,parseRequirements,parseCatalog,resolveRequirements,resolutionAction};
+function parseGraph(raw,catalogPin,rows){
+ const head='DURGRAPH 1\ncatalog '+catalogPin+'\n';
+ if(typeof raw!=='string'||raw.length>16384||!raw.startsWith(head)||!raw.endsWith('\n')||!/^[\x20-\x7e\n]+$/.test(raw))throw Error('graph framing');
+ const expected=rows.map(x=>x[2]).sort(),nodes=new Map();let pin=null,total=0;
+ for(const line of raw.slice(head.length).split('\n').slice(0,-1)){
+  if(line.startsWith('node ')){pin=line.slice(5);if(pin!==expected[nodes.size]||nodes.has(pin))throw Error('graph membership');nodes.set(pin,[]);}
+  else if(line.startsWith('require ')&&pin){const req=parseRequirements(line.slice(8)),list=nodes.get(pin);if(req.length!==1||list.length>=8||++total>64||(list.length&&list.at(-1)[0]>=req[0][0]))throw Error('graph requirements');list.push(req[0]);}
+  else throw Error('graph line');
+ }
+ if(nodes.size!==expected.length)throw Error('graph membership');
+ return nodes;
+}
+function graphPlan(lock,catalogPin,graphPin,rows,nodes,roots){
+ const admits=(v,s)=>s.startsWith('=')?v===s.slice(1):(()=>{const m=/^>=(.+),<(.+)$/.exec(s);return versionOrder(v,m[1])>=0&&versionOrder(v,m[2])<0;})();
+ const order=selected=>{const todo=new Set(selected.keys()),out=[];while(todo.size){const next=[...todo].sort().find(n=>nodes.get(selected.get(n)[2]).every(([target])=>!todo.has(target)));if(!next)return null;todo.delete(next);out.push(next);}return out;};
+ let states=0;
+ function visit(selected){
+  if(++states>4096)throw Error('resolution unknown');
+  const constraints=new Map();
+  for(const [name,spec] of [...roots,...[...selected.values()].flatMap(r=>nodes.get(r[2]))]){const old=constraints.get(name)||[];constraints.set(name,[...old,spec]);}
+  if(constraints.size>8||[...selected].some(([n,r])=>!constraints.has(n)||!constraints.get(n).every(s=>admits(r[1],s))))return null;
+  const name=[...constraints.keys()].sort().find(n=>!selected.has(n));
+  if(!name)return order(selected)?selected:null;
+  for(const row of rows.filter(r=>r[0]===name).sort((a,b)=>versionOrder(b[1],a[1]))){if(!constraints.get(name).every(s=>admits(row[1],s)))continue;const next=visit(new Map([...selected,[name,row]]));if(next!==null)return next;}
+  return null;
+ }
+ const selected=visit(new Map());if(selected===null)throw Error('no acyclic solution');
+ const chosen=[...selected.values()].sort((a,b)=>a[0]<b[0]?-1:1),ordered=order(selected);
+ const canonical=['DURGRAPHLOCK 1','project-lock '+lock,'catalog '+catalogPin,'graph '+graphPin,...roots.map(r=>'root '+r.join(' ')),...chosen.map(r=>'package '+r.join(' ')),...chosen.flatMap(r=>nodes.get(r[2]).map(e=>'edge '+r[0]+' '+e.join(' '))),...ordered.map(n=>'order '+n)].join('\n')+'\n';
+ return {canonical,chosen,ordered};
+}
+async function graphResolutionAction(binary,root,registry,graphFile,pin,budget,catalogPin,graphPin,text,current){
+ const fail=()=>({ok:false,status:'error',report:null,profile:'typed',stderr:'Граф не подтверждён: проверь независимые SHA-256 lock, каталога и графа, ограничения версий. Решение может отсутствовать или выйти за пределы поиска.'});
+ if(!validProjectPin(pin,budget)||!sha(catalogPin)||!sha(graphPin)||typeof current!=='function'||typeof graphFile!=='string'||!path.isAbsolute(graphFile))return fail();
+ try{
+  const requirements=parseRequirements(text),before=await readFile(graphFile,16384);if(digest(before)!==graphPin||!await current())return fail();
+  const catalog=await resolutionAction(binary,root,registry,'catalog',pin,budget,'','',current);if(!catalog.ok||catalog.report.catalog_sha256!==catalogPin)return fail();
+  const rows=parseCatalog(catalog.report.canonical),nodes=parseGraph(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(before),catalogPin,rows),expected=graphPlan(pin,catalogPin,graphPin,rows,nodes,requirements);
+  const exe=path.resolve(binary),args=['typed','project','deps-resolve-graph',root,'--lock-sha256',pin,'--registry',registry.file,'--catalog-sha256',catalogPin,'--graph',graphFile,'--graph-sha256',graphPin,'--budget',budget,...requirements.flatMap(r=>['--require',...r])];
+  if(!await current())return fail();
+  const r=await new Promise(resolve=>execFile(exe,args,{cwd:path.dirname(exe),encoding:'buffer',shell:false,windowsHide:true,timeout:30000,maxBuffer:16384},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+  if(r.error||r.stderr.length||!r.stdout.equals(Buffer.from(expected.canonical))||!before.equals(await readFile(graphFile,16384))||!await current())return fail();
+  const after=await resolutionAction(binary,root,registry,'catalog',pin,budget,'','',current);if(!after.ok||JSON.stringify(after.report)!==JSON.stringify(catalog.report)||!await current())return fail();
+  return {ok:true,status:'graph-resolved',profile:'typed',stderr:'',report:{profile:'genesis-typed-dependency-graph-resolution-v1-studio',project_lock_sha256:pin,catalog_sha256:catalogPin,graph_sha256:graphPin,plan_sha256:digest(r.stdout),canonical:expected.canonical,dependency_count:expected.chosen.length,executed:false,wrote_files:false,linked:false,signature_verified:false}};
+ }catch{return fail();}
+}
+
+module.exports={parseGraph,graphPlan,graphResolutionAction,parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction,activationDelta,activationAction,parseRequirements,parseCatalog,resolveRequirements,resolutionAction};

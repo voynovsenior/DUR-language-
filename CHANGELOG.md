@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase78 (locally qualified checkpoint)
+
+- Morph: pinned C11 source library projects and canonical header validation.
+- DPM: bounded local graph resolution with deterministic dependency-first order.
+- Self-host: native DUR CIBA metered structured while.
+- Sentinel: scoped checked remainder/shift object semantics.
+- Studio: real C project and graph plan UI.
+- Locally qualified 376 selected Genesis Rust +87 library tests, 23 external, 407 Sentinel, 228 Studio +21 packaging, all nine exact independent gates; full legacy suite and native CI remain separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE78-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase77 (locally qualified checkpoint)
 
 - Morph: pinned multi-file Rust library source import and editable locked declaration units.

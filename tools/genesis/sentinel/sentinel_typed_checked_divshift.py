@@ -27,8 +27,8 @@ X64_CODES={k:bytes.fromhex(v) for k,v in {
  "shrdiv":"48 83 fe 3f 76 06 b8 01 00 00 00 c3 49 89 c8 89 f1 48 d3 ff 48 b8 00 00 00 00 00 00 00 80 48 31 f8 48 89 d1 48 f7 d1 48 09 c1 0f 94 c0 48 85 d2 74 d4 84 c0 75 d0 48 89 f8 48 89 d1 48 99 48 f7 f9 49 89 00 31 c0 c3"}.items()}
 def parse_module(ir,name,target):return shared.parse(ir,name,target,KINDS,ARM_CODES,X64_CODES)[0]
 
-def decode(actual,target):
-    sizes={len(v)*4 for v in ARM_CODES.values()} if target==ARM else {len(v) for v in X64_CODES.values()}
+def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
+    sizes={len(v)*4 for v in arm_codes.values()} if target==ARM else {len(v) for v in x64_codes.values()}
     require(target in PROFILES and type(actual) is bytes and len(actual) in sizes,"invalid division machine extent")
     ins={};sx=shared.sx
     if target==ARM:
@@ -53,6 +53,10 @@ def decode(actual,target):
                 op=("shl" if w&0xffe0fc00==0x9ac02000 else "shr",rd,rn,rm)
             elif w&0xffe0fc1f==0xeb00001f:
                 require(rn in (8,9,10) and rm in (0,8,9),"invalid reverse-shift operands");op=("compare",rn,rm)
+            elif w&0xffe08000==0x9b008000:
+                ra=(w>>10)&31
+                require(rd in (8,9) and rn==9 and rm in (1,2) and ra==8,"invalid MSUB operands")
+                op=("msub-rem",rd,rn,rm,ra)
             elif w&0xffe0fc00==0x9ac00c00:
                 require(rd in (8,9) and rn==8 and rm in (1,2),"invalid SDIV operands");op=("div",rd,rn,rm)
             elif w&0xff000010==0x54000000:
@@ -96,14 +100,14 @@ def decode(actual,target):
                 require(rs in (0,1,2,6,7) and rd in (0,1,2,6,7,8),"invalid move/store fields")
                 if mod==3:op=("move",rd,rs)
                 else:
-                    require(mod==0 and rd in (2,6,8),"invalid store address");op=("store",rs,rd)
+                    require(mod==0 and rd in (0,2,6,8),"invalid store address");op=("store",rs,rd)
                 pc+=3
             elif two==b"\x89\xf1":op=("move32",1,6);pc+=2
             elif raw==b"\x44\x89\xc1":op=("move32",1,8);pc+=3
             elif two==b"\x48\xd3":
                 require(len(raw)==3,"truncated shift");mod,group,rd=raw[2]>>6,(raw[2]>>3)&7,raw[2]&7
                 require(mod==3 and group in (4,7) and rd in (0,2,6,7),"invalid shift fields");op=("shl" if group==4 else "shr",rd,rd,1);pc+=3
-            elif raw in (b"\x48\x39\xc7",b"\x48\x39\xfe"):
+            elif raw in (b"\x48\x39\xc7",b"\x48\x39\xfe",b"\x48\x39\xd7"):
                 op=("compare",raw[2]&7,(raw[2]>>3)&7);pc+=3
             elif actual[pc:pc+5]==b"\xb8\x01\0\0\0":op=("status",1);pc+=5
             elif two==b"\x31\xc0":op=("status",0);pc+=2
@@ -115,15 +119,15 @@ def decode(actual,target):
         if op[0] in ("branch","zero-branch","bad-branch"):require(nxt in ins and op[-1] in ins,"invalid branch target")
     return ins,initial
 
-def machine_paths(actual,target):
-    ins,initial=decode(actual,target);visited=set();paths=set()
+def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
+    ins,initial=decode(actual,target,arm_codes,x64_codes);visited=set();paths=set()
     def walk(pc,regs,flag,guards,arith,status,stores,active):
         require(pc in ins and pc not in active and len(active)<len(ins),"invalid/cyclic symbolic CFG")
         visited.add(pc);active=active+(pc,);nxt,op=ins[pc];kind=op[0];new=dict(regs)
         def reg(n):
             require(n in regs and type(regs[n]) is tuple,"uninitialized register");return regs[n]
         def scalar(v):
-            require(v[0] in ("arg","div","shl","shr"),"not signed scalar");return v
+            require(v[0] in ("arg","div","rem","shl","shr"),"not signed scalar");return v
         def cont(regs=regs,flag=flag,arith=arith,status=status,stores=stores):
             walk(nxt,regs,flag,guards,arith,status,stores,active)
         def branch(pred,pol,dst):
@@ -159,9 +163,13 @@ def machine_paths(actual,target):
         elif kind=="cqo":new[2]=("signhigh",scalar(reg(0)));cont(new,None)
         elif kind=="idiv":
             l,r=scalar(reg(0)),scalar(reg(op[1]));require(reg(2)==("signhigh",l),"IDIV dividend not exact sign extension")
-            divguard(l,r);new[0]=("div",l,r);new[2]=("discarded-rem",l,r);cont(new,None)
+            divguard(l,r);new[0]=("div",l,r);new[2]=("rem",l,r);cont(new,None)
         elif kind=="div":
             _,rd,rn,rm=op;l,r=scalar(reg(rn)),scalar(reg(rm));divguard(l,r);new[rd]=("div",l,r);cont(new,None)
+        elif kind=="msub-rem":
+            _,rd,rq,rr,ra=op;q=scalar(reg(rq));r=scalar(reg(rr));l=scalar(reg(ra))
+            require(q==("div",l,r),"MSUB does not use matching quotient, divisor and original dividend")
+            divguard(l,r);new[rd]=("rem",l,r);cont(new,None)
         elif kind=="countcmp":cont(flag=("count",scalar(reg(op[1])),op[2]))
         elif kind in ("shl","shr"):
             _,rd,rn,rc=op;value=scalar(reg(rn));count=reg(rc)
@@ -197,32 +205,32 @@ def machine_paths(actual,target):
     walk(0,initial,None,(),(),None,(),());require(visited==set(ins),"unaccounted instructions")
     return paths
 
-def expected_paths(kind):
+def expected_paths(kind,kinds_table=KINDS):
     paths=set()
     def evaluate(op,l,r,g,a):
-        if op=="div":
+        if op in ("div","rem"):
             for pred in (("divzero",r),("divoverflow",l,r)):
                 paths.add((g+((pred,True),),a,1,()));g+=((pred,False),)
             # Guarded pure division may be omitted on a later failed count guard.
-            return ("div",l,r),g,a
+            return (op,l,r),g,a
         pred=("invalid",r);paths.add((g+((pred,True),),a,1,()));g+=((pred,False),)
         v=(op,l,r);a+=(v,)
         if op=="shl":
             pred=("overflow",v);paths.add((g+((pred,True),),a,1,()));g+=((pred,False),)
         return v,g,a
-    p,q=KINDS[kind];v,g,a=evaluate(p,A,B,(),());v,g,a=evaluate(q,v,C,g,a);paths.add((g,a,0,(v,)))
+    p,q=kinds_table[kind];v,g,a=evaluate(p,A,B,(),());v,g,a=evaluate(q,v,C,g,a);paths.add((g,a,0,(v,)))
     return paths
 
-def check(ir,obj,name,target):
-    report={"profile":PROFILES.get(target,"unsupported"),"target":target,"scope":SCOPE,"symbol":("_dur8_" if target==ARM else "dur8_")+str(name),"status":"UNVERIFIED"}
+def check(ir,obj,name,target,kinds_table=KINDS,arm_codes=ARM_CODES,x64_codes=X64_CODES,profiles=PROFILES,scope=SCOPE):
+    report={"profile":profiles.get(target,"unsupported"),"target":target,"scope":scope,"symbol":("_dur8_" if target==ARM else "dur8_")+str(name),"status":"UNVERIFIED"}
     offset=None
     try:
         require(type(obj) is bytes and len(obj)<=sentinel.MAX_OBJECT,"invalid object")
-        entries,kinds=shared.parse(ir,name,target,KINDS,ARM_CODES,X64_CODES);kind=kinds[name];_,code,span=entries[name]
+        entries,kinds=shared.parse(ir,name,target,kinds_table,arm_codes,x64_codes);kind=kinds[name];_,code,span=entries[name]
         report.update(ir_sha256=hashlib.sha256(ir).hexdigest(),object_sha256=hashlib.sha256(obj).hexdigest())
         if target==ARM:actual,offset=macho.selected_bytes(obj,entries,name);size=arm.verify(actual,code)
         else:actual,offset=elf.function_bytes(obj,entries,name);size=elf.verify(actual,code)
-        paths=machine_paths(actual,target);require(paths==expected_paths(kind),"decoded machine/source ordered division paths differ")
+        paths=machine_paths(actual,target,arm_codes,x64_codes);require(paths==expected_paths(kind,kinds_table),"decoded machine/source ordered division paths differ")
         report.update(status="VERIFIED_LEAF",proof_kind="checked-"+kind,source_span=span,object_offset=offset,checked_bytes=size,
                       symbolic_path_count=len(paths),failure_path_count=len(paths)-1,success_path_count=1,
                       trap_status=1,trap_store_count=0,original_abi_pointer_provenance=True)

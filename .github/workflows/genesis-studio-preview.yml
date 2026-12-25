@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase77 native installers, Rust source projects and direct dependency resolver
+name: DUR Studio Genesis phase78 native installers, C source projects and pinned dependency graph
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase77]
+    branches: [dev/dur-3.0-genesis-phase78]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase77'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase78'
     strategy:
       fail-fast: false
       matrix:

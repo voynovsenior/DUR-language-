@@ -1043,3 +1043,143 @@ pub fn import_c(source: &str) -> R<String> {
     ir.validate()?;
     Ok(p.out)
 }
+
+/// Genuine separately compiled C11 library source units. The sole admitted
+/// include is the independently pinned canonical project header. Its exact
+/// declarations are regenerated from parsed definitions before any publish.
+/// dp_entry is the ordinary native library entry mapped to DUR main; it may
+/// not be called or reused as a binding in the source.
+pub(super) fn import_c_project_units(sources: &[&str], header: &str) -> R<Vec<String>> {
+    if !(2..=8).contains(&sources.len()) {
+        return Err("Typed C project import: requires 2..8 declaration units".into());
+    }
+    let mut total_source = header.len();
+    let mut total_tokens = 0usize;
+    let mut total_rendered = 0usize;
+    let mut all_bindings = BTreeSet::new();
+    let mut p = Parser {
+        tokens: Vec::new(),
+        i: 0,
+        stdbool: true,
+        stdint: true,
+        functions: BTreeMap::new(),
+        vars: BTreeMap::new(),
+        known_locals: BTreeMap::new(),
+        out: String::new(),
+        main: false,
+    };
+    let mut outputs = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        total_source += source.len();
+        if total_source > MAX_SOURCE {
+            return Err("Typed C project import: aggregate source limit".into());
+        }
+        let body = source
+            .strip_prefix("#include \"durproject.h\"\n")
+            .ok_or("Typed C project import: exact canonical local header include required")?;
+        let (stdbool, stdint, mut tokens) = lex(body)?;
+        if stdbool || stdint {
+            return Err("Typed C project import: no additional includes".into());
+        }
+        total_tokens += tokens.len();
+        if total_tokens > MAX_TOKENS {
+            return Err("Typed C project import: aggregate token limit".into());
+        }
+        let entry_count = tokens
+            .iter()
+            .filter(|t| **t == Tok::Name("dp_entry"))
+            .count();
+        let entry_unit = index + 1 == sources.len();
+        if entry_count != usize::from(entry_unit) || tokens.contains(&Tok::Name("main")) {
+            return Err("Typed C project import: dp_entry exactly once in final unit; native main forbidden".into());
+        }
+        // Only the designated nullary int64_t definition becomes the typed
+        // main fragment. No token substitution can affect another identifier.
+        if entry_unit {
+            let at = tokens
+                .iter()
+                .position(|t| *t == Tok::Name("dp_entry"))
+                .unwrap();
+            if at == 0
+                || tokens[at - 1] != Tok::Name("int64_t")
+                || tokens.get(at + 1..at + 5)
+                    != Some(&[
+                        Tok::Sym("("),
+                        Tok::Name("void"),
+                        Tok::Sym(")"),
+                        Tok::Sym("{"),
+                    ])
+            {
+                return Err(
+                    "Typed C project import: int64_t dp_entry(void) definition required".into(),
+                );
+            }
+            tokens[at] = Tok::Name("main");
+        }
+        p.tokens = tokens;
+        p.i = 0;
+        p.out.clear();
+        while p.peek() != Tok::End {
+            if !matches!(p.peek(), Tok::Name("int64_t" | "bool" | "_Bool")) {
+                return Err(
+                    "Typed C project import: explicit scalar function definition required".into(),
+                );
+            }
+            match p.tokens.get(p.i + 1) {
+                Some(Tok::Name(n)) if n.starts_with("dp_") && n.len() > 3 => {}
+                Some(Tok::Name("main")) if entry_unit => {}
+                _ => {
+                    return Err(
+                        "Typed C project import: function outside dp_ library namespace".into(),
+                    )
+                }
+            }
+            p.function()?;
+            all_bindings.extend(p.vars.keys().copied());
+        }
+        if p.out.is_empty() || p.main != entry_unit {
+            return Err(
+                "Typed C project import: nonempty unit and sole final dp_entry required".into(),
+            );
+        }
+        total_rendered += p.out.len();
+        if total_rendered > MAX_SOURCE {
+            return Err("Typed C project import: aggregate rendered limit".into());
+        }
+        outputs.push(std::mem::take(&mut p.out));
+    }
+    if p.functions.keys().any(|name| all_bindings.contains(name)) {
+        return Err(
+            "Typed C project import: local/parameter shadowing project function unsupported".into(),
+        );
+    }
+    let mut signatures = p.functions;
+    signatures.insert(
+        "dp_entry",
+        Signature {
+            params: vec![],
+            ret: ScalarType::Int,
+        },
+    );
+    let native_type = |ty: ScalarType| match ty {
+        ScalarType::Int => "int64_t",
+        ScalarType::Bool => "bool",
+    };
+    let mut canonical = String::from("#include <stdbool.h>\n#include <stdint.h>\n");
+    for (name, sig) in signatures {
+        let params = if sig.params.is_empty() {
+            "void".to_owned()
+        } else {
+            sig.params
+                .iter()
+                .map(|t| native_type(*t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        writeln!(canonical, "{} {name}({params});", native_type(sig.ret)).unwrap();
+    }
+    if header != canonical {
+        return Err("Typed C project import: header must byte-match canonical checked definition prototypes".into());
+    }
+    Ok(outputs)
+}

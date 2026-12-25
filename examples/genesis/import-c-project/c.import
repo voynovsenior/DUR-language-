@@ -1,0 +1,8 @@
+CSOURCEPROJECT 1
+name imported-c
+version 0.1.0
+library durproject
+header durproject.h 2436760aa944a8f17200b4d8dfbffb760014807b0e9ec959fc9a65e438424653
+entry lib.c 36ba9480c3bd6fb95ebd30057d7432c6b375928180fc03cda0615a8c6b570566
+module alpha.c fddd7bc1aff77ea4f012846c3122bc0b64da067f3644f8084b0a04921a68f0be
+module beta.c 9152f4efb5dcb84ab379e24bb6ee410f49b5dbdff117e69dd6fb89866989a74b

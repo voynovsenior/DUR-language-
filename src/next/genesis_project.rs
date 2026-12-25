@@ -1293,6 +1293,7 @@ include!("genesis_project_morph.inc");
 include!("genesis_project_trinity.inc");
 include!("genesis_project_import.inc");
 include!("genesis_project_rust_import.inc");
+include!("genesis_project_c_import.inc");
 
 const DEPS_FILE: &str = "dur.deps";
 const MAX_DEPS_BYTES: usize = 4096;
@@ -1555,7 +1556,7 @@ fn typed_activate_dependencies(root: &Path, registry: &Path, lock_pin: &str, old
 /// A numeric, canonical three-component release version. No pre-release or
 /// build metadata are part of the current DPM manifest grammar.
 fn version_tuple(text: &str) -> R<[u32;3]> {
-    if !version_ok(text) { return Err("DPM resolve: expected canonical major.minor.patch".into()); }
+    if text.len()>32 || !version_ok(text) { return Err("DPM resolve: expected canonical major.minor.patch".into()); }
     let mut result = [0;3];
     for (part,field) in text.split('.').zip(&mut result) {
         *field = part.parse().map_err(|_| "DPM resolve: invalid version component")?;
@@ -1609,6 +1610,7 @@ fn typed_registry_catalog(registry: &Path,budget: &str) -> R<String> {
 enum DirectRequirement { Exact([u32;3]), Range([u32;3],[u32;3]) }
 impl DirectRequirement {
     fn parse(raw: &str) -> R<Self> {
+        if raw.len()>68 { return Err("DPM resolve: version requirement length limit".into()); }
         if let Some(text) = raw.strip_prefix(">=") {
             let (lo,hi) = text.split_once(",<").ok_or("DPM resolve: use >=LOWER,<UPPER (exclusive upper)")?;
             let lo=version_tuple(lo)?;let hi=version_tuple(hi)?;
@@ -1652,6 +1654,125 @@ fn typed_resolve_dependencies(root:&Path,registry:&Path,lock_pin:&str,catalog_pi
     Ok(proposed)
 }
 
+const MAX_GRAPH_BYTES: usize = 16_384;
+const MAX_GRAPH_EDGES: usize = 64;
+const MAX_GRAPH_SEARCH: usize = 4096;
+#[derive(Clone)]
+struct GraphRequirement { name: String, spec: String, predicate: DirectRequirement }
+impl GraphRequirement {
+    fn parse(name:&str,spec:&str) -> R<Self> {
+        if !portable_slug(name) { return Err("DPM graph: invalid dependency name".into()); }
+        let predicate=DirectRequirement::parse(spec)?;
+        Ok(Self { name:name.to_owned(),spec:spec.to_owned(),predicate })
+    }
+}
+/// Exact external graph metadata: one node for every admitted catalog pin,
+/// including leaves. Node blocks sorted by pin; requirements sorted by name.
+/// No DURPKG parsing changes or inference of dependencies from source.
+fn parse_dependency_graph(raw:&[u8],catalog_pin:&str,catalog:&[CatalogEntry]) -> R<Vec<Vec<GraphRequirement>>> {
+    if raw.len()>MAX_GRAPH_BYTES { return Err("DPM graph: manifest byte limit".into()); }
+    let text=std::str::from_utf8(raw).map_err(|_| "DPM graph: manifest must be ASCII UTF-8")?;
+    if !text.ends_with('\n') { return Err("DPM graph: manifest requires final LF".into()); }
+    let mut lines=text.split_terminator('\n');
+    if lines.next()!=Some("DURGRAPH 1") || lines.next()!=Some(format!("catalog {catalog_pin}").as_str()) {
+        return Err("DPM graph: manifest format or pinned catalog binding mismatch".into());
+    }
+    let mut graph=vec![Vec::<GraphRequirement>::new();catalog.len()];
+    let mut current:Option<usize>=None;
+    let mut previous_pin=None;
+    let mut nodes=0;
+    let mut edges=0;
+    for line in lines {
+        let fields=line.split(' ').collect::<Vec<_>>();
+        match fields.as_slice() {
+            ["node",pin] => {
+                typed_pin(pin)?;
+                if previous_pin.is_some_and(|p|p>=*pin) { return Err("DPM graph: duplicate or unsorted node pin".into()); }
+                current=Some(catalog.iter().position(|row|row.pin==*pin).ok_or("DPM graph: node pin absent from admitted catalog")?);
+                previous_pin=Some(*pin);nodes+=1;
+            }
+            ["require",name,spec] => {
+                let index=current.ok_or("DPM graph: requirement outside node block")?;
+                if edges==MAX_GRAPH_EDGES || graph[index].len()==MAX_DEPS || graph[index].last().is_some_and(|r|r.name.as_str()>=*name) {
+                    return Err("DPM graph: edge bound, duplicate or unsorted requirement".into());
+                }
+                graph[index].push(GraphRequirement::parse(name,spec)?);edges+=1;
+            }
+            _ => return Err("DPM graph: malformed manifest row".into()),
+        }
+    }
+    if nodes!=catalog.len() { return Err("DPM graph: explicit node required for every catalog package".into()); }
+    Ok(graph)
+}
+type Selection=std::collections::BTreeMap<String,usize>;
+fn dependency_order(selected:&Selection,graph:&[Vec<GraphRequirement>]) -> Option<Vec<String>> {
+    let mut order=Vec::<String>::new();
+    while order.len()<selected.len() {
+        let (name,_)=selected.iter().find(|(name,index)|!order.contains(name) && graph[**index].iter().all(|edge|order.contains(&edge.name)))?;
+        order.push(name.clone());
+    }
+    Some(order)
+}
+/// Deterministic lexicographic-name, descending numeric version backtracking.
+/// Recompute constraints from the actual branch, never from abandoned choices.
+fn solve_dependency_graph(catalog:&[CatalogEntry],graph:&[Vec<GraphRequirement>],roots:&[GraphRequirement],selected:&mut Selection,states:&mut usize) -> R<Option<Selection>> {
+    if *states==MAX_GRAPH_SEARCH { return Err("DPM graph: search state limit reached; resolution unknown".into()); }
+    *states+=1;
+    let mut requirements=std::collections::BTreeMap::<String,Vec<DirectRequirement>>::new();
+    for edge in roots.iter().chain(selected.values().flat_map(|index|graph[*index].iter())) {
+        requirements.entry(edge.name.clone()).or_default().push(edge.predicate);
+    }
+    if requirements.len()>MAX_DEPS { return Ok(None); }
+    for (name,index) in selected.iter() {
+        let Some(constraints)=requirements.get(name) else { return Ok(None); };
+        if !constraints.iter().all(|constraint|constraint.admits(catalog[*index].numeric)) { return Ok(None); }
+    }
+    let Some((name,constraints))=requirements.iter().find(|(name,_)|!selected.contains_key(*name)) else {
+        return Ok(dependency_order(selected,graph).map(|_|selected.clone()));
+    };
+    for (index,row) in catalog.iter().enumerate().rev() {
+        if row.name!=*name || !constraints.iter().all(|constraint|constraint.admits(row.numeric)) { continue; }
+        selected.insert(name.clone(),index);
+        let result=solve_dependency_graph(catalog,graph,roots,selected,states)?;
+        selected.remove(name);
+        if result.is_some() { return Ok(result); }
+    }
+    Ok(None)
+}
+fn typed_resolve_graph(root:&Path,registry:&Path,lock_pin:&str,catalog_pin:&str,manifest:(&Path,&str),budget:&str,flags:&[&str]) -> R<String> {
+    let (graph_path,graph_pin)=manifest;
+    let fuel=typed_pin_budget(lock_pin,budget)?;
+    typed_pin(catalog_pin)?;typed_pin(graph_pin)?;
+    let state=typed_locked(root)?;
+    if digest(state.lock.as_bytes())!=lock_pin { return Err("DPM graph: independently pinned project lock mismatch".into()); }
+    let (groups,tail)=flags.as_chunks::<3>();
+    if !tail.is_empty() || groups.len()>MAX_DEPS { return Err("DPM graph: expected up to eight --require NAME SPEC groups".into()); }
+    let mut roots=Vec::new();
+    for group in groups {
+        let ["--require",name,spec]=group else { return Err("DPM graph: expected --require NAME SPEC".into()); };
+        roots.push(GraphRequirement::parse(name,spec)?);
+    }
+    roots.sort_unstable_by(|a,b|a.name.cmp(&b.name));
+    if roots.windows(2).any(|w|w[0].name==w[1].name) { return Err("DPM graph: duplicate root requirement".into()); }
+    let catalog=dependency_catalog(registry,fuel)?;
+    if digest(dependency_catalog_text(&catalog).as_bytes())!=catalog_pin { return Err("DPM graph: independently pinned registry catalog mismatch".into()); }
+    let raw=read_regular(graph_path,MAX_GRAPH_BYTES)?;
+    if digest(&raw)!=graph_pin { return Err("DPM graph: independently pinned graph manifest mismatch".into()); }
+    let graph=parse_dependency_graph(&raw,catalog_pin,&catalog)?;
+    let selected=solve_dependency_graph(&catalog,&graph,&roots,&mut Selection::new(),&mut 0)?.ok_or("DPM graph: no acyclic solution within eight package names")?;
+    let order=dependency_order(&selected,&graph).ok_or("DPM graph: cyclic selected dependency graph")?;
+    let mut report=format!("DURGRAPHLOCK 1\nproject-lock {lock_pin}\ncatalog {catalog_pin}\ngraph {graph_pin}\n");
+    for root in roots { report.push_str(&format!("root {} {}\n",root.name,root.spec)); }
+    for index in selected.values() {
+        let row=&catalog[*index];report.push_str(&format!("package {} {} {}\n",row.name,row.version,row.pin));
+    }
+    for (name,index) in &selected {
+        for edge in &graph[*index] { report.push_str(&format!("edge {name} {} {}\n",edge.name,edge.spec)); }
+    }
+    for name in order { report.push_str(&format!("order {name}\n")); }
+    Ok(report)
+}
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {
@@ -1689,11 +1810,13 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["project","deps-activate",dir,"--lock-sha256",lock,"--deps-sha256",old,"--proposed-sha256",proposed,"--registry",registry,"--budget",budget,"--into",output]=>typed_activate_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,old,proposed,budget,&normalized_root(output)?),
         ["project","deps-resolve",dir,"--lock-sha256",lock,"--registry",registry,"--catalog-sha256",catalog,"--budget",budget,flags @ ..]=>typed_resolve_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,catalog,budget,flags),
         ["registry","catalog",dir,"--budget",budget]=>typed_registry_catalog(&normalized_root(dir)?,budget),
+        ["project","deps-resolve-graph",dir,"--lock-sha256",lock,"--registry",registry,"--catalog-sha256",catalog,"--graph",graph,"--graph-sha256",graph_pin,"--budget",budget,flags @ ..]=>typed_resolve_graph(&normalized_root(dir)?,&normalized_root(registry)?,lock,catalog,(&normalized_root(graph)?,graph_pin),budget,flags),
         ["project","audit",dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget]=>typed_audit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget),
         ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
         ["project","convert",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","go","--manifest-sha256",pin,"--into",output]=>typed_project_import_go(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","rust","--manifest-sha256",pin,"--into",output]=>typed_project_import_rust(&normalized_root(dir)?,pin,&normalized_root(output)?),
+        ["project","import-source",dir,"--from","c","--manifest-sha256",pin,"--into",output]=>typed_project_import_c(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","verify-morph",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
@@ -1704,7 +1827,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed project deps-resolve DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --budget N [--require NAME SPEC ...] | typed registry catalog DIR --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed project deps-resolve DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-resolve-graph DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed registry catalog DIR --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

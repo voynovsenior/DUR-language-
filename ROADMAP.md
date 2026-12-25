@@ -84,3 +84,4 @@ Phase75: [scoped scalar loans, C++17 source import and local direct dependency e
 Phase76: [selected branch-local loans, WAT source import and explicit new-project dependency activation](docs/GENESIS-PHASE76-EVIDENCE.md), dedicated ARM64 native CI.
 
 Phase77: [Rust source project input, explicit numeric direct dependency resolution and native DUR-written CIB9](docs/GENESIS-PHASE77-EVIDENCE.md).
+Phase78: [C11 source project import, pinned graph resolver and native DUR CIBA loops](docs/GENESIS-PHASE78-EVIDENCE.md).

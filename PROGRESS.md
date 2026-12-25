@@ -692,3 +692,7 @@ Six parallel agents worked on originally checked branch-local scalar loans, actu
 Six parallel agents worked on real multi-file Rust source import, bounded numeric registry selection, DUR-written mutable bytecode front-end and VM, independent machine validation, independent native QA and Studio. Root integrates exact evidence. [Evidence, limits and regressions](docs/GENESIS-PHASE77-EVIDENCE.md). No arbitrary Cargo or full self-hosting claim.
 
 Phase76 native Linux AArch64 typed ABI/loan equivalence CI [passed](https://github.com/voynovsenior/DUR-language-/actions/runs/51798578278): 28 object checks and648 actual ARM64 native+648 VM observations, 12 exact pair/target object comparisons. This is native Linux ARM64 CI, not physical M5. Receipt details in Phase77 evidence.
+
+## Phase78 — pinned C source projects, external dependency graphs and CIBA
+
+Parallel independent work on checked C11 source library import, deterministic offline dependency graph, a DUR-written metered while compiler/VM, scoped machine validation, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE78-EVIDENCE.md). No arbitrary project migration, package linking or whole self-hosted compiler claim.

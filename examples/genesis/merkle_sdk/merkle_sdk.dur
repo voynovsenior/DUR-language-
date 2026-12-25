@@ -1,0 +1,82 @@
+module merkle_sdk;
+
+// Fixed 16-slot binary tree. Count and position are committed in each leaf.
+pure Bytes hash_leaf(int count,int index,Bytes commitment) {
+    Bytes prefix=bytes_concat(bytes_from_utf8("DUR-MERKLE-LEAF-V1"),i64_to_le(count));
+    return sha256(bytes_concat(bytes_concat(prefix,i64_to_le(index)),commitment));
+}
+pure Bytes hash_pad(int count,int index) {
+    return sha256(bytes_concat(bytes_concat(bytes_from_utf8("DUR-MERKLE-PAD-V1"),i64_to_le(count)),i64_to_le(index)));
+}
+pure Bytes hash_node(Bytes left,Bytes right) {
+    return sha256(bytes_concat(bytes_concat(bytes_from_utf8("DUR-MERKLE-NODE-V1"),left),right));
+}
+pure Bytes reduce_layer(Bytes layer,int width) {
+    mut Bytes next=bytes_from_hex("");
+    for (int j in 0..width) {
+        if (j%2 == 0) {
+            int at=j*32;
+            next=bytes_concat(next,hash_node(bytes_slice(layer,at,at+32),bytes_slice(layer,at+32,at+64)));
+        }
+    }
+    return next;
+}
+pure Result<Bytes,int> leaves(int count,Bytes commitments) {
+    if (count < 1 || count > 16) { return Result<Bytes,int>::Err(90); }
+    if (bytes_len(commitments) != count*32) { return Result<Bytes,int>::Err(91); }
+    mut Bytes layer=bytes_from_hex("");
+    for (int i in 0..16) {
+        if (i<count) { layer=bytes_concat(layer,hash_leaf(count,i,bytes_slice(commitments,i*32,i*32+32))); }
+        else { layer=bytes_concat(layer,hash_pad(count,i)); }
+    }
+    return Result<Bytes,int>::Ok(layer);
+}
+pub pure Result<Bytes,int> root(int count,Bytes commitments) {
+    mut Bytes layer=leaves(count,commitments)?;
+    mut int width=16;
+    for (int level in 0..4) { layer=reduce_layer(layer,width); width=width/2; }
+    return Result<Bytes,int>::Ok(layer);
+}
+pub pure Result<Bytes,int> prove(int count,int index,Bytes commitments) {
+    if (index<0 || index>=count) { return Result<Bytes,int>::Err(92); }
+    mut Bytes layer=leaves(count,commitments)?;
+    mut Bytes proof=bytes_from_hex("");
+    mut int pos=index;
+    mut int width=16;
+    for (int level in 0..4) {
+        mut int sibling=pos+1;
+        if (pos%2 != 0) { sibling=pos-1; }
+        proof=bytes_concat(proof,bytes_slice(layer,sibling*32,sibling*32+32));
+        layer=reduce_layer(layer,width);
+        pos=pos/2;
+        width=width/2;
+    }
+    return Result<Bytes,int>::Ok(proof);
+}
+pure Bytes padding_subtree(int count,int start,int width) {
+    mut Bytes layer=bytes_from_hex("");
+    for (int i in 0..width) { layer=bytes_concat(layer,hash_pad(count,start+i)); }
+    mut int w=width;
+    for (int level in 0..3) { if (w>1) { layer=reduce_layer(layer,w); w=w/2; } }
+    return layer;
+}
+pub pure Result<bool,int> verify(int count,int index,Bytes commitment,Bytes proof,Bytes expected) {
+    if (count<1 || count>16) { return Result<bool,int>::Err(90); }
+    if (index<0 || index>=count) { return Result<bool,int>::Err(92); }
+    if (bytes_len(commitment)!=32 || bytes_len(expected)!=32 || bytes_len(proof)!=128) { return Result<bool,int>::Err(91); }
+    mut Bytes current=hash_leaf(count,index,commitment);
+    mut int pos=index;
+    mut int width=1;
+    for (int level in 0..4) {
+        mut int sibling=pos+1;
+        if (pos%2 != 0) { sibling=pos-1; }
+        Bytes h=bytes_slice(proof,level*32,level*32+32);
+        int start=sibling*width;
+        if (start>=count) { if (!bytes_eq(h,padding_subtree(count,start,width))) { return Result<bool,int>::Ok(false); } }
+        if (pos%2 == 0) { current=hash_node(current,h); }
+        else { current=hash_node(h,current); }
+        pos=pos/2;
+        width=width*2;
+    }
+    return Result<bool,int>::Ok(bytes_eq(expected,current));
+}

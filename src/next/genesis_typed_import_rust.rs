@@ -5,6 +5,7 @@
 //! each known i64 witness updated or forgotten after assignment.
 //! Bounded nonterminal root if/else writes: analyze both arms independently,
 //! retain only identical exact i64 witnesses in the continuation.
+//! Canonical signed literal root ranges, with selected iteration witnesses.
 //! The fragment entrypoint is not a Rust executable main signature.
 use super::genesis_typed;
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,6 +60,7 @@ fn tokenize(source: &str) -> R<Vec<Token<'_>>> {
             bytes.get(at..at + 2),
             Some(
                 b"->"
+                    | b".."
                     | b"=="
                     | b"!="
                     | b"&&"
@@ -671,6 +673,79 @@ impl<'a> Parser<'a> {
         self.need("}")
     }
 
+    fn range_literal(&mut self) -> R<i64> {
+        let negative = self.eat("-");
+        self.literal(negative)?
+            .known
+            .ok_or_else(|| self.error("missing range bound"))
+    }
+
+    fn root_range(&mut self, out: &mut String) -> R<()> {
+        self.need("for")?;
+        let index = self.name()?;
+        if self.scope_types.contains_key(index)
+            || self.arrays.contains_key(index)
+            || self.returns.contains_key(index)
+        {
+            return Err(self.error("range requires a fresh scoped induction name"));
+        }
+        self.need("in")?;
+        let start = self.range_literal()?;
+        self.need("..")?;
+        let end = self.range_literal()?;
+        self.need("{")?;
+        let count = (i128::from(end) - i128::from(start)).max(0);
+        if count > 32 {
+            return Err(self.error("range iteration count exceeds 32"));
+        }
+        self.bindings.insert(index);
+        self.scope_types.insert(index, "int");
+        let incoming = self.known_locals.clone();
+        let body_start = self.at;
+        out.push_str(&format!("    for(int {index} in {start}..{end}) {{\n"));
+        let out_start = out.len();
+        let mut first = None;
+        for offset in 0..count.max(1) {
+            if count != 0 {
+                let v = i64::try_from(i128::from(start) + offset)
+                    .map_err(|_| self.error("range induction overflow"))?;
+                self.known_locals.insert(index, v);
+            }
+            self.at = body_start;
+            out.truncate(out_start);
+            let mut statements = 0;
+            while self.is_assignment() {
+                statements += 1;
+                if statements > 16 {
+                    return Err(self.error("range body exceeds 16 scalar assignments"));
+                }
+                self.assignment(out, "        ")?;
+            }
+            if statements == 0 {
+                return Err(self.error("range body requires assignments to scalar roots"));
+            }
+            self.need("}")?;
+            let text = &out[out_start..];
+            if first.as_deref().is_some_and(|s| s != text) {
+                return Err(self.error("range body rendering differs by iteration"));
+            }
+            if first.is_none() {
+                first = Some(text.to_owned());
+            }
+        }
+        self.scope_types.remove(index);
+        self.known_locals.remove(index);
+        if count == 0 {
+            self.known_locals = incoming;
+        }
+        out.push_str("    }\n");
+        self.eat(";");
+        if out.len() > MAX_SOURCE {
+            return Err(self.error("translated range exceeds limit"));
+        }
+        Ok(())
+    }
+
     fn function(&mut self) -> R<String> {
         self.need("fn")?;
         let n = self.name()?;
@@ -710,6 +785,10 @@ impl<'a> Parser<'a> {
         let mut out = format!("{ret} {n}({}) {{\n", decl.join(", "));
         loop {
             if !self.eat("let") {
+                if self.peek() == "for" {
+                    self.root_range(&mut out)?;
+                    continue;
+                }
                 if self.root_join(&mut out)? {
                     continue;
                 }

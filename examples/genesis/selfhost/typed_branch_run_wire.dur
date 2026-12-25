@@ -1,0 +1,12 @@
+module typed_branch_run_wire scoped;
+import typed_branch_vm;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"program.cib3");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            return print_text(typed_branch_vm.run_wire(bytes_result_or(loaded,bytes_from_utf8(""))));
+        }
+    }
+}

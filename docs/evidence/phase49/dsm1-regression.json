@@ -1,0 +1,22 @@
+{
+  "authority_and_pure_checks": 3,
+  "cases": 2051,
+  "compiler_sha256": "2ecbe814239c695c4e5ff77de6ad3f3e4b0f27d5514bfa0cdfe930240c6484fe",
+  "counts": {
+    "frame": 4,
+    "manifest": 115,
+    "match": 230,
+    "mismatch": 1579,
+    "revision": 117,
+    "size": 6
+  },
+  "native_sha256": "a1f2df5f9441a56f0d54c79e6861926b5f3921a3628e7190c2cfe325acd5c040",
+  "passed": true,
+  "profile": "native-dur-next-signed-manifest",
+  "rfc8032_public_vector_checked": true,
+  "source_sha256": {
+    "checks.dur": "faa4a9e9385c1aa7c79c0b11bcb56d5fd4504cb0430066dcbdc0a644ed67504a",
+    "main.dur": "6ab7115c04413456f6da1ba6f649f4e272336c7ff42c64bcd1bf85164adbfdd2",
+    "signed_manifest.dur": "f45c3dbc9a028e9d6e156962757640c2037800f3a8fd174b2ad18f8dc33dfbc9"
+  }
+}

@@ -74,7 +74,7 @@ def main():
         assert changed>0
         summary["mutant_expected_changes"]=changed
         for f in sorted((root/"examples/genesis/import").glob("typed*.rs")):
-            if f.name == "typed_rust_joins.rs": continue
+            if f.name in ("typed_rust_joins.rs","typed_rust_ranges.rs"): continue
             old=d/"old.dur"; new=d/"new.dur"; oldir=d/"old.ir"; newir=d/"new.ir"
             call(base,"typed","import-source",f,"--from","rust","--out",old)
             call(candidate,"typed","import-source",f,"--from","rust","--out",new)

@@ -1,0 +1,26 @@
+{
+  "candidate_sha256": "bd5d45c39f36a7013c49bfc68d5539fcc6135a74b90e0cc9705947a3463d7804",
+  "dur_sha256": "6f6d8df428eaf484e8515cd03050920a6939c254f4c33d89967c8359df5ed956",
+  "reference_sha256": "df36b71252cb9384914e54555ddcf3dbe227b500281263600c35f8b07eaa3bd3",
+  "counts": {
+    "wrong_pin": 4,
+    "uppercase_pin": 4,
+    "traversal_pin": 4,
+    "fuel_cap": 4,
+    "slot_cap": 4,
+    "invalid_cap": 4,
+    "repinned_malformed": 4,
+    "published_exact_bytes": 4,
+    "no_clobber": 4,
+    "historical_package_receipt": 32,
+    "same_registry_receipt_no_write": 32,
+    "access_refusals": 40,
+    "tamper_refusal": 8,
+    "tamper_no_clobber": 4,
+    "repinned_malformed_access": 8,
+    "symlink_refusals": 20,
+    "concurrent_single_winner_exact": 12,
+    "prior_project_all_bytes_unchanged": 2
+  },
+  "proof": false
+}

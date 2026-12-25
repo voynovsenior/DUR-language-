@@ -218,3 +218,100 @@ fn pinned_project_and_package_enforce_logical_slot_budget_without_writes() {
         assert_eq!(snapshot(),before);
     }
 }
+
+#[test]
+fn local_registry_admits_and_resolves_only_pinned_bytes() {
+    for multi in [false,true] {
+        let f=Fixture::new(multi);
+        let lock=f.build();
+        f.pack(&lock,"100").unwrap();
+        let package=fs::read(f.path()).unwrap();
+        let pin=sha(&package);
+        let registry=f.0.join("registry");
+        fs::create_dir(&registry).unwrap();
+        let reg=registry.to_str().unwrap();
+        let file=f.path();
+        let file=file.to_str().unwrap();
+        let stored=registry.join(format!("{pin}.durpkg"));
+        for binary in [env!("CARGO_BIN_EXE_dur-genesis"),env!("CARGO_BIN_EXE_dur")] {
+            let publish = |pin:&str,budget:&str,slots:&str| Command::new(binary).args(["typed","registry","publish",reg,file,"--sha256",pin,"--budget",budget,"--slot-budget",slots]).output().unwrap();
+            let access = |op:&str,pin:&str,budget:&str,slots:&str| Command::new(binary).args(["typed","registry",op,reg,"--sha256",pin,"--budget",budget,"--slot-budget",slots]).output().unwrap();
+            assert!(publish("../escape","100","100").status.code().unwrap()!=0);
+            assert!(!publish(&pin.to_uppercase(),"100","100").status.success());
+            assert!(!publish(&"0".repeat(64),"100","100").status.success());
+            assert!(!publish(&pin,"1","100").status.success());
+            assert!(!publish(&pin,"100","0").status.success());
+            let expected_existing=stored.exists();
+            let good=publish(&pin,"100","100");
+            assert_eq!(good.status.success(),!expected_existing,"{good:?}");
+            if !expected_existing {
+                assert!(String::from_utf8_lossy(&good.stdout).contains(r#""action":"registry-published""#));
+            }
+            assert_eq!(fs::read(&stored).unwrap(),package);
+            assert!(!publish(&pin,"100","100").status.success());
+            for op in ["verify","run-verified"] {
+                let found=access(op,&pin,"100","100");
+                assert!(found.status.success(),"{found:?}");
+                let direct=Command::new(binary).args(["typed","package",op,file,"--sha256",&pin,"--budget","100","--slot-budget","100"]).output().unwrap();
+                assert!(direct.status.success());
+                assert_eq!(direct.stdout,found.stdout);
+                for (p,b,s) in [("../escape","100","100"),(&pin,"1","100"),(&pin,"100","0"),(&"1".repeat(64),"100","100")] {
+                    assert!(!access(op,p,b,s).status.success());
+                }
+            }
+            assert_eq!(fs::read_dir(&registry).unwrap().count(),1);
+        }
+        // Root remains read-only in verify/run path; corrupted same-name
+        // bytes and repinned malformed packages must not be accepted.
+        fs::write(&stored,b"corrupt").unwrap();
+        let out=typed_command(&["registry","run-verified",reg,"--sha256",&pin,"--budget","100"]);
+        assert!(out.is_err());
+        assert_eq!(fs::read(&stored).unwrap(),b"corrupt");
+        assert!(typed_command(&["registry","publish",reg,file,"--sha256",&pin,"--budget","100"]).is_err());
+        assert_eq!(fs::read(&stored).unwrap(),b"corrupt");
+        let bad=f.0.join("bad.durpkg");let mut bad_bytes=package.clone();bad_bytes.push(0);
+        fs::write(&bad,&bad_bytes).unwrap();
+        let bad_pin=sha(&bad_bytes);
+        assert!(typed_command(&["registry","publish",reg,bad.to_str().unwrap(),"--sha256",&bad_pin,"--budget","100"]).is_err());
+        assert!(!registry.join(format!("{bad_pin}.durpkg")).exists());
+        assert_eq!(fs::read_dir(&registry).unwrap().count(),1);
+        assert_eq!(fs::read(f.path()).unwrap(),package);
+    }
+}
+#[cfg(unix)]
+#[test]
+fn registry_refuses_symlinks_and_preserves_destinations() {
+    use std::os::unix::fs::symlink;
+    let f=Fixture::new(false);let lock=f.build();f.pack(&lock,"100").unwrap();
+    let pkg=fs::read(f.path()).unwrap();let pin=sha(&pkg);
+    let registry=f.0.join("registry");fs::create_dir(&registry).unwrap();
+    let link=f.0.join("link");symlink(&registry,&link).unwrap();
+    let input=f.0.join("linked.durpkg");symlink(f.path(),&input).unwrap();
+    let file=f.path();
+    let publish=|root:&Path, file:&Path|typed_command(&["registry","publish",root.to_str().unwrap(),file.to_str().unwrap(),"--sha256",&pin,"--budget","100"]);
+    assert!(publish(&link,&file).is_err());
+    assert!(publish(&registry,&input).is_err());
+    assert_eq!(fs::read_dir(&registry).unwrap().count(),0);
+    let store=registry.join(format!("{pin}.durpkg"));symlink(&file,&store).unwrap();
+    assert!(publish(&registry,&file).is_err());
+    assert!(typed_command(&["registry","verify",registry.to_str().unwrap(),"--sha256",&pin,"--budget","100"]).is_err());
+    assert_eq!(fs::read(&file).unwrap(),pkg);
+    assert!(fs::symlink_metadata(&store).unwrap().file_type().is_symlink());
+    assert_eq!(fs::read_dir(&registry).unwrap().count(),1);
+}
+
+#[test]
+fn registry_two_publishers_cannot_replace_each_other() {
+    let f=Fixture::new(true); let lock=f.build();f.pack(&lock,"100").unwrap();
+    let pkg=fs::read(f.path()).unwrap();let pin=sha(&pkg);
+    let registry=f.0.join("registry");fs::create_dir(&registry).unwrap();
+    let source=f.path();
+    let mut children=Vec::new();
+    for binary in [env!("CARGO_BIN_EXE_dur-genesis"),env!("CARGO_BIN_EXE_dur")] {
+        children.push(Command::new(binary).args(["typed","registry","publish",registry.to_str().unwrap(),source.to_str().unwrap(),"--sha256",&pin,"--budget","100"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap());
+    }
+    let results=children.into_iter().map(|c|c.wait_with_output().unwrap()).collect::<Vec<_>>();
+    assert_eq!(results.iter().filter(|o|o.status.success()).count(),1,"{results:?}");
+    assert_eq!(fs::read(registry.join(format!("{pin}.durpkg"))).unwrap(),pkg);
+    assert_eq!(fs::read_dir(registry).unwrap().count(),1);
+}

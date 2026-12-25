@@ -1,0 +1,40 @@
+module merkle_demo scoped;
+import merkle_sdk;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if (length<21 || length>533) { return Result<string,int>::Err(93); }
+    if (!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("444d4631"))) { return Result<string,int>::Err(93); }
+    int mode=bytes_get(data,4);
+    int count=i64_from_le(bytes_slice(data,5,13));
+    int index=i64_from_le(bytes_slice(data,13,21));
+    if (mode==1) {
+        if(index!=0) { return Result<string,int>::Err(93); }
+        Bytes out=merkle_sdk.root(count,bytes_slice(data,21,length))?;
+        return Result<string,int>::Ok(text_concat("ROOT ",bytes_to_hex(out)));
+    }
+    if (mode==2) {
+        Bytes out=merkle_sdk.prove(count,index,bytes_slice(data,21,length))?;
+        return Result<string,int>::Ok(text_concat("PROOF ",bytes_to_hex(out)));
+    }
+    if (mode==3) {
+        if(length!=213) { return Result<string,int>::Err(93); }
+        bool ok=merkle_sdk.verify(count,index,bytes_slice(data,21,53),bytes_slice(data,53,181),bytes_slice(data,181,213))?;
+        if(ok) { return Result<string,int>::Ok("MATCH"); }
+        return Result<string,int>::Ok("MISMATCH");
+    }
+    return Result<string,int>::Err(93);
+}
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"merkle.dmf");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match (calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

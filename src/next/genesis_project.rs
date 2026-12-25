@@ -853,6 +853,54 @@ fn package_verify(path: &Path,pin: &str,budget: &str,output_root: Option<&Path>,
     optional_slot_fields(package_report(&state,pin,budget,&plan,if output_root.is_some(){"imported-ir"}else{"verified"}),slots,plan.max_live_scalar_slots,None)
 }
 
+/// Content-addressed local registry: explicit trusted pin, same bounded package
+/// admission as direct verification, fixed digest basename, no dependency
+/// resolution, signing or remote registry. Root must already exist.
+fn registry_location(root: &Path, pin: &str, budget: &str) -> R<PathBuf> {
+    typed_pin_budget(pin, budget)?;
+    root_directory(root)?;
+    Ok(root.join(format!("{pin}.durpkg")))
+}
+
+fn registry_publish(root: &Path, path: &Path, pin: &str, budget: &str, slots: Option<usize>) -> R<String> {
+    let location = registry_location(root, pin, budget)?;
+    let admitted_budget = typed_pin_budget(pin, budget)?;
+    if path.extension().and_then(|s| s.to_str()) != Some("durpkg") {
+        return Err("DPM registry: expected .durpkg extension".into());
+    }
+    let bytes = read_regular(path, MAX_PACKAGE)?;
+    let (state, plan) = package_admit(&bytes, pin, admitted_budget)?;
+    if let Some(cap) = slots {
+        plan.require_slot_budget(cap)?;
+    }
+    // Stage only admitted bytes, never re-read the input, never overwrite a
+    // previously published object (even if it is byte-identical).
+    let name = location.file_name().and_then(|n| n.to_str())
+        .ok_or("DPM registry: invalid digest filename")?;
+    let report = optional_slot_fields(
+        package_report(&state, pin, admitted_budget, &plan, "registry-published"),
+        slots, plan.max_live_scalar_slots, None)?;
+    // Avoid even staging temporary bytes for an already existing entry.
+    // The following no-replace hard-link publication is still authoritative
+    // for concurrent publishers that race this informational pre-check.
+    match fs::symlink_metadata(&location) {
+        Ok(_) => return Err("DPM registry: digest entry already exists".into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(fs_err("inspect registry entry", &location, e)),
+    }
+    write_new(root, name, &bytes)?;
+    Ok(report)
+}
+
+fn registry_access(root: &Path, pin: &str, budget: &str, slots: Option<usize>, run: bool) -> R<String> {
+    let location = registry_location(root, pin, budget)?;
+    if run {
+        package_run_verified(&location, pin, budget, slots)
+    } else {
+        package_verify(&location, pin, budget, None, slots)
+    }
+}
+
 fn typed_initialize(root: &Path) -> R<String> {
     let name = root
         .file_name()
@@ -989,6 +1037,10 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["package","verify",file,"--sha256",sha,"--budget",budget]=>package_verify(&normalized_root(file)?,sha,budget,None,None),
         ["package","verify",file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>package_verify(&normalized_root(file)?,sha,budget,None,Some(parsed_slot_budget(slots)?)),
         ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?),None),
+        ["registry","publish",dir,file,"--sha256",sha,"--budget",budget]=>registry_publish(&normalized_root(dir)?,&normalized_root(file)?,sha,budget,None),
+        ["registry","publish",dir,file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_publish(&normalized_root(dir)?,&normalized_root(file)?,sha,budget,Some(parsed_slot_budget(slots)?)),
+        ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget]=>registry_access(&normalized_root(dir)?,sha,budget,None,*op=="run-verified"),
+        ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_access(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),*op=="run-verified"),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
@@ -998,7 +1050,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N]".into()),
     }
 }
 

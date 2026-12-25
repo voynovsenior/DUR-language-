@@ -1,0 +1,12 @@
+{
+  "candidate_sha256": "c1cd38540f54aece6b4ad723997cec103874ebc2249687380c0b3b805e579e99",
+  "baseline_sha256": "c7031194ed588cdf56e3695c05e5a72684eafd6e1d736f9ce43741d2e3221166",
+  "vectors_per_variant": 259,
+  "vm_observations": 1554,
+  "native_go_observations": 1036,
+  "native_reexport_observations": 152,
+  "exact_prior_source_wire": 7,
+  "recovery": 2,
+  "negative_cases": 9,
+  "intended_mutations": 256
+}

@@ -901,6 +901,67 @@ fn registry_access(root: &Path, pin: &str, budget: &str, slots: Option<usize>, r
     }
 }
 
+/// Reconstruct an editable, locked project from an admitted immutable package.
+/// Only the manifest's already validated, portable source basenames and three
+/// fixed metadata files are ever created. No extraction paths from raw fields.
+fn registry_restore(root: &Path, pin: &str, budget: &str, slots: Option<usize>, output: &Path) -> R<String> {
+    let path = registry_location(root, pin, budget)?;
+    let admitted_budget = typed_pin_budget(pin, budget)?;
+    let bytes = read_regular(&path, MAX_PACKAGE)?;
+    let (state, plan) = package_admit(&bytes, pin, admitted_budget)?;
+    if let Some(cap) = slots {
+        plan.require_slot_budget(cap)?;
+    }
+    let report = optional_slot_fields(
+        package_report(&state, pin, admitted_budget, &plan, "registry-restored"),
+        slots, plan.max_live_scalar_slots, None)?;
+    // Read a second time only from the same immutable in-memory bytes. All
+    // names come from package_admit's strict manifest and all contents match
+    // the already admitted canonical source, lock and generated IR.
+    let mut fields = bytes.strip_prefix(PACKAGE_MAGIC).ok_or("DPM registry: invalid package")?;
+    let manifest = package_take(&mut fields, MAX_MANIFEST)?;
+    if digest(manifest) != state.manifest_sha256 {
+        return Err("DPM registry: manifest recheck mismatch".into());
+    }
+    let mut files = vec![(MANIFEST, manifest)];
+    for (name, sha) in &state.sources {
+        let data = package_take(&mut fields, MAX_SOURCE)?;
+        if digest(data) != *sha {
+            return Err("DPM registry: source recheck mismatch".into());
+        }
+        files.push((name.as_str(), data));
+    }
+    let raw_lock = package_take(&mut fields, state.lock.len())?;
+    let artifact = package_take(&mut fields, state.ir.len())?;
+    if raw_lock != state.lock.as_bytes() || artifact != state.ir.as_bytes() || !fields.is_empty() {
+        return Err("DPM registry: lock/IR recheck mismatch".into());
+    }
+    files.extend([(LOCK, raw_lock), (ARTIFACT, artifact)]);
+    // Do not repurpose an existing root. Ordinary errors attempt rollback of
+    // only files this invocation successfully created. A hostile concurrent
+    // directory replacement is outside the documented local DPM model.
+    fs::create_dir(output).map_err(|e| fs_err("create new restored project", output, e))?;
+    let mut created = Vec::new();
+    for (name, data) in files {
+        if let Err(reason) = write_new(output, name, data) {
+            let mut rollback_failures = 0;
+            for entry in created.iter().rev() {
+                if fs::remove_file(output.join(entry)).is_err() {
+                    rollback_failures += 1;
+                }
+            }
+            if fs::remove_dir(output).is_err() {
+                rollback_failures += 1;
+            }
+            return Err(if rollback_failures == 0 {reason} else {
+                format!("{reason}; DPM registry: restore rollback incomplete ({rollback_failures} entries)")
+            });
+        }
+        created.push(name);
+    }
+    Ok(report)
+}
+
 fn typed_initialize(root: &Path) -> R<String> {
     let name = root
         .file_name()
@@ -1039,6 +1100,8 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?),None),
         ["registry","publish",dir,file,"--sha256",sha,"--budget",budget]=>registry_publish(&normalized_root(dir)?,&normalized_root(file)?,sha,budget,None),
         ["registry","publish",dir,file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_publish(&normalized_root(dir)?,&normalized_root(file)?,sha,budget,Some(parsed_slot_budget(slots)?)),
+        ["registry","restore",dir,"--sha256",sha,"--budget",budget,"--into",output]=>registry_restore(&normalized_root(dir)?,sha,budget,None,&normalized_root(output)?),
+        ["registry","restore",dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots,"--into",output]=>registry_restore(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),&normalized_root(output)?),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget]=>registry_access(&normalized_root(dir)?,sha,budget,None,*op=="run-verified"),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_access(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),*op=="run-verified"),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
@@ -1050,7 +1113,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR".into()),
     }
 }
 

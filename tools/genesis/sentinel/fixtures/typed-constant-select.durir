@@ -1,0 +1,85 @@
+DURIR 8 i64-bool-checked
+fn adj 368 405 i64 a:i64 b:i64
+arg 0
+arg 1
+le
+brfalse 6
+const 65534
+ret
+const 65535
+ret
+end
+fn alt 433 469 i64 a:i64 b:i64
+arg 0
+arg 1
+gt
+brfalse 6
+const 32768
+ret
+const 50000
+ret
+end
+fn eq 23 53 i64 a:i64 b:i64
+arg 0
+arg 1
+eq
+brfalse 6
+const 7
+ret
+const 42
+ret
+end
+fn ge 137 170 i64 a:i64 b:i64
+arg 0
+arg 1
+ge
+brfalse 6
+const 128
+ret
+const 200
+ret
+end
+fn gt 312 340 i64 a:i64 b:i64
+arg 0
+arg 1
+gt
+brfalse 6
+const 1
+ret
+const 2
+ret
+end
+fn le 252 285 i64 a:i64 b:i64
+arg 0
+arg 1
+le
+brfalse 6
+const 3
+ret
+const 65535
+ret
+end
+fn lt 197 225 i64 a:i64 b:i64
+arg 0
+arg 1
+lt
+brfalse 6
+const 2
+ret
+const 5
+ret
+end
+fn main 491 492 i64
+const 0
+ret
+end
+fn ne 80 110 i64 a:i64 b:i64
+arg 0
+arg 1
+ne
+brfalse 6
+const 8
+ret
+const 26
+ret
+end

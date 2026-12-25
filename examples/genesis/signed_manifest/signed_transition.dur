@@ -1,0 +1,23 @@
+module signed_transition;
+import signed_manifest;
+
+// State is caller-owned: previous pin must come from trusted persisted state.
+// A successful transition returns the next manifest SHA-256 pin, not installation.
+pub pure Result<Bytes,int> apply(Bytes key,Bytes target,Bytes previous_pin,Bytes previous,Bytes candidate,Bytes artifact,Bytes manifest_signature,Bytes transition_signature) {
+    if(bytes_len(key)!=32 || bytes_len(target)!=32 || bytes_len(previous_pin)!=32 || bytes_len(manifest_signature)!=64 || bytes_len(transition_signature)!=64) { return Result<Bytes,int>::Err(90); }
+    if(bytes_len(previous)!=84 || bytes_len(candidate)!=84) { return Result<Bytes,int>::Err(91); }
+    Bytes magic=bytes_from_hex("44534d31");
+    if(!bytes_eq(bytes_slice(previous,0,4),magic) || !bytes_eq(bytes_slice(candidate,0,4),magic)) { return Result<Bytes,int>::Err(91); }
+    int old_revision=i64_from_le(bytes_slice(previous,36,44));
+    int next_revision=i64_from_le(bytes_slice(candidate,36,44));
+    if(old_revision<0 || next_revision<0) { return Result<Bytes,int>::Err(92); }
+    int old_size=i64_from_le(bytes_slice(previous,44,52));
+    if(old_size<0 || old_size>4096) { return Result<Bytes,int>::Err(93); }
+    if(!bytes_eq(target,bytes_slice(previous,4,36)) || !bytes_eq(sha256(previous),previous_pin)) { return Result<Bytes,int>::Err(95); }
+    if(next_revision<=old_revision) { return Result<Bytes,int>::Err(96); }
+    bool manifest_ok=signed_manifest.verify(key,target,next_revision,candidate,manifest_signature,artifact)?;
+    if(!manifest_ok) { return Result<Bytes,int>::Err(97); }
+    Bytes message=bytes_concat(bytes_concat(bytes_from_utf8("DUR-SIGNED-TRANSITION-V1"),previous_pin),candidate);
+    if(!ed25519_verify(key,message,transition_signature)) { return Result<Bytes,int>::Err(98); }
+    return Result<Bytes,int>::Ok(sha256(candidate));
+}

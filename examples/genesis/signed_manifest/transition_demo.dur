@@ -1,0 +1,23 @@
+module signed_transition_demo scoped;
+import signed_transition;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<396 || length>4493) { return Result<string,int>::Err(94); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44535431"))) { return Result<string,int>::Err(94); }
+    Bytes next=signed_transition.apply(bytes_slice(data,4,36),bytes_slice(data,36,68),bytes_slice(data,68,100),bytes_slice(data,100,184),bytes_slice(data,184,268),bytes_slice(data,396,length),bytes_slice(data,268,332),bytes_slice(data,332,396))?;
+    return Result<string,int>::Ok(text_concat("NEXT ",bytes_to_hex(next)));
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"transition.dst");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

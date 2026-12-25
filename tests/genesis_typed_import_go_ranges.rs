@@ -153,7 +153,6 @@ fn go_literal_range_refusal_and_exact_iteration_witnesses() {
         "var x int64=0;for i:=int64(0);i<int64(2);i++{x+=i};var i int64=1;return x",
         "var x int64=0;for i:=int64(0);i<int64(2);i++{i=1};return x",
         "var x int64=0;for seed:=int64(0);seed<int64(2);seed++{x+=1};return x",
-        "var x int64=0;for i:=int64(0);i<int64(2);i++{x+=1};for j:=int64(0);j<int64(2);j++{x+=1};return x",
         "var x int64=0;for i:=int64(0);i<int64(2);i++{for j:=int64(0);j<int64(2);j++{x+=1}};return x",
         "var x int64=0;for i:=int64(0);i<int64(2);i++{break};return x",
         "var x int64=0;for i:=int64(0);i<int64(2);i++{var y int64=0;x+=y};return x",

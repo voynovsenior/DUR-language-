@@ -358,16 +358,16 @@ handle('verifyProjectPinned',async (...args)=>{
   finally{testBusy=false;}
 });
 const registry=require('./registry_core.cjs');
-let registryRoot=null,registryPackage=null,registryEpoch=0,smokeRegistrySelections=null;
+let registryRoot=null,registryPackage=null,registryParent=null,registryEpoch=0,smokeRegistrySelections=null;
 handle('invalidateRegistry',(...args)=>{
   if(args.length)throw Error('Недопустимый запрос.');
-  registryRoot=registryPackage=null;registryEpoch++;
+  registryRoot=registryPackage=registryParent=null;registryEpoch++;
 });
 for(const kind of ['root','package'])handle(kind==='root'?'pickRegistryRoot':'pickRegistryPackage',async(...args)=>{
   if(args.length)throw Error('Недопустимый запрос.');
   if(testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return {selected:false};
   const epoch=++registryEpoch;testPicking=true;
-  if(kind==='root')registryRoot=registryPackage=null;else registryPackage=null;
+  if(kind==='root')registryRoot=registryPackage=registryParent=null;else registryPackage=null;
   try{
     const selected=smokeRegistrySelections!==null?(smokeRegistrySelections.shift()||{canceled:true}):
       await dialog.showOpenDialog(win,kind==='root'?{properties:['openDirectory']}:{properties:['openFile'],filters:[{name:'DUR package',extensions:['durpkg']}]});
@@ -377,6 +377,27 @@ for(const kind of ['root','package'])handle(kind==='root'?'pickRegistryRoot':'pi
     if(kind==='root')registryRoot=record;else registryPackage=record;
     return {selected:true,name:path.basename(record.file).slice(0,128)};
   }catch{return {selected:false};}finally{testPicking=false;}
+});
+handle('pickRegistryRestoreParent',async(...args)=>{
+  if(args.length)throw Error('Недопустимый запрос.');
+  if(!registryRoot||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return {selected:false};
+  const epoch=++registryEpoch;registryParent=null;testPicking=true;
+  try{
+    const selected=smokeRegistrySelections!==null?(smokeRegistrySelections.shift()||{canceled:true}):
+      await dialog.showOpenDialog(win,{properties:['openDirectory']});
+    if(selected.canceled||epoch!==registryEpoch||selected.filePaths?.length!==1)return {selected:false};
+    const record=await registry.identity(selected.filePaths[0],'root');
+    if(epoch!==registryEpoch)return {selected:false};
+    registryParent=record;return {selected:true,name:path.basename(record.file).slice(0,128)};
+  }catch{return {selected:false};}finally{testPicking=false;}
+});
+handle('registryRestore',async(...args)=>{
+  if(args.length!==3||!validProjectPin(args[0],args[1])||!registry.validRestoreName(args[2]))throw Error('Недопустимый запрос.');
+  if(!registryRoot||!registryParent||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return {ok:false,report:null,status:'error'};
+  const root=registryRoot,parent=registryParent,epoch=registryEpoch;
+  testBusy=true;
+  try{return await registry.runRegistry(genesisBin,'restore',root,null,args[0],args[1],()=>epoch===registryEpoch,{parent,name:args[2]});}
+  finally{testBusy=false;}
 });
 handle('registryAction',async(...args)=>{
   if(args.length!==3||!['publish','verify','run-verified'].includes(args[0])||!validProjectPin(args[1],args[2]))throw Error('Недопустимый запрос.');
@@ -957,7 +978,7 @@ async function smokeRegistry(){
     await fs.unlink(path.join(project,'dur.lock')).catch(()=>{});cli(['typed','project','lock',project]);cli(['typed','project','build',project]);
     cli(['typed','project','pack',project,'--lock-sha256',hash(await fs.readFile(path.join(project,'dur.lock'))),'--budget','100']);
     const file=path.join(project,'project.durpkg'),bytes=await fs.readFile(file),pin=hash(bytes);
-    smokeRegistrySelections=[{canceled:false,filePaths:[root]},{canceled:false,filePaths:[file]}];
+    smokeRegistrySelections=[{canceled:false,filePaths:[root]},{canceled:false,filePaths:[file]},{canceled:false,filePaths:[temp]}];
     await win.webContents.executeJavaScript(`(async()=>{
       const by=id=>document.getElementById(id),toggle=by('registryToggle'),rootPick=by('registryRootPick'),packagePick=by('registryPackagePick'),
         pin=by('registryPin'),budget=by('registryBudget'),pub=by('registryPublish'),verify=by('registryVerify'),run=by('registryRun'),
@@ -975,11 +996,21 @@ async function smokeRegistry(){
       await action(pub,false,'Duplicate publish refuses');if(results.textContent)throw Error('Duplicate report');
       await action(verify,true,'Actual read-only verification');if(!status.textContent.includes('Код не запускался'))throw Error('Verify executed');
       await action(run,true,'Actual registry VM');if(status.textContent!=='VM вернула: 42'||!results.textContent.includes('42'))throw Error('Wrong VM value');
+      by('registryRestoreControls').open=true;const restore=by('registryRestore'),name=by('registryRestoreName');
+      if(!restore.disabled)throw Error('Restore enabled without parent/name');
+      by('registryParentPick').click();await wait(()=>by('registryParentName').textContent!=='Не выбран','Restore parent picker');
+      set(name,'../escape');if(!restore.disabled)throw Error('Unsafe restore basename enabled');
+      set(name,'restored');if(restore.disabled)throw Error('Restore unavailable');
+      await action(restore,true,'Actual restore');if(!status.textContent.includes('Код не запускался')||!results.textContent.includes('main.dur'))throw Error('Restore report mismatch');
+      await action(restore,false,'Duplicate restore refuses');if(results.textContent)throw Error('Duplicate restore report retained');
       set(budget,'1');if(results.textContent)throw Error('Old report retained');await action(run,false,'Budget refuses');
       toggle.click();if(!by('registryPanel').hidden||results.textContent)throw Error('Registry not cleared');
     })()`);
+    const restored=path.join(temp,'restored'),names=['dur.lock','dur.project','main.dur','project.durir'];
+    if(JSON.stringify((await fs.readdir(restored)).sort())!==JSON.stringify(names))throw Error('Restore inventory mismatch');
+    for(const name of names)if(!(await fs.readFile(path.join(restored,name))).equals(await fs.readFile(path.join(project,name))))throw Error('Restore bytes mismatch');
     if((await fs.readdir(root)).join(',')!==pin+'.durpkg'||!(await fs.readFile(path.join(root,pin+'.durpkg'))).equals(bytes)||!(await fs.readFile(file)).equals(bytes))throw Error('Registry mutated package or unexpected file');
-  }finally{smokeRegistrySelections=null;registryRoot=registryPackage=null;registryEpoch++;await fs.rm(temp,{recursive:true,force:true});}
+  }finally{smokeRegistrySelections=null;registryRoot=registryPackage=registryParent=null;registryEpoch++;await fs.rm(temp,{recursive:true,force:true});}
 }
 async function smokeShieldSlots(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
@@ -1641,7 +1672,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-local-registry' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-registry-restore' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

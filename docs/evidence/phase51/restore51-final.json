@@ -1,0 +1,17 @@
+{
+  "candidate_sha256": "c1cd38540f54aece6b4ad723997cec103874ebc2249687380c0b3b805e579e99",
+  "dur_sha256": "44a4269aead41e6dd076673e0d1864729094c50f7db39d67326525c6995da47f",
+  "reference_sha256": "c7031194ed588cdf56e3695c05e5a72684eafd6e1d736f9ce43741d2e3221166",
+  "counts": {
+    "refused_no_write": 20,
+    "exact_restored_tree": 16,
+    "prior_project_receipt_exact": 32,
+    "no_clobber": 16,
+    "empty_dest_refused": 4,
+    "symlink_refused": 12,
+    "malformed_repinned_refused": 4,
+    "tamper_refused": 4,
+    "source_registry_unchanged": 2
+  },
+  "proof": false
+}

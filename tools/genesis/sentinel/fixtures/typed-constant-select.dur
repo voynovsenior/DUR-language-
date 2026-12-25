@@ -1,0 +1,9 @@
+int eq(int a,int b){if(a==b){return 7;}else{return 42;}}
+int ne(int a,int b){if(a!=b){return 8;}else{return 26;}}
+int ge(int a,int b){if(a>=b){return 128;}else{return 200;}}
+int lt(int a,int b){if(a<b){return 2;}else{return 5;}}
+int le(int a,int b){if(a<=b){return 3;}else{return 65535;}}
+int gt(int a,int b){if(a>b){return 1;}else{return 2;}}
+int adj(int a,int b){if(a<=b){return 65534;}else{return 65535;}}
+int alt(int a,int b){if(a>b){return 32768;}else{return 50000;}}
+int main(){return 0;}

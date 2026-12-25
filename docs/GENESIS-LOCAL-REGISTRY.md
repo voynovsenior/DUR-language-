@@ -19,3 +19,17 @@ preserved byte-for-byte; publication reports action registry-published.
 The execution profile is pure typed IR, not host process isolation, native
 code certification or remote package signing. Concurrent hostile directory
 replacement is outside the same existing local DPM threat model.
+
+## Restoring a complete editable project
+
+    dur typed registry restore ./registry --sha256 HEX --budget 100 --slot-budget 20 --into ./restored
+
+The command revalidates the pinned package, materializes only its validated
+portable source basenames, exact manifest, canonical lock and canonical IR to
+a **new** directory. It does not execute the program. It refuses already
+existing destinations, invalid bundles or budgets before creating the
+directory. An ordinary write failure attempts rollback of only the entries
+created by that invocation; hostile concurrent directory replacement remains
+outside the threat model. This allows source inspection/editing and ordinary
+locked project checks; restore is not a network package install or an
+atomic multi-file filesystem transaction.

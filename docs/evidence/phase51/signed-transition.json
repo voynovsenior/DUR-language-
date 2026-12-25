@@ -1,0 +1,26 @@
+{
+  "authority_checks": 2,
+  "cases": 1340,
+  "compiler_sha256": "51ff5454314c1504ee2e80ef0d4215e1dfd4530ed820092ebb32f4bf71acc5de",
+  "counts": {
+    "ERR 91": 130,
+    "ERR 92": 2,
+    "ERR 93": 2,
+    "ERR 94": 4,
+    "ERR 95": 341,
+    "ERR 96": 194,
+    "ERR 97": 519,
+    "ERR 98": 67,
+    "accepted": 81
+  },
+  "native_sha256": "5db106758c89cc45f0adf619bb8745b10fe248b71f3929f94579282194769b2a",
+  "passed": true,
+  "profile": "native-dur-next-signed-transition",
+  "replay_refusals": 32,
+  "simulated_state_transitions": 16,
+  "source_sha256": {
+    "signed_manifest.dur": "f45c3dbc9a028e9d6e156962757640c2037800f3a8fd174b2ad18f8dc33dfbc9",
+    "signed_transition.dur": "14d88e3dbd4a2c3d80456dbbb770a5bb29014eba463ea84abe8b5b0d77fb5b44",
+    "transition_demo.dur": "51ec4bb1bf6fcda0b3fb8f612b360c9b9df49d15bfbf65eeb0f4d4c19a9c681e"
+  }
+}

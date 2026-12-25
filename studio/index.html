@@ -114,6 +114,11 @@
 <label for="registryBudget">Fuel 1–65536</label><input id="registryBudget" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="Укажи бюджет">
 <button id="registryPublish" disabled>Опубликовать локально</button><button id="registryVerify" disabled>Проверить — без запуска</button>
 <button id="registryRun" class="primary" disabled>Проверить и запустить VM</button>
+<details id="registryRestoreControls"><summary>Восстановить редактируемый проект</summary>
+<p>Выбери папку-родитель вне реестра, затем имя новой папки. Ничего не перезаписывается; код не выполняется.</p>
+<button id="registryParentPick">Выбрать родителя</button><span id="registryParentName">Не выбран</span>
+<label for="registryRestoreName">Имя новой папки</label><input id="registryRestoreName" maxlength="64" autocomplete="off" spellcheck="false" placeholder="my-project">
+<button id="registryRestore" disabled>Восстановить — без запуска</button></details>
 </div><div id="registryStatus" role="status" aria-live="polite"></div><div id="registryResults"></div></section>
 <section id="shieldPanel" hidden aria-label="Shield — лимиты typed IR8">
 <div class="dpm-head"><strong>SHIELD · ЛИМИТЫ IR8</strong><span>main()</span></div>

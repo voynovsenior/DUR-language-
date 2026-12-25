@@ -17,6 +17,18 @@ test('real registry publish, verify, explicit VM, refusal and no clobber', {skip
   assert.equal((await call('publish')).ok,false);assert.deepEqual(await fs.readFile(object),bytes);
   assert.equal((await call('verify')).report.executed,false);assert.equal((await call('run-verified')).report.value.int,'42');
   assert.equal((await call('run-verified',pin,'1')).ok,false);assert.deepEqual(await fs.readdir(root),[pin+'.durpkg']);
+  const parent=await R.identity(dir,'root');
+  const restore=(name,sha=pin,budget='100')=>R.runRegistry(bin,'restore',r,null,sha,budget,()=>true,{parent,name});
+  assert.equal((await restore('../escape')).ok,false);assert.equal((await restore('con')).ok,false);
+  assert.equal((await restore('refused','0'.repeat(64))).ok,false);
+  await assert.rejects(fs.lstat(path.join(dir,'refused')));
+  assert.equal((await restore('low-budget',pin,'1')).ok,false);
+  const restored=await restore('restored');assert.equal(restored.report.action,'registry-restored');assert.equal(restored.report.executed,false);
+  assert.deepEqual(restored.restoredFiles,['dur.lock','dur.project','main.dur','project.durir']);
+  for(const name of restored.restoredFiles)assert.deepEqual(await fs.readFile(path.join(dir,'restored',name)),await fs.readFile(path.join(project,name)));
+  assert.equal((await restore('restored')).ok,false);
+  assert.equal((await R.runRegistry(bin,'restore',r,null,pin,'100',()=>true,{parent:r,name:'inside'})).ok,false);
+  assert.deepEqual(await fs.readdir(root),[pin+'.durpkg']);
   assert.deepEqual(await fs.readFile(object),bytes);await fs.writeFile(file,'tamper');
   assert.equal(await R.same(f,'package'),false);assert.equal((await call('publish')).ok,false);assert.deepEqual(await fs.readFile(object),bytes);
 });
@@ -29,7 +41,7 @@ test('canonical registry report does not imply execution or signature',()=>{
 });
 function node(){return {textContent:'',value:'',children:[],setAttribute(){},addEventListener(n,f){this[n]=f;},replaceChildren(){this.children=[];},append(...x){this.children.push(...x);}};}
 test('panel requires explicit independent inputs, clears stale result and never auto-publishes',async()=>{
-  const ids=['panel','toggle','rootPick','rootName','packagePick','packageName','pin','budget','publish','verify','run','status','results'];
+  const ids=['panel','toggle','rootPick','rootName','packagePick','packageName','pin','budget','publish','verify','run','parentPick','parentName','restoreName','restore','status','results'];
   const els=Object.fromEntries(ids.map(n=>[n,node()]));const calls=[];let resolve;
   const api={invalidateRegistry(){},async pickRegistryRoot(){return {selected:true,name:'root'};},async pickRegistryPackage(){return {selected:true,name:'package.durpkg'};},registryAction(...args){calls.push(args);return new Promise(r=>resolve=r);}};
   const panel=createRegistryPanel({...els,api,doc:{createElement:node}});panel.open();assert.equal(els.publish.disabled,true);

@@ -993,14 +993,9 @@ impl<'a> Parser<'a> {
         let mut out = format!("{} {name}({}) {{\n", type_name(ret), decl.join(", "));
         let mut declarations = Vec::new();
         let mut assigned = BTreeSet::new();
-        let mut has_range = false;
         loop {
             if self.peek() == "for" {
-                if has_range {
-                    return Err(self.error("only one root literal range per function"));
-                }
                 self.root_range(&mut out, &mut assigned)?;
-                has_range = true;
                 continue;
             }
             if !self.eat("var") {

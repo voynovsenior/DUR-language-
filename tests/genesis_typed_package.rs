@@ -315,3 +315,37 @@ fn registry_two_publishers_cannot_replace_each_other() {
     assert_eq!(fs::read(registry.join(format!("{pin}.durpkg"))).unwrap(),pkg);
     assert_eq!(fs::read_dir(registry).unwrap().count(),1);
 }
+
+#[test]
+fn registry_restores_exact_complete_editable_project() {
+    for multi in [false,true] {
+        let f=Fixture::new(multi);
+        let lock=f.build();f.pack(&lock,"100").unwrap();
+        let data=fs::read(f.path()).unwrap();let pin=sha(&data);
+        let registry=f.0.join("registry");fs::create_dir(&registry).unwrap();
+        let reg=registry.to_str().unwrap();
+        typed_command(&["registry","publish",reg,f.path().to_str().unwrap(),"--sha256",&pin,"--budget","100"]).unwrap();
+        for (i,binary) in [env!("CARGO_BIN_EXE_dur-genesis"),env!("CARGO_BIN_EXE_dur")].iter().enumerate() {
+            let dest=f.0.join(format!("restored{i}"));
+            let run=|p:&str,b:&str,s:&str|Command::new(binary).args(["typed","registry","restore",reg,"--sha256",p,"--budget",b,"--slot-budget",s,"--into",dest.to_str().unwrap()]).output().unwrap();
+            for (p,b,s) in [(&pin[..],"1","100"),(&pin[..],"100","0"),(&"0".repeat(64),"100","100"),("../escape","100","100")] {
+                assert!(!run(p,b,s).status.success());assert!(!dest.exists());
+            }
+            let result=run(&pin,"100","100");assert!(result.status.success(),"{result:?}");
+            let json=String::from_utf8_lossy(&result.stdout);assert!(json.contains(r#""action":"registry-restored""#));assert!(json.contains(r#""executed":false"#));
+            let names=if multi{vec!["dur.project","main.dur","util.dur","dur.lock","project.durir"]}else{vec!["dur.project","main.dur","dur.lock","project.durir"]};
+            assert_eq!(fs::read_dir(&dest).unwrap().count(),names.len());
+            for n in names{assert_eq!(fs::read(dest.join(n)).unwrap(),fs::read(f.0.join(n)).unwrap());}
+            let check=Command::new(binary).args(["typed","project","check",dest.to_str().unwrap()]).output().unwrap();
+            assert!(check.status.success(),"{check:?}");
+            let vm=Command::new(binary).args(["typed","project","run",dest.to_str().unwrap()]).output().unwrap();
+            assert!(vm.status.success());assert!(String::from_utf8_lossy(&vm.stdout).contains(r#""int":"42""#));
+            fs::write(dest.join("main.dur"),b"int main(){return 43;}").unwrap();
+            assert!(!run(&pin,"100","100").status.success());
+            assert_eq!(fs::read(dest.join("main.dur")).unwrap(),b"int main(){return 43;}");
+            assert!(typed_command(&["project","check",dest.to_str().unwrap()]).is_err());
+        }
+        assert_eq!(fs::read(registry.join(format!("{pin}.durpkg"))).unwrap(),data);
+        assert_eq!(fs::read_dir(&registry).unwrap().count(),1);
+    }
+}

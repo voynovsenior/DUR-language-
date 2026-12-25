@@ -1,0 +1,69 @@
+{
+  "compiler_sha256": "c1cd38540f54aece6b4ad723997cec103874ebc2249687380c0b3b805e579e99",
+  "second_cli_sha256": "44a4269aead41e6dd076673e0d1864729094c50f7db39d67326525c6995da47f",
+  "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+  "checks": 28,
+  "receipts": [
+    {
+      "profile": "genesis-typed-native-object-v1",
+      "target": "x86_64-linux",
+      "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+      "ir_sha256": "affc306f3073cbd39cafa85041b4871b4291439121ba914ec37b16f57e3a9f24",
+      "object_sha256": "ce6828d01f444440e88c1780b11c45203516208ce4176fe25d0e8e252c4db1fa",
+      "object_bytes": 1032,
+      "executed": false,
+      "certified": false
+    },
+    {
+      "profile": "genesis-typed-native-object-v1",
+      "target": "x86_64-linux",
+      "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+      "ir_sha256": "affc306f3073cbd39cafa85041b4871b4291439121ba914ec37b16f57e3a9f24",
+      "object_sha256": "ce6828d01f444440e88c1780b11c45203516208ce4176fe25d0e8e252c4db1fa",
+      "object_bytes": 1032,
+      "executed": false,
+      "certified": false
+    },
+    {
+      "profile": "genesis-typed-native-object-v1",
+      "target": "arm64-linux",
+      "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+      "ir_sha256": "85828a79c19fa24de75999d5147ef26b912c26201fcb5337c895b0b148fb8dfe",
+      "object_sha256": "c833ae5df51dc76f0ae126ab56a52e9728b2d16cd44d8cebcdc44fdf74837602",
+      "object_bytes": 1072,
+      "executed": false,
+      "certified": false
+    },
+    {
+      "profile": "genesis-typed-native-object-v1",
+      "target": "arm64-linux",
+      "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+      "ir_sha256": "85828a79c19fa24de75999d5147ef26b912c26201fcb5337c895b0b148fb8dfe",
+      "object_sha256": "c833ae5df51dc76f0ae126ab56a52e9728b2d16cd44d8cebcdc44fdf74837602",
+      "object_bytes": 1072,
+      "executed": false,
+      "certified": false
+    },
+    {
+      "profile": "genesis-typed-native-object-v1",
+      "target": "arm64-macos",
+      "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+      "ir_sha256": "a06060ca5182f739611e839887772afaa9b14cb55c51c48ea30a7d0d6164c48e",
+      "object_sha256": "669ef874cba8a64fc0e44910b97b970c354ae33e005210567c1232bf00096956",
+      "object_bytes": 848,
+      "executed": false,
+      "certified": false
+    },
+    {
+      "profile": "genesis-typed-native-object-v1",
+      "target": "arm64-macos",
+      "llc_sha256": "757877e6d5dd8bd9607a1515284e8ff39c8acb784b5f0ed789187531129cd790",
+      "ir_sha256": "a06060ca5182f739611e839887772afaa9b14cb55c51c48ea30a7d0d6164c48e",
+      "object_sha256": "669ef874cba8a64fc0e44910b97b970c354ae33e005210567c1232bf00096956",
+      "object_bytes": 848,
+      "executed": false,
+      "certified": false
+    }
+  ],
+  "scope": "Linux host native x86_64 ABI check; ARM64 ELF and Mach-O emitted, header checked only; no native ARM64 run or certificate"
+}

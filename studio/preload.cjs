@@ -48,9 +48,15 @@ for(const name of ['pickPackage','invalidatePackage'])api[name]=(...args)=>{
   if(args.length)throw Error('Недопустимый запрос.');
   return ipcRenderer.invoke('dur:'+name);
 };
-for(const name of ['pickRegistryRoot','pickRegistryPackage','invalidateRegistry'])api[name]=(...args)=>{
+for(const name of ['pickRegistryRoot','pickRegistryPackage','pickRegistryRestoreParent','invalidateRegistry'])api[name]=(...args)=>{
   if(args.length)throw Error('Недопустимый запрос реестра.');
   return ipcRenderer.invoke('dur:'+name);
+};
+api.registryRestore=(...args)=>{
+  if(args.length!==3||typeof args[0]!=='string'||!/^[a-f0-9]{64}$/.test(args[0])||typeof args[1]!=='string'||
+     !/^[1-9][0-9]{0,4}$/.test(args[1])||Number(args[1])>65536||typeof args[2]!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/.test(args[2])||
+     /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(args[2]))throw Error('Недопустимый запрос восстановления.');
+  return ipcRenderer.invoke('dur:registryRestore',...args);
 };
 api.registryAction=(...args)=>{
   if(args.length!==3||!['publish','verify','run-verified'].includes(args[0])||typeof args[1]!=='string'||!/^[a-f0-9]{64}$/.test(args[1])||

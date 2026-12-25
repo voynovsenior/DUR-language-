@@ -16,6 +16,7 @@ import sentinel_typed_report as base
 import verify_typed_scalar_tree_smt as tree
 import verify_typed_i64_smt as pin
 import verify_source
+import conditional_scalar_calls as calls
 
 REPORT="dur3-sentinel-conditional-report-v1"
 SPEC="dur3-explicit-preconditions-v1"
@@ -82,12 +83,22 @@ def expr_constraint(value,typ,c):
     lo,hi=c
     return f"(and (bvsle {pin.bv(lo)} {value}) (bvsle {value} {pin.bv(hi)}))"
 
+def parse_program(ir,fn):
+    try:return tree.parse(ir,fn)
+    except sentinel.Unknown:return calls.parse(ir,fn)
+
+def encode_program(program,types,result,side):
+    return (calls if isinstance(program,dict) else tree).encode(program,types,result,side)
+
+def concrete_program(program,args):
+    return (calls if isinstance(program,dict) else tree).concrete(program,args)
+
 def query(before,after,fn,raw_spec,mode,timeout):
     require(mode in SCOPES,"unsupported proof mode")
-    types,result,left=tree.parse(before,fn)
+    types,result,left=parse_program(before,fn)
     right=None
     if mode=="equiv":
-        rt,rr,right=tree.parse(after,fn)
+        rt,rr,right=parse_program(after,fn)
         require((rt,rr)==(types,result),"function signature mismatch")
     else:require(after is None,"contract mode has only one input")
     cs,post,witness,canonical=spec_parse(raw_spec,types,result,mode)
@@ -96,9 +107,9 @@ def query(before,after,fn,raw_spec,mode,timeout):
     lines += [f"(declare-const a{i} {tree.sort(t)})" for i,t in enumerate(types)]
     pre="(and "+" ".join(expr_constraint(f"a{i}",t,c) for i,(t,c) in enumerate(zip(types,cs)))+")"
     lines += [f"(assert {pre})","(check-sat)"] # explicitly prove nonvacuous assumptions
-    l,(lv,le,_)=tree.encode(left,types,result,"l");lines+=l
+    l,(lv,le,_)=encode_program(left,types,result,"l");lines+=l
     if mode=="equiv":
-        r,(rv,re_,_)=tree.encode(right,types,result,"r");lines+=r
+        r,(rv,re_,_)=encode_program(right,types,result,"r");lines+=r
         violation=f"(or (distinct {le} {re_}) (and (= {le} {tree.OK}) (= {re_} {tree.OK}) (distinct {lv} {rv})))"
     else:
         violation=f"(or (distinct {le} {tree.OK}) (and (= {le} {tree.OK}) (not {expr_constraint(lv,result,post)})))"
@@ -192,6 +203,10 @@ def inspect(mode,before,after,raw_spec,*,compiler=None,compiler_sha256=None,func
                 smt,types,result,left,right,cs,post,witness,canonical=query(ir_a,ir_b,function,raw_spec,mode,timeout)
             except (sentinel.Unknown,ValueError,TypeError,UnicodeError,RecursionError) as err:
                 report.update(status="UNSUPPORTED",reason="contract or IR outside profile: "+str(err)[:180]);return report
+            if isinstance(left,dict) or isinstance(right,dict):
+                report["scope"]+=" Bounded acyclic pure calls (up to 8 non-main functions, 8 call frames, 1024 syntactically expanded operations); first argument trap before callee, selected branch only."
+                report["call_expansion"]={"before":left["expanded"] if isinstance(left,dict) else None,
+                                          "after":right["expanded"] if isinstance(right,dict) else None}
             report.update(spec_sha256=pin.digest(raw_spec),canonical_spec_sha256=pin.digest(canonical),spec=strict_json(canonical),
                           precondition_witness=serial_values(witness),query_sha256=pin.digest(smt))
             require(z3_library is not None,"explicit pinned Z3 library required")
@@ -212,10 +227,10 @@ def inspect(mode,before,after,raw_spec,*,compiler=None,compiler_sha256=None,func
             args=solved["model"]
             require(type(args) is list and len(args)==len(types) and all(satisfying(x,t,c) for x,t,c in zip(args,types,cs)),
                     "counterexample violates precondition or argument type")
-            a=tree.concrete(left,args)
+            a=concrete_program(left,args)
             require(tree.vm_outcome(blob,ir_a,function,args,result)==a,"counterexample original VM mismatch")
             if mode=="equiv":
-                b=tree.concrete(right,args);require(a!=b,"solver model does not distinguish outcomes")
+                b=concrete_program(right,args);require(a!=b,"solver model does not distinguish outcomes")
                 require(tree.vm_outcome(blob,ir_b,function,args,result)==b,"counterexample second original VM mismatch")
                 violation={"before":serial_outcome(a),"after":serial_outcome(b)}
             else:

@@ -85,6 +85,8 @@ function importChoice(mode,language) {
   // is deliberately not accepted as that source profile or metadata import.
   if(mode==='source'&&language==='javascript')
     return {mode,language,extension:'mjs',extensions:['js','mjs'],sourceLimit:LIMIT};
+  if(mode==='source'&&language==='java')
+    return {mode,language,extension:'java',sourceLimit:LIMIT};
 
   if (!['source','metadata'].includes(mode)||!IMPORT_LANGUAGES.has(language))
     throw Error('Неизвестный режим или язык импорта.');
@@ -137,8 +139,13 @@ function importRefusal(message) {
   if(err.includes('invalid canonical IR8 sidecar'))return 'Некорректный канонический IR8 .durir.';
   return 'Исходник не поддерживается выбранным ограниченным Typed Morph. Другой режим автоматически не используется.';
 }
-async function importTyped(binary,mode,language,source,ir=null) {
+async function importTyped(binary,mode,language,source,ir=null,sourceName=null) {
   const choice=importChoice(mode,language);
+  // Java public class identity is part of the actual compiler contract.
+  // Preserve the native-selected basename exactly, never infer it from input.
+  if(language==='java'){
+    if(typeof sourceName!=='string'||!/^[A-Za-z_][A-Za-z0-9_]{0,127}\.java$/.test(sourceName))throw Error('Нужно точное имя Java-файла.');
+  }else if(sourceName!==null)throw Error('Недопустимое имя файла импорта.');
   validImportBytes(source,choice.sourceLimit);
   if(mode==='metadata')validImportBytes(ir,IMPORT_IR_LIMIT);
   else if(ir!==null)throw Error('Для импорта без метаданных IR8 не требуется.');
@@ -147,7 +154,7 @@ async function importTyped(binary,mode,language,source,ir=null) {
   if(typeof binary!=='string'||!binary)return fail('DUR Genesis недоступен.');
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'dur-typed-import-'));
   try {
-    const target=path.join(dir,'source.'+choice.extension),sidecar=path.join(dir,'source.durir');
+    const target=path.join(dir,language==='java'?sourceName:'source.'+choice.extension),sidecar=path.join(dir,'source.durir');
     await fs.writeFile(target,source,{flag:'wx',mode:0o600});
     if(mode==='metadata')await fs.writeFile(sidecar,ir,{flag:'wx',mode:0o600});
     const args=mode==='metadata'

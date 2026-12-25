@@ -15,7 +15,7 @@ const dur='bool flip(bool b){return !b;} int main(){if(flip(false)){return 42;}e
 const recovered='int main(){return 42;}\n';
 async function temp(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-import-test-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return await fs.realpath(d);}
 test('strict import enums, byte limits and metadata required before subprocess',async()=>{
-  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js']])assert.throws(()=>core.importChoice(m,l));
+  for(const [m,l] of [['auto','c'],['source','C'],['metadata','rust --out x'],['source',null],['metadata','javascript'],['source','js'],['metadata','java']])assert.throws(()=>core.importChoice(m,l));
   for(const args of [['source','c',Buffer.alloc(65537)],['metadata','c',Buffer.from('x')],['source','c',Buffer.from('x'),Buffer.from('sidecar')],
     ['source','c',Buffer.from([255])],['source','c',Buffer.from([0])],['metadata','go',Buffer.alloc(2097153),Buffer.from('x')]])
     await assert.rejects(()=>core.importTyped('unused',...args));
@@ -62,9 +62,9 @@ test('preload permits only exact mode/language no paths or flags',()=>{
   vm.runInNewContext(sync.readFileSync(path.join(__dirname,'../preload.cjs'),'utf8'),{require:name=>{
     assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(_name,api)=>{publicApi=api;}},ipcRenderer:{invoke:(...args)=>{calls.push(args);}}};
   }});
-  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');
-  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js']])assert.throws(()=>publicApi.importTypedFiles(...args));
-  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript']]);
+  publicApi.importTypedFiles('source','c');publicApi.importTypedFiles('metadata','go');publicApi.importTypedFiles('source','javascript');publicApi.importTypedFiles('source','java');
+  for(const args of [[],['source','c','/tmp/input.c'],['source','../c'],['auto','c'],['metadata',{}],['metadata','javascript'],['source','js'],['metadata','java']])assert.throws(()=>publicApi.importTypedFiles(...args));
+  assert.deepEqual(calls,[['dur:importTypedFiles','source','c'],['dur:importTypedFiles','metadata','go'],['dur:importTypedFiles','source','javascript'],['dur:importTypedFiles','source','java']]);
 });
 test('import panel read-only and stale or malformed result discarded',async()=>{
   const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
@@ -123,4 +123,38 @@ test('real annotated JavaScript source imports via fixed profile; actual Node re
    const bad=await core.importTyped(binary,'source','javascript',Buffer.from(rejected));assert.equal(bad.ok,false);assert.equal(bad.stdout,'');
  }
  await assert.rejects(()=>core.importTyped(binary,'metadata','javascript',Buffer.from(source),Buffer.from('IR8')));
+});
+
+test('Java source-only mode explicitly disables metadata and never requests it',async()=>{
+ const make=()=>({value:'',textContent:'',className:'',hidden:true,disabled:false,setAttribute(){}});
+ const obj=Object.fromEntries(['panel','toggle','mode','language','jsOption','javaOption','start','status','output','hint'].map(n=>[n,make()]));
+ obj.mode.value='source';obj.language.value='java';const calls=[];
+ const panel=createImportPanel({...obj,api:{importTypedFiles:(...args)=>{calls.push(args);return {ok:true,status:'imported',mode:'source',language:'java',stdout:recovered,stderr:'',elapsed:0};}}});
+ panel.open();assert.equal(obj.start.disabled,false);assert.match(obj.hint.textContent,/long\/boolean/);await panel.run();assert.equal(obj.output.textContent,recovered);
+ obj.mode.value='metadata';obj.mode.onchange();assert.equal(obj.javaOption.disabled,true);assert.equal(obj.start.disabled,true);assert.equal(obj.output.textContent,'');assert.equal(obj.status.className,'error');
+ await panel.run();assert.deepEqual(calls,[['source','java']]);
+ obj.mode.value='source';obj.mode.onchange();assert.equal(obj.javaOption.disabled,false);
+});
+test('real scalar Java source-only recovery VM42; generated Java, nonprimitive/coercive source and metadata refused',{skip:!bin},async()=>{
+ const binary=path.resolve(bin);
+ const source='public final class JavaScalar { public static long bits(long a){ return a ^ 1L; } public static long main(){ return bits(43L); } }\n';
+ const r=await core.importTyped(binary,'source','java',Buffer.from(source),null,'JavaScalar.java');assert.equal(r.ok,true,r.stderr);assert.match(r.stdout,/int bits/);
+ assert.equal((await core.executeTyped(binary,'run',r.stdout)).value.int,'42');
+ const generated=await core.morphPreview(binary,'typed:java','int main(){return 42;}');
+ for(const rejected of [generated.stdout,'public final class JavaScalar { public static long main(){return 42;} }','public final class JavaScalar { public static Long main(){return 42L;} }']){
+   const bad=await core.importTyped(binary,'source','java',Buffer.from(rejected),null,rejected===generated.stdout?'DurProgram.java':'JavaScalar.java');assert.equal(bad.ok,false);assert.equal(bad.stdout,'');
+ }
+ const wrongName=await core.importTyped(binary,'source','java',Buffer.from(source),null,'WrongName.java');assert.equal(wrongName.ok,false);assert.equal(wrongName.stdout,'');
+ for(const name of [null,'../JavaScalar.java','JavaScalar.JAVA','/JavaScalar.java','JavaScalar.java\0'])await assert.rejects(()=>core.importTyped(binary,'source','java',Buffer.from(source),null,name));
+ await assert.rejects(()=>core.importTyped(binary,'metadata','java',Buffer.from(source),Buffer.from('IR8')));
+});
+test('provisioned javac JVM original primitive Java fixture42 and recovered VM42',{skip:!bin||!process.env.DUR_JAVA_PATH},async t=>{
+ const dir=await temp(t),binary=path.resolve(bin),java=path.resolve(process.env.DUR_JAVA_PATH);
+ const text='public final class JavaScalar { public static long bits(long a){ return a ^ 1L; } public static long main(){ return bits(43L); } }\n';
+ const source=path.join(dir,'JavaScalar.java'),driver=path.join(dir,'Fixture.java');
+ await fs.writeFile(source,text);await fs.writeFile(driver,'public final class Fixture { public static void main(String[] args){System.out.println(JavaScalar.main());}}');
+ execFileSync(java,['-m','jdk.compiler/com.sun.tools.javac.Main','-Xlint:all','-Werror','-d',dir,source,driver],{timeout:120000});
+ assert.equal(execFileSync(java,['-cp',dir,'Fixture'],{encoding:'utf8'}),'42\n');
+ const recovered=await core.importTyped(binary,'source','java',Buffer.from(text),null,'JavaScalar.java');assert.equal(recovered.ok,true,recovered.stderr);
+ assert.equal((await core.executeTyped(binary,'run',recovered.stdout)).value.int,'42');
 });

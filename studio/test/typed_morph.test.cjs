@@ -145,14 +145,15 @@ test('provisioned tsc5.9.3 strict TypeScript fixture and Node actual bigint/trap
   assert.equal(execFileSync(process.execPath,[runner],{encoding:'utf8'}),'42 and overflow\n');
 });
 
-test('actual typed Java export exactly matches CLI, fixed public class and no Java import',{skip:!genesis},async t=>{
+test('actual typed Java export exactly matches CLI, fixed public class; generated Java refused by restricted source profile',{skip:!genesis},async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'studio-java-export-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const source=path.join(dir,'source.dur');await fs.writeFile(source,typedSource);
   const actual=await core.morphPreview(genesis,'typed:java',typedSource);assert.equal(actual.ok,true,actual.stderr);
   assert.equal(actual.stdout,execFileSync(genesis,['typed','convert',source,'--to','java'],{encoding:'utf8'}));
   assert.match(actual.stdout,/public final class DurProgram/);assert.match(actual.stdout,/dur_fn_main\(\)/);assert.match(actual.stdout,/Boolean/);assert.match(actual.stdout,/DurTrap/);
   const refused=await core.morphPreview(genesis,'typed:java','int main(){return unknown;}');assert.equal(refused.ok,false);assert.equal(refused.stdout,'');
-  assert.throws(()=>core.importChoice('source','java'));assert.throws(()=>core.importChoice('metadata','java'));
+  assert.equal(core.importChoice('source','java').extension,'java');assert.throws(()=>core.importChoice('metadata','java'));
+  const generated=await core.importTyped(genesis,'source','java',Buffer.from(actual.stdout),null,'DurProgram.java');assert.equal(generated.ok,false);assert.equal(generated.stdout,'');
 });
 test('native JVM javac module compiles Java fixtures with checked result and trap',{skip:!genesis||process.platform!=='linux'},async t=>{
   const {spawnSync}=require('node:child_process'),java=process.env.DUR_JAVA_PATH||'java';

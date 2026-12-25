@@ -13,7 +13,7 @@
     pick:$('#dpmPick'),run:$('#dpmRun'),inventory:$('#dpmInventory'),documentation:$('#dpmDocumentation'),createLock:$('#dpmCreateLock'),verifyControls:$('#dpmVerifyControls'),packageControls:$('#dpmPackageControls'),packagePick:$('#dpmPackagePick'),packageName:$('#dpmPackageName'),packagePin:$('#dpmPackagePin'),packageBudget:$('#dpmPackageBudget'),packageRun:$('#dpmPackageRun'),pinInput:$('#dpmPin'),budgetInput:$('#dpmBudget'),verify:$('#dpmVerify'),profileSelect:$('#dpmProfile'),selectedLabel:$('#dpmSelected'),
     status:$('#dpmStatus'),results:$('#dpmResults'),getEditorSnapshot:()=>active?{name:active.name,text:source.value}:null});
   const importer=window.createImportPanel({api,panel:$('#importPanel'),toggle:$('#importToggle'),
-    mode:$('#importMode'),language:$('#importLanguage'),jsOption:$('#importJsOption'),start:$('#importStart'),status:$('#importStatus'),
+    mode:$('#importMode'),language:$('#importLanguage'),jsOption:$('#importJsOption'),javaOption:$('#importJavaOption'),start:$('#importStart'),status:$('#importStatus'),
     output:$('#importCode'),hint:$('#importHint')});
   const inspector=window.createInspectPanel({api,panel:$('#inspectPanel'),toggle:$('#inspectToggle'),
     mode:$('#inspectMode'),start:$('#inspectStart'),save:$('#inspectSave'),status:$('#inspectStatus'),output:$('#inspectCode'),getActive:()=>active,spanSelect:$('#inspectSpan'),jump:$('#inspectJump'),
@@ -213,6 +213,7 @@
   }
   $('#genericExample').onclick=guard(()=>openCheckedExample($('#genericExample'),()=>api.openGenericExample(),'generic-two','Generics ×2'));
   $('#markerExample').onclick=guard(()=>openCheckedExample($('#markerExample'),()=>api.openMarkerExample(),'generic-marker','Маркер'));
+  $('#traitExample').onclick=guard(()=>openCheckedExample($('#traitExample'),()=>api.openTraitExample(),'static-trait','Static trait'));
 
   $('#folder').onclick=guard(async()=>{const p=await api.openFolder();if(p){project=p;tree();state('Проект: '+p.name);}});
   $('#save').onclick=guard(save);$('#check').onclick=()=>command('check');$('#run').onclick=()=>command('run');

@@ -1,4 +1,4 @@
-//! Strict annotated JavaScript BigInt/Bool source-only fragment. Never executes input.
+//! Strict JS BigInt/Bool and Java long/boolean source-only fragments. Never executes input.
 //! Parse JavaScript precedence before handing exact parenthesized expressions to
 //! the existing checked witness/type admission. JS truthiness/coercion is refused.
 use super::genesis_typed_import_rust;
@@ -150,17 +150,78 @@ fn name_ok(s: &str) -> bool {
         && s.as_bytes()[0].is_ascii_alphabetic()
         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Language {
+    Js,
+    Java,
+}
+fn java_name_ok(n: &str) -> bool {
+    // Java keywords and restricted/contextual identifiers, and inherited Object
+    // method names that could conflict with a static method declaration.
+    const EXTRA: &[&str] = &[
+        "abstract",
+        "assert",
+        "byte",
+        "char",
+        "double",
+        "float",
+        "final",
+        "throws",
+        "goto",
+        "int",
+        "long",
+        "short",
+        "native",
+        "strictfp",
+        "synchronized",
+        "transient",
+        "volatile",
+        "record",
+        "sealed",
+        "permits",
+        "module",
+        "opens",
+        "requires",
+        "transitive",
+        "exports",
+        "provides",
+        "uses",
+        "to",
+        "open",
+        "var",
+        "when",
+        "clone",
+        "equals",
+        "finalize",
+        "getClass",
+        "hashCode",
+        "notify",
+        "notifyAll",
+        "toString",
+        "wait",
+    ];
+    name_ok(n) && !EXTRA.contains(&n)
+}
 struct Parser<'a> {
     s: &'a str,
     t: Vec<Token<'a>>,
     i: usize,
+    language: Language,
 }
 impl<'a> Parser<'a> {
     fn peek(&self) -> &'a str {
         self.t[self.i].text
     }
     fn err(&self, s: &str) -> String {
-        format!("Typed JS import at byte {}: {s}", self.t[self.i].offset)
+        format!(
+            "Typed {} import at byte {}: {s}",
+            if self.language == Language::Java {
+                "Java"
+            } else {
+                "JS"
+            },
+            self.t[self.i].offset
+        )
     }
     fn eat(&mut self, s: &str) -> bool {
         if self.peek() == s {
@@ -179,7 +240,11 @@ impl<'a> Parser<'a> {
     }
     fn name(&mut self) -> R<&'a str> {
         let n = self.peek();
-        if !name_ok(n) {
+        if !(if self.language == Language::Java {
+            java_name_ok(n)
+        } else {
+            name_ok(n)
+        }) {
             return Err(self.err("expected nonreserved simple identifier"));
         }
         self.i += 1;
@@ -197,6 +262,15 @@ impl<'a> Parser<'a> {
         self.need("}")?;
         Ok(k)
     }
+    fn java_ty(&mut self) -> R<&'static str> {
+        if self.eat("long") {
+            Ok("i64")
+        } else if self.eat("boolean") {
+            Ok("bool")
+        } else {
+            Err(self.err("exact Java long or boolean type required"))
+        }
+    }
     fn expression(&mut self, min: u8, depth: usize) -> R<String> {
         if depth >= 24 {
             return Err(self.err("expression nesting exceeds 24"));
@@ -211,8 +285,10 @@ impl<'a> Parser<'a> {
                 "|" => (3, "|"),
                 "^" => (4, "^"),
                 "&" => (5, "&"),
-                "===" => (6, "=="),
-                "!==" => (6, "!="),
+                "===" if self.language == Language::Js => (6, "=="),
+                "!==" if self.language == Language::Js => (6, "!="),
+                "==" if self.language == Language::Java => (6, "=="),
+                "!=" if self.language == Language::Java => (6, "!="),
                 "<" => (7, "<"),
                 "<=" => (7, "<="),
                 ">" => (7, ">"),
@@ -305,14 +381,28 @@ impl<'a> Parser<'a> {
     fn literal(&mut self) -> R<String> {
         let tok = self.peek();
         let d = tok
-            .strip_suffix('n')
-            .ok_or_else(|| self.err("only decimal BigInt literals with n suffix supported"))?;
+            .strip_suffix(if self.language == Language::Java {
+                'L'
+            } else {
+                'n'
+            })
+            .ok_or_else(|| {
+                self.err(if self.language == Language::Java {
+                    "only decimal long literals with uppercase L suffix supported"
+                } else {
+                    "only decimal BigInt literals with n suffix supported"
+                })
+            })?;
         if d.is_empty()
             || d.len() > 19
             || !d.bytes().all(|b| b.is_ascii_digit())
             || (d.len() > 1 && d.starts_with('0'))
         {
-            return Err(self.err("noncanonical decimal BigInt literal"));
+            return Err(self.err(if self.language == Language::Java {
+                "noncanonical decimal long literal"
+            } else {
+                "noncanonical decimal BigInt literal"
+            }));
         }
         self.i += 1;
         Ok(format!("{d}i64"))
@@ -327,7 +417,20 @@ impl<'a> Parser<'a> {
             if self.peek().is_empty() {
                 return Err(self.err("unterminated block"));
             }
-            if self.eat("/**") {
+            if self.language == Language::Java
+                && matches!(self.peek(), "final" | "long" | "boolean")
+            {
+                if depth != 0 {
+                    return Err(self.err("only root local declarations supported"));
+                }
+                let m = if self.eat("final") { "" } else { "mut " };
+                let ty = self.java_ty()?;
+                let n = self.name()?;
+                self.need("=")?;
+                let e = self.expression(1, 0)?;
+                self.need(";")?;
+                out.push_str(&format!("let {m}{n}:{ty}={e};\n"));
+            } else if self.language == Language::Js && self.eat("/**") {
                 if depth != 0 {
                     return Err(self.err("only root local declarations supported"));
                 }
@@ -349,7 +452,7 @@ impl<'a> Parser<'a> {
             } else if self.eat("return") {
                 let prev = self.t[self.i - 1];
                 let gap = &self.s[prev.offset + prev.text.len()..self.t[self.i].offset];
-                if gap.contains(['\n', '\r']) {
+                if self.language == Language::Js && gap.contains(['\n', '\r']) {
                     return Err(
                         self.err("line terminator after return would alter JS ASI semantics")
                     );
@@ -386,6 +489,30 @@ impl<'a> Parser<'a> {
         }
         out.push_str("}\n");
         Ok(())
+    }
+    fn java_function(&mut self, out: &mut String) -> R<()> {
+        self.need("public")?;
+        self.need("static")?;
+        let ret = self.java_ty()?;
+        let name = self.name()?;
+        self.need("(")?;
+        let mut p = Vec::new();
+        if !self.eat(")") {
+            loop {
+                if p.len() >= 16 {
+                    return Err(self.err("too many parameters"));
+                }
+                let t = self.java_ty()?;
+                let n = self.name()?;
+                p.push(format!("{n}:{t}"));
+                if self.eat(")") {
+                    break;
+                }
+                self.need(",")?;
+            }
+        }
+        out.push_str(&format!("fn {name}({})->{ret} ", p.join(",")));
+        self.block(out, 0)
     }
     fn function(&mut self, out: &mut String) -> R<()> {
         self.need("/**")?;
@@ -428,6 +555,7 @@ pub fn import_js(source: &str) -> R<String> {
         s: source,
         t: lex(source)?,
         i: 0,
+        language: Language::Js,
     };
     let mut rust = String::new();
     while !p.peek().is_empty() {
@@ -438,5 +566,54 @@ pub fn import_js(source: &str) -> R<String> {
     }
     genesis_typed_import_rust::import_rust(&rust).map_err(|why| {
         format!("Typed JS import: checked scalar subset rejected normalized program: {why}")
+    })
+}
+
+/// Java source-only, one final class of public static primitive methods. The
+/// source contract excludes any Java Unicode escapes (including in comments),
+/// because lexical preprocessing would otherwise change tokenization.
+pub fn import_java(source: &str) -> R<String> {
+    import_java_with_name(source, None)
+}
+
+pub fn import_java_named(source: &str, file_stem: &str) -> R<String> {
+    import_java_with_name(source, Some(file_stem))
+}
+
+fn import_java_with_name(source: &str, file_stem: Option<&str>) -> R<String> {
+    if source.as_bytes().contains(&b'\\')
+        || source
+            .bytes()
+            .any(|b| (b < 0x20 && !matches!(b, b'\t' | b'\r' | b'\n')) || b == 0x7f)
+    {
+        return Err("Typed Java import: lexical escapes/control characters unsupported".into());
+    }
+    let t = lex(source).map_err(|why| why.replacen("Typed JS import", "Typed Java import", 1))?;
+    let mut p = Parser {
+        s: source,
+        t,
+        i: 0,
+        language: Language::Java,
+    };
+    p.need("public")?;
+    p.need("final")?;
+    p.need("class")?;
+    let name = p.name()?;
+    if file_stem.is_some_and(|stem| stem != name) {
+        return Err(p.err("public class name must match input filename"));
+    }
+    p.need("{")?;
+    let mut rust = String::new();
+    while !p.eat("}") {
+        p.java_function(&mut rust)?;
+        if rust.len() > LIMIT {
+            return Err(p.err("translated source too large"));
+        }
+    }
+    if !p.peek().is_empty() {
+        return Err(p.err("unexpected code after final class"));
+    }
+    genesis_typed_import_rust::import_rust(&rust).map_err(|why| {
+        format!("Typed Java import: checked scalar subset rejected normalized program: {why}")
     })
 }

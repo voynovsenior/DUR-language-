@@ -628,6 +628,9 @@ fn terminal_span(stmt: &Stmt, depth: usize) -> Result<(u32, u32), String> {
 
 pub fn lower(source: &str) -> Result<Module, String> {
     let mut ast = super::parse::parse(source)?;
+    if !ast.static_methods.is_empty() {
+        super::genesis_typed_trait::lower(&mut ast)?;
+    }
     if !ast.enums.is_empty() {
         super::genesis_typed_enum::flatten(&mut ast)?;
     }

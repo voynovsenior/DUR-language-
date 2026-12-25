@@ -1,0 +1,11 @@
+# Experimental bounded canonical typed record serialization
+
+Native pure DUR `tagged_record` is a compact data-only tagged-record codec, distinct from existing JSON host primitives and integer-vector wire. Supports up to eight fields, ascending unique nonzero numeric field IDs (1..255), explicit type 1 signed i64 LE (exact 8 bytes), 2 bool (exact byte 0 or 1), 3 arbitrary bytes, 4 strict UTF-8 bytes (existing host `bytes_is_utf8`). Byte/UTF8 payload lengths 0..64, opaque bytes preserved, no normalization, all lengths explicit. `empty`, `length`, `append`, named `append_i64`/`append_bool`, typed getters `get_i64`, `get_bool`, `get_bytes`, `get_utf8`. Appending produces a new record, no mutation or partial output; all operations validate existing record first. Caller must append in strictly increasing order; no sorting, overwrites, duplicate fields, unknown tag fallback, implicit coercion, nested schema, version negotiation or arbitrary JSON parser. Typed getters distinguish absent field and wrong type. A specific logical field set has one canonical record encoding.
+
+DTR1 bytes: ASCII DTR1, count byte, then count entries `[field-id byte, type byte, payload-length byte, payload]`. Exact length 5..541, no trailing bytes. Error140 malformed existing record; 141 invalid/nonincreasing ID; 142 invalid payload/type; 143 full; 144 absent field; 145 wrong field type. Native demo read-only `record.dtf`: ASCII DTF1, mode byte (1 empty,2 append,3 i64,4 bool,5 bytes,6 UTF8,7 count), id/tag/payload-size bytes, then payload for append only and current record except empty. Non-applicable header fields must be zero. Wire ≤613; error146 malformed demo. Outputs RECORD/BYTES/UTF8 lowercase hex, I64/BOOL/COUNT text, ERR, or -1/-2 absent capability/file. No input writes.
+
+Independent Python ordered mapping and strict UTF-8 codec reference exercises exact canonical bytes, signed extremes, booleans, empty fields, raw/Unicode bytes, invalid tags/lengths/UTF-8, duplicate/decreasing IDs, wrong typed lookup, absent/full/malformed records and actual returned-state replay. Separate native pure client tests typed API and errors directly.
+
+```sh
+python3 tools/genesis/qa/tagged_record_oracle.py path/to/dur-next
+```

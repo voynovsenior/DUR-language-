@@ -52,3 +52,5 @@ Phase59: [Kotlin export, JavaScript path fix, checked loss/gradient, graph evide
 Phase60: [two scalar type parameters, C# export, FIFO and explicit formal preconditions](docs/GENESIS-PHASE60-EVIDENCE.md). General traits, ownership/concurrency, arbitrary equivalence and complete certification remain gated.
 
 Phase61: [annotated JS import, empty scalar marker bounds, UTF-8 and conditional receipt replay](docs/GENESIS-PHASE61-EVIDENCE.md). Full general traits, ownership/concurrency, arbitrary import and general certification remain gated.
+
+Phase62: [Java source import, explicit static scalar trait method, DTR1 and conditional call proofs](docs/GENESIS-PHASE62-EVIDENCE.md). General trait dispatch, concurrency, memory and general machine certification remain gated.

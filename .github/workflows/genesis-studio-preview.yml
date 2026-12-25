@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase61 native installers and annotated JavaScript import and scalar marker preview
+name: DUR Studio Genesis phase62 native installers and Java source import and static trait preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase61]
+    branches: [dev/dur-3.0-genesis-phase62]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase61'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase62'
     strategy:
       fail-fast: false
       matrix:

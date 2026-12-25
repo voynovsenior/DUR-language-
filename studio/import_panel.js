@@ -2,9 +2,11 @@
 // Recovered source is a read-only text preview. Never pass it to the active
 // editor, build/run path, clipboard, or file writer implicitly.
 (function(root){
-  const LANGS=['c','rust','python','go','javascript'],MODES=['source','metadata'];
-  function createImportPanel({api,panel,toggle,mode,language,jsOption,start,status,output,hint}){
+  const LANGS=['c','rust','python','go','javascript','java'],MODES=['source','metadata'];
+  function createImportPanel({api,panel,toggle,mode,language,jsOption,javaOption,start,status,output,hint}){
     let visible=false,busy=false,revision=0;
+    const sourceOnly=()=>mode.value==='metadata'&&['javascript','java'].includes(language.value);
+    const sourceOnlyMessage=()=> (language.value==='java'?'Java: только примитивный исходник':'JavaScript: только аннотированный исходник')+', без IR8 metadata.';
     function setStatus(text,cls=''){status.textContent=text;status.className=cls;}
     function clear(){output.textContent='';}
     function sync(){
@@ -12,18 +14,19 @@
       toggle.setAttribute('aria-expanded',String(visible));
       mode.disabled=language.disabled=!visible||busy;
       if(jsOption)jsOption.disabled=mode.value==='metadata';
-      start.disabled=!visible||busy||(mode.value==='metadata'&&language.value==='javascript');
+      if(javaOption)javaOption.disabled=mode.value==='metadata';
+      start.disabled=!visible||busy||sourceOnly();
       hint.textContent=mode.value==='metadata'
         ?'Неизменённый экспорт до 2 МиБ и соответствующий .durir до 256 КиБ.'
-        :language.value==='javascript'?'Только канонические JSDoc bigint/boolean, .js или .mjs до 64 КиБ, без запуска. Произвольный JS и обычный экспорт не импортируются.':'Поддерживаемое подмножество исходного языка, файл до 64 КиБ.';
+        :language.value==='javascript'?'Только канонические JSDoc bigint/boolean, .js или .mjs до 64 КиБ, без запуска. Произвольный JS и обычный экспорт не импортируются.':language.value==='java'?'Один public final class с public static long/boolean методами; имя .java должно соответствовать классу, до 64 КиБ. Без объектов, произвольных Java-программ, metadata и запуска.':'Поддерживаемое подмножество исходного языка, файл до 64 КиБ.';
     }
-    function open(){visible=true;revision++;clear();setStatus(mode.value==='metadata'&&language.value==='javascript'?'JavaScript: только аннотированный исходник, без IR8 metadata.':'Выбери режим и язык.',mode.value==='metadata'&&language.value==='javascript'?'error':'');sync();}
+    function open(){visible=true;revision++;clear();setStatus(sourceOnly()?sourceOnlyMessage():'Выбери режим и язык.',sourceOnly()?'error':'');sync();}
     function close(){visible=false;revision++;clear();setStatus('');sync();}
-    function changed(){revision++;clear();setStatus(mode.value==='metadata'&&language.value==='javascript'?'JavaScript: только аннотированный исходник, без IR8 metadata.':'Выбери файлы заново.',mode.value==='metadata'&&language.value==='javascript'?'error':'');sync();}
+    function changed(){revision++;clear();setStatus(sourceOnly()?sourceOnlyMessage():'Выбери файлы заново.',sourceOnly()?'error':'');sync();}
     async function run(){
       if(!visible||busy)return;
       const selectedMode=mode.value,selectedLanguage=language.value;
-      if(!MODES.includes(selectedMode)||!LANGS.includes(selectedLanguage)||(selectedMode==='metadata'&&selectedLanguage==='javascript')){
+      if(!MODES.includes(selectedMode)||!LANGS.includes(selectedLanguage)||(selectedMode==='metadata'&&['javascript','java'].includes(selectedLanguage))){
         clear();setStatus('Недопустимый режим или язык.','error');return;
       }
       const ticket=++revision;busy=true;clear();

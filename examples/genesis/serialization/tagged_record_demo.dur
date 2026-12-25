@@ -1,0 +1,58 @@
+module tagged_record_demo scoped;
+import tagged_record;
+pure Result<string,int> calculate(Bytes data) {
+    int length=bytes_len(data);
+    if(length<8 || length>613) { return Result<string,int>::Err(146); }
+    if(!bytes_eq(bytes_slice(data,0,4),bytes_from_hex("44544631"))) { return Result<string,int>::Err(146); }
+    int mode=bytes_get(data,4);
+    int id=bytes_get(data,5);
+    int tag=bytes_get(data,6);
+    int size=bytes_get(data,7);
+    if(mode==1) {
+        if(length!=8 || id!=0 || tag!=0 || size!=0) { return Result<string,int>::Err(146); }
+        return Result<string,int>::Ok(text_concat("RECORD ",bytes_to_hex(tagged_record.empty())));
+    }
+    if(mode==2) {
+        if(size>64 || length<8+size) { return Result<string,int>::Err(146); }
+        Bytes result=tagged_record.append(bytes_slice(data,8+size,length),id,tag,bytes_slice(data,8,8+size))?;
+        return Result<string,int>::Ok(text_concat("RECORD ",bytes_to_hex(result)));
+    }
+    if(size!=0 || tag!=0) { return Result<string,int>::Err(146); }
+    Bytes wire=bytes_slice(data,8,length);
+    if(mode==3) {
+        int result=tagged_record.get_i64(wire,id)?;
+        return Result<string,int>::Ok(text_concat("I64 ",int_to_decimal_text(result)));
+    }
+    if(mode==4) {
+        bool result=tagged_record.get_bool(wire,id)?;
+        if(result) { return Result<string,int>::Ok("BOOL true"); }
+        return Result<string,int>::Ok("BOOL false");
+    }
+    if(mode==5) {
+        Bytes result=tagged_record.get_bytes(wire,id)?;
+        return Result<string,int>::Ok(text_concat("BYTES ",bytes_to_hex(result)));
+    }
+    if(mode==6) {
+        Bytes result=tagged_record.get_utf8(wire,id)?;
+        return Result<string,int>::Ok(text_concat("UTF8 ",bytes_to_hex(result)));
+    }
+    if(mode==7 && id==0) {
+        int result=tagged_record.length(wire)?;
+        return Result<string,int>::Ok(text_concat("COUNT ",int_to_decimal_text(result)));
+    }
+    return Result<string,int>::Err(146);
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"record.dtf");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            Bytes data=bytes_result_or(loaded,bytes_from_hex(""));
+            match(calculate(data)) {
+                Result::Ok(value) => { return print_text(value); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

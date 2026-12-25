@@ -31,7 +31,7 @@ def oracle(n,ar,mut):
  if n=='exact':return -37
  if n=='main':return 42
  raise AssertionError(n)
-def qualify(dur,exe,ref,node,marker=False):
+def qualify(dur,exe,ref,node,marker=False,reference_supports_js_import=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False,new_export=None):
  rng=random.Random(93845);counts=collections.Counter();edge=[MIN,MIN+1,-9007199254740993,-64,-1,0,1,2,63,64,9007199254740993,MAX-1,MAX];pairs=list(itertools.product(edge,repeat=2))+[(rng.randint(MIN,MAX),rng.randint(MIN,MAX)) for _ in range(50)]
  rows=[('mix',v) for v in pairs]+[('predicate',(p,q,*v)) for p,q in itertools.product((False,True),repeat=2) for v in pairs[::2]]+[('update',(p,x)) for p,x in itertools.product((False,True),edge+[rng.randint(MIN,MAX) for _ in range(32)])]+[('exact',()),('main',())]
  with tempfile.TemporaryDirectory() as td:
@@ -41,11 +41,16 @@ def qualify(dur,exe,ref,node,marker=False):
    proc=subprocess.run([b,'typed',*args],cwd=root,capture_output=True,timeout=30)
    assert proc.returncode==1 and not proc.stdout and proc.stderr.startswith((b'DUR Genesis: ',b'DUR: Typed JS import ',b'DUR: Typed JS import:',b'DUR: output already exists',b'DUR: refusing to overwrite',b'DUR: File exists (os error 17)\n')), (args,proc.stderr)
    return proc.stderr
-  ex,_=exact_capability_append(typed(ref,'capabilities'),None,allow_generic_marker_delta=marker,allow_js_import_delta=True);assert typed(exe,'capabilities')==typed(dur,'capabilities')==ex
+  ex,_=exact_capability_append(typed(ref,'capabilities'),new_export,allow_generic_marker_delta=marker,allow_js_import_delta=not reference_supports_js_import,allow_static_trait_dispatch_delta=allow_static_trait_dispatch_delta,allow_java_import_delta=allow_java_import_delta,allow_two_trait_methods_delta=allow_two_trait_methods_delta);assert typed(exe,'capabilities')==typed(dur,'capabilities')==ex
   for mut in (False,True):
    wd=root/str(mut);wd.mkdir();original=SOURCE.replace('x ^= 31n;','x |= 31n;') if mut else SOURCE;src=wd/'source.mjs';src.write_text(original);before=snap(wd)
-   dst=wd/'forbidden.dur';typed(ref,'import-source',src,'--from','js','--out',dst,reject=True);assert snap(wd)==before;counts['prior_js_refused']+=1
+   dst=wd/'forbidden.dur'
+   if reference_supports_js_import:
+    expected_source=typed(ref,'import-source',src,'--from','js');assert snap(wd)==before;counts['prior_js_import_exact']+=1
+   else:
+    typed(ref,'import-source',src,'--from','js','--out',dst,reject=True);assert snap(wd)==before;counts['prior_js_refused']+=1
    source=wd/'source.dur';source.write_bytes(typed(exe,'import-source',src,'--from','js'))
+   if reference_supports_js_import:assert source.read_bytes()==expected_source
    for b in (exe,dur):
     for alias in ('js','javascript'):
      assert typed(b,'import-source',src,'--from',alias)==source.read_bytes();counts['deterministic_cli_alias']+=1
@@ -75,4 +80,4 @@ def qualify(dur,exe,ref,node,marker=False):
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','node','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--allow-generic-marker-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(*[getattr(u,n).resolve() for n in ('dur','genesis','reference','node')],u.allow_generic_marker_delta),indent=2)+'\n')
+ p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--reference-supports-js-import',action='store_true');p.add_argument('--allow-static-trait-dispatch-delta',action='store_true');p.add_argument('--allow-java-import-delta',action='store_true');p.add_argument('--allow-two-trait-methods-delta',action='store_true');p.add_argument('--new-export');u=p.parse_args();u.report.write_text(json.dumps(qualify(*[getattr(u,n).resolve() for n in ('dur','genesis','reference','node')],u.allow_generic_marker_delta,u.reference_supports_js_import,u.allow_static_trait_dispatch_delta,u.allow_java_import_delta,u.allow_two_trait_methods_delta,u.new_export),indent=2)+'\n')

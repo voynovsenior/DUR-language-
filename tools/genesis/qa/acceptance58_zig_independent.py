@@ -75,7 +75,7 @@ BAD=[
  'd.dur_fn_blend(@as(i64,1))','d.dur_fn_blend(@as(i64,1),@as(i64,2),@as(i64,3))',
  'd.dur_fn_blend(@as(f64,1),@as(i64,2))','d.dur_fn_guarded(@as(i64,1),@as(i64,1),@as(i64,2))',
  'd.dur_fn_guarded(0,@as(i64,1),@as(i64,2))','d.dur_fn_guarded(@as(u1,1),@as(i64,1),@as(i64,2))']
-def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False):
+def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False):
     names=json.loads(previous)['export']
     if allow_generic_two_scalar_delta:
         old=b'"generic_specialization":"explicit Bool and/or i64 per single-parameter template; deterministic multi names; nested concrete calls"'
@@ -92,6 +92,21 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
         new=b'"source_import_languages":["c","rust","python","go","javascript"],"source_import_javascript":"canonical JSDoc bigint/boolean signatures and scalar locals; strict equality, bitwise, statically checked arithmetic, bounded root writes/joins; no coercion, arbitrary JS or metadata import",'
         assert previous.count(old)==1 and new not in previous
         previous=previous.replace(old,new,1)
+    if allow_static_trait_dispatch_delta:
+        old=b'"metadata_import":["c","rust","python","go"]'
+        new=b'"static_trait_dispatch":"one explicit pure static scalar value method; Bool/i64 implementations; no dynamic dispatch or defaults",'+old
+        assert previous.count(old)==1 and new not in previous and b'"static_trait_dispatch"' not in previous
+        previous=previous.replace(old,new,1)
+    if allow_java_import_delta:
+        old=b'"source_import_languages":["c","rust","python","go","javascript"],'
+        new=b'"source_import_languages":["c","rust","python","go","javascript","java"],"source_import_java":"one public final class of public static primitive long/boolean methods; explicit locals, static checked L-suffixed arithmetic, signed bitwise, root scalar writes/joins; no Java objects, coercion or metadata import",'
+        assert previous.count(old)==1 and new not in previous and b'"source_import_java"' not in previous
+        previous=previous.replace(old,new,1)
+    if allow_two_trait_methods_delta:
+        old=b'"static_trait_dispatch":"one explicit pure static scalar value method; Bool/i64 implementations; no dynamic dispatch or defaults"'
+        new=b'"static_trait_dispatch":"one or two explicit pure static scalar value methods; Bool/i64 implementations; no dynamic dispatch or defaults"'
+        assert previous.count(old)==1 and new not in previous
+        previous=previous.replace(old,new,1)
     known={'c','rust','python','go','javascript','cpp','typescript','java','wat','zig','swift','kotlin','csharp'}
     assert isinstance(names,list) and names and all(type(n) is str and n in known for n in names)
     assert len(names)==len(set(names))
@@ -102,7 +117,7 @@ def exact_capability_append(previous,new_export,allow_generic_two_scalar_delta=F
     new=b'"export":'+json.dumps(names+[new_export],separators=(',',':'),ensure_ascii=True).encode('ascii')
     return previous.replace(old,new,1),names
 
-def qualify(exe,other,ref,zig,archive,cache,examples,reference_supports_zig=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False):
+def qualify(exe,other,ref,zig,archive,cache,examples,reference_supports_zig=False,new_export=None,allow_js_realpath_delta=False,allow_generic_two_scalar_delta=False,allow_generic_marker_delta=False,allow_js_import_delta=False,allow_static_trait_dispatch_delta=False,allow_java_import_delta=False,allow_two_trait_methods_delta=False):
     counts=collections.Counter();rng=random.Random(53441)
     checks={archive:'24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c',zig:'9df4f1d2eaa7c6ee7649d0e13853ad40deed5d94e643e9ff2a2bab52ffd9feee'}
     assert all(a.sha(f.read_bytes())==h for f,h in checks.items())
@@ -119,11 +134,11 @@ def qualify(exe,other,ref,zig,archive,cache,examples,reference_supports_zig=Fals
         def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
         previous=typed(ref,'capabilities')
         if reference_supports_zig:
-            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta)
+            expected,old_targets=exact_capability_append(previous,new_export,allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta)
             assert 'zig' in old_targets and typed(exe,'capabilities')==expected
         else:
             assert new_export is None
-            expected,old_targets=exact_capability_append(previous,'zig',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta)
+            expected,old_targets=exact_capability_append(previous,'zig',allow_generic_two_scalar_delta,allow_generic_marker_delta,allow_js_import_delta,allow_static_trait_dispatch_delta,allow_java_import_delta,allow_two_trait_methods_delta)
             assert typed(exe,'capabilities')==expected
         assert typed(other,'capabilities')==typed(exe,'capabilities')
         assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
@@ -182,4 +197,4 @@ def qualify(exe,other,ref,zig,archive,cache,examples,reference_supports_zig=Fals
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for flag in ('dur','genesis','reference','report','zig','archive','cache','examples-dir'):p.add_argument('--'+flag,type=Path,required=True)
-    p.add_argument('--reference-supports-zig',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.zig.resolve(),u.archive.resolve(),u.cache.resolve(),u.examples_dir.resolve(),u.reference_supports_zig,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta),indent=2)+'\n')
+    p.add_argument('--reference-supports-zig',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-js-realpath-delta',action='store_true');p.add_argument('--allow-generic-two-scalar-delta',action='store_true');p.add_argument('--allow-generic-marker-delta',action='store_true');p.add_argument('--allow-js-import-delta',action='store_true');p.add_argument('--allow-static-trait-dispatch-delta',action='store_true');p.add_argument('--allow-java-import-delta',action='store_true');p.add_argument('--allow-two-trait-methods-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.zig.resolve(),u.archive.resolve(),u.cache.resolve(),u.examples_dir.resolve(),u.reference_supports_zig,u.new_export,u.allow_js_realpath_delta,u.allow_generic_two_scalar_delta,u.allow_generic_marker_delta,u.allow_js_import_delta,u.allow_static_trait_dispatch_delta,u.allow_java_import_delta,u.allow_two_trait_methods_delta),indent=2)+'\n')

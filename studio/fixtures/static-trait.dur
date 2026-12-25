@@ -1,0 +1,20 @@
+// Genesis typed IR8: one pure static scalar trait method.
+// Explicit type dispatch, no objects, vtable, defaults or dynamic dispatch.
+trait Score {
+    pure static int calc(Self x, int y, bool flag);
+}
+impl Score for int {
+    static int calc(int x, int y, bool flag) {
+        if (flag) { return x + y; }
+        else { return x - y; }
+    }
+}
+impl Score for bool {
+    static int calc(bool x, int y, bool flag) {
+        if (x == flag) { return y; }
+        else { return -y; }
+    }
+}
+int main() {
+    return Score::int::calc(Score::bool::calc(true, 20, true), 22, true);
+}

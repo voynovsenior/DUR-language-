@@ -196,3 +196,5 @@ Genesis Phase59 preview: typed Kotlin/JVM export, corrected standalone JavaScrip
 Genesis Phase60 preview: two independent explicitly specialized scalar type parameters, C#/.NET checked export, native bounded FIFO, and conditional Sentinel L3/L4 checks. [Evidence](docs/GENESIS-PHASE60-EVIDENCE.md). No full language/stable release claim.
 
 Genesis Phase61 preview: annotated checked JavaScript source-only import, direct scalar empty marker trait bounds, native strict UTF-8/JSON string quoting and independently replayed conditional proof receipts. [Evidence](docs/GENESIS-PHASE61-EVIDENCE.md). No full language/stable release claim.
+
+Genesis Phase62 preview: restricted Java source-only import, actual explicit pure static scalar trait method dispatch, native DTR1 tagged record, and conditional proofs across bounded pure calls. [Evidence](docs/GENESIS-PHASE62-EVIDENCE.md). No full language/stable release claim.

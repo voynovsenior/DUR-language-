@@ -92,6 +92,7 @@ async function checkedExample(filename,args){
 }
 handle('openGenericExample',(...args)=>checkedExample('generic-two.dur',args));
 handle('openMarkerExample',(...args)=>checkedExample('generic-marker.dur',args));
+handle('openTraitExample',(...args)=>checkedExample('static-trait.dur',args));
 
 handle('openFile', async () => {
   const {canceled,filePaths} = await dialog.showOpenDialog(win,{properties:['openFile'], filters});
@@ -616,7 +617,7 @@ handle('importTypedFiles',async (...args)=>{
   try {
     if(!(await fs.stat(genesisBin).catch(()=>null))?.isFile())
       return result('error','DUR Genesis не установлен в этой сборке Studio.');
-    async function choose(extension,name,limit) {
+    async function choose(extension,name,limit,withName=false) {
       const extensions=Array.isArray(extension)?extension:[extension];
       const picked=smokeImportSelections!==null
         ? (smokeImportSelections.shift()||{canceled:true,filePaths:[]})
@@ -626,10 +627,13 @@ handle('importTypedFiles',async (...args)=>{
         throw Error('Некорректный выбор файла.');
       const actual=path.extname(picked.filePaths[0]).slice(1).toLowerCase();
       if(!extensions.includes(actual))throw Error('Неподходящий файл импорта.');
-      return readImportSnapshot(picked.filePaths[0],actual,limit);
+      const bytes=await readImportSnapshot(picked.filePaths[0],actual,limit);
+      return withName?{bytes,name:path.basename(picked.filePaths[0])}:bytes;
     }
-    const source=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':'Исходный файл '+language,choice.sourceLimit);
-    if(source===null)return result('cancelled');
+    const selected=await choose(choice.extensions||choice.extension,language==='javascript'?'Аннотированный JavaScript (.js/.mjs)':language==='java'?'Примитивный Java (.java)':'Исходный файл '+language,choice.sourceLimit,language==='java');
+    if(selected===null)return result('cancelled');
+    if(language==='java')return await importTyped(genesisBin,mode,language,selected.bytes,null,selected.name);
+    const source=selected;
     let ir=null;
     if(mode==='metadata'){
       ir=await choose('durir','Канонический IR8',IMPORT_IR_LIMIT);
@@ -943,6 +947,43 @@ async function smokeAnnotatedJsImport(){
     console.log('Annotated JS import .js/.mjs: read-only actual source recovery VM42; metadata/generated/extension refusal, cancel');
   }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
+// Real restricted Java source-only native picker, never execute selected Java.
+async function smokeScalarJavaImport(){
+  const temp=await pickerFixtureDir('dur-java-import-smoke-');
+  const source='public final class JavaScalar { public static long bits(long a){ return a ^ 1L; } public static long main(){ return bits(43L); } }\n';
+  const original=[];
+  async function put(name,text){const file=path.join(temp,name);await fs.writeFile(file,text,{flag:'wx'});original.push([file,text]);return {canceled:false,filePaths:[file]};}
+  try{
+    const generated=await morphPreview(genesisBin,'typed:java','int main(){return 42;}');
+    if(!generated.ok)throw Error('Java generated fixture failed');
+    smokeImportSelections=[await put('JavaScalar.java',source),await put('DurProgram.java',generated.stdout),await put('WrongName.java',source),await put('wrong.txt',source),{canceled:true,filePaths:[]}];
+    const recovered=await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('importToggle'),panel=by('importPanel'),mode=by('importMode'),lang=by('importLanguage'),option=by('importJavaOption'),start=by('importStart'),status=by('importStatus'),code=by('importCode'),editor=by('source');
+      const original=editor.value,tabs=by('tabs').textContent,values=[];
+      const choose=(e,v)=>{e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}));};
+      async function run(expected){start.click();for(let i=0;i<200&&start.disabled;i++)await new Promise(r=>setTimeout(r,50));
+        if(start.disabled||status.className!==expected)throw Error('Scalar Java result mismatch: '+status.textContent);
+        if(expected==='ok'){if(!code.textContent.includes('main')||!code.textContent.includes('43'))throw Error('Recovered Java source missing');values.push(code.textContent);}
+        else if(code.textContent)throw Error('Java failure retained stale source');
+        if(editor.value!==original||by('tabs').textContent!==tabs)throw Error('Java import modified editor');
+      }
+      toggle.click();choose(mode,'source');choose(lang,'java');
+      if(option.disabled||start.disabled||!by('importHint').textContent.includes('long/boolean'))throw Error('Scalar Java source profile unavailable');
+      await run('ok');
+      choose(mode,'metadata');
+      if(!option.disabled||!start.disabled||code.textContent||status.className!=='error')throw Error('Java metadata must be explicitly unavailable');
+      choose(mode,'source');choose(lang,'java');
+      await run('error');await run('error');await run('error');await run('');if(!status.textContent.includes('отменён'))throw Error('Java picker cancellation not reported');
+      toggle.click();if(!panel.hidden||code.textContent)throw Error('Java import panel not cleared');
+      return values;
+    })()`);
+    if(!Array.isArray(recovered)||recovered.length!==1||smokeImportSelections.length)throw Error('Scalar Java picker sequence incomplete');
+    for(const text of recovered){const r=await executeTyped(genesisBin,'run',text);if(!r.ok||r.value?.int!=='42')throw Error('Recovered scalar Java VM mismatch');}
+    for(const [file,text] of original)if(await fs.readFile(file,'utf8')!==text)throw Error('Scalar Java import modified source');
+    if((await fs.readdir(temp)).length!==original.length)throw Error('Scalar Java import added files');
+    console.log('Scalar Java .java import: read-only actual source recovery VM42; metadata/generated/extension refusal, cancel');
+  }finally{smokeImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
+}
 // Smoke only: save actual inspection output through the real renderer and
 // authenticated main IPC into a fresh private directory. No real user file
 // is selected by this synthetic Save As queue.
@@ -1176,6 +1217,26 @@ async function smokeMarkerExample(){
     if(consoleBox.querySelector('.log-ok'))throw Error('Unsatisfied marker incorrectly accepted');
   })()`);
   console.log('Marker example: empty direct scalar obligations checked, VM42, lowered specialization, missing marker implementation refused');
+}
+async function smokeStaticTraitExample(){
+  await win.webContents.executeJavaScript(`(async()=>{
+    const by=id=>document.getElementById(id),example=by('traitExample'),editor=by('source'),profile=by('executionProfile'),run=by('run'),check=by('check'),task=by('task'),consoleBox=by('console'),inspect=by('inspectToggle'),start=by('inspectStart'),mode=by('inspectMode'),code=by('inspectCode');
+    const before=editor.value;
+    const wait=async(f,l)=>{for(let i=0;i<240;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+task.textContent);};
+    by('clear').click();example.click();
+    await wait(()=>!example.disabled&&editor.value.includes('trait Score'),'real static trait example load');
+    if(profile.value!=='typed'||consoleBox.textContent.includes('▶ Запуск')||before===editor.value)throw Error('Trait example must open checked draft without execution');
+    run.click();await wait(()=>!run.disabled&&task.textContent==='ГОТОВО','explicit static trait example run');
+    if(!Array.from(consoleBox.querySelectorAll('.log-out')).some(e=>e.textContent==='42'))throw Error('Static trait example did not return 42');
+    inspect.click();mode.value='ir';mode.dispatchEvent(new Event('change',{bubbles:true}));start.click();
+    await wait(()=>!start.disabled&&code.textContent.includes('fn __genesis_trait_Score_bool_calc'),'static trait IR preview');
+    if(!code.textContent.includes('fn __genesis_trait_Score_i64_calc')||code.textContent.includes('trait Score'))throw Error('Static dispatch did not lower to concrete functions');
+    inspect.click();
+    editor.value=editor.value.replace('Score::int::calc(','Score::auto::calc(');editor.dispatchEvent(new Event('input',{bubbles:true}));
+    by('clear').click();check.click();await wait(()=>!check.disabled&&task.textContent==='ОШИБКА','implicit static trait dispatch refused');
+    if(consoleBox.querySelector('.log-ok'))throw Error('Unsupported automatic dispatch accepted');
+  })()`);
+  console.log('Static trait example: explicit Bool/i64 implementations, VM42, two concrete functions, auto dispatch refused');
 }
 async function smokeShieldSlots(){
   const program='int helper(int n){return n+2;} int main(){int x=40;return helper(x);}';
@@ -1926,9 +1987,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-js-import-marker-example' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-java-import-static-trait' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

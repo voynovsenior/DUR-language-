@@ -84,3 +84,12 @@ test('actual main native chooser admits .js and .mjs only for restricted JS sour
  for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['js','mjs']);
  for(const c of h.calls){assert.equal(c[0],h.pinned);assert.equal(c[1],'source');assert.equal(c[2],'javascript');assert.equal(c[4],null);}
 });
+
+test('actual main native chooser admits .java only for scalar Java source mode, metadata blocked before dialog',async t=>{
+ const h=await harness(t),java=path.join(path.dirname(h.source),'source.java');await fs.writeFile(java,'scalar java\n');
+ await assert.rejects(h.invoke('metadata','java'));assert.equal(h.dialogs.length,0);assert.equal(h.calls.length,0);
+ h.queue.push(h.pick(java),h.pick(h.wrong),h.cancel);
+ assert.equal((await h.invoke('source','java')).ok,true);assert.equal((await h.invoke('source','java')).status,'error');assert.equal((await h.invoke('source','java')).status,'cancelled');
+ assert.equal(h.calls.length,1);assert.equal(h.calls[0][3].toString(),'scalar java\n');assert.equal(h.calls[0][1],'source');assert.equal(h.calls[0][2],'java');assert.equal(h.calls[0][4],null);assert.equal(h.calls[0][5],'source.java');
+ for(const d of h.dialogs)assert.deepEqual(Array.from(d.filters[0].extensions),['java']);
+});

@@ -1,0 +1,35 @@
+module tagged_record_checks scoped;
+import tagged_record;
+int main() {
+    match(tagged_record.append_i64(tagged_record.empty(),1,-9223372036854775807-1)) {
+        Result::Err(code) => { return code; },
+        Result::Ok(first) => {
+            match(tagged_record.append_bool(first,255,true)) {
+                Result::Err(code) => { return code; },
+                Result::Ok(second) => {
+                    match(tagged_record.get_i64(second,1)) {
+                        Result::Ok(value) => { if(value!=(-9223372036854775807-1)) { return 1; } },
+                        Result::Err(code) => { return code; }
+                    }
+                    match(tagged_record.get_bool(second,255)) {
+                        Result::Ok(value) => { if(!value) { return 2; } },
+                        Result::Err(code) => { return code; }
+                    }
+                    match(tagged_record.get_bytes(second,1)) {
+                        Result::Ok(value) => { return 3; },
+                        Result::Err(code) => { if(code!=145) { return 4; } }
+                    }
+                    match(tagged_record.get_utf8(second,7)) {
+                        Result::Ok(value) => { return 5; },
+                        Result::Err(code) => { if(code!=144) { return 6; } }
+                    }
+                    match(tagged_record.append_bool(second,255,false)) {
+                        Result::Ok(value) => { return 7; },
+                        Result::Err(code) => { if(code!=141) { return 8; } }
+                    }
+                }
+            }
+        }
+    }
+    return 42;
+}

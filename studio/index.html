@@ -32,7 +32,7 @@
 <aside>
 <div class="section"><span>ПРОЕКТ</span><button id="folder" class="icon" title="Открыть папку проекта" aria-label="Открыть папку проекта"><svg><use href="#i-tree"/></svg></button></div>
 <div class="sideactions"><button id="new" title="Новый файл"><svg><use href="#i-plus"/></svg>Новый</button><button id="open" title="Открыть файл"><svg><use href="#i-file"/></svg>Открыть</button></div>
-<div class="sideactions example-action"><button id="genericExample" title="Открыть проверяемый пример двух независимых int/bool generic-параметров" aria-label="Открыть пример Generics ×2"><svg><use href="#i-code"/></svg>Пример · Generics ×2</button></div><div class="sideactions example-action"><button id="markerExample" title="Открыть проверяемый пример пустых scalar marker trait-ограничений" aria-label="Открыть пример Маркер"><svg><use href="#i-code"/></svg>Пример · Маркер</button></div><div class="rootname"><svg><use href="#i-tree"/></svg><strong id="projectName">Рабочая область</strong></div>
+<details class="example-group" open><summary>Примеры Genesis</summary><div class="sideactions example-action"><button id="genericExample" title="Открыть проверяемый пример двух независимых int/bool generic-параметров" aria-label="Открыть пример Generics ×2"><svg><use href="#i-code"/></svg>Пример · Generics ×2</button></div><div class="sideactions example-action"><button id="markerExample" title="Открыть проверяемый пример пустых scalar marker trait-ограничений" aria-label="Открыть пример Маркер"><svg><use href="#i-code"/></svg>Пример · Маркер</button></div><div class="sideactions example-action"><button id="traitExample" title="Открыть проверяемый пример явного статического scalar trait-метода" aria-label="Открыть пример Static trait"><svg><use href="#i-code"/></svg>Пример · Static trait</button></div></details><div class="rootname"><svg><use href="#i-tree"/></svg><strong id="projectName">Рабочая область</strong></div>
 <div id="tree"></div>
 <div class="sidefooter"><span class="mini-mark">D/</span><span>DUR toolchain<br><small>Локальный запуск</small></span></div>
 </aside>
@@ -79,7 +79,7 @@
 <div class="morphHead"><strong>TYPED MORPH · ИМПОРТ</strong><span>Только чтение</span></div>
 <div class="import-controls">
 <label for="importMode">Режим</label><select id="importMode"><option value="source">Исходник (ограниченный)</option><option value="metadata">Точный экспорт + IR8</option></select>
-<label for="importLanguage">Язык</label><select id="importLanguage"><option value="c">C11</option><option value="rust">Rust</option><option value="python">Python 3</option><option value="go">Go</option><option value="javascript" id="importJsOption">JavaScript · JSDoc (только исходник)</option></select>
+<label for="importLanguage">Язык</label><select id="importLanguage"><option value="c">C11</option><option value="rust">Rust</option><option value="python">Python 3</option><option value="go">Go</option><option value="javascript" id="importJsOption">JavaScript · JSDoc (только исходник)</option><option value="java" id="importJavaOption">Java · scalar (только исходник)</option></select>
 <button id="importStart" class="primary" disabled>Выбрать файлы и импортировать</button>
 </div>
 <p id="importHint"></p><div id="importStatus" role="status" aria-live="polite"></div>

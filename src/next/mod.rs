@@ -58,6 +58,7 @@ pub mod genesis_typed_import_python;
 pub mod genesis_typed_import_go;
 pub mod genesis_typed_import_js;
 mod genesis_typed_specialize;
+mod genesis_typed_trait;
 mod genesis_typed_tuple;
 mod genesis_typed_record;
 mod genesis_typed_array;

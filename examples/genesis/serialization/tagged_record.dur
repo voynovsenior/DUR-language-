@@ -1,0 +1,83 @@
+module tagged_record;
+
+// DTR1 canonical tagged record: count, ascending unique nonzero field ids,
+// type 1=i64 (8 LE bytes),2=bool (one 0/1 byte),3=bytes,4=strict UTF-8 bytes.
+// Payload <=64 bytes, max eight fields, no unknown tags or extension bytes.
+pure Bytes one(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pure bool payload_valid(int tag,Bytes payload) {
+    int n=bytes_len(payload);
+    if(tag==1) { return n==8; }
+    if(tag==2) { if(n!=1) { return false; } return bytes_get(payload,0)<=1; }
+    if(tag==3) { return n<=64; }
+    if(tag==4) { return n<=64 && bytes_is_utf8(payload); }
+    return false;
+}
+pure Result<int,int> validate(Bytes wire) {
+    int length=bytes_len(wire);
+    if(length<5 || length>541) { return Result<int,int>::Err(140); }
+    if(!bytes_eq(bytes_slice(wire,0,4),bytes_from_hex("44545231"))) { return Result<int,int>::Err(140); }
+    int count=bytes_get(wire,4);
+    if(count>8) { return Result<int,int>::Err(140); }
+    mut int at=5;
+    mut int last=0;
+    for(int i in 0..count) {
+        if(at+3>length) { return Result<int,int>::Err(140); }
+        int id=bytes_get(wire,at);
+        int tag=bytes_get(wire,at+1);
+        int size=bytes_get(wire,at+2);
+        if(id<=last || size>64 || at+3+size>length) { return Result<int,int>::Err(140); }
+        if(!payload_valid(tag,bytes_slice(wire,at+3,at+3+size))) { return Result<int,int>::Err(140); }
+        last=id;
+        at=at+3+size;
+    }
+    if(at!=length) { return Result<int,int>::Err(140); }
+    return Result<int,int>::Ok(last);
+}
+pub pure Bytes empty() { return bytes_from_hex("4454523100"); }
+pub pure Result<int,int> length(Bytes wire) {
+    int last=validate(wire)?;
+    return Result<int,int>::Ok(bytes_get(wire,4));
+}
+// Caller chooses explicit type; ascending append guarantees a single encoding.
+pub pure Result<Bytes,int> append(Bytes wire,int id,int tag,Bytes payload) {
+    int last=validate(wire)?;
+    if(id<1 || id>255 || id<=last) { return Result<Bytes,int>::Err(141); }
+    if(!payload_valid(tag,payload)) { return Result<Bytes,int>::Err(142); }
+    int count=bytes_get(wire,4);
+    if(count==8) { return Result<Bytes,int>::Err(143); }
+    Bytes prefix=bytes_concat(bytes_concat(bytes_from_hex("44545231"),one(count+1)),bytes_slice(wire,5,bytes_len(wire)));
+    Bytes field=bytes_concat(bytes_concat(bytes_concat(one(id),one(tag)),one(bytes_len(payload))),payload);
+    return Result<Bytes,int>::Ok(bytes_concat(prefix,field));
+}
+pub pure Result<Bytes,int> append_i64(Bytes wire,int id,int value) { return append(wire,id,1,i64_to_le(value)); }
+pub pure Result<Bytes,int> append_bool(Bytes wire,int id,bool value) {
+    if(value) { return append(wire,id,2,one(1)); }
+    return append(wire,id,2,one(0));
+}
+pure Result<Bytes,int> get(Bytes wire,int id,int expected_tag) {
+    int last=validate(wire)?;
+    if(id<1 || id>255) { return Result<Bytes,int>::Err(141); }
+    int count=bytes_get(wire,4);
+    mut int at=5;
+    for(int i in 0..count) {
+        int stored=bytes_get(wire,at);
+        int tag=bytes_get(wire,at+1);
+        int size=bytes_get(wire,at+2);
+        if(stored==id) {
+            if(tag!=expected_tag) { return Result<Bytes,int>::Err(145); }
+            return Result<Bytes,int>::Ok(bytes_slice(wire,at+3,at+3+size));
+        }
+        at=at+3+size;
+    }
+    return Result<Bytes,int>::Err(144);
+}
+pub pure Result<int,int> get_i64(Bytes wire,int id) {
+    Bytes payload=get(wire,id,1)?;
+    return Result<int,int>::Ok(i64_from_le(payload));
+}
+pub pure Result<bool,int> get_bool(Bytes wire,int id) {
+    Bytes payload=get(wire,id,2)?;
+    return Result<bool,int>::Ok(bytes_get(payload,0)==1);
+}
+pub pure Result<Bytes,int> get_bytes(Bytes wire,int id) { return get(wire,id,3); }
+pub pure Result<Bytes,int> get_utf8(Bytes wire,int id) { return get(wire,id,4); }

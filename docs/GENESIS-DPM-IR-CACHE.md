@@ -1,0 +1,13 @@
+# Typed DPM verified content-addressed IR artifact cache
+
+`dur typed project cache-build DIR --lock-sha256 HEX --cache CACHE_DIR` (also `dur-genesis`) re-admits the exact V2/V3 typed project, checks its existing canonical lock and independent lowercase SHA-256 lock pin, and creates or verifies a canonical IR8 artifact named `durir8-<lock-sha256>.durir` in an explicitly supplied ordinary directory. Cache directory must exist; not created automatically. The key binds the canonical lock, which binds manifest/source bytes and IR. On cache miss, existing staged no-clobber publication creates the complete file without replacing anything. On hit, exact bounded regular-file bytes must equal freshly re-admitted canonical IR; corrupted, oversized, symlink/reparse or nonregular artifact is refused, never repaired/overwritten. Both hit and miss receipt report pin, artifact hash, filename, and exact operation; hit makes no writes. `cache-build` never writes project artifact, including if an unrelated project artifact exists.
+
+`dur typed project cache-restore DIR --lock-sha256 HEX --cache CACHE_DIR` requires a verified existing hit and explicitly publishes its exact bytes as `project.durir` in project root using ordinary build no-clobber semantics. Refuses an existing artifact even if identical, missing/invalid cache, stale lock/source or wrong pin. Does not mutate cache. Cache and source verification before writes; failed no-clobber publication cleans its private staged file. Existing root/read/symlink policy and concurrent-race caveat remain; no authentication from an untrusted pin, native machine code, execution, package registry, eviction, garbage collection, external service, or compilation speed claim. This is intentionally **verified artifact reuse**; frontend re-admission still occurs on hits for exact trust, not incremental compilation. Existing project `build` remains unchanged.
+
+Receipt `genesis-typed-ir-cache-v1` has status miss/hit/restored, exact lock and IR SHA-256, booleans cache_written/project_artifact_written/source_readmitted/cache_verified/executed, and explicit scope. `--out` unsupported. Invalid or unavailable input yields nonzero with no partial receipt.
+
+Independent black-box acceptance constructs canonical V2/V3 locks and baseline IR with the preceding native compiler, compares cached/restored bytes exactly, checks both CLI routes, snapshots hits/failures including stale project, wrong pin, preexisting project artifact, corrupt/oversize/symlink/directory cache, missing cache root and --out refusal, no residual staging files.
+
+```sh
+python3 tools/genesis/qa/dpm_cache_oracle.py --dur path/to/dur --genesis path/to/dur-genesis --reference path/to/prior/dur-genesis
+```

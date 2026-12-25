@@ -12,9 +12,9 @@ MAX_FUNCTIONS=8
 MAX_CALL_DEPTH=8
 MAX_EXPANDED=1024
 
-def parse(ir,function):
+def parse(ir,function,*,whole=False):
     require(type(ir) is bytes and 0<len(ir)<=sentinel.MAX_IR and ir.endswith(b"\n"),"IR size or terminator")
-    require(type(function) is str and sentinel.ir5_name_ok(function,True) and function!="main","selected call-tree entry")
+    require(function is None if whole else type(function) is str and sentinel.ir5_name_ok(function,True) and function!="main","selected call-tree entry")
     lines=ir[:-1].decode("ascii").split("\n")
     require(lines[0]=="DURIR 8 i64-bool-checked","noncanonical typed header")
     i=1; previous=""; functions={}
@@ -47,8 +47,9 @@ def parse(ir,function):
             else: raise sentinel.Unknown("unsupported call-tree instruction")
         require(i<len(lines),"unterminated function")
         i+=1; functions[name]=(types,result,ops)
-    require(function in functions and functions.get("main")==([],"i64",[("const",0),("ret",)]),"call tree requires selected function and trivial main")
-    names=list(functions); module=list(functions.values()); main=names.index("main"); selected=names.index(function)
+    require("main" in functions,"missing main")
+    if not whole:require(function in functions and functions.get("main")==([],"i64",[("const",0),("ret",)]),"call tree requires selected function and trivial main")
+    names=list(functions); module=list(functions.values()); main=names.index("main")
     def validate(ops,types,result,start,end,depth,bound=()):
         stack=[];bound=list(bound)
         def pop(t=None):
@@ -89,7 +90,16 @@ def parse(ir,function):
         for op,*a in ops:
             if op=="call":n+=cost(a[0],active+(idx,));require(n<=MAX_EXPANDED,"call expansion budget")
         return n
-    expanded=cost(selected,())
+    if whole:
+        entries={};total=0
+        for selected,name in enumerate(names):
+            seen.clear();expanded=cost(selected,());total+=expanded
+            require(total<=4096,"whole-module expansion budget")
+            ts,r,_=module[selected]
+            bindings=sum(op[0]=="bind" for idx in seen for op in module[idx][2])
+            entries[name]=(ts,r,{"module":module,"selected":selected,"expanded":expanded,"bindings":bindings})
+        return entries
+    selected=names.index(function);expanded=cost(selected,())
     bindings=sum(op[0]=="bind" for _,_,ops in module for op in ops)
     require((len(seen)>1 or bindings>0) and seen==set(range(len(module)))-{main},"unreachable helper or no calls/bindings")
     ts,r,_=module[selected]

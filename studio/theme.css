@@ -126,3 +126,12 @@
 .example-action{padding-top:0}.example-action button{width:100%;justify-content:flex-start}
 
 .example-group{margin:0 0 4px}.example-group>summary{padding-left:17px;font-size:11px;color:var(--soft)}.example-group>.example-action{margin:0;border-left:0;padding:2px 12px}.example-group>.example-action:last-child{padding-bottom:7px}
+#dpmMorphControls[hidden]{display:none}
+#dpmMorphControls{padding:8px 12px;border-top:1px solid var(--stroke);font:11px/1.35 var(--mono);flex-shrink:0}
+#dpmMorphControls summary{cursor:pointer;color:#d4dbea;font-weight:600}#dpmMorphControls p{margin:6px 0;color:var(--soft)}
+#dpmMorphControls label,#dpmMorphControls input,#dpmMorphControls select,#dpmMorphControls button{display:block;width:100%;margin-top:5px}
+#dpmMorphControls input,#dpmMorphControls select{padding:5px 7px;background:#15191f;color:var(--ink);border:1px solid var(--stroke);border-radius:4px;font:12px var(--mono)}
+#dpmMorphControls button{border:1px solid var(--stroke);background:var(--editor);border-radius:4px;padding:5px;white-space:normal}
+
+#dpmPanel:has(#dpmMorphControls[open]:not([hidden])){overflow-y:auto}
+#dpmPanel:has(#dpmMorphControls[open]:not([hidden])) #dpmResults{min-height:200px;flex-shrink:0}

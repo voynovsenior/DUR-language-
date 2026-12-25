@@ -667,10 +667,14 @@ fn typed_doc(state: &TypedSnapshot) -> String {
 /// The artifact is compared byte-for-byte, never executed or treated as a
 /// source of authority. Running uses the same admitted in-memory snapshot
 /// after all checks, not a second disk read.
-fn typed_pin_budget(expected: &str, budget: &str) -> R<u64> {
+fn typed_pin(expected: &str) -> R<()> {
     if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')) {
         return Err("DPM typed: expected SHA256 must be 64 lowercase hex characters".into());
     }
+    Ok(())
+}
+fn typed_pin_budget(expected: &str, budget: &str) -> R<u64> {
+    typed_pin(expected)?;
     if budget.is_empty() || budget.len() > 5 || !budget.bytes().all(|b| b.is_ascii_digit()) ||
         (budget.len() > 1 && budget.starts_with('0')) {
         return Err("DPM typed: budget must be canonical decimal in 1..=65536".into());
@@ -1164,6 +1168,52 @@ pub fn typed_format_project(dir: &str) -> R<ProjectFormatReport> {
     Ok(ProjectFormatReport { json, clean })
 }
 
+/// Content-addressed canonical IR artifact cache. Re-admit source and verify
+/// the exact pinned lock even on a hit: this is artifact reuse, not an
+/// incremental compiler or a shortcut around source validation.
+fn typed_cache_artifact(root: &Path, cache: &Path, expected: &str, restore: bool) -> R<String> {
+    typed_pin(expected)?;
+    let state = typed_locked(root)?;
+    let lock_sha = digest(state.lock.as_bytes());
+    if lock_sha != expected {
+        return Err("DPM typed cache: independently pinned lock SHA256 mismatch".into());
+    }
+    root_directory(cache)?;
+    // Fixed profile and validated lowercase SHA: no user-controlled path.
+    let filename = format!("durir8-{lock_sha}.durir");
+    let path = cache.join(&filename);
+    let mut cache_written = false;
+    match fs::symlink_metadata(&path) {
+        Ok(_) => {},
+        Err(error) if error.kind() == ErrorKind::NotFound && !restore => {
+            write_new(cache, &filename, state.ir.as_bytes())?;
+            cache_written = true;
+        },
+        Err(error) => return Err(fs_err("cache artifact", &path, error)),
+    }
+    let cached = read_regular(&path, state.ir.len())?;
+    if cached != state.ir.as_bytes() {
+        return Err("DPM typed cache: cached artifact differs from canonical locked IR (will not overwrite)".into());
+    }
+    if restore {
+        // Ordinary project build no-clobber semantics. Preflight an already
+        // existing target to avoid changing even directory metadata in the
+        // normal refusal case; the staged publisher still handles a race.
+        let destination = root.join(ARTIFACT);
+        match fs::symlink_metadata(&destination) {
+            Ok(_) => return Err("DPM typed cache: project artifact already exists (will not overwrite)".into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => {},
+            Err(error) => return Err(fs_err("restore target", &destination, error)),
+        }
+        write_new(root, ARTIFACT, &cached)?;
+    }
+    let status = if restore { "restored" } else if cache_written { "miss" } else { "hit" };
+    Ok(format!(r#"{{"profile":"genesis-typed-ir-cache-v1","project":"{}","version":"{}","manifest_format":{},"lock_sha256":"{lock_sha}","ir_sha256":"{}","cache_file":"{filename}","status":"{status}","cache_written":{cache_written},"project_artifact_written":{restore},"source_readmitted":true,"cache_verified":true,"executed":false,"scope":"canonical IR artifact reuse; not incremental compilation"}}"#,
+        state.name, state.version, state.manifest_format, digest(&cached))+"\n")
+}
+
+include!("genesis_project_morph.inc");
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {
@@ -1196,6 +1246,8 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["registry","restore",dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots,"--into",output]=>registry_restore(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),&normalized_root(output)?),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget]=>registry_access(&normalized_root(dir)?,sha,budget,None,*op=="run-verified"),
         ["registry",op @ ("verify"|"run-verified"),dir,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>registry_access(&normalized_root(dir)?,sha,budget,Some(parsed_slot_budget(slots)?),*op=="run-verified"),
+        ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
+        ["project","convert",dir,"--to",target @ ("c"|"rust"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
@@ -1205,7 +1257,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

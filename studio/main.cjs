@@ -394,6 +394,21 @@ handle('verifyProjectPinned',async (...args)=>{
   finally{testBusy=false;}
 });
 const registry=require('./registry_core.cjs');
+const {convertProject}=require('./project_morph_core.cjs');
+let smokeMorphParents=null;
+handle('exportMorphProject',async(...args)=>{
+  if(args.length!==4||args[0]!=='typed'||!['c','rust'].includes(args[1])||!validProjectPin(args[2],'1')||!registry.validRestoreName(args[3]))throw Error('Недопустимый экспорт проекта.');
+  const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Экспорт не подтверждён.'});
+  const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
+  invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
+  const current=async()=>!dirty&&version===dirtyVersion&&epoch===inventoryEpoch&&await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  try{if(!await current())return fail();
+    const picked=smokeMorphParents!==null?(smokeMorphParents.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title:'Новая папка для экспорта '+args[3],properties:['openDirectory']});
+    if(picked.canceled)return fail('cancelled');if(picked.filePaths?.length!==1||!await current())return fail();
+    const parent=await registry.identity(await fs.realpath(picked.filePaths[0]),'root');
+    return await convertProject(genesisBin,selected.root,parent,args[3],args[1],args[2],current);
+  }catch{return fail();}finally{testBusy=false;}
+});
 let registryRoot=null,registryPackage=null,registryParent=null,registryEpoch=0,smokeRegistrySelections=null;
 handle('invalidateRegistry',(...args)=>{
   if(args.length)throw Error('Недопустимый запрос.');
@@ -1611,6 +1626,35 @@ async function smokeCreateProjectLock(){
     for(const [file,text] of originals)if(await fs.readFile(file,'utf8')!==text)throw Error('Lock creation changed source');
   }finally{smokeSelections=null;smokeLockConfirmations=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokeProjectMorph(){
+  const temp=await pickerFixtureDir('dur-morph-project-smoke-'),src=path.join(temp,'project'),out=path.join(temp,'exports');
+  try{await fs.mkdir(src);await fs.mkdir(out);
+    await fs.writeFile(path.join(src,'dur.project'),'DURPROJECT 3\nname project-morph\nversion 1.0.0\nprofile typed\nentry main.dur\nmodule util.dur\n');
+    await fs.writeFile(path.join(src,'main.dur'),'int main(){return square(6)+6;}\n');await fs.writeFile(path.join(src,'util.dur'),'int square(int x){return x*x;}\n');
+    const {execFileSync}=require('node:child_process');for(const mode of ['lock','build'])execFileSync(genesisBin,['typed','project',mode,src],{timeout:10000,windowsHide:true});
+    const pin=createHash('sha256').update(await fs.readFile(path.join(src,'dur.lock'))).digest('hex');
+    const originals=await Promise.all((await fs.readdir(src)).map(async file=>[file,await fs.readFile(path.join(src,file))]));
+    smokeSelections=[{canceled:false,filePaths:[src]}];smokeMorphParents=[{canceled:false,filePaths:[out]},{canceled:false,filePaths:[out]},{canceled:false,filePaths:[out]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
+      const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),button=by('dpmMorphExport'),controls=by('dpmMorphControls'),pin=by('dpmPin'),target=by('dpmMorphTarget'),name=by('dpmMorphName'),status=by('dpmStatus'),results=by('dpmResults');
+      const change=(e,v,event='input')=>{e.value=v;e.dispatchEvent(new Event(event,{bubbles:true}));};
+      const wait=async(f,l)=>{for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+status.textContent);};
+      toggle.click();change(profile,'legacy','change');if(!controls.hidden||!button.disabled)throw Error('Legacy project Morph available');
+      change(profile,'typed','change');pick.click();await wait(()=>!pick.disabled&&by('dpmSelected').textContent==='project','Morph pick');controls.open=true;
+      if(!button.disabled||results.textContent)throw Error('Morph ran on picker');
+      change(pin,'0'.repeat(64));change(name,'bad');button.click();await wait(()=>!button.disabled&&status.className==='error','Morph bad pin');
+      change(pin,${JSON.stringify(pin)});change(name,'native-c');button.click();await wait(()=>!button.disabled&&status.className==='ok','Morph C');
+      if(!results.textContent.includes('dur_project.h')||!results.textContent.includes('util.dur')||!results.textContent.includes('Без запуска'))throw Error('Morph C provenance');
+      change(target,'rust','change');change(name,'native-rust');button.click();await wait(()=>!button.disabled&&status.className==='ok','Morph Rust');
+      if(!results.textContent.includes('Cargo.toml')||!results.textContent.includes('source.durir'))throw Error('Morph Rust provenance');
+      toggle.click();
+    })()`);
+    if(smokeSelections.length||smokeMorphParents.length||(await fs.readdir(out)).sort().join(',')!=='native-c,native-rust')throw Error('Project Morph created unexpected folder');
+    for(const [file,bytes] of originals)if(!(await fs.readFile(path.join(src,file))).equals(bytes))throw Error('Project Morph modified input');
+    console.log('Project Morph: pinned C11/Rust multi-source exports, source and output digests, wrong pin denied, no execution');
+  }finally{smokeSelections=null;smokeMorphParents=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeProjectFormat(){
   const temp=await pickerFixtureDir('dur-format-smoke-'),original=[];
   const clean=path.join(temp,'fmt-clean'),needed=path.join(temp,'fmt-needed');
@@ -2108,9 +2152,9 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-ts-import-dpm-format' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-project-morph' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

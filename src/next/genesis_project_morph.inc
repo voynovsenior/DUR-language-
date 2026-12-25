@@ -1,0 +1,252 @@
+// A real editable project with exact existing scalar emission, explicit
+// declaration-unit mapping, deterministic metadata and no execution.
+fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) -> R<String> {
+    if !matches!(target, "c" | "rust") {
+        return Err("Typed Morph project: only c and rust supported".into());
+    }
+    typed_pin_budget(pin, "65536")?;
+    root_directory(root)?;
+    let manifest = read_regular(&root.join(MANIFEST), MAX_MANIFEST)?;
+    let mut declared = std::collections::BTreeMap::new();
+    let mut source_files = Vec::new();
+    let mut source_ranges = Vec::new();
+    let mut virtual_offset = 0usize;
+    let state = typed_snapshot_from(&manifest, &mut |file, limit| {
+        let bytes = read_regular(&root.join(file), limit)?;
+        let unit = std::str::from_utf8(&bytes)
+            .map_err(|_| "Typed Morph project: invalid UTF-8 declaration unit")?;
+        let ast = super::parse::parse_unlinked(unit)
+            .map_err(|why| format!("Typed Morph project: {file}: {why}"))?;
+        let index = source_files.len();
+        if index != 0 {
+            virtual_offset = virtual_offset
+                .checked_add(1)
+                .ok_or("Typed Morph project: source offset overflow")?;
+        }
+        let start = virtual_offset;
+        virtual_offset = virtual_offset
+            .checked_add(bytes.len())
+            .ok_or("Typed Morph project: source offset overflow")?;
+        source_ranges.push((start, virtual_offset));
+        for f in ast.functions {
+            if declared.insert(f.name, index).is_some() {
+                return Err("Typed Morph project: ambiguous declaration origin".into());
+            }
+        }
+        source_files.push(file.to_owned());
+        Ok(bytes)
+    })?;
+    if source_files
+        .iter()
+        .map(String::as_str)
+        .ne(state.sources.iter().map(|(name, _)| name.as_str()))
+    {
+        return Err("Typed Morph project: source inventory mismatch".into());
+    }
+    let lock = read_regular(&root.join(LOCK), state.lock.len())?;
+    if lock != state.lock.as_bytes() || digest(&lock) != pin {
+        return Err(
+            "Typed Morph project: locked source or independently pinned SHA256 mismatch".into(),
+        );
+    }
+    let ir = read_regular(&root.join(ARTIFACT), state.ir.len())?;
+    if ir != state.ir.as_bytes() {
+        return Err("Typed Morph project: built artifact differs from canonical locked IR".into());
+    }
+    let parts = super::genesis_typed_morph::project_parts(&state.module, target)?;
+    struct Unit {
+        source: Option<String>,
+        stem: String,
+        names: Vec<String>,
+        text: String,
+    }
+    let mut units = Vec::new();
+    for (i, file) in source_files.iter().enumerate() {
+        let stem = file
+            .strip_suffix(".dur")
+            .ok_or("Typed Morph project: invalid source basename")?
+            .replace('-', "_");
+        units.push(Unit {
+            source: Some(file.clone()),
+            stem: format!("unit_{i:02}_{stem}"),
+            names: vec![],
+            text: String::new(),
+        });
+    }
+    let generated = units.len();
+    units.push(Unit {
+        source: None,
+        stem: "unit_generated".into(),
+        names: vec![],
+        text: String::new(),
+    });
+    for (name, body) in parts.functions {
+        let ix = declared.get(&name).copied().unwrap_or(generated);
+        let unit = &mut units[ix];
+        unit.names.push(name);
+        if target == "rust" {
+            let rest = body
+                .strip_prefix("\nfn ")
+                .ok_or("Typed Morph project: unexpected Rust function boundary")?;
+            unit.text.push_str("\npub(crate) fn ");
+            unit.text.push_str(rest);
+        } else {
+            unit.text.push_str(&body);
+        }
+    }
+    if units.last().is_some_and(|u| u.names.is_empty()) {
+        units.pop();
+    }
+    let extension = if target == "c" { "c" } else { "rs" };
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut unit_rows = Vec::new();
+    let mut code_names = Vec::new();
+    let mut root_code = String::new();
+    if target == "c" {
+        files.push((
+            "dur_project.h".into(),
+            format!(
+                "#ifndef DUR_MORPH_PROJECT_H\n#define DUR_MORPH_PROJECT_H\n{}\n#endif\n",
+                parts.prelude
+            )
+            .into_bytes(),
+        ));
+        root_code.push_str("#include \"dur_project.h\"\n");
+    } else {
+        root_code.push_str("#![allow(unused_imports)]\n");
+        root_code.push_str(&parts.prelude);
+    }
+    for unit in &units {
+        let filename = format!("{}.{}", unit.stem, extension);
+        let source_json = unit
+            .source
+            .as_ref()
+            .map_or_else(|| "null".into(), |name| format!("\"{name}\""));
+        // Function names originate in the checked ASCII identifier grammar.
+        let names = unit
+            .names
+            .iter()
+            .map(|n| format!("\"{n}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        unit_rows.push(format!(
+            r#"{{"source":{source_json},"output":"{filename}","functions":[{names}]}}"#
+        ));
+        let label = unit
+            .source
+            .as_deref()
+            .unwrap_or("generated lowering helpers");
+        let text = if target == "c" {
+            format!(
+                "/* DUR Morph declaration unit: {label}. */\n#include \"dur_project.h\"\n{}",
+                unit.text
+            )
+        } else {
+            root_code.push_str(&format!("\nmod {};\nuse {}::*;\n", unit.stem, unit.stem));
+            format!(
+                "// DUR Morph declaration unit: {label}.\nuse crate::*;\n{}",
+                unit.text
+            )
+        };
+        code_names.push(filename.clone());
+        files.push((filename, text.into_bytes()));
+    }
+    root_code.push_str(&parts.entry);
+    let build = if target == "c" {
+        files.push(("dur_entry.c".into(), root_code.into_bytes()));
+        files.push(("Makefile".into(),format!("CC ?= cc\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra\nSOURCES := dur_entry.c {}\n.PHONY: all\nall: dur-program\ndur-program: $(SOURCES) dur_project.h\n\t$(CC) $(CFLAGS) $(SOURCES) -o $@\n",code_names.join(" ")).into_bytes()));
+        format!(
+            "cc -std=c11 -O2 -Wall -Wextra dur_entry.c {} -o dur-program",
+            code_names.join(" ")
+        )
+    } else {
+        files.push(("main.rs".into(), root_code.into_bytes()));
+        files.push(("Cargo.toml".into(),format!("[package]\nname = \"dur-morph-project\"\nversion = \"{}\"\nedition = \"2021\"\n\n[[bin]]\nname = \"dur-program\"\npath = \"main.rs\"\n",state.version).into_bytes()));
+        "rustc --edition=2021 -O main.rs -o dur-program".into()
+    };
+    let readme=format!("# {} {} — DUR Morph {target}\n\nEditable target project from pinned typed DURPROJECT {}.\n\nBuild from this directory (no dependencies):\n\n```sh\n{build}\n./dur-program\n```\n\nThe original declaration-unit names and concrete function mapping are in morph.json. Generated lowering helpers are separate. The source.durir, source.dur.lock and source.dur.project files are immutable provenance sidecars; original comments/source text are not included. Changes to exported code invalidate these original output hashes. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format);
+    files.push(("README.md".into(), readme.into_bytes()));
+    files.push(("source.durir".into(), ir));
+    files.push(("source.dur.lock".into(), lock));
+    files.push(("source.dur.project".into(), manifest));
+    let mut total = 0usize;
+    for (name, bytes) in &files {
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            || name == "."
+            || name == ".."
+        {
+            return Err("Typed Morph project: invalid output basename".into());
+        }
+        total = total
+            .checked_add(bytes.len())
+            .ok_or("Typed Morph project: output size overflow")?;
+    }
+    if total > 32 * 1024 * 1024 {
+        return Err("Typed Morph project: output exceeds 32 MiB".into());
+    }
+    let sources = state
+        .sources
+        .iter()
+        .zip(source_ranges.iter())
+        .map(|((name,hash),(start,end))|format!(r#"{{"file":"{name}","sha256":"{hash}","virtual_start":{start},"virtual_end":{end}}}"#))
+        .collect::<Vec<_>>();
+    let function_spans = state
+        .module
+        .functions
+        .iter()
+        .map(|f| {
+            format!(
+                r#"{{"function":"{}","terminal_span":[{},{}]}}"#,
+                f.name, f.span.0, f.span.1
+            )
+        })
+        .collect::<Vec<_>>();
+    let outputs = files
+        .iter()
+        .map(|(name, bytes)| {
+            format!(
+                r#"{{"file":"{name}","sha256":"{}","bytes":{}}}"#,
+                digest(bytes),
+                bytes.len()
+            )
+        })
+        .collect::<Vec<_>>();
+    let report = format!(
+        r#"{{"profile":"genesis-typed-project-morph-v1","project":"{}","version":"{}","target":"{target}","manifest_format":{},"manifest_sha256":"{}","lock_sha256":"{pin}","ir_sha256":"{}","locked":true,"built_ir_verified":true,"executed":false,"proof":false,"original_source_included":false,"scope":"flat typed scalar declaration units; generated helpers separate; no dependencies","source_span_scope":"IR8 terminal spans in virtual source; generated helper attribution separate","sources":[{}],"units":[{}],"ir_functions":[{}],"outputs":[{}]}}"#,
+        state.name,
+        state.version,
+        state.manifest_format,
+        state.manifest_sha256,
+        digest(state.ir.as_bytes()),
+        sources.join(","),
+        unit_rows.join(","),
+        function_spans.join(","),
+        outputs.join(",")
+    ) + "\n";
+    files.push(("morph.json".into(), report.as_bytes().to_vec()));
+    // Never replace an existing target. Roll back only entries created here.
+    fs::create_dir(output).map_err(|e| fs_err("create new Morph project", output, e))?;
+    let mut created = Vec::new();
+    for (name, bytes) in &files {
+        if let Err(reason) = write_new(output, name, bytes) {
+            let mut failed = 0;
+            for previous in created.iter().rev() {
+                if fs::remove_file(output.join(previous)).is_err() {
+                    failed += 1;
+                }
+            }
+            if fs::remove_dir(output).is_err() {
+                failed += 1;
+            }
+            return Err(if failed == 0 {
+                reason
+            } else {
+                format!("{reason}; Typed Morph project rollback incomplete ({failed} entries)")
+            });
+        }
+        created.push(name);
+    }
+    Ok(report)
+}

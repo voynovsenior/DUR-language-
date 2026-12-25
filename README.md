@@ -202,3 +202,5 @@ Genesis Phase62 preview: restricted Java source-only import, actual explicit pur
 Genesis Phase63 preview: all **13 requested editable checked scalar target exports** now implemented and exercised including genuine Swift 6.2.3. Also two direct pure static methods, canonical tagged JSON bridge and conditional first-trap eager-local proofs. [Evidence](docs/GENESIS-PHASE63-EVIDENCE.md). This is not arbitrary project conversion or a complete import matrix.
 
 Genesis Phase64 preview: actual bounded independent pure VM jobs on up to eight scoped host threads, restricted TypeScript source-only import, actual non-writing DPM fmt-check, and conditional relational preconditions. [Evidence](docs/GENESIS-PHASE64-EVIDENCE.md). No general async or language-wide race freedom claim.
+
+Phase65 checkpoint: [locked multi-source C/Rust project Morph, task DAG, cache and module contracts](docs/GENESIS-PHASE65-EVIDENCE.md). [Full brief status in Russian](docs/GENESIS-REQUIREMENTS-STATUS-RU.md).

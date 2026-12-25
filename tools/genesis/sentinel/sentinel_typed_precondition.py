@@ -163,7 +163,7 @@ def query(before,after,fn,raw_spec,mode,timeout):
     smt=("\n".join(lines)+"\n").encode("ascii");require(len(smt)<=pin.MAX_SMT,"SMT size bound")
     return smt,types,result,left,right,cs,post,witness,canonical
 
-def worker(payload):
+def worker(payload,query_fn=query):
     require(platform.system()=="Linux" and platform.machine()=="x86_64","unsupported solver host")
     require(type(payload) is bytes and len(payload)<=pin.MAX_WORKER_INPUT,"worker input bound")
     req=strict_json(payload)
@@ -171,7 +171,7 @@ def worker(payload):
     before=base64.b64decode(req["before"],validate=True)
     after=None if req["after"] is None else base64.b64decode(req["after"],validate=True)
     raw_spec=base64.b64decode(req["spec"],validate=True)
-    smt,types,*_=query(before,after,req["function"],raw_spec,req["mode"],req["timeout"])
+    smt,types,*_=query_fn(before,after,req["function"],raw_spec,req["mode"],req["timeout"])
     blob=sentinel.read_bounded(Path(req["library"]),pin.MAX_LIBRARY,"solver")
     require(pin.digest(blob)==pin.Z3_SHA256,"solver binary hash mismatch")
     with tempfile.TemporaryDirectory() as tmp:
@@ -189,7 +189,7 @@ def worker(payload):
             statuses=lib.Z3_eval_smtlib2_string(ctx,smt).decode("ascii").split()
             require(len(statuses)==2 and all(x in ("sat","unsat","unknown") for x in statuses),"unexpected solver result")
             pre,status=statuses;args=[]
-            if pre=="sat" and status=="sat":
+            if pre=="sat" and status=="sat" and types:
                 values=lib.Z3_eval_smtlib2_string(ctx,("(get-value ("+" ".join(f"a{i}" for i in range(len(types)))+"))").encode()).decode("ascii").strip()
                 require(values.startswith("(") and values.endswith(")"),"unexpected solver model")
                 inner=values[1:-1];pattern=r"\(a([0-9]+) (#x[0-9a-f]{16}|#b[01]{64}|true|false)\)"

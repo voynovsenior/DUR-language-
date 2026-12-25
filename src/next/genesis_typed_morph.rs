@@ -800,6 +800,31 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if matches!(target, "wat" | "webassembly") {
         return super::genesis_typed_wat::emit(module);
     }
+    Ok(render(module,target)?.text)
+}
+struct Rendered {
+    text: String,
+    prelude_end: usize,
+    entry_start: usize,
+    functions: Vec<(String, std::ops::Range<usize>)>,
+}
+/// Exact segments from the same validated scalar emitter, not a parser for
+/// foreign source. Project layout adds its own header/module glue only.
+pub(super) struct ProjectParts {
+    pub prelude: String,
+    pub functions: Vec<(String,String)>,
+    pub entry: String,
+}
+pub(super) fn project_parts(module:&Module,target:&str)->Result<ProjectParts,String>{
+    if !matches!(target,"c"|"rust"){return Err("Typed Morph project: only C11 and Rust supported".into());}
+    let rendered=render(module,target)?;
+    Ok(ProjectParts{
+        prelude:rendered.text[..rendered.prelude_end].to_owned(),
+        entry:rendered.text[rendered.entry_start..].to_owned(),
+        functions:rendered.functions.into_iter().map(|(name,range)|(name,rendered.text[range].to_owned())).collect(),
+    })
+}
+fn render(module:&Module,target:&str)->Result<Rendered,String>{
     module.validate()?;
     let t = match target {
         "c" => Target::C,
@@ -838,7 +863,10 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
             writeln!(out, "{};", t.signature(f)).unwrap();
         }
     }
+    let prelude_end=out.len();
+    let mut function_ranges=Vec::new();
     for f in &module.functions {
+        let function_start=out.len();
         let signature = t.signature(f);
         writeln!(
             out,
@@ -1141,7 +1169,9 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
                 "}\n"
             });
         }
+        function_ranges.push((f.name.clone(),function_start..out.len()));
     }
+    let entry_start=out.len();
     if t == Target::Cpp {
         out.push_str("} // namespace detail\n");
         for f in &module.functions {
@@ -1175,7 +1205,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
         Target::Csharp=>CSHARP_ENTRY,
         Target::Swift=>SWIFT_ENTRY,
     });
-    Ok(out)
+    Ok(Rendered{text:out,prelude_end,entry_start,functions:function_ranges})
 }
 fn boundary(t: Target, out: &mut String, depth: usize, is_else: bool) {
     let pad = "    ".repeat(1 + depth);

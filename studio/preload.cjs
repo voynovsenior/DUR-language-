@@ -82,6 +82,7 @@ api.openSentinelReport=(...args)=>{
   if(args.length)throw Error('Недопустимый запрос отчёта.');
   return ipcRenderer.invoke('dur:openSentinelReport');
 };
+api.exportMorphProject=(...args)=>{if(args.length!==4||args[0]!=='typed'||!['c','rust'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[3])))throw Error('Недопустимый экспорт проекта.');return ipcRenderer.invoke('dur:exportMorphProject',...args);};
 api.formatProject=(...args)=>{if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль формата.');return ipcRenderer.invoke('dur:formatProject','typed');};
 api.docProject=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль документации.');

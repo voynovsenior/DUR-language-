@@ -34,7 +34,7 @@ def parse(s):
  if k=='i':return int(v)
  if k=='b':assert v in ('true','false');return v=='true'
  assert k=='t';return v
-def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,archive=None,preverified_archive_sha256=None,reference_supports_swift=False,new_export=None,allow_parallel_jobs_delta=False,allow_ts_import_delta=False):
+def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,archive=None,preverified_archive_sha256=None,reference_supports_swift=False,new_export=None,allow_parallel_jobs_delta=False,allow_ts_import_delta=False,allow_task_flow_delta=False,allow_project_morph_delta=False):
  counts=collections.Counter();rng=random.Random(53441)
  version=subprocess.check_output([swift,'--version']).decode().strip();assert 'Swift version 6.2.3' in version,version
  pins={swift:'9f3f9b90c97f25a4038d4988ba886a794ee735f556cad10b94cbf8d39d4b6ba5',swift.parent/'swift-frontend':'5028a44502bcc4d9e0085797fc502322c446bf4108936266a5503fe25e0fbfbc',swift.parent.parent/'lib/swift/linux/libswiftCore.so':'a01acc1b67ce1474487279ca72da8e814929d6f19dc6446020e5a558deb46329',swift.parent/'clang':'93c1194cde7368acc5486a9627f46d12f0f410063f21d3964f3dc459c3277f48'}
@@ -54,10 +54,10 @@ def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,arc
   def typed(b,*args,reject=False):return checked_invoke([b,'typed',*args],wd,reject=reject)
   previous=typed(ref,'capabilities')
   if reference_supports_swift:
-   expected,old_targets=exact_capability_append(previous,new_export,allow_two_trait_methods_delta=allow_two_trait_methods_delta,allow_parallel_jobs_delta=allow_parallel_jobs_delta,allow_ts_import_delta=allow_ts_import_delta);assert 'swift' in old_targets
+   expected,old_targets=exact_capability_append(previous,new_export,allow_two_trait_methods_delta=allow_two_trait_methods_delta,allow_parallel_jobs_delta=allow_parallel_jobs_delta,allow_ts_import_delta=allow_ts_import_delta,allow_task_flow_delta=allow_task_flow_delta,allow_project_morph_delta=allow_project_morph_delta);assert 'swift' in old_targets
   else:
    assert new_export is None
-   expected,old_targets=exact_capability_append(previous,'swift',allow_two_trait_methods_delta=allow_two_trait_methods_delta,allow_parallel_jobs_delta=allow_parallel_jobs_delta,allow_ts_import_delta=allow_ts_import_delta)
+   expected,old_targets=exact_capability_append(previous,'swift',allow_two_trait_methods_delta=allow_two_trait_methods_delta,allow_parallel_jobs_delta=allow_parallel_jobs_delta,allow_ts_import_delta=allow_ts_import_delta,allow_task_flow_delta=allow_task_flow_delta,allow_project_morph_delta=allow_project_morph_delta)
   assert typed(exe,'capabilities')==typed(other,'capabilities')==expected
   assert checked_invoke([ref,'capabilities'],wd)==checked_invoke([exe,'capabilities'],wd)
   for p in sorted(examples.glob('typed*.dur')):
@@ -81,8 +81,8 @@ def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,arc
    for opt in ('-Onone','-O'):
     native=root/('Driver'+opt);checked_invoke([*common,'-D','DUR_LIBRARY','-parse-as-library',opt,code,d,'-o',native],root);check('swift'+opt,[parse(v)for v in checked_invoke([native],root).decode().splitlines()])
    for b,f in ((exe,src),(exe,wire),(exe,recovered),(ref,src)):check('vm',[a.value(a.vm(b,f,a.Case(n,p,w)))for (n,p),w in zip(rows,wants)])
-   for i,e in enumerate(['try dur_fn_blend(true,1)','try dur_fn_blend(1)','try dur_fn_blend(1,2,3)','let v:Bool = try dur_fn_blend(1,2)']):
-    bad=root/'Bad.swift';bad.write_text('@main struct Bad {static func main() throws { '+e+'; }}');dest=root/f'no{i}';r=subprocess.run([*common,'-D','DUR_LIBRARY','-parse-as-library',code,bad,'-o',dest],capture_output=True,timeout=120);assert r.returncode!=0 and not dest.exists() and b'error:' in r.stderr;counts['compile_fail']+=1
+   for i,e in enumerate(['let _ = try dur_fn_blend(true,1)','let _ = try dur_fn_blend(1)','let _ = try dur_fn_blend(1,2,3)','let v:Bool = try dur_fn_blend(1,2); _ = v']):
+    bad=root/'Bad.swift';bad.write_text('@main struct Bad {static func main() throws { '+e+'; }}');dest=root/f'no{i}';r=subprocess.run([*common,'-D','DUR_LIBRARY','-parse-as-library',code,bad,'-o',dest],capture_output=True,timeout=120);assert r.returncode!=0 and not dest.exists() and b'error:' in r.stderr and any(x in r.stderr for x in (b'cannot convert value',b'missing argument',b'extra argument',b'no exact matches',b'cannot be used as a boolean')),(e,r.stderr);counts['compile_fail']+=1
    before=snap(root)
    for mode in ('import-source','import'):
     dest=root/'bad.dur';args=[mode,code,'--from','swift',*(['--ir',wire]if mode=='import'else []),'--out',dest];typed(exe,*args,reject=True);assert before==snap(root);counts['no_write_import_refusal']+=1
@@ -95,4 +95,4 @@ def qualify(exe,other,ref,swift,examples,allow_two_trait_methods_delta=False,arc
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','swiftc','examples-dir','report'):p.add_argument('--'+n,type=Path,required=True)
- g=p.add_mutually_exclusive_group(required=True);g.add_argument('--archive',type=Path);g.add_argument('--preverified-archive-sha256');p.add_argument('--allow-two-trait-methods-delta',action='store_true');p.add_argument('--reference-supports-swift',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-parallel-jobs-delta',action='store_true');p.add_argument('--allow-ts-import-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.swiftc.absolute(),u.examples_dir.resolve(),u.allow_two_trait_methods_delta,u.archive,u.preverified_archive_sha256,u.reference_supports_swift,u.new_export,u.allow_parallel_jobs_delta,u.allow_ts_import_delta),indent=2)+'\n')
+ g=p.add_mutually_exclusive_group(required=True);g.add_argument('--archive',type=Path);g.add_argument('--preverified-archive-sha256');p.add_argument('--allow-two-trait-methods-delta',action='store_true');p.add_argument('--reference-supports-swift',action='store_true');p.add_argument('--new-export');p.add_argument('--allow-parallel-jobs-delta',action='store_true');p.add_argument('--allow-ts-import-delta',action='store_true');p.add_argument('--allow-task-flow-delta',action='store_true');p.add_argument('--allow-project-morph-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.swiftc.absolute(),u.examples_dir.resolve(),u.allow_two_trait_methods_delta,u.archive,u.preverified_archive_sha256,u.reference_supports_swift,u.new_export,u.allow_parallel_jobs_delta,u.allow_ts_import_delta,u.allow_task_flow_delta,u.allow_project_morph_delta),indent=2)+'\n')

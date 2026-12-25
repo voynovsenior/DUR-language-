@@ -48,6 +48,7 @@ pub mod genesis_chain;
 pub mod genesis_project;
 pub mod genesis_typed;
 mod genesis_typed_match;
+mod genesis_typed_comptime;
 pub mod genesis_typed_vm;
 pub mod genesis_typed_parallel;
 pub mod genesis_typed_flow;

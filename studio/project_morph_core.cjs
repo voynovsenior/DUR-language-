@@ -14,20 +14,20 @@ function validateReport(raw,expected,target,pin){
   const r=JSON.parse(raw);if(Buffer.byteLength(raw)>reportLimit||JSON.stringify(r)+'\n'!==raw||Object.keys(r).join(',')!=='profile,project,version,target,manifest_format,manifest_sha256,lock_sha256,ir_sha256,locked,built_ir_verified,executed,proof,original_source_included,scope,source_span_scope,sources,units,ir_functions,outputs'||r.profile!=='genesis-typed-project-morph-v1'||r.target!==target||r.lock_sha256!==pin||r.locked!==true||r.built_ir_verified!==true||r.executed!==false||r.proof!==false||r.original_source_included!==false||r.scope!=='flat typed scalar declaration units; generated helpers separate; no dependencies'||r.source_span_scope!=='IR8 terminal spans in virtual source; generated helper attribution separate')throw Error('report');
   for(const key of ['project','version','manifest_format','manifest_sha256','ir_sha256','lock_sha256'])if(r[key]!==expected[key])throw Error('inventory');
   if(!Array.isArray(r.sources)||r.sources.length!==expected.sources.length||r.sources.some((e,i)=>e.file!==expected.sources[i].file||e.sha256!==expected.sources[i].sha256||!Number.isSafeInteger(e.virtual_start)||!Number.isSafeInteger(e.virtual_end)||e.virtual_end<e.virtual_start||e.virtual_start!==(i===0?0:r.sources[i-1].virtual_end+1)))throw Error('sources');
-  if(!Array.isArray(r.units)||r.units.length<r.sources.length||r.units.length>r.sources.length+1||!Array.isArray(r.ir_functions)||r.ir_functions.length<1||r.ir_functions.length>128||!Array.isArray(r.outputs)||r.outputs.length!==r.units.length+(target==='c'?7:6))throw Error('units');
+  if(!Array.isArray(r.units)||r.units.length<r.sources.length||r.units.length>r.sources.length+1||!Array.isArray(r.ir_functions)||r.ir_functions.length<1||r.ir_functions.length>128||!Array.isArray(r.outputs)||r.outputs.length!==r.units.length+(target==='rust'?6:7))throw Error('units');
   const files=new Set(),mapped=[];let total=0;
   for(const e of r.outputs){if(!e||!/^[-a-zA-Z0-9_.]{1,128}$/.test(e.file)||['.','..','morph.json'].includes(e.file)||files.has(e.file)||!sha(e.sha256)||!Number.isSafeInteger(e.bytes)||e.bytes<0||(total+=e.bytes)>limit)throw Error('output');files.add(e.file);}
-  const ext=target==='c'?'c':'rs';
-  for(let i=0;i<r.units.length;i++){const u=r.units[i],source=r.sources[i]?.file??null,filename=source===null?'unit_generated.'+ext:'unit_'+String(i).padStart(2,'0')+'_'+source.slice(0,-4).replace(/-/g,'_')+'.'+ext;
+  const ext=target==='c'?'c':target==='rust'?'rs':'go';
+  for(let i=0;i<r.units.length;i++){const u=r.units[i],source=r.sources[i]?.file??null,stem=source===null?'unit_generated':'unit_'+String(i).padStart(2,'0')+'_'+source.slice(0,-4).replace(/-/g,'_'),filename=stem+(target==='go'?'_durunit':'')+'.'+ext;
     if(u.source!==source||u.output!==filename||!files.delete(filename)||!Array.isArray(u.functions)||u.functions.some(f=>typeof f!=='string'||!/^[_A-Za-z][_A-Za-z0-9]{0,255}$/.test(f)))throw Error('mapping');mapped.push(...u.functions);}
   if(new Set(mapped).size!==mapped.length||mapped.length!==r.ir_functions.length||r.ir_functions.some(f=>!mapped.includes(f.function)||!Array.isArray(f.terminal_span)||f.terminal_span.length!==2||f.terminal_span.some(x=>!Number.isSafeInteger(x)||x<0)))throw Error('functions');
-  const required=['README.md','source.durir','source.dur.lock','source.dur.project',...(target==='c'?['dur_project.h','dur_entry.c','Makefile']:['main.rs','Cargo.toml'])];
+  const required=['README.md','source.durir','source.dur.lock','source.dur.project',...(target==='c'?['dur_project.h','dur_entry.c','Makefile']:target==='rust'?['main.rs','Cargo.toml']:['dur_runtime.go','dur_entry.go','go.mod'])];
   if(files.size!==required.length||required.some(f=>!files.has(f)))throw Error('files');
   for(const [file,hash] of [['source.durir',r.ir_sha256],['source.dur.lock',pin],['source.dur.project',r.manifest_sha256]])if(r.outputs.find(e=>e.file===file)?.sha256!==hash)throw Error('provenance');return r;
 }
 async function convertProject(binary,root,parent,name,target,pin,current){
   const fail=()=>({ok:false,status:'error',report:null,stderr:'Экспорт не подтверждён. Проверь lock, собранный IR и новую папку (могла быть создана).',profile:'typed'});
-  if(!sha(pin)||!['c','rust'].includes(target)||!validRestoreName(name))return fail();
+  if(!sha(pin)||!['c','rust','go'].includes(target)||!validRestoreName(name))return fail();
   try{const source=await identity(root,'root'),exe=path.resolve(binary);if(!(await fs.lstat(exe)).isFile()||await fs.realpath(exe)!==exe||!await current())return fail();
     const dest=await restoreTarget(source,parent,name);const before=await runProjectInventory(exe,root);if(!before.ok||before.report.lock_sha256!==pin||digest(await readFile(path.join(root,'project.durir'),limit))!==before.report.ir_sha256||!await current())return fail();
     const c=await new Promise(resolve=>execFile(exe,['typed','project','convert',root,'--to',target,'--lock-sha256',pin,'--into',dest],{cwd:path.dirname(exe),encoding:'buffer',shell:false,windowsHide:true,timeout:30000,maxBuffer:reportLimit},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
@@ -61,7 +61,7 @@ function validateVerification(raw,expected,target,pin,observed){
 }
 async function verifyProjectMorph(binary,root,exported,target,pin,current){
   const fail=()=>({ok:false,status:'error',report:null,stderr:'Совпадение не подтверждено. Проверь pin и неизменённую папку экспорта без результатов сборки.',profile:'typed'});
-  if(!sha(pin)||!['c','rust'].includes(target))return fail();
+  if(!sha(pin)||!['c','rust','go'].includes(target))return fail();
   try{const source=await identity(root,'root'),exe=path.resolve(binary);if(!(await fs.lstat(exe)).isFile()||await fs.realpath(exe)!==exe||!await same(exported,'root')||source.file===exported.file||!await current())return fail();
     const before=await runProjectInventory(exe,root);if(!before.ok||before.report.lock_sha256!==pin||digest(await readFile(path.join(root,'project.durir'),limit))!==before.report.ir_sha256||!await current())return fail();
     const original=await snapshotTarget(exported);if(!await current())return fail();

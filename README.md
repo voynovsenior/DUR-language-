@@ -208,3 +208,5 @@ Phase65 checkpoint: [locked multi-source C/Rust project Morph, task DAG, cache a
 Phase66: [structured async source, exact Morph project verification, pinned local dependency audit and Sentinel receipt recheck](docs/GENESIS-PHASE66-EVIDENCE.md).
 
 Phase67: [native project Trinity, scalar match, dependency planning and Sentinel outcome contracts](docs/GENESIS-PHASE67-EVIDENCE.md).
+
+Phase68: [checked comptime, Go project Morph, Base64 and bounded module equivalence](docs/GENESIS-PHASE68-EVIDENCE.md).

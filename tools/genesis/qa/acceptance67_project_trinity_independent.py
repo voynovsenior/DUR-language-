@@ -23,7 +23,7 @@ def oracle(name,args):
   if not 0<=b<=63:return ['trap','invalid_shift']
   r=a<<b
  return val(r)if MIN<=r<=MAX else ['trap','overflow']
-def qualify(exe,dur,ref,cc,rustc,allow_scalar_match_delta=False,reference_pre_project_verify=False,reference_supports_project_trinity=False,allow_comptime_calls_delta=False,allow_project_go_delta=False):
+def qualify(exe,dur,ref,cc,rustc,allow_scalar_match_delta=False,reference_pre_project_verify=False,reference_supports_project_trinity=False,allow_comptime_calls_delta=False,allow_project_go_delta=False,allow_local_standard_sums_delta=False,allow_go_trinity_delta=False,go_compiler=None,go_only=False):
  counts=collections.Counter();pins=[digest(x)for x in(exe,dur,ref)];rng=random.Random(67181)
  with tempfile.TemporaryDirectory()as td:
   root=Path(td)
@@ -34,7 +34,7 @@ def qualify(exe,dur,ref,cc,rustc,allow_scalar_match_delta=False,reference_pre_pr
    return p.stdout
   def trinity(b,args,status):
    p=subprocess.run([b,'typed',*args],cwd=root,capture_output=True,timeout=120);assert p.returncode=={'MATCHED_TESTS':0,'FAILED':1,'UNSUPPORTED':2}[status] and not p.stderr,(p.returncode,p.stdout,p.stderr);r=json.loads(p.stdout);assert r['status']==status and r['profile']=='genesis-trinity-native-project-v1' and r['proof']is False and r['compiler_snapshot']is False;return r
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_scalar_match_delta=allow_scalar_match_delta,allow_project_morph_verify_delta=reference_pre_project_verify,allow_project_trinity_delta=not reference_supports_project_trinity,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=allow_project_go_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_scalar_match_delta=allow_scalar_match_delta,allow_project_morph_verify_delta=reference_pre_project_verify,allow_project_trinity_delta=not reference_supports_project_trinity and not allow_go_trinity_delta,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=allow_project_go_delta,allow_local_standard_sums_delta=allow_local_standard_sums_delta,allow_go_trinity_delta=allow_go_trinity_delta);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   # Actual ELF fixture emits the wrong scalar; actual ELF compiler shim copies it to the requested private output.
   wrong_src=root/'wrong.c';wrong_src.write_text('#include <stdio.h>\nint main(void){puts("i64 999");return 0;}\n');wrong=root/'wrong';subprocess.run([cc,wrong_src,'-o',wrong],check=True,capture_output=True)
   marker=root/'compiler-marker';shim_src=root/'shim.c';shim=root/'shim';shim_src.write_text('#include <stdio.h>\n#include <sys/stat.h>\nint main(void){FILE*m=fopen('+json.dumps(str(marker))+',"w");if(m){fputs("called",m);fclose(m);}FILE*in=fopen('+json.dumps(str(wrong))+',"rb"),*out=fopen("native-project","wb");if(!in||!out)return 1;char b[4096];size_t n;while((n=fread(b,1,sizeof b,in)))if(fwrite(b,1,n,out)!=n)return 2;fclose(in);if(fclose(out))return 3;return chmod("native-project",0700)!=0;}\n');subprocess.run([cc,shim_src,'-o',shim],check=True,capture_output=True)
@@ -46,12 +46,13 @@ def qualify(exe,dur,ref,cc,rustc,allow_scalar_match_delta=False,reference_pre_pr
   # At least one real returned value, Bool and all three semantic trap categories.
   wants=[oracle(n,a)for n,a in rows];assert {x[1]for x in wants if x[0]=='trap'}=={'overflow','division_by_zero','invalid_shift'}
   vectors=root/'vectors';vectors.write_text('DURVECTORS 1\n'+''.join(n+''.join(' '+str(v).lower()for v in a)+'\n'for n,a in rows));
+  targets=(('go',go_compiler),) if go_only else (('c',cc),('rust',rustc));assert not go_only or go_compiler is not None
   for version in (2,3):
    p=root/f'p{version}';p.mkdir();manifest=p/'dur.project';src=p/'main.dur';util=p/'math.dur';manifest.write_text(f'DURPROJECT {version}\nname trinityqa\nversion 0.1.0\nprofile typed\nentry main.dur\n'+('module math.dur\n'if version==3 else ''));src.write_text(ENTRY if version==3 else OTHER+ENTRY)
    if version==3:util.write_text(OTHER)
    for op in ('lock','build'):call(ref,'project',op,p)
    lock=p/'dur.lock';artifact=p/'project.durir';pin=digest(lock)
-   for target,compiler in (('c',cc),('rust',rustc)):
+   for target,compiler in targets:
     out=root/f'out{version}-{target}';old_report=call(ref,'project','convert',p,'--to',target,'--lock-sha256',pin,'--into',out);meta=out/'morph.json';assert meta.read_bytes()==old_report
     args=['project','trinity',p,'--to',target,'--lock-sha256',pin,'--target-dir',out,'--vectors',vectors,'--compiler',compiler,'--compiler-sha256',digest(compiler)];before=snap(root)
     if reference_supports_project_trinity:old_native=trinity(ref,args,'MATCHED_TESTS');assert snap(root)==before
@@ -85,4 +86,4 @@ def qualify(exe,dur,ref,cc,rustc,allow_scalar_match_delta=False,reference_pre_pr
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','cc','rustc','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--allow-scalar-match-delta',action='store_true');p.add_argument('--reference-pre-project-verify',action='store_true');p.add_argument('--reference-supports-project-trinity',action='store_true');p.add_argument('--allow-comptime-calls-delta',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(*[getattr(u,n).resolve()for n in ('genesis','dur','reference','cc','rustc')],u.allow_scalar_match_delta,u.reference_pre_project_verify,u.reference_supports_project_trinity,u.allow_comptime_calls_delta,u.allow_project_go_delta),indent=2)+'\n')
+ p.add_argument('--allow-scalar-match-delta',action='store_true');p.add_argument('--reference-pre-project-verify',action='store_true');p.add_argument('--reference-supports-project-trinity',action='store_true');p.add_argument('--allow-comptime-calls-delta',action='store_true');p.add_argument('--allow-project-go-delta',action='store_true');p.add_argument('--allow-local-standard-sums-delta',action='store_true');p.add_argument('--allow-go-trinity-delta',action='store_true');p.add_argument('--go-compiler',type=Path);p.add_argument('--go-only',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(*[getattr(u,n).resolve()for n in ('genesis','dur','reference','cc','rustc')],u.allow_scalar_match_delta,u.reference_pre_project_verify,u.reference_supports_project_trinity,u.allow_comptime_calls_delta,u.allow_project_go_delta,u.allow_local_standard_sums_delta,u.allow_go_trinity_delta,u.go_compiler.resolve() if u.go_compiler else None,u.go_only),indent=2)+'\n')

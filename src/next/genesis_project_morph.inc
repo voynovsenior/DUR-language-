@@ -5,8 +5,8 @@ struct MorphArtifactSet {
     report: String,
 }
 fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<MorphArtifactSet> {
-    if !matches!(target, "c" | "rust") {
-        return Err("Typed Morph project: only c and rust supported".into());
+    if !matches!(target, "c" | "rust" | "go") {
+        return Err("Typed Morph project: only c, rust and go supported".into());
     }
     typed_pin_budget(pin, "65536")?;
     root_directory(root)?;
@@ -101,7 +101,11 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
     if units.last().is_some_and(|u| u.names.is_empty()) {
         units.pop();
     }
-    let extension = if target == "c" { "c" } else { "rs" };
+    let extension = match target {
+        "c" => "c",
+        "go" => "go",
+        _ => "rs",
+    };
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut unit_rows = Vec::new();
     let mut code_names = Vec::new();
@@ -116,12 +120,24 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
             .into_bytes(),
         ));
         root_code.push_str("#include \"dur_project.h\"\n");
+    } else if target == "go" {
+        // Go imports are file-local; the runtime holds its exact prelude and
+        // the standalone entry imports fmt independently. All units share one
+        // package and intentionally introduce no imported dependencies.
+        files.push(("dur_runtime.go".into(), parts.prelude.as_bytes().to_vec()));
+        root_code.push_str("package main\n\nimport \"fmt\"\n");
     } else {
         root_code.push_str("#![allow(unused_imports)]\n");
         root_code.push_str(&parts.prelude);
     }
     for unit in &units {
-        let filename = format!("{}.{}", unit.stem, extension);
+        // Avoid Go's special `_GOOS`, `_GOARCH` and `_test.go` suffixes even
+        // when a source unit is named `windows.dur` or `test.dur`.
+        let filename = if target == "go" {
+            format!("{}_durunit.go", unit.stem)
+        } else {
+            format!("{}.{}", unit.stem, extension)
+        };
         let source_json = unit
             .source
             .as_ref()
@@ -145,6 +161,11 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
                 "/* DUR Morph declaration unit: {label}. */\n#include \"dur_project.h\"\n{}",
                 unit.text
             )
+        } else if target == "go" {
+            format!(
+                "// DUR Morph declaration unit: {label}.\npackage main\n{}",
+                unit.text
+            )
         } else {
             root_code.push_str(&format!("\nmod {};\nuse {}::*;\n", unit.stem, unit.stem));
             format!(
@@ -163,6 +184,13 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
             "cc -std=c11 -O2 -Wall -Wextra dur_entry.c {} -o dur-program",
             code_names.join(" ")
         )
+    } else if target == "go" {
+        files.push(("dur_entry.go".into(), root_code.into_bytes()));
+        files.push((
+            "go.mod".into(),
+            format!("module dur-morph.local/{}\n\ngo 1.22\n", state.name).into_bytes(),
+        ));
+        "GOENV=off GOFLAGS= GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0 go build -mod=readonly -buildvcs=false -o dur-program .".into()
     } else {
         files.push(("main.rs".into(), root_code.into_bytes()));
         files.push(("Cargo.toml".into(),format!("[package]\nname = \"dur-morph-project\"\nversion = \"{}\"\nedition = \"2021\"\n\n[[bin]]\nname = \"dur-program\"\npath = \"main.rs\"\n",state.version).into_bytes()));

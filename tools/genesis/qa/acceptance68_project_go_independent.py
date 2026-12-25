@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Independent Go project export/exact regeneration and native offline build qualification."""
+import argparse,collections,hashlib,json,os,tempfile,subprocess
+from pathlib import Path
+from acceptance46_registry import snap
+from acceptance53_js_independent import exact_capability_append
+
+def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
+def qualify(exe,dur,ref,go,allow_comptime_calls_delta=False):
+ counts=collections.Counter();pins=[digest(x)for x in(exe,dur,ref)];assert subprocess.check_output([go,'version']).startswith(b'go version go1.27.5 ')
+ with tempfile.TemporaryDirectory()as td:
+  root=Path(td)
+  def call(b,*args,reject=False):
+   p=subprocess.run([b,'typed',*args],cwd=root,capture_output=True,timeout=60)
+   if reject:assert p.returncode!=0 and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   else:assert p.returncode==0 and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
+   return p.stdout
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_comptime_calls_delta=allow_comptime_calls_delta,allow_project_go_delta=True);assert call(exe,'capabilities')==call(dur,'capabilities')==expected
+  env=dict(os.environ);env.update(GOTOOLCHAIN='local',GOENV='off',GOFLAGS='',GO111MODULE='on',GOWORK='off',GOPROXY='off',GOSUMDB='off',CGO_ENABLED='0',GOCACHE=str(root/'gocache'),GOPATH=str(root/'gopath'))
+  modules={'windows.dur':'int win(int a){return a^3;}\n','arm64.dur':'int arm(int a){return a+4;}\n','test.dur':'int testfn(int a){return a-4;}\n','linux.dur':'int lin(int a){mut int x=a;if(a>0){x+=1;}else{x-=1;}return x;}\n'}
+  for version in (2,3):
+   p=root/f'p{version}';p.mkdir();manifest=p/'dur.project';src=p/'main.dur';entry='int main(){return testfn(arm(lin(win(40))));}\n';manifest.write_text(f'DURPROJECT {version}\nname morphqa\nversion 0.1.0\nprofile typed\nentry main.dur\n'+(''.join('module '+n+'\n'for n in sorted(modules))if version==3 else ''));src.write_text(entry if version==3 else ''.join(modules.values())+entry)
+   if version==3:
+    for n,v in modules.items():(p/n).write_text(v)
+   for op in ('lock','build'):call(ref,'project',op,p)
+   lock=p/'dur.lock';artifact=p/'project.durir';pin=digest(lock);frozen=snap(p);want=44;assert json.loads(call(exe,'run',artifact))['value']=={'int':str(want)}
+   for target in ('c','rust'):
+    old=root/f'old{version}-{target}';new=root/f'new{version}-{target}';args=['project','convert',p,'--to',target,'--lock-sha256',pin,'--into'];assert call(ref,*args,old)==call(exe,*args,new) and {f.name:f.read_bytes()for f in old.iterdir()}=={f.name:f.read_bytes()for f in new.iterdir()};counts['prior_project_export_exact']+=1
+    assert call(ref,'project','verify-morph',p,'--to',target,'--lock-sha256',pin,'--target-dir',old)==call(exe,'project','verify-morph',p,'--to',target,'--lock-sha256',pin,'--target-dir',new);counts['prior_project_verify_exact']+=1
+   for b in (exe,dur):
+    out=root/f'out{version}-{b.name}';dest=root/(out.name+'-copy');convert=['project','convert',p,'--to','go','--lock-sha256',pin,'--into',out];verify=['project','verify-morph',p,'--to','go','--lock-sha256',pin,'--target-dir',out];call(ref,*convert,reject=True);assert not out.exists();counts['prior_go_project_refused']+=1
+    r=call(b,*convert);report=json.loads(r);assert report['target']=='go'and report['proof']is False and report['executed']is False and (out/'morph.json').read_bytes()==r and snap(p)==frozen
+    assert b'go build -buildvcs=false -mod=readonly' in (out/'README.md').read_bytes() or b'go build -mod=readonly -buildvcs=false' in (out/'README.md').read_bytes();assert (out/'go.mod').read_text()=='module dur-morph.local/morphqa\n\ngo 1.22\n'and not(out/'go.sum').exists();assert (out/'source.durir').read_bytes()==artifact.read_bytes()and(out/'source.dur.lock').read_bytes()==lock.read_bytes()and(out/'source.dur.project').read_bytes()==manifest.read_bytes();counts['provenance_exact']+=1
+    mapping={u['source']:u for u in report['units']};assert mapping['main.dur']['output'].endswith('_durunit.go') and None in mapping
+    if version==3:
+     for name in modules:assert mapping[name]['output'].endswith('_durunit.go') and (out/mapping[name]['output']).is_file();counts['platform_neutral_module']+=1
+    for row in report['outputs']:f=out/row['file'];assert digest(f)==row['sha256']and f.stat().st_size==row['bytes'];counts['member_hash']+=1
+    before=snap(out);verified=json.loads(call(b,*verify));assert snap(out)==before and verified['verified']is True and verified['proof']is False and verified['executed']is False and verified['wrote_files']is False and verified['export']==report;counts['go_verify_read_only']+=1
+    assert call(b,*convert[:-1],dest)==r and {f.name:f.read_bytes()for f in dest.iterdir()}=={f.name:f.read_bytes()for f in out.iterdir()};counts['deterministic_bytes']+=1
+    call(b,*convert,reject=True);assert snap(out)==before;counts['no_clobber']+=1
+    # Build outside exported directory, verify directory stays pristine before and after build.
+    binary=root/(out.name+'-native');v=subprocess.run([go,'build','-buildvcs=false','-mod=readonly','-o',binary,'.'],cwd=out,env=env,capture_output=True,timeout=180);assert v.returncode==0,(v.stdout,v.stderr);assert subprocess.check_output([binary],cwd=out,timeout=30)==b'44\n'and snap(out)==before;counts['actual_native_go']+=1
+    # Edit actual generated entry source, verify refuses then, native output changes.
+    unit=out/mapping['main.dur']['output'];original=unit.read_text();assert original.count('int64(40)')==1;unit.write_text(original.replace('int64(40)','int64(41)',1));changed=snap(out);call(b,*verify,reject=True);assert snap(out)==changed;counts['edited_verify_no_write']+=1
+    binary2=root/(out.name+'-edit');v=subprocess.run([go,'build','-buildvcs=false','-mod=readonly','-o',binary2,'.'],cwd=out,env=env,capture_output=True,timeout=180);assert v.returncode==0,(v.stdout,v.stderr);assert subprocess.check_output([binary2],cwd=out,timeout=30)==b'43\n';counts['editable_native_control']+=1
+    unit.write_text(original);assert json.loads(call(b,*verify))['verified']is True;extra=out/'dur-program';extra.write_text('build product');bad=snap(out);call(b,*verify,reject=True);assert snap(out)==bad;extra.unlink();counts['extra_member_no_write']+=1
+    wrong=root/(out.name+'-wrong');call(b,*convert[:-4],'--lock-sha256','0'*64,'--into',wrong,reject=True);assert not wrong.exists()and snap(p)==frozen;counts['bad_source_pin_no_write']+=1
+    # Go project native Trinity remains unsupported; no compiler/proof promotion.
+    vectors=root/'vectors';vectors.write_text('DURVECTORS 1\nmain\n');bad=snap(out);r=subprocess.run([b,'typed','project','trinity',p,'--to','go','--lock-sha256',pin,'--target-dir',out,'--vectors',vectors,'--compiler',go,'--compiler-sha256',digest(go)],capture_output=True,timeout=30);assert r.returncode!=0 and snap(out)==bad
+    if r.stdout:
+     receipt=json.loads(r.stdout);assert receipt['status']=='UNSUPPORTED' and receipt['proof']is False and receipt['compiler_invoked']is False
+    counts['go_trinity_not_supported']+=1
+ assert [digest(x)for x in(exe,dur,ref)]==pins
+ return dict(candidate_sha256=pins[0],dur_sha256=pins[1],reference_sha256=pins[2],go_sha256=digest(go),counts=dict(counts),proof=False,unexpected=0)
+if __name__=='__main__':
+ p=argparse.ArgumentParser()
+ for n in ('dur','genesis','reference','go','report'):p.add_argument('--'+n,type=Path,required=True)
+ p.add_argument('--allow-comptime-calls-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.go.resolve(),u.allow_comptime_calls_delta),indent=2)+'\n')

@@ -83,8 +83,8 @@ api.openSentinelReport=(...args)=>{
   return ipcRenderer.invoke('dur:openSentinelReport');
 };
 api.projectDependencies=(...args)=>{if(args.length!==5||args[0]!=='typed'||!['plan','audit'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2]))||!(/^[1-9][0-9]{0,4}$/.test(args[3]))||Number(args[3])>65536||typeof args[4]!=='string'||args[4].length>4096)throw Error('Недопустимая проверка зависимостей.');return ipcRenderer.invoke('dur:projectDependencies',...args);};
-api.verifyMorphProject=(...args)=>{if(args.length!==3||args[0]!=='typed'||!['c','rust'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2])))throw Error('Недопустимая проверка проекта.');return ipcRenderer.invoke('dur:verifyMorphProject',...args);};
-api.exportMorphProject=(...args)=>{if(args.length!==4||args[0]!=='typed'||!['c','rust'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[3])))throw Error('Недопустимый экспорт проекта.');return ipcRenderer.invoke('dur:exportMorphProject',...args);};
+api.verifyMorphProject=(...args)=>{if(args.length!==3||args[0]!=='typed'||!['c','rust','go'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2])))throw Error('Недопустимая проверка проекта.');return ipcRenderer.invoke('dur:verifyMorphProject',...args);};
+api.exportMorphProject=(...args)=>{if(args.length!==4||args[0]!=='typed'||!['c','rust','go'].includes(args[1])||!(/^[a-f0-9]{64}$/.test(args[2]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[3])))throw Error('Недопустимый экспорт проекта.');return ipcRenderer.invoke('dur:exportMorphProject',...args);};
 api.formatProject=(...args)=>{if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль формата.');return ipcRenderer.invoke('dur:formatProject','typed');};
 api.docProject=(...args)=>{
   if(args.length!==1||args[0]!=='typed')throw Error('Недопустимый профиль документации.');

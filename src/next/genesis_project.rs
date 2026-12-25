@@ -1349,8 +1349,8 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["project",op @ ("deps-plan"|"deps-lock"),dir,"--lock-sha256",lock,"--registry",registry,"--budget",budget,flags @ ..]=>typed_plan_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,budget,flags,*op=="deps-lock"),
         ["project","audit",dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget]=>typed_audit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget),
         ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
-        ["project","convert",dir,"--to",target @ ("c"|"rust"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
-        ["project","verify-morph",dir,"--to",target @ ("c"|"rust"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
+        ["project","convert",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
+        ["project","verify-morph",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{

@@ -64,3 +64,5 @@ Phase65: bounded task DAG, C/Rust locked project export, pinned IR cache, and bo
 Phase66: bounded typed spawn/await source, read-only exact project Morph verification, local dependency audit and independent module receipt recheck: [evidence](docs/GENESIS-PHASE66-EVIDENCE.md).
 
 Phase67: [bounded terminal scalar match, actual native project Trinity, pinned dependency plan/lock and first-outcome contracts](docs/GENESIS-PHASE67-EVIDENCE.md).
+
+Phase68: [checked compile-time pure calls, offline Go project conversion/verify, canonical Base64 and bounded module equivalence](docs/GENESIS-PHASE68-EVIDENCE.md).

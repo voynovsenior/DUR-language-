@@ -816,7 +816,7 @@ pub(super) struct ProjectParts {
     pub entry: String,
 }
 pub(super) fn project_parts(module:&Module,target:&str)->Result<ProjectParts,String>{
-    if !matches!(target,"c"|"rust"){return Err("Typed Morph project: only C11 and Rust supported".into());}
+    if !matches!(target,"c"|"rust"|"go"){return Err("Typed Morph project: only C11, Rust and Go supported".into());}
     let rendered=render(module,target)?;
     Ok(ProjectParts{
         prelude:rendered.text[..rendered.prelude_end].to_owned(),

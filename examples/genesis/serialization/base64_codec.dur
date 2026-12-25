@@ -1,0 +1,95 @@
+module base64_codec;
+
+// RFC 4648 alphabet profiles, explicit padded standard and unpadded URL-safe.
+pure Bytes one(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pure int digit(int x,bool url) {
+    if(x<26) { return 65+x; }
+    if(x<52) { return 97+x-26; }
+    if(x<62) { return 48+x-52; }
+    if(url) { if(x==62) { return 45; } return 95; }
+    if(x==62) { return 43; } return 47;
+}
+pure int sextet(int x,bool url) {
+    if(x>=65 && x<=90) { return x-65; }
+    if(x>=97 && x<=122) { return x-97+26; }
+    if(x>=48 && x<=57) { return x-48+52; }
+    if(url) {
+        if(x==45) { return 62; }
+        if(x==95) { return 63; }
+    } else {
+        if(x==43) { return 62; }
+        if(x==47) { return 63; }
+    }
+    return -1;
+}
+pure Result<Bytes,int> encode(Bytes raw,bool url) {
+    int n=bytes_len(raw);
+    if(n>256) { return Result<Bytes,int>::Err(160); }
+    mut Bytes out=bytes_from_hex("");
+    for(int i in 0..n) {
+        if(i%3==0) {
+            int a=bytes_get(raw,i);
+            mut int b=0;
+            mut int c=0;
+            if(i+1<n) { b=bytes_get(raw,i+1); }
+            if(i+2<n) { c=bytes_get(raw,i+2); }
+            out=bytes_concat(out,one(digit(a/4,url)));
+            out=bytes_concat(out,one(digit((a%4)*16+b/16,url)));
+            if(i+1<n) { out=bytes_concat(out,one(digit((b%16)*4+c/64,url))); }
+            else if(!url) { out=bytes_concat(out,one(61)); }
+            if(i+2<n) { out=bytes_concat(out,one(digit(c%64,url))); }
+            else if(!url) { out=bytes_concat(out,one(61)); }
+        }
+    }
+    return Result<Bytes,int>::Ok(out);
+}
+pub pure Result<Bytes,int> encode_standard(Bytes raw) { return encode(raw,false); }
+pub pure Result<Bytes,int> encode_url_unpadded(Bytes raw) { return encode(raw,true); }
+
+// `body` excludes padding. Check final unused bits, not just alphabet/length.
+pure Result<Bytes,int> decode_body(Bytes body,bool url) {
+    int n=bytes_len(body);
+    if(n%4==1) { return Result<Bytes,int>::Err(161); }
+    mut int decoded=n/4*3;
+    if(n%4==2) { decoded=decoded+1; }
+    if(n%4==3) { decoded=decoded+2; }
+    if(decoded>256) { return Result<Bytes,int>::Err(160); }
+    mut Bytes out=bytes_from_hex("");
+    for(int i in 0..n) {
+        if(i%4==0) {
+            int a=sextet(bytes_get(body,i),url);
+            int b=sextet(bytes_get(body,i+1),url);
+            if(a<0 || b<0) { return Result<Bytes,int>::Err(161); }
+            if(i+2==n && b%16!=0) { return Result<Bytes,int>::Err(161); }
+            out=bytes_concat(out,one(a*4+b/16));
+            if(i+2<n) {
+                int c=sextet(bytes_get(body,i+2),url);
+                if(c<0) { return Result<Bytes,int>::Err(161); }
+                if(i+3==n && c%4!=0) { return Result<Bytes,int>::Err(161); }
+                out=bytes_concat(out,one((b%16)*16+c/4));
+                if(i+3<n) {
+                    int d=sextet(bytes_get(body,i+3),url);
+                    if(d<0) { return Result<Bytes,int>::Err(161); }
+                    out=bytes_concat(out,one((c%4)*64+d));
+                }
+            }
+        }
+    }
+    return Result<Bytes,int>::Ok(out);
+}
+pub pure Result<Bytes,int> decode_standard(Bytes text) {
+    int n=bytes_len(text);
+    if(n>344) { return Result<Bytes,int>::Err(160); }
+    if(n%4!=0) { return Result<Bytes,int>::Err(161); }
+    if(n==0) { return Result<Bytes,int>::Ok(bytes_from_hex("")); }
+    mut int pad=0;
+    if(bytes_get(text,n-1)==61) {
+        pad=1;
+        if(bytes_get(text,n-2)==61) { pad=2; }
+    }
+    return decode_body(bytes_slice(text,0,n-pad),false);
+}
+pub pure Result<Bytes,int> decode_url_unpadded(Bytes text) {
+    if(bytes_len(text)>342) { return Result<Bytes,int>::Err(160); }
+    return decode_body(text,true);
+}

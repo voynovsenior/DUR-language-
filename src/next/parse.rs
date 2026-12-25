@@ -1877,6 +1877,28 @@ impl<'a> Parser<'a> {
         )
     }
 
+    // Distinct from legacy `const`, which is eagerly evaluated by the parser
+    // and does not permit calls. Genesis resolves these markers only after
+    // constructing the complete checked typed module.
+    fn genesis_comptime_statement(&mut self) -> Result<Stmt, SyntaxError> {
+        let at=self.cursor().byte;
+        let ty=match self.take().token {
+            Token::Name("int" | "int64")=>Type::Int,
+            Token::Name("bool")=>Type::Bool,
+            _=>return Err(error(at,"Genesis comptime requires explicit scalar type")),
+        };
+        let start=self.cursor().byte;
+        let name=self.name()?;
+        let binding_range=self.range_since(start);
+        self.sym("=")?;
+        let start=self.cursor().byte;
+        let expr=self.expr(1,0)?.expr;
+        let initializer_range=self.range_since(start);
+        self.sym(";")?;
+        self.bind(&name, ParsedBinding::default());
+        Ok(Stmt::Let{mutable:false,ty,name,value:Expr::Call("@comptime".into(),vec![expr],initializer_range),initializer_range,binding_range})
+    }
+
     fn constant_statement(&mut self) -> Result<Stmt, SyntaxError> {
         let start = self.cursor().byte;
         let explicit_type = match self.take().token {
@@ -2088,6 +2110,10 @@ impl<'a> Parser<'a> {
                 let value = self.contextual_value(self.binding(&name).referent)?;
                 self.sym(";")?;
                 return Ok(Stmt::AssignDeref { name, range, value });
+            }
+            Token::Name("comptime") if self.genesis_integer_match && matches!(self.next_token(),Token::Name("int" | "int64" | "bool")) => {
+                self.take();
+                return self.genesis_comptime_statement();
             }
             Token::Name("const") => {
                 self.take();

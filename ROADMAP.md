@@ -91,3 +91,5 @@ Phase81: [Python multi-file source import, registry metadata and CIBC](docs/GENE
 Phase82: [JavaScript project export/regeneration, numeric version SDK and CIBD](docs/GENESIS-PHASE82-EVIDENCE.md).
 
 - [Genesis Phase83 experimental evidence](docs/GENESIS-PHASE83-EVIDENCE.md): editable TypeScript project Morph, native bounded CIBE and scoped verification.
+
+- [Genesis Phase84 experimental evidence](docs/GENESIS-PHASE84-EVIDENCE.md): pinned TypeScript project source import, multiple static traits and bounded native CIBF.

@@ -1,0 +1,9 @@
+module typed_nested_emit scoped;
+import typed_nested_bundle;
+int main() {match (storage_read_cap()) {Option::None=>{return -1;},Option::Some(cap)=>{
+BytesResult src=storage_read_with(cap,"source.dur");
+if (!bytes_result_ok(src)) {return -2;}
+match(typed_nested_bundle.compile(bytes_result_or(src,bytes_from_utf8("")))){
+Result::Err(message)=>{return print_text(message);},
+Result::Ok(wire)=>{return print_text(text_concat("CIBF ",bytes_to_hex(wire)));}}
+}}}

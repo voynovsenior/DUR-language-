@@ -235,3 +235,5 @@ Phase81: [bounded Python source project import, pinned local registry metadata a
 Phase82: [checked JavaScript ESM project Morph, numeric version SDK and DUR-native CIBD](docs/GENESIS-PHASE82-EVIDENCE.md).
 
 - [Genesis Phase83 experimental evidence](docs/GENESIS-PHASE83-EVIDENCE.md): editable TypeScript project Morph, native bounded CIBE and scoped verification.
+
+- [Genesis Phase84 experimental evidence](docs/GENESIS-PHASE84-EVIDENCE.md): pinned TypeScript project source import, multiple static traits and bounded native CIBF.

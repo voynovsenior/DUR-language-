@@ -1,0 +1,15 @@
+# Genesis Phase84 — TypeScript source projects, multiple static traits and CIBF
+
+Locally qualified experimental checkpoint. Exact parent Phase83 dd59c1c97d43d8b08cd9042ab0b541517f18bdc7.
+Exact integrated native Linux compiler SHA-256:
+- dur-genesis `02b77133e46882351ea555b2e6a3b1aeed2b2d37858d734fb96f77d712941c9a`
+- dur `38a5a7ac6f5d427a209737b37b6e77ef6163b63774e08501df876504c9d702d4`
+- dur-next `1a5ecc40b566a0ba6619f623c7a02f5c917a587adafd9f02731bd47f67baf397`
+
+- [TypeScript source-only project import](GENESIS_PHASE84_TYPESCRIPT_PROJECT_SOURCE.md): independently pinned manifest, 1–7 closed typed helper modules, explicit local imports, locked DURPROJECT3; no foreign execution during import. Author exact 148 strict TypeScript/Node math observations +296 VM, 40 old source+IR exact; independent 162 actual tsc/Node +324 VM, two exact imports, five ordinary refusals. Historical project Morph and Python Trinity, C/Rust/Go receipts preserved exactly; both existing CLI capabilities unchanged except two explicit additive entries (TypeScript source project and static traits).
+- [Multiple static traits](GENESIS-MULTIPLE-STATIC-TRAITS.md): four names, 1–2 pure value methods each, explicit int/Bool implementations, original frontend signature/effect/ownership checking before deterministic concrete lowering; no new IR opcode or dynamic dispatch. Exact independent native/VM/math oracle 781/781 incl 510 VM results, 2 traps, 255 native observations and 1 overflow/no output store, previous exact wires and refusals. Separate QA 116 VM valid +24 overflow,58 native+12 trap/no-store, exact dual wire. Not general traits, inheritance/defaults or dynamic dispatch.
+- [DUR-written CIBF](GENESIS-SELFHOST-CIBF-NESTED.md): bounded named nested terminal calls with typed fresh frames and exact budget accounting. Exact 2,744 native observations (522 results,60 overflow,2,162 fuel), 22 canonical and 12 prior wires,15 ordinary refusals,4 scope cases, ordinary reference19; prior CIBE1,024. Independent 101 nested arithmetic+101 zero-fuel,1 deterministic declaration order,2 unsupported forms. No arbitrary nesting/recursion or complete self-hosting.
+- Exact independent QA 14 receipts with no unexpected discrepancies. Actual Studio233/233 Node, 21/21 packaging and both GUI exit0, actual TypeScript source-only import and separate explicit test VM42; normal wrong pin/no-clobber/cancel, editor unchanged. Canonical temporary fixture correction from Phase83 retained.
+- Root strict Clippy PASS, 380 selected Rust and CLI,88 library,23 explicit external,28 native-object and226 native preview passed. Full exact Sentinel observed exit0 420/420 in 286.011s, no errors or skips; the raw full log was lost in an environment reset after completion, so this is a witnessed result, not a retained full-log receipt. Retained exact focused run 2/2 (64 pinned SMT UNSAT and 1,384 native/VM/math observations). Native CI separate, no Stable or whole-program proof claim.
+
+Reproduce via [.github/workflows/genesis-phase84.yml](../.github/workflows/genesis-phase84.yml).

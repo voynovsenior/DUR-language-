@@ -716,3 +716,7 @@ Independent work on bounded editable JavaScript project export/verification, pur
 ## Phase83 — TypeScript project Morph, byte codec, native CIBE
 
 Independent work on bounded editable TypeScript project export and regeneration, pure DUR component encoding, native DUR-written typed named helper calls, scoped shift admission proofs, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE83-EVIDENCE.md).
+
+## Phase84 — TypeScript source project import, multi-static traits and native CIBF
+
+Independent work on bounded source-only TypeScript project import, pure static trait dispatch, native DUR-written typed nested calls, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE84-EVIDENCE.md).

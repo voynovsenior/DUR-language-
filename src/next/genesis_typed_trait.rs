@@ -1,4 +1,4 @@
-//! One or two explicitly resolved pure static scalar trait methods in typed IR8.
+//! Bounded independent explicitly resolved pure static scalar traits in typed IR8.
 //! Ordinary trait signature/effect/ownership checking precedes all erasure.
 use super::ast::{self, Expr, Program, StaticType, Stmt, Type};
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,10 +63,10 @@ fn terminal(
 pub(super) fn lower(program: &mut Program) -> R<()> {
     // No method defaults, generic combinations, inheritance, associated items,
     // borrows, non-scalar implementations or inferred dispatch in this profile.
-    if program.traits.len() != 1
-        || !(1..=2).contains(&program.static_methods.len())
+    if !(1..=4).contains(&program.traits.len())
+        || !(1..=8).contains(&program.static_methods.len())
         || program.impls.is_empty()
-        || program.impls.len() > 2
+        || program.impls.len() > 8
         || !program.trait_parents.is_empty()
         || !program.associated_types.is_empty()
         || !program.structs.is_empty()
@@ -81,23 +81,34 @@ pub(super) fn lower(program: &mut Program) -> R<()> {
                 || f.has_concrete_projections
         })
     {
-        return Err("IR8 supports one or two pure static scalar trait methods, without generic or aggregate combinations".into());
+        return Err("IR8 supports up to four independent pure static scalar traits with one or two methods each, without generic or aggregate combinations".into());
     }
-    let mut methods = BTreeSet::new();
+    let mut methods: BTreeMap<String, BTreeSet<&str>> = program
+        .traits
+        .iter()
+        .map(|name| (name.clone(), BTreeSet::new()))
+        .collect();
+    if methods.len() != program.traits.len() {
+        return Err("IR8 duplicate scalar trait declaration".into());
+    }
     for sig in &program.static_methods {
-        if sig.trait_name != program.traits[0]
-            || !sig.pure
+        let set = methods.get_mut(&sig.trait_name).ok_or("IR8 undeclared static trait")?;
+        if !sig.pure
             || sig.default_body.is_some()
             || !scalar(&sig.ret)
             || sig.params.is_empty()
             || sig.params.len() > 8
             || !matches!(sig.params[0].0, StaticType::SelfType)
             || sig.params.iter().any(|(t, _)| !scalar(t))
-            || !methods.insert(sig.method.as_str())
+            || !set.insert(sig.method.as_str())
         {
             return Err("IR8 requires explicitly implemented pure static value methods".into());
         }
     }
+    if methods.values().any(|set| !(1..=2).contains(&set.len())) {
+        return Err("IR8 requires one or two pure static methods per trait".into());
+    }
+    let mut implemented = BTreeSet::new();
     let mut names = BTreeMap::new();
     let mut reserved = BTreeSet::new();
     reserved.extend(program.traits.iter().cloned());
@@ -116,8 +127,9 @@ pub(super) fn lower(program: &mut Program) -> R<()> {
             _ => return Err("IR8 trait implementations require Bool or i64".into()),
         };
         let actual: BTreeSet<_> = imp.methods.iter().map(String::as_str).collect();
-        if imp.trait_name != program.traits[0]
-            || actual != methods
+        let expected = methods.get(&imp.trait_name).ok_or("IR8 undeclared implemented trait")?;
+        implemented.insert(imp.trait_name.as_str());
+        if &actual != expected
             || actual.len() != imp.methods.len()
             || !imp.associated_types.is_empty()
         {
@@ -125,7 +137,7 @@ pub(super) fn lower(program: &mut Program) -> R<()> {
                 "IR8 requires the exact static method set in each scalar implementation".into(),
             );
         }
-        for method in &methods {
+        for method in expected {
             let symbol = ast::method_symbol(&imp.trait_name, &imp.ty, method)
                 .ok_or("IR8 invalid static symbol")?;
             let name = format!("__genesis_trait_{}_{tag}_{method}", imp.trait_name);
@@ -138,6 +150,10 @@ pub(super) fn lower(program: &mut Program) -> R<()> {
                 return Err("IR8 trait generated name collision or limit".into());
             }
         }
+    }
+
+    if implemented.len() != methods.len() {
+        return Err("IR8 requires at least one concrete implementation per trait".into());
     }
 
     // Validate the unmodified original source before renaming any implementation

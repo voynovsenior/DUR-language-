@@ -721,3 +721,72 @@ pub fn import_typescript(source: &str) -> R<String> {
         format!("Typed TypeScript import: checked scalar subset rejected normalized program: {why}")
     })
 }
+
+/// Normalize one project unit, requiring explicit top-level exports. The
+/// existing single-source route remains byte-for-byte unchanged.
+fn typescript_project_unit(source: &str) -> R<(String, String, Vec<String>)> {
+    let mut p = Parser {
+        s: source, t: lex(source, true)?, i: 0, language: Language::Typescript,
+    };
+    let mut private = String::new();
+    let mut public = String::new();
+    let mut names = Vec::new();
+    while !p.peek().is_empty() {
+        if p.peek() != "export" || p.t.get(p.i + 1).map(|t| t.text) != Some("function") {
+            return Err(p.err("TypeScript project requires explicit exported scalar functions"));
+        }
+        let name = p.t.get(p.i + 2).ok_or("TypeScript project missing function name")?.text.to_owned();
+        let mut f = String::new();
+        p.ts_function(&mut f)?;
+        if names.contains(&name) {
+            return Err("TypeScript project duplicate function".into());
+        }
+        names.push(name);
+        private.push_str(&f);
+        public.push_str("pub ");
+        public.push_str(&f);
+        if public.len() > LIMIT {
+            return Err("TypeScript project unit exceeds translated source limit".into());
+        }
+    }
+    if names.is_empty() {
+        return Err("TypeScript project requires non-empty declaration unit".into());
+    }
+    names.sort();
+    Ok((private, public, names))
+}
+
+/// Source-only ESM project profile. Helpers are closed modules; entry must
+/// enumerate every helper symbol in exact explicit import rows. Importing
+/// source here never resolves installed packages or invokes TypeScript/Node.
+pub(super) fn import_typescript_project_units(
+    entry: &str, names: &[&str], modules: &[&str],
+) -> R<Vec<String>> {
+    if names.len() != modules.len() || modules.is_empty() {
+        return Err("TypeScript project requires named independent modules".into());
+    }
+    let mut prefix = String::new();
+    let mut normalized = Vec::new();
+    let mut symbols = std::collections::BTreeSet::new();
+    for (name, source) in names.iter().zip(modules) {
+        let (mut private, public, functions) = typescript_project_unit(source)?;
+        if functions.iter().any(|f| f == "main" || !symbols.insert(f.clone())) {
+            return Err("TypeScript project duplicate helper or helper main".into());
+        }
+        // Validate the helper in a closed source context before global
+        // assembly, so missing module imports cannot become valid by joining.
+        private.push_str("fn main()->i64 {0i64}\n");
+        genesis_typed_import_rust::import_rust(&private)?;
+        prefix.push_str(&format!("import {{ {} }} from './{name}.mjs';\n", functions.join(", ")));
+        normalized.push(public);
+    }
+    let source = entry.strip_prefix(&prefix)
+        .ok_or("TypeScript project requires exact explicit helper imports")?;
+    let (_, public, entry_symbols) = typescript_project_unit(source)?;
+    if !entry_symbols.iter().any(|f| f == "main") || entry_symbols.iter().any(|f| symbols.contains(f)) {
+        return Err("TypeScript project entry requires main and unique local functions".into());
+    }
+    normalized.push(public);
+    let units = normalized.iter().map(String::as_str).collect::<Vec<_>>();
+    genesis_typed_import_rust::import_rust_project_units(&units)
+}

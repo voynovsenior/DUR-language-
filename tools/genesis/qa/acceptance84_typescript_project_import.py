@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Actual own strict-compiled TypeScript and independent integer oracle vs DUR source-project import."""
+import argparse,hashlib,itertools,json,pathlib,subprocess,tempfile
+P=pathlib.Path
+def digest(x):return hashlib.sha256(x if isinstance(x,bytes) else x.read_bytes()).hexdigest()
+def call(exe,*args,ok=True,**kw):
+    p=subprocess.run([exe,*map(str,args)],capture_output=True,timeout=60,**kw)
+    assert (p.returncode==0)==ok,(p.returncode,p.stdout,p.stderr)
+    return p.stdout if ok else p.stderr
+DRIVER="""
+import * as p from './durmain.mjs';
+import fs from 'node:fs';
+for (const row of JSON.parse(fs.readFileSync(0,'utf8'))) {
+ const v=p[row[0]](...row[1].map(BigInt));
+ console.log(JSON.stringify(typeof v==='boolean'?['bool',v]:['i64',v.toString()]));
+}
+"""
+def main():
+    a=argparse.ArgumentParser()
+    for flag in ('candidate','baseline','dur-cli','node','tsc'):a.add_argument('--'+flag,type=P,required=True)
+    opt=a.parse_args();c,b,d,node,tsc=(x.resolve() for x in (opt.candidate,opt.baseline,opt.dur_cli,opt.node,opt.tsc))
+    counts={'matched':0,'imports':0,'prior_route_refused':0,'negative_syntax':0,'native_compiles':0,'native_math_oracle':0,'closed_module_refusals':0,'prior_source_exact':0,'prior_ir_exact':0,'prior_capability_keys_exact':0}
+    oldcap=json.loads(call(b,'typed','capabilities'))
+    newcap=json.loads(call(c,'typed','capabilities'))
+    assert newcap==json.loads(call(d,'typed','capabilities'))
+    assert set(newcap)-set(oldcap)=={'project_source_import_typescript','multi_static_trait_dispatch'} and newcap['multi_static_trait_dispatch']=='up to four independent named pure static scalar traits, one or two methods each, explicit Bool/i64 receiver; no inheritance, defaults, dynamic dispatch or generic combination' and all(newcap[k]==v for k,v in oldcap.items())
+    counts['prior_capability_keys_exact']=len(oldcap)
+    with tempfile.TemporaryDirectory() as td:
+        fixtures=P(__file__).resolve().parents[3]/'examples/genesis'
+        for f in sorted(list((fixtures/'import').glob('typed*'))+[fixtures/'import_javascript_demo.mjs',fixtures/'import_typescript_demo.mts',fixtures/'JavaScalar.java',fixtures/'import_kotlin_demo.kt',fixtures/'import_csharp_demo.cs',fixtures/'import_swift_demo.swift',fixtures/'import_zig_demo.zig',fixtures/'import_cpp_demo.cpp',fixtures/'import_wat_demo.wat']):
+            lang={'.c':'c','.rs':'rust','.py':'python','.go':'go','.mjs':'js','.mts':'ts','.java':'java','.kt':'kotlin','.cs':'cs','.swift':'swift','.zig':'zig','.cpp':'cpp','.wat':'wat'}.get(f.suffix)
+            if not lang:continue
+            prior=subprocess.run([b,'typed','import-source',f,'--from',lang],capture_output=True,timeout=60)
+            if prior.returncode:continue
+            current=call(c,'typed','import-source',f,'--from',lang)
+            assert current==prior.stdout;counts['prior_source_exact']+=1
+            translation=P(td)/'old.dur';translation.write_bytes(current)
+            assert call(c,'typed','ir',translation)==call(b,'typed','ir',translation);counts['prior_ir_exact']+=1
+        root=P(td)/'source';root.mkdir()
+        sources={
+          'durmain.mts':"import { same, xor } from './durunitlogic.mjs';\nimport { answer, pick } from './durunitmath.mjs';\nexport function result(a: bigint, b: bigint): bigint { if (same(a,b)) { return answer(); } else { return pick(false); } }\nexport function mix(a: bigint,b: bigint): bigint { return xor(a,b); }\nexport function compare(a: bigint,b: bigint): boolean { return same(a,b); }\nexport function main(): bigint { return result(21n,21n); }\n",
+          'durunitlogic.mts':"export function same(a: bigint,b: bigint): boolean { return a === b; }\nexport function xor(a: bigint,b: bigint): bigint { return a ^ b; }\n",
+          'durunitmath.mts':"export function answer(): bigint { return 40n + 2n; }\nexport function pick(flag: boolean): bigint { if (flag) { return 2n; } else { return 41n; } }\n",
+        }
+        def write_manifest():
+            for n,s in sources.items():(root/n).write_text(s)
+            manifest='TYPESCRIPTSOURCEPROJECT 1\nname tsproject\nversion 1.0.0\nmodules independent\n'
+            for n in ('durmain.mts','durunitlogic.mts','durunitmath.mts'):
+                manifest+=f'{"entry" if n=="durmain.mts" else "module"} {n} {digest(root/n)}\n'
+            (root/'typescript.import').write_text(manifest)
+            return digest(root/'typescript.import')
+        pin=write_manifest();snapshot={p.name:digest(p) for p in root.iterdir()}
+        args=('typed','project','import-source',root,'--from','typescript','--manifest-sha256',pin,'--into')
+        call(b,*args,P(td)/'old',ok=False);counts['prior_route_refused']+=1
+        compiled=P(td)/'native'
+        call(node,tsc,'--strict','--noEmitOnError','--target','ES2022','--module','NodeNext','--outDir',compiled,*sorted(root.glob('*.mts')))
+        counts['native_compiles']+=1
+        edge=[-(1<<63),-(1<<63)+1,-1,0,1,42,(1<<63)-1]
+        rows=[('result',(x,y),42 if x==y else 41) for x,y in itertools.product(edge,repeat=2)]
+        rows += [('mix',(x,y),x^y) for x,y in itertools.product(edge,repeat=2)]
+        rows += [('compare',(x,y),x==y) for x,y in itertools.product(edge,repeat=2)]
+        rows.append(('main',(),42))
+        data=json.dumps([[name,[str(x) for x in argv]] for name,argv,_ in rows]).encode()
+        raw=call(node,'--input-type=module','-e',DRIVER,cwd=compiled,input=data)
+        native=[json.loads(line) for line in raw.splitlines()]
+        expected=[['bool',value] if type(value) is bool else ['i64',str(value)] for _,_,value in rows]
+        assert native==expected;counts['native_math_oracle']+=len(expected)
+        for cli,folder in ((c,'new'),(d,'new-cli')):
+            target=P(td)/folder;j=json.loads(call(cli,*args,target))
+            assert j['profile']=='genesis-typed-typescript-project-source-import-v1' and j['source_manifest_sha256']==pin and j['source_only'] and not j['executed'] and not j['proof']
+            counts['imports']+=1
+            assert len(j['source_units'])==3 and digest(target/'project.durir')==j['dur_ir_sha256']
+            for row in j['source_units']:
+                assert digest(root/row['source'])==row['source_sha256'] and digest(target/row['output'])==row['output_sha256']
+            for (name,argv,_),value in zip(rows,expected):
+                vm=json.loads(call(cli,'typed','run',target/'project.durir','--function',name,*sum((['--arg',str(v)] for v in argv),[])))
+                assert vm['outcome']=='returned' and vm['value']=={('bool' if value[0]=='bool' else 'int'):value[1]}
+                counts['matched']+=1
+            assert {p.name:digest(p) for p in root.iterdir()}==snapshot
+        old=sources['durmain.mts']
+        # Unsupported ordinary syntax: missing exact import row and alias form.
+        for n,s in enumerate((old.replace("import { same, xor } from './durunitlogic.mjs';\n",''),old.replace('same, xor','same as same, xor'))):
+            sources['durmain.mts']=s;pin=write_manifest();out=P(td)/f'unsupported{n}'
+            call(c,'typed','project','import-source',root,'--from','typescript','--manifest-sha256',pin,'--into',out,ok=False)
+            assert not out.exists();counts['negative_syntax']+=1
+        sources['durmain.mts']=old
+        sources['durunitlogic.mts']=sources['durunitlogic.mts'].replace('return a ^ b;', 'return answer();')
+        pin=write_manifest();out=P(td)/'missing-helper-import'
+        call(c,'typed','project','import-source',root,'--from','typescript','--manifest-sha256',pin,'--into',out,ok=False)
+        assert not out.exists();counts['closed_module_refusals']+=1
+    print(json.dumps({'candidate_sha256':digest(c),'baseline_sha256':digest(b),'dur_cli_sha256':digest(d),'node_sha256':digest(node),'tsc_sha256':digest(tsc),'node_version':call(node,'--version').decode().strip(),'tsc_version':call(node,tsc,'--version').decode().strip(),'counts':counts,'proof':False,'unexpected':0},indent=2))
+if __name__=='__main__':main()

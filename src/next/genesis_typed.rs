@@ -638,6 +638,10 @@ pub(super) fn lower_ast(mut ast: super::ast::Program) -> Result<Module, String> 
     super::genesis_typed_scope::flatten(&mut ast)?;
     super::genesis_typed_dynamic_range::flatten(&mut ast)?;
     if !ast.static_methods.is_empty() {
+        // Resolve bounded generic receiver dispatch before static trait erasure.
+        if ast.functions.iter().any(|f| !f.type_params.is_empty()) {
+            super::genesis_typed_specialize::specialize(&mut ast)?;
+        }
         super::genesis_typed_trait::lower(&mut ast)?;
     }
     super::genesis_typed_enum::flatten_standard(&mut ast)?;

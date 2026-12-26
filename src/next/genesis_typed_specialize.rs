@@ -157,7 +157,75 @@ fn walk_body(
     terminal(last, templates, pass, template)
 }
 
-fn concrete(f: &mut Function, choice: &[Scalar], name: String) -> R<()> {
+/// Abstract dispatch is restricted to the original named generic input
+/// parameter. The original frontend has already proved its signature and
+/// bound; the selected concrete choice and explicit bound are rechecked here.
+type Receivers = BTreeMap<String, (String, Scalar)>;
+fn receiver_expr(expr: &mut Expr, receivers: &Receivers, bounds: &[(String,String)]) -> R<()> {
+    match expr {
+        Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
+        Expr::Unary(_, v) => receiver_expr(v, receivers, bounds),
+        Expr::Binary(_, l, r) => {
+            receiver_expr(l, receivers, bounds)?;
+            receiver_expr(r, receivers, bounds)
+        }
+        Expr::Call(name, args, _) => {
+            if let Some((owner, method)) = super::ast::inferred_method(name) {
+                let Some(Expr::Name(receiver, _)) = args.first() else {
+                    return Err("IR8 abstract static receiver must be a named generic input".into());
+                };
+                let (parameter, concrete) = receivers.get(receiver)
+                    .ok_or("IR8 abstract static receiver must be a named generic input")?;
+                if !bounds.iter().any(|(param, bound)| param==parameter && bound==owner) {
+                    return Err("IR8 abstract receiver requires an explicit direct static trait bound".into());
+                }
+                *name = super::ast::method_symbol(owner, &concrete.ty(), method)
+                    .ok_or("IR8 invalid abstract receiver specialization")?;
+            }
+            for arg in args { receiver_expr(arg, receivers, bounds)?; }
+            Ok(())
+        }
+        _ => Err("IR8 abstract receiver profile requires scalar expressions".into())
+    }
+}
+fn receiver_terminal(stmt: &mut Stmt, receivers: &Receivers, bounds: &[(String,String)]) -> R<()> {
+    match stmt {
+        Stmt::Return(v, _) => receiver_expr(v, receivers, bounds),
+        Stmt::If { cond, yes, no, .. } => {
+            let ([a], [b]) = (yes.as_mut_slice(), no.as_mut_slice()) else {
+                return Err("IR8 abstract receiver requires terminal if/else".into());
+            };
+            receiver_expr(cond, receivers, bounds)?;
+            receiver_terminal(a, receivers, bounds)?;
+            receiver_terminal(b, receivers, bounds)
+        }
+        _ => Err("IR8 abstract receiver requires terminal return or condition".into()),
+    }
+}
+fn rewrite_receivers(f: &mut Function, params: &[(String,Scalar)]) -> R<()> {
+    let mut receivers = Receivers::new();
+    for (ty, name) in &f.params {
+        if let Type::Param(tag) | Type::Named(tag) = ty {
+            if let Some((_, scalar)) = params.iter().find(|(t,_)| t==tag) {
+                receivers.insert(name.clone(), (tag.clone(), *scalar));
+            }
+        }
+    }
+    let Some((last, prefix)) = f.body.split_last_mut() else { return Err("IR8 abstract receiver requires terminal body".into()); };
+    for stmt in prefix {
+        match stmt {
+            Stmt::Let { mutable:false, name, value, .. } => {
+                if receivers.contains_key(name) {
+                    return Err("IR8 abstract receiver parameter cannot be shadowed".into());
+                }
+                receiver_expr(value, &receivers, &f.type_bounds)?;
+            }
+            _ => return Err("IR8 abstract receiver permits immutable root bindings only".into())
+        }
+    }
+    receiver_terminal(last, &receivers, &f.type_bounds)
+}
+fn concrete(f: &mut Function, choice: &[Scalar], name: String, has_static: bool) -> R<()> {
     if f.type_params.len() != choice.len() {
         return Err("IR8 specialization arity mismatch".into());
     }
@@ -167,6 +235,9 @@ fn concrete(f: &mut Function, choice: &[Scalar], name: String) -> R<()> {
         .cloned()
         .zip(choice.iter().copied())
         .collect();
+    if has_static {
+        rewrite_receivers(f, &params)?;
+    }
     scalar(&mut f.ret, &params)?;
     for (ty, _) in &mut f.params {
         scalar(ty, &params)?;
@@ -184,9 +255,8 @@ fn concrete(f: &mut Function, choice: &[Scalar], name: String) -> R<()> {
 
 type MarkerImpls = BTreeSet<(String, Scalar)>;
 
-fn collect_markers(program: &Program) -> R<MarkerImpls> {
+fn collect_markers(program: &Program, has_static: bool) -> R<MarkerImpls> {
     if !program.trait_parents.is_empty()
-        || !program.static_methods.is_empty()
         || !program.associated_types.is_empty()
     {
         return Err("IR8 supports only empty marker trait bounds".into());
@@ -206,9 +276,12 @@ fn collect_markers(program: &Program) -> R<MarkerImpls> {
     {
         return Err("IR8 marker declarations must be used by a generic bound".into());
     }
+    if has_static && program.traits.iter().any(|name| !program.static_methods.iter().any(|sig| &sig.trait_name==name)) {
+        return Err("IR8 generic static bounds do not mix with empty marker traits".into());
+    }
     let mut result = MarkerImpls::new();
     for imp in &program.impls {
-        if !imp.methods.is_empty()
+        if (!has_static && !imp.methods.is_empty())
             || !imp.associated_types.is_empty()
             || !used.contains(imp.trait_name.as_str())
         {
@@ -251,10 +324,11 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
     // or rewrite any selection before the original generic frontend succeeds.
     super::check_program(program).map_err(|why| why.message)?;
 
-    // Only compile-time empty marker declarations and direct scalar impls
-    // are erasable. Non-empty method/associated/inherited traits remain
-    // outside the typed IR8 profile even after ordinary validation.
-    let marker_impls = collect_markers(program)?;
+    // Empty marker obligations are erased here. The separate static-trait
+    // profile preserves its metadata until concrete receiver specialization
+    // and ordinary static-trait admission have finished.
+    let has_static = !program.static_methods.is_empty();
+    let marker_impls = collect_markers(program, has_static)?;
     let templates: BTreeSet<_> = program
         .functions
         .iter()
@@ -368,6 +442,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
                     &mut instance,
                     choice,
                     names[&(f.name.clone(), choice.clone())].clone(),
+                    has_static,
                 )?;
                 functions.push(instance);
             }
@@ -378,9 +453,12 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
         }
     }
     program.functions = functions;
-    // All marker obligations were checked on the original program and again
-    // on every concrete instance; no runtime meaning remains in empty markers.
-    program.traits.clear();
-    program.impls.clear();
+    // Original obligations were checked again for each concrete choice.
+    // Marker metadata can be erased; static metadata is kept for the
+    // existing concrete static trait lowerer and its independent checks.
+    if !has_static {
+        program.traits.clear();
+        program.impls.clear();
+    }
     Ok(())
 }

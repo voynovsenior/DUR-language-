@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase85 native installers, JavaScript source project import
+name: DUR Studio Genesis phase86 native installers, C++17 project Morph
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase85]
+    branches: [dev/dur-3.0-genesis-phase86]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase85'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase86'
     strategy:
       fail-fast: false
       matrix:

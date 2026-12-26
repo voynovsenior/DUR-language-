@@ -816,9 +816,35 @@ pub(super) struct ProjectParts {
     pub entry: String,
 }
 pub(super) fn project_parts(module:&Module,target:&str)->Result<ProjectParts,String>{
-    if !matches!(target,"c"|"rust"|"go"|"python"|"javascript"|"typescript"){return Err("Typed Morph project: only C11, Rust, Go, Python, JavaScript and TypeScript supported".into());}
+    if !matches!(target,"c"|"rust"|"go"|"python"|"javascript"|"typescript"|"cpp"){return Err("Typed Morph project: only C11, Rust, Go, Python, JavaScript, TypeScript and C++17 supported".into());}
     let rendered=render(module,target,target=="python")?;
-    Ok(ProjectParts{
+    if target == "cpp" {
+        // Keep runtime helpers inline, but detail implementations are now
+        // real separate translation-unit definitions with external linkage.
+        let mut prelude = CPP_HELPERS.to_owned();
+        prelude.push_str("namespace detail {\n");
+        for f in &module.functions {
+            let declaration = Target::Cpp.signature(f);
+            let signature = declaration.strip_prefix("inline ")
+                .ok_or("Typed Morph project: invalid C++ declaration boundary")?;
+            writeln!(prelude, "{signature};").unwrap();
+        }
+        prelude.push_str("} // namespace detail\n");
+        for f in &module.functions {
+            writeln!(prelude, "{}", cpp_strict_overloads(f)).unwrap();
+        }
+        prelude.push_str("} // namespace dur_genesis\n");
+        let entry = CPP_ENTRY.strip_prefix("\n} // namespace dur_genesis\n")
+            .ok_or("Typed Morph project: invalid C++ entry boundary")?.to_owned();
+        let mut functions = Vec::new();
+        for (name, range) in rendered.functions {
+            let body = rendered.text[range].strip_prefix("\ninline ")
+                .ok_or("Typed Morph project: invalid C++ implementation boundary")?;
+            functions.push((name, format!("\n{body}")));
+        }
+        return Ok(ProjectParts { prelude, functions, entry });
+    }
+    Ok(ProjectParts {
         prelude:rendered.text[..rendered.prelude_end].to_owned(),
         entry:rendered.text[rendered.entry_start..].to_owned(),
         functions:rendered.functions.into_iter().map(|(name,range)|(name,rendered.text[range].to_owned())).collect(),

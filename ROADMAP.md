@@ -95,3 +95,5 @@ Phase82: [JavaScript project export/regeneration, numeric version SDK and CIBD](
 - [Genesis Phase84 experimental evidence](docs/GENESIS-PHASE84-EVIDENCE.md): pinned TypeScript project source import, multiple static traits and bounded native CIBF.
 
 - [Genesis Phase85 experimental evidence](docs/GENESIS-PHASE85-EVIDENCE.md): pinned JavaScript source projects, static trait defaults, bounded native CIG0 and L4 equivalence.
+
+- [Genesis Phase86 experimental evidence](docs/GENESIS-PHASE86-EVIDENCE.md): C++17 project Morph, generic-static traits, native CIG1.

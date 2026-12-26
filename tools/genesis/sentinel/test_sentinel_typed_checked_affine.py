@@ -121,29 +121,47 @@ class WidenedBV(unittest.TestCase):
             lib.Z3_del_config.argtypes=[ctypes.c_void_p];lib.Z3_del_context.argtypes=[ctypes.c_void_p]
             lib.Z3_eval_smtlib2_string.argtypes=[ctypes.c_void_p,ctypes.c_char_p]
             lib.Z3_eval_smtlib2_string.restype=ctypes.c_char_p
-            for k,q in itertools.product((2,3,7,10),("add","sub")):
+            def prove(name, lines):
+                cfg=lib.Z3_mk_config();ctx=lib.Z3_mk_context(cfg);lib.Z3_del_config(cfg)
+                try:r=lib.Z3_eval_smtlib2_string(ctx,("\n".join(lines)+ "\n").encode()).decode().strip()
+                finally:lib.Z3_del_context(ctx)
+                self.assertEqual(r,"unsat",(name,r))
+                print(f"affine_lemma={name} UNSAT",flush=True)
+
+            # Split the existing theorem along the intermediate-word boundary.
+            # First prove equality of the actual and reference low words, then
+            # prove equality of their first overflow guards by substitution.
+            # The final query uses exactly those universal equalities as
+            # premises, retains both second-stage arithmetic definitions, and
+            # checks the original disjunction of outcome differences.
+            common=["(set-logic QF_BV)","(set-option :timeout 5000)",
+                    "(define-fun sign ((x (_ BitVec 64))) (_ BitVec 1) ((_ extract 63 63) x))"]
+            for k in (2,3,7,10):
                 low={2:"(bvadd a a)",3:"(bvadd a (bvshl a (_ bv1 64)))",
                      7:"(bvsub (bvshl a (_ bv3 64)) a)",
                      10:"(bvshl (bvadd a (bvshl a (_ bv2 64))) (_ bv1 64))"}[k]
-                lines=["(set-logic QF_BV)","(set-option :timeout 5000)",
-                       "(declare-const a (_ BitVec 64))","(declare-const b (_ BitVec 64))",
-                       "(define-fun sign ((x (_ BitVec 64))) (_ BitVec 1) ((_ extract 63 63) x))",
-                       f"(define-fun low () (_ BitVec 64) {low})",
-                       f"(define-fun product () (_ BitVec 128) (bvmul ((_ sign_extend 64) a) (_ bv{k} 128)))",
-                       "(define-fun ref_low () (_ BitVec 64) ((_ extract 63 0) product))",
-                       "(define-fun ref1 () Bool (distinct product ((_ sign_extend 64) ref_low)))",
-                       "(define-fun high () (_ BitVec 64) ((_ extract 127 64) product))"]
-                guard="(distinct (sign a) (sign low))" if k==2 else "(distinct high (bvashr low (_ bv63 64)))"
-                lines += [f"(define-fun flag1 () Bool {guard})",f"(define-fun out () (_ BitVec 64) (bv{q} low b))",
-                          f"(define-fun ref_out () (_ BitVec 64) (bv{q} ref_low b))",
-                          f"(define-fun wide2 () (_ BitVec 65) (bv{q} ((_ sign_extend 1) ref_low) ((_ sign_extend 1) b)))",
-                          "(define-fun ref2 () Bool (distinct wide2 ((_ sign_extend 1) ref_out)))",
-                          f"(define-fun flag2 () Bool (and ({'=' if q=='add' else 'distinct'} (sign low) (sign b)) (distinct (sign low) (sign out))))",
-                          "(assert (or (distinct low ref_low) (distinct flag1 ref1) (distinct (and (not flag1) flag2) (and (not ref1) ref2)) (and (not flag1) (not flag2) (distinct out ref_out))))","(check-sat)"]
-                cfg=lib.Z3_mk_config();ctx=lib.Z3_mk_context(cfg);lib.Z3_del_config(cfg)
-                try:r=lib.Z3_eval_smtlib2_string(ctx,("\n".join(lines)+"\n").encode()).decode().strip()
-                finally:lib.Z3_del_context(ctx)
-                self.assertEqual(r,"unsat",(k,q,r))
+                a=common+["(declare-const a (_ BitVec 64))"]
+                product=[f"(define-fun product () (_ BitVec 128) (bvmul ((_ sign_extend 64) a) (_ bv{k} 128)))",
+                         "(define-fun ref_low () (_ BitVec 64) ((_ extract 63 0) product))"]
+                prove(f"{k}-modular",a+[f"(assert (distinct {low} (bvmul a (_ bv{k} 64))))","(check-sat)"])
+                prove(f"{k}-widened-low",a+product+[f"(assert (distinct (bvmul a (_ bv{k} 64)) ref_low))","(check-sat)"])
+                guard="(distinct (sign a) (sign ref_low))" if k==2 else "(distinct high (bvashr ref_low (_ bv63 64)))"
+                prove(f"{k}-first-guard",a+product+[
+                    "(define-fun ref1 () Bool (distinct product ((_ sign_extend 64) ref_low)))",
+                    "(define-fun high () (_ BitVec 64) ((_ extract 127 64) product))",
+                    f"(assert (distinct {guard} ref1))","(check-sat)"])
+            for q in ("add","sub"):
+                prove(f"{q}-ordered-composition",common+[
+                    "(declare-const low (_ BitVec 64))","(declare-const ref_low (_ BitVec 64))",
+                    "(declare-const b (_ BitVec 64))","(declare-const flag1 Bool)","(declare-const ref1 Bool)",
+                    "(assert (= low ref_low))","(assert (= flag1 ref1))",
+                    f"(define-fun out () (_ BitVec 64) (bv{q} low b))",
+                    f"(define-fun ref_out () (_ BitVec 64) (bv{q} ref_low b))",
+                    f"(define-fun wide2 () (_ BitVec 65) (bv{q} ((_ sign_extend 1) ref_low) ((_ sign_extend 1) b)))",
+                    "(define-fun ref2 () Bool (distinct wide2 ((_ sign_extend 1) ref_out)))",
+                    f"(define-fun flag2 () Bool (and ({'=' if q=='add' else 'distinct'} (sign low) (sign b)) (distinct (sign low) (sign out))))",
+                    "(assert (or (distinct low ref_low) (distinct flag1 ref1) (distinct (and (not flag1) flag2) (and (not ref1) ref2)) (and (not flag1) (not flag2) (distinct out ref_out))))",
+                    "(check-sat)"])
 
 @unittest.skipUnless(VM and LLC,"explicit actual compiler and LLVM required")
 class Native(unittest.TestCase):

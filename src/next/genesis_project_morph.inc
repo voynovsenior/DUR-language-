@@ -5,8 +5,8 @@ struct MorphArtifactSet {
     report: String,
 }
 fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<MorphArtifactSet> {
-    if !matches!(target, "c" | "rust" | "go" | "python" | "javascript" | "typescript") {
-        return Err("Typed Morph project: only c, rust, go, python, javascript and typescript supported".into());
+    if !matches!(target, "c" | "rust" | "go" | "python" | "javascript" | "typescript" | "cpp") {
+        return Err("Typed Morph project: only c, rust, go, python, javascript, typescript and cpp supported".into());
     }
     typed_pin_budget(pin, "65536")?;
     root_directory(root)?;
@@ -107,6 +107,7 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         "python" => "py",
         "javascript" => "mjs",
         "typescript" => "mts",
+        "cpp" => "cpp",
         _ => "rs",
     };
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -124,6 +125,9 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
             .into_bytes(),
         ));
         root_code.push_str("#include \"dur_project.h\"\n");
+    } else if target == "cpp" {
+        files.push(("dur_project.hpp".into(),format!("#ifndef DUR_MORPH_PROJECT_HPP\n#define DUR_MORPH_PROJECT_HPP\n{}\n#endif\n",parts.prelude).into_bytes()));
+        root_code.push_str("#include \"dur_project.hpp\"\n");
     } else if target == "go" {
         // Go imports are file-local; the runtime holds its exact prelude and
         // the standalone entry imports fmt independently. All units share one
@@ -179,6 +183,8 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
                 "/* DUR Morph declaration unit: {label}. */\n#include \"dur_project.h\"\n{}",
                 unit.text
             )
+        } else if target == "cpp" {
+            format!("// DUR Morph declaration unit: {label}.\n#include \"dur_project.hpp\"\nnamespace dur_genesis {{ namespace detail {{\n{}\n}} }}\n", unit.text)
         } else if target == "go" {
             format!(
                 "// DUR Morph declaration unit: {label}.\npackage main\n{}",
@@ -220,6 +226,10 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
             "cc -std=c11 -O2 -Wall -Wextra dur_entry.c {} -o dur-program",
             code_names.join(" ")
         )
+    } else if target == "cpp" {
+        files.push(("dur_entry.cpp".into(), root_code.into_bytes()));
+        files.push(("Makefile".into(),format!("CXX ?= c++\nCXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -pedantic-errors\nSOURCES := dur_entry.cpp {}\n.PHONY: all\nall: dur-program\ndur-program: $(SOURCES) dur_project.hpp\n\t$(CXX) $(CXXFLAGS) $(SOURCES) -o $@\n",code_names.join(" ")).into_bytes()));
+        format!("c++ -std=c++17 -O2 -Wall -Wextra -pedantic-errors dur_entry.cpp {} -o dur-program",code_names.join(" "))
     } else if target == "go" {
         files.push(("dur_entry.go".into(), root_code.into_bytes()));
         files.push((
@@ -318,7 +328,7 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
     Ok(MorphArtifactSet { files, report })
 }
 fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) -> R<String> {
-    let canonical = if matches!(target, "python" | "javascript" | "typescript") {
+    let canonical = if matches!(target, "python" | "javascript" | "typescript" | "cpp") {
         Some(source_import_paths(root, output)?)
     } else {
         None

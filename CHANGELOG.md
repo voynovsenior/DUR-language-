@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase86 (locally qualified checkpoint)
+
+- Morph: editable checked C++17 multi-unit project export and exact regeneration.
+- Core: explicit scalar generic-static trait dispatch with multiple bounds.
+- Self-host: native CIG1 typed tail wrapper.
+- Sentinel: equivalent test-only affine proof decomposition with strict solver status.
+- Studio: real C++17 project Morph.
+- Locally qualified 386 selected Genesis Rust +88 library,23 external,421 Sentinel,234 Studio +21 packaging,22 independent/author receipts; native CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE86-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase85 (locally qualified checkpoint)
 
 - Morph: pinned typed JavaScript JSDoc ESM source-only project import.

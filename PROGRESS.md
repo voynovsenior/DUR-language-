@@ -724,3 +724,7 @@ Independent work on bounded source-only TypeScript project import, pure static t
 ## Phase85 — JavaScript source project import, static trait defaults and native CIG0
 
 Independent work on bounded source-only JavaScript project import, pure static defaults, native DUR-written typed nested result bindings, scoped L4 equivalence, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE85-EVIDENCE.md).
+
+## Phase86 — C++17 project Morph, generic-static traits, native CIG1
+
+Independent work on bounded editable C++17 separate-object project export, generic constraints, typed tail wrapper in DUR-written compiler and exact scoped proof-test decomposition, independent QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE86-EVIDENCE.md).

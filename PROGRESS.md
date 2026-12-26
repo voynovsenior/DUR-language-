@@ -700,3 +700,7 @@ Parallel independent work on checked C11 source library import, deterministic of
 ## Phase79 — Python projects, graph lock lifecycle and Russian Core tutorial
 
 Parallel independent work on checked Python project Morph, external dependency graph lock persistence/recheck, practical Russian Core book exercises, scoped machine validation, exact QA and Studio. Restored source after the workspace interruption and verified the rebuilt compiler SHA byte-for-byte. [Evidence, limitations and regressions](docs/GENESIS-PHASE79-EVIDENCE.md).
+
+## Phase80 — Python project Trinity, canonical package metadata and CIBB
+
+Independent work on bounded Python interpreter comparison, canonical fingerprinted package metadata, DUR-written guarded/bare loop control, arithmetic proof adjunct, exact QA and real Studio. [Evidence, limits and regressions](docs/GENESIS-PHASE80-EVIDENCE.md). Phase77 genuine prerelease published for Mac/Windows/Linux CLI and Mac/Windows Studio; all nine binary asset hashes verified.

@@ -1,0 +1,21 @@
+module typed_control_emit scoped;
+import typed_control_ir;
+import typed_control_bytecode;
+int main() {
+    match (storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"source.dur");
+            if (!bytes_result_ok(loaded)) { return -2; }
+            match (typed_control_ir.lower(bytes_result_or(loaded,bytes_from_utf8("")))) {
+                Result::Err(message) => { return print_text(message); },
+                Result::Ok(ir) => {
+                    match (typed_control_bytecode.encode(ir)) {
+                        Result::Err(message) => { return print_text(message); },
+                        Result::Ok(wire) => { return print_text(text_concat("CIBB ",bytes_to_hex(wire))); }
+                    }
+                }
+            }
+        }
+    }
+}

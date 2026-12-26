@@ -903,6 +903,44 @@ fn package_load_verified(path: &Path,pin: &str,budget: &str) -> R<(TypedSnapshot
     Ok((state,plan,budget))
 }
 
+const MAX_PACKAGE_METADATA: usize = 16_384;
+struct PackageMetadata { text:String, name:String, version:String, source_count:usize, package_bytes:usize }
+/// Canonical metadata from the actual admitted immutable package bytes. No
+/// sidecar content, filename, or external descriptive assertion is trusted.
+fn package_metadata(path:&Path,pin:&str,budget:&str) -> R<PackageMetadata> {
+    let fuel=typed_pin_budget(pin,budget)?;
+    if path.extension().and_then(|s|s.to_str())!=Some("durpkg") { return Err("DPM metadata: expected .durpkg extension".into()); }
+    let raw=read_regular(path,MAX_PACKAGE)?;
+    let (state,plan)=package_admit(&raw,pin,fuel)?;
+    // Extract lengths from the same immutable byte snapshot, after full package
+    // admission. All source names/hashes come from the verified manifest.
+    let mut fields=raw.strip_prefix(PACKAGE_MAGIC).ok_or("DPM metadata: unsupported package magic")?;
+    let manifest=package_take(&mut fields,MAX_MANIFEST)?;
+    if digest(manifest)!=state.manifest_sha256 { return Err("DPM metadata: manifest mismatch".into()); }
+    let mut sources=String::new();
+    for (name,sha) in &state.sources {
+        let source=package_take(&mut fields,MAX_SOURCE)?;
+        if digest(source)!=*sha { return Err("DPM metadata: source mismatch".into()); }
+        sources.push_str(&format!("source {name} {sha} {}\n",source.len()));
+    }
+    let lock=package_take(&mut fields,state.lock.len())?;
+    let ir=package_take(&mut fields,state.ir.len())?;
+    if lock!=state.lock.as_bytes() || ir!=state.ir.as_bytes() || !fields.is_empty() { return Err("DPM metadata: lock/IR framing mismatch".into()); }
+    let text=format!("DURPKGMETA 1\npackage {pin} {}\nname {}\nversion {}\nmanifest {} {} {}\nlock {} {}\nir {} {}\nsources {}\n{sources}max-fuel {}\nmax-call-depth {}\nmax-frame-stack {}\nmax-frame-locals {}\nmax-live-scalar-slots {}\n",
+        raw.len(),state.name,state.version,state.manifest_format,state.manifest_sha256,manifest.len(),digest(lock),lock.len(),digest(ir),ir.len(),state.sources.len(),plan.max_fuel,plan.max_call_depth,plan.max_frame_stack,plan.max_frame_locals,plan.max_live_scalar_slots);
+    if text.len()>MAX_PACKAGE_METADATA { return Err("DPM metadata: canonical metadata byte limit".into()); }
+    Ok(PackageMetadata { text,name:state.name,version:state.version,source_count:state.sources.len(),package_bytes:raw.len() })
+}
+fn typed_package_metadata(path:&Path,pin:&str,budget:&str) -> R<String> { Ok(package_metadata(path,pin,budget)?.text) }
+fn typed_verify_package_metadata(path:&Path,pin:&str,metadata_path:&Path,metadata_pin:&str,budget:&str) -> R<String> {
+    typed_pin(metadata_pin)?;typed_pin_budget(pin,budget)?;
+    let raw=read_regular(metadata_path,MAX_PACKAGE_METADATA)?;
+    if digest(&raw)!=metadata_pin { return Err("DPM metadata: independently pinned metadata SHA256 mismatch".into()); }
+    let actual=package_metadata(path,pin,budget)?;
+    if raw!=actual.text.as_bytes() { return Err("DPM metadata: differs from canonical admitted package metadata".into()); }
+    Ok(format!(r#"{{"profile":"genesis-typed-pinned-package-metadata-v1","project":"{}","version":"{}","package_sha256":"{pin}","metadata_sha256":"{metadata_pin}","package_bytes":{},"source_count":{},"canonical_metadata_verified":true,"package_native_dependencies":false,"linked":false,"signature_verified":false,"executed":false,"wrote_files":false}}"#,actual.name,actual.version,actual.package_bytes,actual.source_count)+"\n")
+}
+
 fn package_run_verified(path: &Path, pin: &str, budget: &str, slots: Option<usize>) -> R<String> {
     let (state, plan, budget) = package_load_verified(path, pin, budget)?;
     let (outcome,peak)=if let Some(cap)=slots {
@@ -1291,6 +1329,7 @@ fn typed_cache_artifact(root: &Path, cache: &Path, expected: &str, restore: bool
 
 include!("genesis_project_morph.inc");
 include!("genesis_project_trinity.inc");
+include!("genesis_project_python_trinity.inc");
 include!("genesis_project_import.inc");
 include!("genesis_project_rust_import.inc");
 include!("genesis_project_c_import.inc");
@@ -1859,6 +1898,8 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["project","pack",dir,"--lock-sha256",sha,"--budget",budget]=>package_export(&normalized_root(dir)?,sha,budget),
         ["package","run-verified",file,"--sha256",sha,"--budget",budget]=>package_run_verified(&normalized_root(file)?,sha,budget,None),
         ["package","run-verified",file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>package_run_verified(&normalized_root(file)?,sha,budget,Some(parsed_slot_budget(slots)?)),
+        ["package","metadata",file,"--sha256",sha,"--budget",budget]=>typed_package_metadata(&normalized_root(file)?,sha,budget),
+        ["package","verify-metadata",file,"--sha256",sha,"--metadata",metadata,"--metadata-sha256",metadata_pin,"--budget",budget]=>typed_verify_package_metadata(&normalized_root(file)?,sha,&normalized_root(metadata)?,metadata_pin,budget),
         ["package","verify",file,"--sha256",sha,"--budget",budget]=>package_verify(&normalized_root(file)?,sha,budget,None,None),
         ["package","verify",file,"--sha256",sha,"--budget",budget,"--slot-budget",slots]=>package_verify(&normalized_root(file)?,sha,budget,None,Some(parsed_slot_budget(slots)?)),
         ["package","import",file,"--sha256",sha,"--budget",budget,"--into",dir]=>package_verify(&normalized_root(file)?,sha,budget,Some(&normalized_root(dir)?),None),
@@ -1894,7 +1935,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed project deps-resolve DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-resolve-graph DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-graph-lock DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-verify-graph-lock DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --graph-lock-sha256 HEX --budget N | typed registry catalog DIR --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed project deps-resolve DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-resolve-graph DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-graph-lock DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-verify-graph-lock DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --graph-lock-sha256 HEX --budget N | typed registry catalog DIR --budget N | typed package metadata FILE --sha256 HEX --budget N | typed package verify-metadata FILE --sha256 HEX --metadata FILE --metadata-sha256 HEX --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

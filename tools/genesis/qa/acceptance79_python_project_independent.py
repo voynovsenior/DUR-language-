@@ -27,7 +27,7 @@ def oracle(n,args,mut):
   return v if MIN<=v<=MAX else 'overflow'
  if n in ('bit','back'):return args[0]^args[1]
  raise AssertionError(n)
-def qualify(exe,dur,ref,python,reference_supports_project_python=False,allow_project_dependency_graph_lock_delta=False):
+def qualify(exe,dur,ref,python,reference_supports_project_python=False,allow_project_dependency_graph_lock_delta=False,allow_project_python_trinity_delta=False,allow_package_metadata_delta=False):
  counts=collections.Counter();rng=random.Random(79111);pins=[digest(x)for x in(exe,dur,ref,python)];edges=[MIN,MIN+1,-63,-1,0,1,7,MAX-1,MAX]+[rng.randint(MIN,MAX)for _ in range(7)];rows=[(n,t)for n in ('sum','forward','bit','back')for t in itertools.product(edges,repeat=2)]+[('main',())]
  with tempfile.TemporaryDirectory()as td:
   root=Path(td)
@@ -36,7 +36,7 @@ def qualify(exe,dur,ref,python,reference_supports_project_python=False,allow_pro
    if reject:assert p.returncode and not p.stdout and p.stderr,(args,p.returncode,p.stdout,p.stderr)
    else:assert not p.returncode and not p.stderr,(args,p.returncode,p.stdout,p.stderr)
    return p.stdout
-  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_project_python_delta=not reference_supports_project_python,allow_project_dependency_graph_lock_delta=allow_project_dependency_graph_lock_delta)
+  expected,_=exact_capability_append(call(ref,'capabilities'),None,allow_project_python_delta=not reference_supports_project_python,allow_project_dependency_graph_lock_delta=allow_project_dependency_graph_lock_delta,allow_project_python_trinity_delta=allow_project_python_trinity_delta,allow_package_metadata_delta=allow_package_metadata_delta)
   assert call(exe,'capabilities')==call(dur,'capabilities')==expected
   for fmt in (2,3):
    for mut in (False,True):
@@ -88,4 +88,4 @@ def qualify(exe,dur,ref,python,reference_supports_project_python=False,allow_pro
 if __name__=='__main__':
  p=argparse.ArgumentParser()
  for n in ('dur','genesis','reference','python','report'):p.add_argument('--'+n,type=Path,required=True)
- p.add_argument('--reference-supports-project-python',action='store_true');p.add_argument('--allow-project-dependency-graph-lock-delta',action='store_true');u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.python.resolve(),u.reference_supports_project_python,u.allow_project_dependency_graph_lock_delta),indent=2)+'\n')
+ p.add_argument('--reference-supports-project-python',action='store_true');p.add_argument('--allow-project-dependency-graph-lock-delta',action='store_true');p.add_argument("--allow-project-python-trinity-delta",action="store_true");p.add_argument("--allow-package-metadata-delta",action="store_true");u=p.parse_args();u.report.write_text(json.dumps(qualify(u.genesis.resolve(),u.dur.resolve(),u.reference.resolve(),u.python.resolve(),u.reference_supports_project_python,u.allow_project_dependency_graph_lock_delta,allow_project_python_trinity_delta=u.allow_project_python_trinity_delta,allow_package_metadata_delta=u.allow_package_metadata_delta),indent=2)+'\n')

@@ -1,0 +1,10 @@
+pure int score(int n) {
+    mut int i=0;
+    mut int x=0;
+    while(i<n){
+        if(i%2==0){x=x+1;}else{x=x+2;}
+        i=i+1;
+    }
+    return x;
+}
+int main() { return score(10); }

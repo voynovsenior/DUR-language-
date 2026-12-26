@@ -714,7 +714,7 @@ handle('phase80Pick',async(...args)=>{
  }catch{return {selected:false};}finally{inspectBusy=false;}
 });
 handle('phase80Act',async(...args)=>{
- if(args.length!==4||!['python','metadata','verify-metadata'].includes(args[0])||args.slice(1).some(x=>typeof x!=='string'||x.length>64))throw Error('request');
+ if(args.length!==4||!['python','metadata','verify-metadata','registry-metadata','registry-verify-metadata'].includes(args[0])||args.slice(1).some(x=>typeof x!=='string'||x.length>64))throw Error('request');
  if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return {ok:false};
  const ticket=++phase80Epoch;inspectBusy=true;
  try{return await phase80.act(genesisBin,args[0],{...phase80Picks},...args.slice(1),()=>ticket===phase80Epoch);}
@@ -760,7 +760,7 @@ handle('morphPreview', async (target, content) => {
     return await morphPreview(genesisBin,target,content);
   } finally { morphBusy=false; }
 });
-const {importGoProject,importRustProject,importCProject}=require('./project_import_core.cjs');let projectImportEpoch=0,smokeProjectImportSelections=null;
+const {importGoProject,importRustProject,importCProject,importPythonProject}=require('./project_import_core.cjs');let projectImportEpoch=0,smokeProjectImportSelections=null;
 handle('invalidateProjectImport',(...args)=>{if(args.length)throw Error('Недопустимый запрос.');projectImportEpoch++;});
 async function importForeignProject(language,args){
   if(args.length!==2||!validProjectPin(args[0],'1')||!registry.validRestoreName(args[1]))throw Error('Недопустимый импорт проекта.');
@@ -768,14 +768,15 @@ async function importForeignProject(language,args){
   if(busy||morphBusy||testBusy||testPicking||importBusy||inspectBusy||inspectSaveBusy)return fail();
   const epoch=++projectImportEpoch,current=()=>epoch===projectImportEpoch;importBusy=true;
   try{const choose=async title=>{const picked=smokeProjectImportSelections!==null?(smokeProjectImportSelections.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title,properties:['openDirectory']});if(picked.canceled||!current())return null;if(picked.filePaths?.length!==1)throw Error('folder');return registry.identity(await fs.realpath(picked.filePaths[0]),'root');};
-    const source=await choose(language==='c'?'Исходная папка C11 (c.import)':language==='rust'?'Исходная папка Rust (rust.import)':'Исходная папка Go (go.import)');if(!source||!current())return fail('cancelled');
+    const source=await choose(language==='python'?'Исходная папка Python (python.import)':language==='c'?'Исходная папка C11 (c.import)':language==='rust'?'Исходная папка Rust (rust.import)':'Исходная папка Go (go.import)');if(!source||!current())return fail('cancelled');
     const parent=await choose('Родительская папка нового проекта '+args[1]);if(!parent||!current())return fail('cancelled');
-    return await (language==='c'?importCProject:language==='rust'?importRustProject:importGoProject)(genesisBin,source,parent,args[1],args[0],current);
+    return await (language==='python'?importPythonProject:language==='c'?importCProject:language==='rust'?importRustProject:importGoProject)(genesisBin,source,parent,args[1],args[0],current);
   }catch{return fail();}finally{importBusy=false;}
 }
 handle('importGoProject',(...args)=>importForeignProject('go',args));
 handle('importRustProject',(...args)=>importForeignProject('rust',args));
 handle('importCProject',(...args)=>importForeignProject('c',args));
+handle('importPythonProject',(...args)=>importForeignProject('python',args));
 // No renderer-chosen path or args: the only inputs are two exact enums.
 // Each file must be picked through a native dialog, and then is read as a
 // bounded immutable snapshot. The user explicitly initiated this one import;
@@ -1236,6 +1237,32 @@ async function smokeCProjectImport(){
     console.log('C11 source project import: exact independent manifest and two units, locked DURPROJECT3, explicit test-only VM42, wrong pin/no-clobber/cancel, no editor changes or implicit execution');
   }finally{smokeProjectImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
 }
+async function smokePythonProjectImport(){
+  const temp=await pickerFixtureDir('dur-python-project-import-smoke-'),src=path.join(temp,'source'),out=path.join(temp,'output');
+  try{await fs.mkdir(src);await fs.mkdir(out);const hash=b=>createHash('sha256').update(b).digest('hex');
+    const main='from durunitmath import answer\n\ndef main() -> int:\n    return answer()\n',lib='def answer() -> int:\n    return 40 + 2\n',manifest='PYTHONSOURCEPROJECT 1\nname demo\nversion 0.1.0\nmodules independent\nentry durmain.py '+hash(main)+'\nmodule durunitmath.py '+hash(lib)+'\n',pin=hash(manifest);
+    for(const [f,b] of [['python.import',manifest],['durmain.py',main],['durunitmath.py',lib]])await fs.writeFile(path.join(src,f),b);
+    smokeProjectImportSelections=[{canceled:false,filePaths:[src]},{canceled:false,filePaths:[out]},{canceled:false,filePaths:[src]},{canceled:false,filePaths:[out]},{canceled:false,filePaths:[src]},{canceled:false,filePaths:[out]},{canceled:false,filePaths:[src]},{canceled:true,filePaths:[]}];
+    await win.webContents.executeJavaScript(`(async()=>{
+      const by=id=>document.getElementById(id),toggle=by('importToggle'),control=by('goProjectImportControls'),pin=by('goProjectImportPin'),name=by('goProjectImportName'),start=by('goProjectImportStart'),status=by('importStatus'),code=by('importCode'),editor=by('source');
+      const original=editor.value,tabs=by('tabs').textContent;const change=(e,v)=>{e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));};
+      const wait=async(f,l)=>{for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+status.textContent);};
+      toggle.click();control.open=true;by('morphProjectLanguage').value='python';by('morphProjectLanguage').dispatchEvent(new Event('change',{bubbles:true}));if(!start.disabled||code.textContent)throw Error('Project import offered before pin');
+      change(pin,'0'.repeat(64));change(name,'wrong');start.click();await wait(()=>!start.disabled&&status.className==='error','Python project wrong pin');if(code.textContent)throw Error('Rejected project retained report');
+      change(pin,${JSON.stringify(pin)});change(name,'recovered');start.click();await wait(()=>!start.disabled&&status.className==='ok','Python project imported');
+      if(!code.textContent.includes('DURPROJECT 3')||!code.textContent.includes('durmain.py → durmain.dur')||!code.textContent.includes('durunitmath.py → durunitmath.dur')||!code.textContent.includes('Без выполнения'))throw Error('Python source project receipt missing');
+      if(editor.value!==original||by('tabs').textContent!==tabs)throw Error('Project import edited or opened editor');
+      start.click();await wait(()=>!start.disabled&&status.className==='error','Python project no clobber');if(code.textContent)throw Error('No-clobber stale receipt');
+      change(name,'cancel');start.click();await wait(()=>!start.disabled&&status.textContent.includes('отменён'),'Python project cancelled destination');
+      toggle.click();
+    })()`);
+    if(smokeProjectImportSelections.length||(await fs.readdir(out)).join(',')!=='recovered')throw Error('Project import chooser or output mismatch');
+    const imported=path.join(out,'recovered');if((await fs.readdir(imported)).sort().join(',')!=='dur.lock,dur.project,durmain.dur,durunitmath.dur,project.durir')throw Error('Imported membership');
+    const {execFileSync}=require('node:child_process'),result=JSON.parse(execFileSync(genesisBin,['typed','project','run',imported],{encoding:'utf8',timeout:10000,windowsHide:true}));if(result.value?.int!=='42')throw Error('Imported project VM mismatch');
+    for(const [file,text] of [['python.import',manifest],['durmain.py',main],['durunitmath.py',lib]])if(await fs.readFile(path.join(src,file),'utf8')!==text)throw Error('Source project modified');
+    console.log('Python source project import: exact independent manifest and two units, locked DURPROJECT3, explicit test-only VM42, wrong pin/no-clobber/cancel, no editor changes or implicit execution');
+  }finally{smokeProjectImportSelections=null;await fs.rm(temp,{recursive:true,force:true});}
+}
 async function smokeScalarTsImport(){
   const temp=await pickerFixtureDir('dur-ts-import-smoke-');
   const source='export function bits(a:bigint):bigint { return a ^ 1n; }\nexport function main():bigint { return bits(43n); }\n';
@@ -1625,10 +1652,11 @@ async function smokePhase80(){
   const pkg=path.join(root,'project.durpkg'),pkgPin=hash(await fs.readFile(pkg));
   const canonical=cli('typed','package','metadata',pkg,'--sha256',pkgPin,'--budget','65536');await fs.writeFile(meta,canonical);
   const metadataPin=hash(canonical);
+  const reg=path.join(temp,'registry');await fs.mkdir(reg);await fs.copyFile(pkg,path.join(reg,pkgPin+'.durpkg'));
   const python=process.platform==='linux'&&process.env.DUR_STUDIO_PHASE80_SMOKE_PYTHON?await fs.realpath(process.env.DUR_STUDIO_PHASE80_SMOKE_PYTHON):null;
   let ip='';
   if(python){cli('typed','project','convert',root,'--to','python','--lock-sha256',pin,'--into',exported);await fs.writeFile(v,'DURVECTORS 1\nmain\nsquare 6\n');ip=hash(await fs.readFile(python));}
-  smoke80Selections=(python?[root,exported,v,python,pkg,meta]:[pkg,meta]).map(file=>({canceled:false,filePaths:[file]}));
+  smoke80Selections=(python?[root,exported,v,python,pkg,meta,reg]:[pkg,meta,reg]).map(file=>({canceled:false,filePaths:[file]}));
   await win.webContents.executeJavaScript(`(async()=>{
     const by=id=>document.getElementById(id),toggle=by('phase80Toggle'),mode=by('phase80Mode'),pin=by('phase80Pin'),second=by('phase80Second'),run=by('phase80Run'),status=by('phase80Status'),out=by('phase80Output');
     const set=(e,v,event='input')=>{e.value=v;e.dispatchEvent(new Event(event,{bubbles:true}));};
@@ -1646,9 +1674,16 @@ async function smokePhase80(){
     set(mode,'verify-metadata','change');await pick('metadata');set(second,${JSON.stringify(metadataPin)});run.click();await wait(()=>!run.disabled&&status.className==='ok','metadata recheck');
     const receipt=JSON.parse(out.textContent);if(!receipt.canonical_metadata_verified||receipt.executed||receipt.wrote_files)throw Error('metadata scope');
     set(second,'0'.repeat(64));run.click();await wait(()=>!run.disabled&&status.className==='error','wrong metadata pin');if(out.textContent)throw Error('retained receipt');
+    set(mode,'registry-metadata','change');await pick('registry');set(pin,${JSON.stringify(pkgPin)});run.click();await wait(()=>!run.disabled&&status.className==='ok','registry metadata');
+    if(out.textContent!==${JSON.stringify(canonical)})throw Error('registry metadata parity');
+    set(mode,'registry-verify-metadata','change');set(second,${JSON.stringify(metadataPin)});run.click();await wait(()=>!run.disabled&&status.className==='ok','registry metadata verification');
+    if(JSON.parse(out.textContent).wrote_files!==false||JSON.parse(out.textContent).executed!==false)throw Error('registry scope');
+    set(second,'0'.repeat(64));run.click();await wait(()=>!run.disabled&&status.className==='error','wrong registry metadata pin');if(out.textContent)throw Error('stale registry metadata');
     toggle.click();
   })()`);
   if(smoke80Selections.length)throw Error('Phase80 selection sequence');
+  if((await fs.readdir(reg)).join(',')!==pkgPin+'.durpkg'||hash(await fs.readFile(path.join(reg,pkgPin+'.durpkg')))!==pkgPin)throw Error('registry was modified');
+  console.log('Phase81 actual Studio registry metadata and independent read-only recheck');
   console.log('Phase80 actual Studio metadata and independently pinned recheck'+(python?'; Python project interpreter 2/2':' (Python smoke not provisioned)'));
  }finally{smoke80Selections=null;phase80Epoch++;phase80Picks={};await fs.rm(temp,{recursive:true,force:true});}
 }
@@ -2788,7 +2823,7 @@ app.whenReady().then(async()=>{
           toggle.click();if(!panel.hidden||!jump.disabled)throw Error('Closed navigator still active');
         })()`);
       }
-      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise reviewed dependency intent';await smokeDependencyIntent();phase='exercise reviewed dependency activation into new project';await smokeDependencyActivation();phase='exercise offline pinned numeric dependency resolver';await smokeDependencyResolver();phase='exercise pinned bounded external graph plan';await smokeDependencyGraph();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise Phase80 package metadata and Python project';await smokePhase80();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();phase='exercise pinned Go source project import';await smokeGoProjectImport();phase='exercise pinned Rust source project import';await smokeRustProjectImport();phase='exercise pinned C11 source project import';await smokeCProjectImport();phase='exercise scalar Kotlin source-only import';await smokeScalarKotlinImport();phase='exercise scalar C# source-only import';await smokeScalarCsharpImport();phase='exercise scalar Swift source-only import';await smokeScalarSwiftImport();phase='exercise scalar Zig source-only import';await smokeScalarZigImport();phase='exercise scalar C++17 source-only import';await smokeScalarCppImport();phase='exercise scalar WAT source-only import';await smokeScalarWatImport();}
+      if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise reviewed dependency intent';await smokeDependencyIntent();phase='exercise reviewed dependency activation into new project';await smokeDependencyActivation();phase='exercise offline pinned numeric dependency resolver';await smokeDependencyResolver();phase='exercise pinned bounded external graph plan';await smokeDependencyGraph();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise Phase80 package metadata and Python project';await smokePhase80();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();phase='exercise pinned Go source project import';await smokeGoProjectImport();phase='exercise pinned Rust source project import';await smokeRustProjectImport();phase='exercise pinned C11 source project import';await smokeCProjectImport();phase='exercise pinned Python source project import';await smokePythonProjectImport();phase='exercise scalar Kotlin source-only import';await smokeScalarKotlinImport();phase='exercise scalar C# source-only import';await smokeScalarCsharpImport();phase='exercise scalar Swift source-only import';await smokeScalarSwiftImport();phase='exercise scalar Zig source-only import';await smokeScalarZigImport();phase='exercise scalar C++17 source-only import';await smokeScalarCppImport();phase='exercise scalar WAT source-only import';await smokeScalarWatImport();}
       phase = 'write success marker';
       await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-python-project-morph-graph-lock' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);

@@ -18,6 +18,7 @@ for (const name of ['pickTestProject','testProject'])
   };
 api.invalidateProjectImport=(...args)=>{if(args.length)throw Error('Недопустимый запрос.');return ipcRenderer.invoke('dur:invalidateProjectImport');};
 api.importCProject=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!(/^[a-f0-9]{64}$/.test(args[0]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[1])))throw Error('Недопустимый импорт проекта.');return ipcRenderer.invoke('dur:importCProject',...args);};
+api.importPythonProject=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!(/^[a-f0-9]{64}$/.test(args[0]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[1])))throw Error('Недопустимый импорт проекта.');return ipcRenderer.invoke('dur:importPythonProject',...args);};
 api.importRustProject=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!(/^[a-f0-9]{64}$/.test(args[0]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[1])))throw Error('Недопустимый импорт проекта.');return ipcRenderer.invoke('dur:importRustProject',...args);};
 api.importGoProject=(...args)=>{if(args.length!==2||typeof args[0]!=='string'||typeof args[1]!=='string'||!(/^[a-f0-9]{64}$/.test(args[0]))||!(/^[a-z][a-z0-9_-]{0,63}$/.test(args[1])))throw Error('Недопустимый импорт проекта.');return ipcRenderer.invoke('dur:importGoProject',...args);};
 api.importTypedFiles=(...args)=>{
@@ -137,6 +138,6 @@ api.openTraitExample=(...args)=>{if(args.length)throw Error('Некоррект�
 api.openOptionResultExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openOptionResultExample');};
 api.openTwoTraitExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openTwoTraitExample');};
 api.phase80Reset=(...args)=>{if(args.length)throw Error('request');return ipcRenderer.invoke('dur:phase80Reset');};
-api.phase80Pick=(...args)=>{if(args.length!==1||!['project','exported','vectors','interpreter','package','metadata'].includes(args[0]))throw Error('request');return ipcRenderer.invoke('dur:phase80Pick',args[0]);};
-api.phase80Act=(...args)=>{if(args.length!==4||!['python','metadata','verify-metadata'].includes(args[0])||args.slice(1).some(x=>typeof x!=='string'||x.length>64))throw Error('request');return ipcRenderer.invoke('dur:phase80Act',...args);};
+api.phase80Pick=(...args)=>{if(args.length!==1||!['project','exported','vectors','interpreter','package','metadata','registry'].includes(args[0]))throw Error('request');return ipcRenderer.invoke('dur:phase80Pick',args[0]);};
+api.phase80Act=(...args)=>{if(args.length!==4||!['python','metadata','verify-metadata','registry-metadata','registry-verify-metadata'].includes(args[0])||args.slice(1).some(x=>typeof x!=='string'||x.length>64))throw Error('request');return ipcRenderer.invoke('dur:phase80Act',...args);};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

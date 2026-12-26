@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benign static path-authority regression for checked Go/Rust and optionally C source import."""
+"""Benign static path-authority regression for checked Go/Rust and optionally C/Python source import."""
 import argparse,hashlib,json,os,pathlib,shutil,subprocess,tempfile
 P=pathlib.Path
 def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -9,7 +9,11 @@ def call(exe,src,lang,pin,dest):
  return subprocess.run([exe,'typed','project','import-source',src,'--from',lang,'--manifest-sha256',pin,'--into',dest],capture_output=True,timeout=30)
 def fixture(root,lang):
  root.mkdir()
- if lang=='c':
+ if lang=='python':
+  example=pathlib.Path(__file__).resolve().parents[3]/'examples/genesis/import-python-project'
+  for f in ('durmain.py','durunitlogic.py','durunitmath.py','python.import'):shutil.copyfile(example/f,root/f)
+  m=root/'python.import'
+ elif lang=='c':
   example=pathlib.Path(__file__).resolve().parents[3]/'examples/genesis/import-c-project'
   for f in ('lib.c','alpha.c','beta.c','durproject.h','c.import'):shutil.copyfile(example/f,root/f)
   m=root/'c.import'
@@ -27,15 +31,16 @@ def main():
  for a in ('candidate','dur-cli'):ap.add_argument('--'+a,type=P,required=True)
  ap.add_argument('--baseline',type=P,help='optional prior compiler for byte-for-byte ordinary receipt comparison; otherwise compare independent current CLIs')
  ap.add_argument('--include-c',action='store_true',help='include ordinary C11 import, supported by current compiler only')
+ ap.add_argument('--include-python',action='store_true',help='include ordinary Python source import, supported by current compiler only')
  p=ap.parse_args();c,dur=(x.resolve() for x in (p.candidate,p.dur_cli));b=p.baseline.resolve() if p.baseline else dur
  report={'candidate_sha256':digest(c),'baseline_sha256':digest(b),'comparison':'historical-compiler' if p.baseline else 'current-second-cli','dur_cli_sha256':digest(dur),'ordinary_exact_receipts':0,'ordinary_exact_outputs':0,'static_no_write_refusals':0,'benign_resolved_alias_successes':0,'source_membership_unchanged':0,'unexpected':0}
  with tempfile.TemporaryDirectory() as td:
   t=P(td)
-  for lang in (('rust','go','c') if p.include_c else ('rust','go')):
+  for lang in ('rust','go')+(('c',) if p.include_c else ())+(('python',) if p.include_python else ()):
    wd=t/lang;wd.mkdir();source_parent=wd/'source-parent';source_parent.mkdir();src=source_parent/'source';pin=fixture(src,lang);before=snapshot(src)
    outside=wd/'outside';outside.mkdir();sentinel=outside/'keep';sentinel.write_text('retained')
    old=outside/'old';new=outside/'new'
-   prior=call(dur if lang=='c' else b,src,lang,pin,old);actual=call(c,src,lang,pin,new);assert prior.returncode==actual.returncode==0 and prior.stdout==actual.stdout and not prior.stderr and not actual.stderr
+   prior=call(dur if lang in ('c','python') else b,src,lang,pin,old);actual=call(c,src,lang,pin,new);assert prior.returncode==actual.returncode==0 and prior.stdout==actual.stdout and not prior.stderr and not actual.stderr
    assert snapshot(old)==snapshot(new);report['ordinary_exact_receipts']+=1;report['ordinary_exact_outputs']+=1
    def reject(source,dest):
     old_src=snapshot(src);old_out=snapshot(outside);r=call(c,source,lang,pin,dest)

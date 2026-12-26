@@ -1181,3 +1181,49 @@ pub fn import_python(source: &str) -> R<String> {
     lower(&p.out)?.validate()?;
     Ok(p.out)
 }
+
+/// Project profile: independent named flat helper modules and an entry whose
+/// leading from-import rows exactly enumerate the declared helper functions.
+/// Parse source only; never resolve or execute Python imports here.
+pub(super) fn import_python_project_units<'a>(
+    entry: &'a str, names: &[&str], modules: &[&'a str],
+) -> R<Vec<String>> {
+    if names.len() != modules.len() || modules.is_empty() {
+        return Err("typed Python project requires named independent modules".into());
+    }
+    let mut global = BTreeMap::new();
+    let mut prefix = String::new();
+    let mut out = Vec::new();
+    for (name, source) in names.iter().zip(modules) {
+        let mut p = Parser {
+            lines: lines(source)?, at: 0, functions: BTreeMap::new(),
+            main: false, out: String::new(),
+        };
+        while p.at < p.lines.len() { p.function()?; }
+        if p.main || p.functions.is_empty() {
+            return Err("typed Python helper unit requires named non-main functions".into());
+        }
+        let symbols = p.functions.keys().copied().collect::<Vec<_>>();
+        prefix.push_str(&format!("from {name} import {}\n", symbols.join(", ")));
+        for (symbol, signature) in p.functions {
+            if symbol == "range" {
+                return Err("typed Python project reserves builtin range in imported modules".into());
+            }
+            if global.insert(symbol, signature).is_some() {
+                return Err("typed Python project duplicate helper function".into());
+            }
+        }
+        out.push(p.out);
+    }
+    let entry = entry.strip_prefix(&prefix)
+        .ok_or("typed Python project requires exact explicit helper imports")?;
+    let mut p = Parser {
+        lines: lines(entry)?, at: 0, functions: global,
+        main: false, out: String::new(),
+    };
+    while p.at < p.lines.len() { p.function()?; }
+    if !p.main { return Err("typed Python project entry requires main".into()); }
+    out.push(p.out);
+    // Canonical project assembly independently checks the complete output.
+    Ok(out)
+}

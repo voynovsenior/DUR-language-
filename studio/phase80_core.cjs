@@ -5,7 +5,7 @@ const {validateVectors,isPin}=require('./trinity_core.cjs');
 const {validProjectPin,PACKAGE_LIMIT}=require('./core.cjs');
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const failure=()=>({ok:false,message:'Не удалось подтвердить результат. Проверь выбранные файлы и независимые SHA-256.'});
-const kinds={project:'directory',exported:'directory',vectors:'file',interpreter:'file',package:'file',metadata:'file'};
+const kinds={project:'directory',exported:'directory',vectors:'file',interpreter:'file',package:'file',metadata:'file',registry:'directory'};
 async function select(kind,file){
  if(!Object.hasOwn(kinds,kind)||typeof file!=='string'||!path.isAbsolute(file))throw Error('selection');
  const real=await fs.realpath(file),s=await fs.lstat(real);
@@ -52,8 +52,9 @@ function validateMetadata(raw,pin,metadataPin){
  return r;
 }
 async function act(binary,mode,picks,pin,second,budget,current){
- const required=mode==='python'?['project','exported','vectors','interpreter']:mode==='metadata'?['package']:mode==='verify-metadata'?['package','metadata']:null;
- if(!required||!isPin(pin)||(mode!=='metadata'&&!isPin(second))||(mode!=='python'&&!validProjectPin(pin,budget))||mode==='python'&&(process.platform!=='linux'||!['x64','arm64'].includes(process.arch)))return failure();
+ const registryMode=mode==='registry-metadata'||mode==='registry-verify-metadata',readMetadata=mode==='metadata'||mode==='registry-metadata';
+ const required=mode==='python'?['project','exported','vectors','interpreter']:mode==='metadata'?['package']:mode==='verify-metadata'?['package','metadata']:mode==='registry-metadata'?['registry']:mode==='registry-verify-metadata'?['registry','metadata']:null;
+ if(!required||!isPin(pin)||(!readMetadata&&!isPin(second))||(mode!=='python'&&!validProjectPin(pin,budget))||mode==='python'&&(process.platform!=='linux'||!['x64','arm64'].includes(process.arch)))return failure();
  let temp;
  try{
   for(const k of required)if(!picks[k]||picks[k].kind!==k||!await same(picks[k]))return failure();
@@ -64,14 +65,14 @@ async function act(binary,mode,picks,pin,second,budget,current){
    vectors=await fs.readFile(f('vectors'));validateVectors(vectors);
    const v=path.join(temp,'vectors.txt');await fs.writeFile(v,vectors,{flag:'wx',mode:0o600});
    args=['typed','project','trinity',f('project'),'--to','python','--lock-sha256',pin,'--target-dir',f('exported'),'--vectors',v,'--interpreter',f('interpreter'),'--interpreter-sha256',second];
-  }else if(mode==='metadata')args=['typed','package','metadata',f('package'),'--sha256',pin,'--budget',budget];
-  else args=['typed','package','verify-metadata',f('package'),'--sha256',pin,'--metadata',f('metadata'),'--metadata-sha256',second,'--budget',budget];
+  }else if(readMetadata)args=['typed',registryMode?'registry':'package','metadata',f(registryMode?'registry':'package'),'--sha256',pin,'--budget',budget];
+  else args=['typed',registryMode?'registry':'package','verify-metadata',f(registryMode?'registry':'package'),'--sha256',pin,'--metadata',f('metadata'),'--metadata-sha256',second,'--budget',budget];
   if(!current())return failure();
   const r=await invoke(binary,args,temp);if(!current()||r.stderr||r.error&&(r.error.killed||r.error.signal||![1,2].includes(r.code)))return failure();
   for(const k of required)if(!await same(picks[k]))return failure();
   if(mode==='python')return {ok:true,report:validatePython(r.stdout,r.code,pin,second,vectors)};
   if(r.code)return failure();
-  if(mode==='verify-metadata')return {ok:true,report:validateMetadata(r.stdout,pin,second)};
+  if(!readMetadata)return {ok:true,report:validateMetadata(r.stdout,pin,second)};
   if(!r.stdout.startsWith('DURPKGMETA 1\npackage '+pin+' ')||!r.stdout.endsWith('\n')||Buffer.byteLength(r.stdout)>16384||!/^[\x20-\x7e\n]+$/.test(r.stdout))return failure();
   return {ok:true,report:r.stdout};
  }catch{return failure();}finally{if(temp)await fs.rm(temp,{recursive:true,force:true});}

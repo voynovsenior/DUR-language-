@@ -704,3 +704,7 @@ Parallel independent work on checked Python project Morph, external dependency g
 ## Phase80 — Python project Trinity, canonical package metadata and CIBB
 
 Independent work on bounded Python interpreter comparison, canonical fingerprinted package metadata, DUR-written guarded/bare loop control, arithmetic proof adjunct, exact QA and real Studio. [Evidence, limits and regressions](docs/GENESIS-PHASE80-EVIDENCE.md). Phase77 genuine prerelease published for Mac/Windows/Linux CLI and Mac/Windows Studio; all nine binary asset hashes verified.
+
+## Phase81 — Python source projects, local registry metadata and native CIBC
+
+Independent work on bounded Python multi-file source import, independently pinned digest-addressed metadata, DUR-written conditional joins, exact QA and real Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE81-EVIDENCE.md).

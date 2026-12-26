@@ -1,0 +1,7 @@
+PYTHONSOURCEPROJECT 1
+name pyproject
+version 1.0.0
+modules independent
+entry durmain.py d443b148ee8468d493f3cc3ba747f349024ca97547819d9268fdb319957b1ca7
+module durunitlogic.py a25e757b1503eb0b48fdffe1abcb5e6d515dd58af81eadd2138e6da71f211876
+module durunitmath.py 842a827993bb13895b7b85e0096197e0c54090c74b9fcfa37a0c974f3dce9747

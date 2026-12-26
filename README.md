@@ -231,3 +231,4 @@ Phase77: [pinned Rust source projects, bounded offline version resolution and na
 Phase78: [pinned C11 source projects, offline dependency graph, and DUR-written metered while](docs/GENESIS-PHASE78-EVIDENCE.md).
 Phase79: [editable Python project Morph, external graph lock lifecycle and Russian Core tutorial](docs/GENESIS-PHASE79-EVIDENCE.md).
 Phase80: [pinned Python interpreter Trinity, canonical package metadata and native DUR branch control](docs/GENESIS-PHASE80-EVIDENCE.md).
+Phase81: [bounded Python source project import, pinned local registry metadata and DUR-native CIBC branch joins](docs/GENESIS-PHASE81-EVIDENCE.md).

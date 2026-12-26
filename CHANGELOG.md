@@ -4,6 +4,16 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase81 (locally qualified checkpoint)
+
+- Morph: independently pinned bounded Python multi-file source import.
+- DPM: read-only content-addressed registry metadata and independent recheck.
+- Self-host: native DUR CIBC/CIAC conditional assignment join.
+- Studio: real Python source project and registry metadata UI.
+- Locally qualified 377 selected Genesis Rust +88 library, 23 external, 417 Sentinel, 232 Studio +21 packaging, 13 independent receipts; native CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE81-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase80 (locally qualified checkpoint)
 
 - Trinity: finite project Python interpreter/VM comparison with independent local interpreter pin.

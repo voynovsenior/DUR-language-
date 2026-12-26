@@ -87,3 +87,4 @@ Phase77: [Rust source project input, explicit numeric direct dependency resoluti
 Phase78: [C11 source project import, pinned graph resolver and native DUR CIBA loops](docs/GENESIS-PHASE78-EVIDENCE.md).
 Phase79: [Python project export/regeneration, independently pinned graph locks and practical Russian tutorial](docs/GENESIS-PHASE79-EVIDENCE.md).
 Phase80: [Python interpreter Trinity, admitted package metadata and CIBB/CIAB](docs/GENESIS-PHASE80-EVIDENCE.md).
+Phase81: [Python multi-file source import, registry metadata and CIBC](docs/GENESIS-PHASE81-EVIDENCE.md).

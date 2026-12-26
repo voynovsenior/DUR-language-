@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase80 native installers, Python Trinity and pinned package metadata
+name: DUR Studio Genesis phase81 native installers, Python source projects and pinned registry metadata
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase80]
+    branches: [dev/dur-3.0-genesis-phase81]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase80'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase81'
     strategy:
       fail-fast: false
       matrix:

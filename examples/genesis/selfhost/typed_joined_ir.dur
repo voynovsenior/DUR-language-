@@ -1,0 +1,319 @@
+module typed_joined_ir;
+import lexer_tokens;
+
+pure string at(string reason,int pos) { return text_concat(text_concat("ERR ",reason),text_concat(" ",int_to_decimal_text(pos))); }
+pure IntVec emit(IntVec ir,int op,int arg) { return vec_push(vec_push(ir,op),arg); }
+pure bool word(Bytes data, IntVec rows, int i, string text) {
+    return vec_get(rows,i)==3 && bytes_eq(bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2)),bytes_from_utf8(text));
+}
+pure bool control_word(Bytes data,IntVec rows,int i,string text) {
+    return vec_get(rows,i)==2 && bytes_eq(bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2)),bytes_from_utf8(text));
+}
+pure bool symbol(Bytes data,IntVec rows,int i,int chr) {
+    return vec_get(rows,i)==1 && bytes_get(data,vec_get(rows,i+1))==chr;
+}
+pure int lookup(Bytes data,IntVec names,int begin,int endpos) {
+    Bytes sought = bytes_slice(data,begin,endpos);
+    for (int j in 0..vec_len(names)/2) {
+        if (bytes_eq(sought,bytes_slice(data,vec_get(names,j*2),vec_get(names,j*2+1)))) { return j; }
+    }
+    return -1;
+}
+pure int precedence(int op) {
+    if (op==19 || op==20) { return 5; }
+    if (op==4 || op==26 || op==27) { return 4; }
+    if (op==2 || op==3) { return 3; }
+    if (op>=8 && op<=11) { return 2; }
+    if (op==6 || op==7) { return 1; }
+    return 0;
+}
+pure int operator(Bytes data,int begin,int stoppos,int kind) {
+    if (kind!=1 && kind!=5) { return 0; }
+    Bytes tok=bytes_slice(data,begin,stoppos);
+    if (bytes_eq(tok,bytes_from_utf8("+"))) { return 2; }
+    if (bytes_eq(tok,bytes_from_utf8("-"))) { return 3; }
+    if (bytes_eq(tok,bytes_from_utf8("*"))) { return 4; }
+    if (bytes_eq(tok,bytes_from_utf8("/"))) { return 26; }
+    if (bytes_eq(tok,bytes_from_utf8("%"))) { return 27; }
+    if (bytes_eq(tok,bytes_from_utf8("=="))) { return 6; }
+    if (bytes_eq(tok,bytes_from_utf8("!="))) { return 7; }
+    if (bytes_eq(tok,bytes_from_utf8("<"))) { return 8; }
+    if (bytes_eq(tok,bytes_from_utf8("<="))) { return 9; }
+    if (bytes_eq(tok,bytes_from_utf8(">"))) { return 10; }
+    if (bytes_eq(tok,bytes_from_utf8(">="))) { return 11; }
+    return 0;
+}
+pub pure Result<IntVec,string> lower(Bytes data) {
+    if (bytes_len(data)>512) { return Result<IntVec,string>::Err("ERR limit"); }
+    IntVec rows = lexer_tokens.scan(data);
+    if (vec_get(rows,0)<0) { return Result<IntVec,string>::Err(lexer_tokens.render(rows)); }
+    int length = vec_len(rows);
+    mut IntVec names = vec_new();
+    mut IntVec writable=vec_new();
+    mut IntVec ir = vec_new();
+    mut int i = 0;
+    mut int tokens = 0;
+    mut int branch=0;
+    mut int loop_state=0;
+    mut int loop_stores=0;
+    mut int loop_controls=0;
+    mut int join_state=0;
+    mut int join_stores=0;
+    if (!word(data,rows,i,"pure")) { return Result<IntVec,string>::Err("ERR entry header"); }
+    i+=3;
+    mut int return_type=1;
+    if (word(data,rows,i,"bool")) { return_type=2; }
+    else if (!word(data,rows,i,"int")) { return Result<IntVec,string>::Err("ERR entry header"); }
+    i+=3;
+    if (vec_get(rows,i)!=2 || !bytes_eq(bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2)),bytes_from_utf8("main"))) { return Result<IntVec,string>::Err("ERR entry header"); }
+    i+=3;
+    if (!symbol(data,rows,i,40)) { return Result<IntVec,string>::Err("ERR entry header"); }
+    i+=3;
+    while (!symbol(data,rows,i,41)) {
+        if (vec_len(names)>=8) { return Result<IntVec,string>::Err("ERR parameter_limit"); }
+        mut int op=21;
+        if (word(data,rows,i,"bool")) { op=22; }
+        else if (!word(data,rows,i,"int")) { return Result<IntVec,string>::Err("ERR entry parameter"); }
+        i+=3;
+        if (vec_get(rows,i)!=2) { return Result<IntVec,string>::Err("ERR entry parameter"); }
+        int begin=vec_get(rows,i+1); int stop=vec_get(rows,i+2);
+        if (lookup(data,names,begin,stop)>=0) { return Result<IntVec,string>::Err(at("duplicate",begin)); }
+        ir=emit(ir,op,vec_len(names)/2);
+        names=vec_push(vec_push(names,begin),stop);writable=vec_push(writable,0);i+=3;
+        if (symbol(data,rows,i,41)) { break; }
+        if (!symbol(data,rows,i,44)) { return Result<IntVec,string>::Err("ERR entry parameter"); }
+        i+=3;
+        if (symbol(data,rows,i,41)) { return Result<IntVec,string>::Err("ERR entry parameter"); }
+    }
+    i+=3;
+    if (!symbol(data,rows,i,123)) { return Result<IntVec,string>::Err("ERR entry header"); }
+    i+=3;
+    while (i < length) {
+        if ((join_state==1 || join_state==2) && symbol(data,rows,i,125)) {
+            if (join_stores==0) {return Result<IntVec,string>::Err("ERR empty join arm");}
+            i+=3;
+            if (join_state==1) {
+                if (!word(data,rows,i,"else")) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+                i+=3;
+                if (!symbol(data,rows,i,123)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+                i+=3;join_state=2;join_stores=0;ir=emit(ir,34,0);continue;
+            }
+            join_state=3;ir=emit(ir,35,0);continue;
+        }
+        if (loop_state==2 && symbol(data,rows,i,125)) {
+            if (loop_stores+loop_controls==0) {return Result<IntVec,string>::Err("ERR empty loop");}
+            ir=emit(ir,30,0);i+=3;loop_state=3;continue;
+        }
+        mut bool returning = false;
+        mut int bind_op=13;
+        mut int name_begin = -1;
+        mut int name_end = -1;
+        mut int target=-1;
+        mut bool guard_control=false;
+        if (join_state==1 || join_state==2) {
+            if (vec_get(rows,i)!=2) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            target=lookup(data,names,vec_get(rows,i+1),vec_get(rows,i+2));
+            if (target<0) {return Result<IntVec,string>::Err(at("unknown",vec_get(rows,i+1)));}
+            if (vec_get(writable,target)!=1) {return Result<IntVec,string>::Err(at("immutable",vec_get(rows,i+1)));}
+            i+=3;
+            if (!symbol(data,rows,i,61)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;
+            join_stores+=1;
+            if (join_stores>4) {return Result<IntVec,string>::Err("ERR join stores");}
+            if (loop_state==2) {loop_stores+=1;if (loop_stores>8) {return Result<IntVec,string>::Err("ERR loop stores");}}
+        } else if (loop_state==2 && word(data,rows,i,"if")) {
+            guard_control=true;i+=3;
+            if (!symbol(data,rows,i,40)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;
+        } else if (loop_state==2 && (control_word(data,rows,i,"break") || control_word(data,rows,i,"continue")) && symbol(data,rows,i+3,59)) {
+            mut int control=31;
+            if (control_word(data,rows,i,"continue")) {control=32;}
+            loop_controls+=1;
+            if (loop_controls>4) {return Result<IntVec,string>::Err("ERR loop controls");}
+            ir=emit(emit(ir,5,1),control,0);i+=6;continue;
+        } else if (loop_state==2) {
+            if (vec_get(rows,i)!=2) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            target=lookup(data,names,vec_get(rows,i+1),vec_get(rows,i+2));
+            if (target<0) {return Result<IntVec,string>::Err(at("unknown",vec_get(rows,i+1)));}
+            if (vec_get(writable,target)!=1) {return Result<IntVec,string>::Err(at("immutable",vec_get(rows,i+1)));}
+            i+=3;
+            if (!symbol(data,rows,i,61)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;
+            loop_stores+=1;
+            if (loop_stores>8) {return Result<IntVec,string>::Err("ERR loop stores");}
+        } else if (branch==2 || branch==3) {
+            if (!word(data,rows,i,"return")) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+        } else if (word(data,rows,i,"while")) {
+            if (loop_state!=0) {return Result<IntVec,string>::Err("ERR loop count");}
+            loop_state=1;ir=emit(ir,28,0);i+=3;
+            if (!symbol(data,rows,i,40)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;
+        } else if (word(data,rows,i,"if")) {
+            branch=1; i+=3;
+            if (!symbol(data,rows,i,40)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+        } else if (word(data,rows,i,"return")) {
+            returning = true;
+            i += 3;
+        } else if (word(data,rows,i,"int") || word(data,rows,i,"bool") || word(data,rows,i,"mut")) {
+            mut bool mutable=false;
+            if (word(data,rows,i,"mut")) { mutable=true; i+=3; }
+            if (word(data,rows,i,"bool")) { bind_op=14; }
+            else if (!word(data,rows,i,"int")) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            if (mutable) { bind_op+=10; }
+            if (vec_len(names)>=16) { return Result<IntVec,string>::Err("ERR binding_limit"); }
+            i += 3;
+            if (vec_get(rows,i)!=2) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            name_begin = vec_get(rows,i+1);
+            name_end = vec_get(rows,i+2);
+            if (lookup(data,names,name_begin,name_end)>=0) { return Result<IntVec,string>::Err(at("duplicate",name_begin)); }
+            i += 3;
+            if (!symbol(data,rows,i,61)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i += 3;
+        } else if (vec_get(rows,i)==2) {
+            target=lookup(data,names,vec_get(rows,i+1),vec_get(rows,i+2));
+            if (target<0) { return Result<IntVec,string>::Err(at("unknown",vec_get(rows,i+1))); }
+            if (vec_get(writable,target)!=1) { return Result<IntVec,string>::Err(at("immutable",vec_get(rows,i+1))); }
+            i+=3;
+            if (!symbol(data,rows,i,61)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+        } else { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+        mut bool operand = true;
+        mut int stack = 0;
+        mut int depth = 0;
+        mut bool ended = false;
+        while (i < length) {
+            int kind = vec_get(rows,i);
+            int begin = vec_get(rows,i+1);
+            int stoppos = vec_get(rows,i+2);
+            if (kind==0) { return Result<IntVec,string>::Err(at("syntax",begin)); }
+            mut int c = -1;
+            if (kind==1) { c=bytes_get(data,begin); }
+            if (!operand && c==41 && (branch==1 || loop_state==1 || guard_control)) {
+                while (depth>0 && stack%32!=12) { ir=emit(ir,stack%32,0); stack=stack/32; depth-=1; }
+                if (depth==0) { i+=3; ended=true; break; }
+                stack=stack/32; depth-=1; tokens+=1;
+                if (tokens>64) { return Result<IntVec,string>::Err("ERR token_limit"); }
+                i+=3; continue;
+            }
+            if (c==59) {
+                if (branch==1 || loop_state==1 || guard_control || operand) { return Result<IntVec,string>::Err(at("syntax",begin)); }
+                while (depth>0) {
+                    int top = stack%32;
+                    if (top==12) { return Result<IntVec,string>::Err(at("syntax",begin)); }
+                    ir=emit(ir,top,0); stack=stack/32; depth-=1;
+                }
+                i+=3;
+                ended=true;
+                break;
+            }
+            tokens+=1;
+            if (tokens>64) { return Result<IntVec,string>::Err("ERR token_limit"); }
+            if (operand && kind==4) {
+                if (stoppos-begin>9) { return Result<IntVec,string>::Err(at("syntax",begin+9)); }
+                mut int num = 0;
+                for (int j in begin..stoppos) { num=num*10+bytes_get(data,j)-48; }
+                ir=emit(ir,1,num); operand=false; i+=3; continue;
+            }
+            if (operand && kind==2) {
+                int slot=lookup(data,names,begin,stoppos);
+                if (slot<0) { return Result<IntVec,string>::Err(at("unknown",begin)); }
+                ir=emit(ir,12,slot); operand=false; i+=3; continue;
+            }
+            if (operand && kind==3) {
+                Bytes tok=bytes_slice(data,begin,stoppos);
+                if (bytes_eq(tok,bytes_from_utf8("true"))) { ir=emit(ir,5,1); operand=false; i+=3; continue; }
+                if (bytes_eq(tok,bytes_from_utf8("false"))) { ir=emit(ir,5,0); operand=false; i+=3; continue; }
+            }
+            if (operand && (c==45 || c==33)) {
+                if (depth==12) { return Result<IntVec,string>::Err("ERR stack_limit"); }
+                mut int op=19;
+                if (c==33) { op=20; }
+                stack=stack*32+op; depth+=1; i+=3; continue;
+            }
+            if (operand && c==40) {
+                if (depth==12) { return Result<IntVec,string>::Err("ERR stack_limit"); }
+                stack=stack*32+12; depth+=1; i+=3; continue;
+            }
+            if (!operand && c==41) {
+                while (depth>0 && stack%32!=12) { ir=emit(ir,stack%32,0); stack=stack/32; depth-=1; }
+                if (depth==0) { return Result<IntVec,string>::Err(at("syntax",begin)); }
+                stack=stack/32; depth-=1; i+=3; continue;
+            }
+            if (!operand) {
+                int op=operator(data,begin,stoppos,kind);
+                if (op>0) {
+                    while (depth>0 && stack%32!=12 && precedence(stack%32)>=precedence(op)) {
+                        ir=emit(ir,stack%32,0); stack=stack/32; depth-=1;
+                    }
+                    if (depth==12) { return Result<IntVec,string>::Err("ERR stack_limit"); }
+                    stack=stack*32+op; depth+=1; operand=true; i+=3; continue;
+                }
+            }
+            return Result<IntVec,string>::Err(at("syntax",begin));
+        }
+        if (!ended) { return Result<IntVec,string>::Err(at("syntax",bytes_len(data))); }
+        if (guard_control) {
+            if (!symbol(data,rows,i,123)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;
+            if (!((control_word(data,rows,i,"break") || control_word(data,rows,i,"continue")) && symbol(data,rows,i+3,59))) {
+                if (join_state!=0) {return Result<IntVec,string>::Err("ERR join count");}
+                join_state=1;join_stores=0;ir=emit(ir,33,0);continue;
+            }
+            mut int control=31;
+            if (control_word(data,rows,i,"continue")) {control=32;}
+            i+=3;
+            if (!symbol(data,rows,i,59)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;
+            if (!symbol(data,rows,i,125)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;loop_controls+=1;
+            if (loop_controls>4) {return Result<IntVec,string>::Err("ERR loop controls");}
+            ir=emit(ir,control,0);continue;
+        }
+        if (loop_state==1) {
+            ir=emit(ir,29,0);
+            if (!symbol(data,rows,i,123)) {return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1)));}
+            i+=3;loop_state=2;continue;
+        }
+        if (branch==1) {
+            if (!symbol(data,rows,i,123)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+            if (!word(data,rows,i,"return")) {
+                if (join_state!=0) {return Result<IntVec,string>::Err("ERR join count");}
+                branch=0;join_state=1;join_stores=0;ir=emit(ir,33,0);continue;
+            }
+            ir=emit(ir,16,0);branch=2;continue;
+        }
+        if (branch==2) {
+            ir=emit(ir,17,0);
+            if (!symbol(data,rows,i,125)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+            if (!word(data,rows,i,"else")) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+            if (!symbol(data,rows,i,123)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3; branch=3; continue;
+        }
+        if (branch==3) {
+            ir=emit(ir,18,0);
+            if (!symbol(data,rows,i,125)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+            if (!symbol(data,rows,i,125)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+            if (vec_get(rows,i)!=0) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            return Result<IntVec,string>::Ok(emit(ir,15,return_type));
+        }
+        if (returning) {
+            if (!symbol(data,rows,i,125)) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            i+=3;
+            if (vec_get(rows,i)!=0) { return Result<IntVec,string>::Err(at("syntax",vec_get(rows,i+1))); }
+            return Result<IntVec,string>::Ok(emit(ir,15,return_type));
+        }
+        if (target>=0) { ir=emit(ir,25,target);continue; }
+        // Bind only after its complete initializer parses: self/forward use refused.
+        ir=emit(ir,bind_op,vec_len(names)/2);
+        names=vec_push(vec_push(names,name_begin),name_end);
+        if (bind_op==23 || bind_op==24) { writable=vec_push(writable,1); } else { writable=vec_push(writable,0); }
+    }
+    return Result<IntVec,string>::Err(at("syntax",bytes_len(data)));
+}

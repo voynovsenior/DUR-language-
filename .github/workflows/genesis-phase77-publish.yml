@@ -1,0 +1,105 @@
+name: DUR Genesis Phase 77 verified developer prerelease
+on:
+  push:
+    branches: ['release/genesis-phase77-publish']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: dur-genesis-v3-dev-phase77-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/release/genesis-phase77-publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: voynovsenior/DUR-language-
+      TAG: genesis-v3.0.0-dev-phase77
+      SOURCE: e769200a01f160f27cef4bb84ed264437fe64f0c
+    steps:
+      - name: Validate CI provenance, receipts and exact archive bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, subprocess, zipfile
+          from pathlib import Path
+          repo='voynovsenior/DUR-language-'
+          source='e769200a01f160f27cef4bb84ed264437fe64f0c'
+          def api(route):
+              return json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/'+route]))
+          def require(test, why):
+              if not test: raise RuntimeError(why)
+          assets=Path('assets'); assets.mkdir()
+          registry={'17854063045': {'run': 51800957116, 'sha': '96ed08d86456f7a0a644f229f3dcd0c5ef86d29bf3f09404b2afca5637676e7b', 'receipt': 'DUR-Studio-Genesis-3.0.0-dev-Windows-x64.exe.json', 'status': 'native_installed_app_smoke_passed', 'assets': {'DUR-Studio-Genesis-3.0.0-dev-Windows-x64.exe': 'b0a29ac1e1aae881c98a72d4356bad1fe60e479ba0fa4f13de9b6766c1ef61cf'}}, '17854312145': {'run': 51800957196, 'sha': '437474ca78e12bca8b2753761bc52ea18e898f9f04a12e68ffadf971a465c082', 'receipt': 'dist-cli-installers/DUR-Genesis-CLI-3.0.0-dev-Windows-x64.exe.json', 'status': 'native_installed_cli_smoke_passed', 'assets': {'dist-cli-installers/DUR-Genesis-CLI-3.0.0-dev-Windows-x64.exe': '4f197d96f11419bb1449664c4fec11ef64fb47e24894c665ad895f472794f809', 'dist-cli-zip/DUR-Genesis-3.0.0-dev-Windows-x64.zip': '8fb25620c3c02091a6703c2d3f6f67b9cd3154f8ec17574330e124b6c92bccdd'}}, '17854453757': {'run': 51800957116, 'sha': 'a329b61a6ef8060985a73c6fb91382177cf8262931a28a7a20b731984f419a77', 'receipt': 'DUR-Studio-Genesis-3.0.0-dev-macOS-arm64.dmg.json', 'status': 'native_installed_app_smoke_passed', 'assets': {'DUR-Studio-Genesis-3.0.0-dev-macOS-arm64.dmg': 'b28797b4961c68756a409db647ad02e7600f915c873642997e937bfdc925be66'}}, '17854517491': {'run': 51800957116, 'sha': 'd15e46d1f0f4da8eb98cc59f84d1101dc86954d2bebcaa1459dbac6384f5f286', 'receipt': 'DUR-Studio-Genesis-3.0.0-dev-macOS-arm64.json', 'status': 'native_smoke_passed', 'assets': {'DUR-Studio-Genesis-3.0.0-dev-macOS-arm64.zip': '25c3556790c403ce82084853a43118bba9695ce0ce2c3d3e181e9d041ca96a02'}}, '17854787623': {'run': 51800957116, 'sha': 'b28c7029d8b447669b4c72e1e2d6b256df7f2d6cbbf66389f05aca75f1778a9e', 'receipt': 'DUR-Studio-Genesis-3.0.0-dev-Windows-x64.json', 'status': 'native_smoke_passed', 'assets': {'DUR-Studio-Genesis-3.0.0-dev-Windows-x64.zip': 'fa137d4657afdcc0e53f6282dd9e3f56369ff337abb705bf0bc417ef4f7b4405'}}, '17854895868': {'run': 51800957196, 'sha': 'ec7f6a868699d9a0bcb61a0e510c68ad146d1d76695166648a1ced3382e3909e', 'receipt': 'dist-cli-installers/DUR-Genesis-CLI-3.0.0-dev-macOS-arm64.dmg.json', 'status': 'native_installed_cli_smoke_passed', 'assets': {'dist-cli-installers/DUR-Genesis-CLI-3.0.0-dev-macOS-arm64.dmg': 'cdbce3dd8f917df6e9ca20e4b7fd519dd9e56b14d2e8c6b1ffb33e5de6e9ba08', 'dist-cli-zip/DUR-Genesis-3.0.0-dev-macOS-arm64.zip': '835db42e1d0f913feba3d6c67a7d0bd1d71b3d912356d63032104e078b3b3a17'}}}
+          for rid in sorted({v['run'] for v in registry.values()}):
+              run=api(f'actions/runs/{rid}')
+              require(run['id']==rid and run['repository']['full_name']==repo and run['head_repository']['full_name']==repo and run['head_sha']==source and run['status']=='completed' and run['conclusion']=='success', 'workflow source or outcome')
+              listing=api(f'actions/runs/{rid}/artifacts?per_page=100')['artifacts']
+              require({str(o['id']) for o in listing}=={i for i,v in registry.items() if v['run']==rid}, 'unexpected inventory')
+              for o in listing:
+                  i=str(o['id']);v=registry[i]
+                  require(not o['expired'] and o['digest']=='sha256:'+v['sha'] and o['workflow_run']['head_sha']==source,'artifact metadata')
+                  outer=Path(i+'.zip')
+                  with outer.open('xb') as dst: subprocess.run(['gh','api',f'repos/{repo}/actions/artifacts/{i}/zip'],stdout=dst,check=True)
+                  with outer.open('rb') as f: require(hashlib.file_digest(f,'sha256').hexdigest()==v['sha'],'outer hash')
+                  with zipfile.ZipFile(outer) as z:
+                      require(len(z.namelist())==1+2*len(v['assets']) and set(z.namelist())=={v['receipt'],*v['assets'],*(n+'.sha256' for n in v['assets'])},'unexpected ZIP inventory')
+                      receipt=json.loads(z.read(v['receipt']))
+                      require(receipt['status']==v['status'] and receipt['commit']==source,'receipt')
+                      for n,h in v['assets'].items():
+                          require(receipt['archive_sha256' if n.endswith('.zip') else 'installer_sha256']==h and z.read(n+'.sha256').decode().split()[0]==h,'CI checksum')
+                          dst=assets/Path(n).name
+                          with dst.open('xb') as out,z.open(n) as inp: shutil.copyfileobj(inp,out)
+                          with dst.open('rb') as f: require(hashlib.file_digest(f,'sha256').hexdigest()==h,'inner hash')
+          release_files=sorted((Path(n).name,h) for v in registry.values() for n,h in v['assets'].items())
+          # Explicitly admitted Linux-x64 native preview from the successful Linux job.
+          linux_run=51934762433; linux_job=160571697253; linux_id=17906413167
+          linux_outer_sha='9733f335c3d8c2a053bc173e2e1f2957444de4d51ff3621f6317d7b070e7beea'
+          linux_name='DUR-Genesis-3.0.0-dev-Linux-x64.zip'
+          linux_inner_sha='17f61adc53b79610fd58339aced2b9452762895cf72fe55b33d0054b0fa47322'
+          run=api(f'actions/runs/{linux_run}');job=api(f'actions/jobs/{linux_job}')
+          require(run['id']==linux_run and run['repository']['full_name']==repo and run['head_sha']==source,'Linux run source')
+          require(job['id']==linux_job and job['run_id']==linux_run and job['conclusion']=='success' and job['status']=='completed','Linux native job outcome')
+          listing=api(f'actions/runs/{linux_run}/artifacts?per_page=100')['artifacts']
+          matched=[o for o in listing if o['id']==linux_id and o['name']=='genesis-preview-Linux-x64']
+          require(len(matched)==1 and not matched[0]['expired'] and matched[0]['digest']=='sha256:'+linux_outer_sha and matched[0]['workflow_run']['head_sha']==source,'Linux artifact identity')
+          outer=Path(str(linux_id)+'.zip')
+          with outer.open('xb') as dst: subprocess.run(['gh','api',f'repos/{repo}/actions/artifacts/{linux_id}/zip'],stdout=dst,check=True)
+          with outer.open('rb') as f: require(hashlib.file_digest(f,'sha256').hexdigest()==linux_outer_sha,'Linux outer hash')
+          with zipfile.ZipFile(outer) as z:
+              require(len(z.namelist())==2 and set(z.namelist())=={linux_name,linux_name+'.sha256'},'Linux outer membership')
+              require(z.read(linux_name+'.sha256').decode().split()[0]==linux_inner_sha,'Linux receipt checksum')
+              dst=assets/linux_name
+              with dst.open('xb') as out,z.open(linux_name) as inp: shutil.copyfileobj(inp,out)
+          with dst.open('rb') as f: require(hashlib.file_digest(f,'sha256').hexdigest()==linux_inner_sha,'Linux inner hash')
+          with zipfile.ZipFile(dst) as z:
+              meta=json.loads(z.read('MANIFEST.json'))
+              require(meta['commit']==source and meta['platform']=='Linux-x64','Linux manifest source/platform')
+              require(len(z.namelist())==1+len(meta['files']) and set(z.namelist())=={'MANIFEST.json',*meta['files']},'Linux inner membership')
+              for name,item in meta['files'].items():
+                  require(z.getinfo(name).file_size==item['size'] and hashlib.sha256(z.read(name)).hexdigest()==item['sha256'],'Linux manifest file integrity')
+          release_files=sorted(release_files+[(linux_name,linux_inner_sha)])
+          require(len(release_files)==9,'asset count')
+          (assets/'SHA256SUMS').write_text(''.join(f'{h}  {n}\n' for n,h in release_files))
+          (assets/'RELEASE-NOTES.md').write_text('# DUR Genesis Phase 77 · Developer preview\nSource: e769200a01f160f27cef4bb84ed264437fe64f0c. Not Stable.\nChoose the Studio DMG (macOS arm64) or Studio EXE (Windows x64) for the graphical IDE; standalone CLI installers and portable ZIPs are also included.\nNative installed CLI and Studio startup checks passed on GitHub Actions for both platforms. This is not a physical MacBook M5 test.\nAll nine files were independently hashed against their GitHub Actions packaging receipts. Linux x64 portable CLI independently passed the native package smoke (282 checks); no Linux installer or Studio claim. No publisher signature or macOS notarization.\nCLI: https://github.com/voynovsenior/DUR-language-/actions/runs/51800957196\nStudio: https://github.com/voynovsenior/DUR-language-/actions/runs/51800957116\n')
+          PY
+      - name: Publish new prerelease only (no replacement, no latest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Refuse any existing tag or release. Only an explicit HTTP 404 means absent.
+          for route in "git/ref/tags/$TAG" "releases/tags/$TAG"; do
+            if msg=$(gh api "repos/$GH_REPO/$route" 2>&1); then echo "Already exists: $route"; exit 1; fi
+            [[ "$msg" == *"(HTTP 404)"* ]] || { echo "Cannot confirm absence: $route"; exit 1; }
+          done
+          # Atomic create-only ref; a racing pre-existing tag causes failure, never movement.
+          gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SOURCE" >/dev/null
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE"
+          cd assets
+          sha256sum --strict -c SHA256SUMS
+          mapfile -t filenames < <(cut -d' ' -f3 SHA256SUMS)
+          [[ ${#filenames[@]} -eq 9 ]]
+          gh release create "$TAG" "${filenames[@]}" SHA256SUMS RELEASE-NOTES.md --verify-tag --target "$SOURCE" --title "DUR Genesis 3.0.0-dev · Phase 77" --notes-file RELEASE-NOTES.md --prerelease --latest=false

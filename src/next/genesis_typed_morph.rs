@@ -816,7 +816,7 @@ pub(super) struct ProjectParts {
     pub entry: String,
 }
 pub(super) fn project_parts(module:&Module,target:&str)->Result<ProjectParts,String>{
-    if !matches!(target,"c"|"rust"|"go"|"python"){return Err("Typed Morph project: only C11, Rust, Go and Python supported".into());}
+    if !matches!(target,"c"|"rust"|"go"|"python"|"javascript"){return Err("Typed Morph project: only C11, Rust, Go, Python and JavaScript supported".into());}
     let rendered=render(module,target,target=="python")?;
     Ok(ProjectParts{
         prelude:rendered.text[..rendered.prelude_end].to_owned(),

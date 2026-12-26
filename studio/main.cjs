@@ -486,7 +486,7 @@ handle('projectDependencyGraphLock',async(...args)=>{
 });
 let smokeMorphParents=null,smokeMorphVerifySelections=null;
 handle('verifyMorphProject',async(...args)=>{
-  if(args.length!==3||args[0]!=='typed'||!['c','rust','go','python'].includes(args[1])||!validProjectPin(args[2],'1'))throw Error('Недопустимая проверка проекта.');
+  if(args.length!==3||args[0]!=='typed'||!['c','rust','go','python','javascript'].includes(args[1])||!validProjectPin(args[2],'1'))throw Error('Недопустимая проверка проекта.');
   const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Совпадение не подтверждено.'});
   const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
   invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
@@ -497,7 +497,7 @@ handle('verifyMorphProject',async(...args)=>{
   }catch{return fail();}finally{testBusy=false;}
 });
 handle('exportMorphProject',async(...args)=>{
-  if(args.length!==4||args[0]!=='typed'||!['c','rust','go','python'].includes(args[1])||!validProjectPin(args[2],'1')||!registry.validRestoreName(args[3]))throw Error('Недопустимый экспорт проекта.');
+  if(args.length!==4||args[0]!=='typed'||!['c','rust','go','python','javascript'].includes(args[1])||!validProjectPin(args[2],'1')||!registry.validRestoreName(args[3]))throw Error('Недопустимый экспорт проекта.');
   const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Экспорт не подтверждён.'});
   const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
   invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
@@ -2119,8 +2119,8 @@ async function smokeProjectMorph(){
     const pin=createHash('sha256').update(await fs.readFile(path.join(src,'dur.lock'))).digest('hex');
     const originals=await Promise.all((await fs.readdir(src)).map(async file=>[file,await fs.readFile(path.join(src,file))]));
     const tampered=path.join(temp,'tampered');execFileSync(genesisBin,['typed','project','convert',src,'--to','rust','--lock-sha256',pin,'--into',tampered],{timeout:10000,windowsHide:true});await fs.appendFile(path.join(tampered,'README.md'),'edited');const changed=await fs.readFile(path.join(tampered,'README.md'));
-    smokeMorphVerifySelections=[{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:false,filePaths:[tampered]},{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:true,filePaths:[]},{canceled:false,filePaths:[path.join(out,'native-go')]},{canceled:false,filePaths:[path.join(out,'native-python')]}];
-    smokeSelections=[{canceled:false,filePaths:[src]}];smokeMorphParents=Array.from({length:5},()=>({canceled:false,filePaths:[out]}));
+    smokeMorphVerifySelections=[{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:false,filePaths:[tampered]},{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:true,filePaths:[]},{canceled:false,filePaths:[path.join(out,'native-go')]},{canceled:false,filePaths:[path.join(out,'native-python')]},{canceled:false,filePaths:[path.join(out,'native-js')]}];
+    smokeSelections=[{canceled:false,filePaths:[src]}];smokeMorphParents=Array.from({length:7},()=>({canceled:false,filePaths:[out]}));
     await win.webContents.executeJavaScript(`(async()=>{
       const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
       const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),button=by('dpmMorphExport'),controls=by('dpmMorphControls'),pin=by('dpmPin'),target=by('dpmMorphTarget'),name=by('dpmMorphName'),status=by('dpmStatus'),results=by('dpmResults');
@@ -2148,13 +2148,19 @@ async function smokeProjectMorph(){
       if(!results.textContent.includes('dur_project_link.py')||!results.textContent.includes('dur_runtime.py')||!results.textContent.includes('unit_01_util.py')||!results.textContent.includes('Без запуска'))throw Error('Morph Python provenance');
       verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.className==='ok'&&status.textContent.includes('Точное совпадение · Python'),'Morph verify Python');
       if(!results.textContent.includes('dur_entry.py')||!results.textContent.includes('dur_project_link.py')||!results.textContent.includes('Только чтение'))throw Error('Morph Python verification receipt missing');
+      change(target,'javascript','change');change(name,'native-js');button.click();await wait(()=>!button.disabled&&status.className==='ok'&&status.textContent.includes('JavaScript'),'Morph JS');
+      if(!results.textContent.includes('dur_project_link.mjs')||!results.textContent.includes('dur_runtime.mjs')||!results.textContent.includes('unit_01_util.mjs')||!results.textContent.includes('Без запуска'))throw Error('Morph JS provenance');
+      verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.className==='ok'&&status.textContent.includes('Точное совпадение · JavaScript'),'Morph verify JS');
+      if(!results.textContent.includes('dur_entry.mjs')||!results.textContent.includes('Только чтение'))throw Error('Morph JS verified receipt missing');
+      button.click();await wait(()=>!button.disabled&&status.className==='error','Morph JS no clobber');if(results.textContent)throw Error('Morph JS retained stale output');
+
       toggle.click();
     })()`);
-    if(smokeSelections.length||smokeMorphParents.length||smokeMorphVerifySelections.length||(await fs.readdir(out)).sort().join(',')!=='native-c,native-go,native-python,native-rust')throw Error('Project Morph created unexpected folder');
+    if(smokeSelections.length||smokeMorphParents.length||smokeMorphVerifySelections.length||(await fs.readdir(out)).sort().join(',')!=='native-c,native-go,native-js,native-python,native-rust')throw Error('Project Morph created unexpected folder');
     for(const [file,bytes] of originals)if(!(await fs.readFile(path.join(src,file))).equals(bytes))throw Error('Project Morph modified input');
     if(!(await fs.readFile(path.join(tampered,'README.md'))).equals(changed))throw Error('Morph verification modified edited file');
-    console.log('Project Morph verify: exact Rust/Go/Python contents and manifest; edited/wrong pin refused; cancellation; read-only');
-    console.log('Project Morph: pinned C11/Rust/Go/Python multi-source exports, source and output digests, wrong pin denied, no execution');
+    console.log('Project Morph verify: exact Rust/Go/Python/JavaScript contents and manifest; edited/wrong pin refused; cancellation; read-only');
+    console.log('Project Morph: pinned C11/Rust/Go/Python/JavaScript multi-source exports, source and output digests, wrong pin denied, no execution');
   }finally{smokeSelections=null;smokeMorphParents=null;smokeMorphVerifySelections=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
 async function smokeDependencies(){

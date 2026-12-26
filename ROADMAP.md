@@ -88,3 +88,4 @@ Phase78: [C11 source project import, pinned graph resolver and native DUR CIBA l
 Phase79: [Python project export/regeneration, independently pinned graph locks and practical Russian tutorial](docs/GENESIS-PHASE79-EVIDENCE.md).
 Phase80: [Python interpreter Trinity, admitted package metadata and CIBB/CIAB](docs/GENESIS-PHASE80-EVIDENCE.md).
 Phase81: [Python multi-file source import, registry metadata and CIBC](docs/GENESIS-PHASE81-EVIDENCE.md).
+Phase82: [JavaScript project export/regeneration, numeric version SDK and CIBD](docs/GENESIS-PHASE82-EVIDENCE.md).

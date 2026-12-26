@@ -1,0 +1,29 @@
+module numeric_version_demo scoped;
+import numeric_version;
+
+pure Result<int,int> calculate(Bytes data) {
+    int n=bytes_len(data);
+    if(n<11 || n>65) { return Result<int,int>::Err(192); }
+    mut int delimiter= -1;
+    for(int i in 0..n) {
+        if(bytes_get(data,i)==124) {
+            if(delimiter>=0) { return Result<int,int>::Err(192); }
+            delimiter=i;
+        }
+    }
+    if(delimiter<0) { return Result<int,int>::Err(192); }
+    return numeric_version.compare(bytes_slice(data,0,delimiter),bytes_slice(data,delimiter+1,n));
+}
+int main() {
+    match(storage_read_cap()) {
+        Option::None => { return -1; },
+        Option::Some(cap) => {
+            BytesResult loaded=storage_read_with(cap,"version.txt");
+            if(!bytes_result_ok(loaded)) { return -2; }
+            match(calculate(bytes_result_or(loaded,bytes_from_hex("")))) {
+                Result::Ok(value) => { return print_text(text_concat("ORDER ",int_to_decimal_text(value))); },
+                Result::Err(code) => { return print_text(text_concat("ERR ",int_to_decimal_text(code))); }
+            }
+        }
+    }
+}

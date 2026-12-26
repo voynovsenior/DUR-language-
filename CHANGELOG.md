@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase82 (locally qualified checkpoint)
+
+- Morph: checked editable JavaScript Node ESM project export and exact regeneration.
+- SDK: canonical numeric version parser and comparator in pure DUR.
+- Self-host: native DUR CIBD/CIAD two bounded sequential typed joins.
+- Sentinel: additional scoped arithmetic-right-shift rounding lemmas.
+- Studio: real JavaScript project Morph UI.
+- Locally qualified 377 selected Genesis Rust +88 library, 23 external, 418 Sentinel, 232 Studio +21 packaging, 15 independent exact receipts; native CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE82-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase81 (locally qualified checkpoint)
 
 - Morph: independently pinned bounded Python multi-file source import.

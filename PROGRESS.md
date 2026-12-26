@@ -708,3 +708,7 @@ Independent work on bounded Python interpreter comparison, canonical fingerprint
 ## Phase81 — Python source projects, local registry metadata and native CIBC
 
 Independent work on bounded Python multi-file source import, independently pinned digest-addressed metadata, DUR-written conditional joins, exact QA and real Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE81-EVIDENCE.md).
+
+## Phase82 — JavaScript project Morph, version SDK, native CIBD
+
+Independent work on bounded editable JavaScript project export/verification, pure DUR numeric version comparison, native DUR-written sequential branch joins, scoped mathematical lemmas, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE82-EVIDENCE.md).

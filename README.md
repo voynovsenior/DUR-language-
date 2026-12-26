@@ -232,3 +232,4 @@ Phase78: [pinned C11 source projects, offline dependency graph, and DUR-written 
 Phase79: [editable Python project Morph, external graph lock lifecycle and Russian Core tutorial](docs/GENESIS-PHASE79-EVIDENCE.md).
 Phase80: [pinned Python interpreter Trinity, canonical package metadata and native DUR branch control](docs/GENESIS-PHASE80-EVIDENCE.md).
 Phase81: [bounded Python source project import, pinned local registry metadata and DUR-native CIBC branch joins](docs/GENESIS-PHASE81-EVIDENCE.md).
+Phase82: [checked JavaScript ESM project Morph, numeric version SDK and DUR-native CIBD](docs/GENESIS-PHASE82-EVIDENCE.md).

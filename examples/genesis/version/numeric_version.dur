@@ -1,0 +1,57 @@
+module numeric_version;
+
+// Exactly three canonical ASCII decimal u32 fields; no prerelease or metadata.
+pub pure Result<IntVec,int> parse(Bytes data) {
+    int length=bytes_len(data);
+    if(length<5 || length>32) { return Result<IntVec,int>::Err(190); }
+    // Validate the entire grammar first, so syntax errors have precedence
+    // over overflow even when both occur in one input.
+    mut int dots=0;
+    mut int width=0;
+    mut bool leading_zero=false;
+    for(int i in 0..length) {
+        int b=bytes_get(data,i);
+        if(b==46) {
+            if(width==0 || dots>=2) { return Result<IntVec,int>::Err(190); }
+            dots=dots+1;
+            width=0;
+            leading_zero=false;
+        } else {
+            if(b<48 || b>57 || (width>0 && leading_zero)) { return Result<IntVec,int>::Err(190); }
+            if(width==0 && b==48) { leading_zero=true; }
+            width=width+1;
+        }
+    }
+    if(width==0 || dots!=2) { return Result<IntVec,int>::Err(190); }
+    mut IntVec fields=vec_new();
+    mut int value=0;
+    mut int digits=0;
+    for(int i in 0..length) {
+        int b=bytes_get(data,i);
+        if(b==46) {
+            if(digits==0 || vec_len(fields)>=2) { return Result<IntVec,int>::Err(190); }
+            fields=vec_push(fields,value);
+            value=0;
+            digits=0;
+        } else {
+            if(b<48 || b>57 || (digits>0 && value==0)) { return Result<IntVec,int>::Err(190); }
+            if(value>429496729 || (value==429496729 && b>53)) { return Result<IntVec,int>::Err(191); }
+            value=value*10+b-48;
+            digits=digits+1;
+        }
+    }
+    if(digits==0 || vec_len(fields)!=2) { return Result<IntVec,int>::Err(190); }
+    return Result<IntVec,int>::Ok(vec_push(fields,value));
+}
+
+pub pure Result<int,int> compare(Bytes left, Bytes right) {
+    IntVec a=parse(left)?;
+    IntVec b=parse(right)?;
+    for(int i in 0..3) {
+        int av=vec_get(a,i);
+        int bv=vec_get(b,i);
+        if(av<bv) { return Result<int,int>::Ok(-1); }
+        if(av>bv) { return Result<int,int>::Ok(1); }
+    }
+    return Result<int,int>::Ok(0);
+}

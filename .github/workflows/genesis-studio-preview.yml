@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase81 native installers, Python source projects and pinned registry metadata
+name: DUR Studio Genesis phase82 native installers, JavaScript project Morph
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase81]
+    branches: [dev/dur-3.0-genesis-phase82]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase81'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase82'
     strategy:
       fail-fast: false
       matrix:

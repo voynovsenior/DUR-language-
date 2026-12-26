@@ -51,7 +51,9 @@ jobs:
           rustc -vV
           cargo --version
       - name: Fetch locked compiler dependencies
-        run: cargo fetch --locked --target "$EXPECTED_RUST_HOST"
+        run: |
+          cargo fetch --locked --target "$EXPECTED_RUST_HOST"
+          cargo fetch --locked --target "$EXPECTED_RUST_HOST" --manifest-path runtime/host/Cargo.toml
       - name: Focused native Genesis tests
         run: cargo test --locked --offline --test 'genesis_*'
       - name: Strict Genesis lint

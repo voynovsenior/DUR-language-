@@ -1,0 +1,60 @@
+module percent_codec;
+
+// Canonical percent encoding of arbitrary component bytes, not a URL parser.
+pure Bytes one(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pure bool plain(int b) {
+    return (b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) || b==45 || b==46 || b==95 || b==126;
+}
+pure int upper_hex(int n) {
+    if(n<10) { return 48+n; }
+    return 65+n-10;
+}
+pure int nibble(int b) {
+    if(b>=48 && b<=57) { return b-48; }
+    if(b>=65 && b<=70) { return b-65+10; }
+    return -1;
+}
+
+pub pure Result<Bytes,int> encode(Bytes raw) {
+    int length=bytes_len(raw);
+    if(length>256) { return Result<Bytes,int>::Err(193); }
+    mut Bytes out=bytes_from_hex("");
+    for(int i in 0..length) {
+        int b=bytes_get(raw,i);
+        if(plain(b)) {
+            out=bytes_concat(out,one(b));
+        } else {
+            out=bytes_concat(out,one(37));
+            out=bytes_concat(out,one(upper_hex(b/16)));
+            out=bytes_concat(out,one(upper_hex(b%16)));
+        }
+    }
+    return Result<Bytes,int>::Ok(out);
+}
+
+pub pure Result<Bytes,int> decode(Bytes text) {
+    int length=bytes_len(text);
+    if(length>768) { return Result<Bytes,int>::Err(193); }
+    mut Bytes out=bytes_from_hex("");
+    mut int skip=0;
+    for(int i in 0..length) {
+        if(skip>0) {
+            skip=skip-1;
+        } else {
+            int b=bytes_get(text,i);
+            mut int decoded=b;
+            if(!plain(b)) {
+                if(b!=37 || i+2>=length) { return Result<Bytes,int>::Err(194); }
+                int high=nibble(bytes_get(text,i+1));
+                int low=nibble(bytes_get(text,i+2));
+                if(high<0 || low<0) { return Result<Bytes,int>::Err(194); }
+                decoded=high*16+low;
+                if(plain(decoded)) { return Result<Bytes,int>::Err(194); }
+                skip=2;
+            }
+            if(bytes_len(out)>=256) { return Result<Bytes,int>::Err(193); }
+            out=bytes_concat(out,one(decoded));
+        }
+    }
+    return Result<Bytes,int>::Ok(out);
+}

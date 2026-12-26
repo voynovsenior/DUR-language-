@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase82 native installers, JavaScript project Morph
+name: DUR Studio Genesis phase83 native installers, TypeScript project Morph
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase82]
+    branches: [dev/dur-3.0-genesis-phase83]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase82'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase83'
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo fetch --locked --target "$EXPECTED_RUST_HOST"
+          cargo fetch --locked --target "$EXPECTED_RUST_HOST" --manifest-path runtime/host/Cargo.toml
           if [ "$GENESIS_VARIANT" = Windows-x64 ]; then
             # Portable tests only; avoid Unix-only C/Python child invocations.
             cargo test --locked --offline --target "$EXPECTED_RUST_HOST" --test genesis_ir --test genesis_ir4 --test genesis_ir5 --test genesis_ir6 --test genesis_ir7 --test genesis_typed --test genesis_typed_lazy_return --test genesis_typed_loop --test genesis_typed_enum --test genesis_typed_vm --test genesis_typed_aux --test genesis_typed_llvm --test genesis_typed_project --test genesis_typed_project_multi --test genesis_typed_project_inventory --test genesis_typed_tuple --test genesis_typed_array_get --test genesis_typed_branch_loans --test genesis_typed_scoped_loans --test genesis_typed_shared_reborrows --test genesis_typed_local_loans --test genesis_typed_guarded_range --test genesis_typed_import_c --test genesis_typed_import_rust --test genesis_typed_import_python --test genesis_typed_import_go --test genesis_typed_generic --test genesis_typed_metadata_import --test genesis_logic --test genesis_bool_condition --test genesis_aux_ir7 --test genesis_import_c --test genesis_import_c_ir6 --test genesis_import_rust --test genesis_llvm --test genesis_llvm_ir4 --test genesis_llvm_ir5 --test genesis_llvm_ir6 --test genesis_llvm_ir7 --test genesis_morph_import --test genesis_recover --test genesis_recover_ir4 --test genesis_recover_ir5 --test genesis_shield --test genesis_vm --test genesis_vm_ir4

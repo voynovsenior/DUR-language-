@@ -89,3 +89,5 @@ Phase79: [Python project export/regeneration, independently pinned graph locks a
 Phase80: [Python interpreter Trinity, admitted package metadata and CIBB/CIAB](docs/GENESIS-PHASE80-EVIDENCE.md).
 Phase81: [Python multi-file source import, registry metadata and CIBC](docs/GENESIS-PHASE81-EVIDENCE.md).
 Phase82: [JavaScript project export/regeneration, numeric version SDK and CIBD](docs/GENESIS-PHASE82-EVIDENCE.md).
+
+- [Genesis Phase83 experimental evidence](docs/GENESIS-PHASE83-EVIDENCE.md): editable TypeScript project Morph, native bounded CIBE and scoped verification.

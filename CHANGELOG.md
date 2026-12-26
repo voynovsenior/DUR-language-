@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase83 (locally qualified checkpoint)
+
+- Morph: checked editable TypeScript ESM project export and exact regeneration.
+- SDK: pure canonical bounded percent byte-component codec.
+- Self-host: native CIBE typed named direct function calls.
+- Sentinel: additional scoped signed-left-shift admission lemmas.
+- Studio: real TypeScript project Morph.
+- Locally qualified 377 selected Genesis Rust +88 library, 23 external, 420 Sentinel, 232 Studio +21 packaging, 17 independent exact receipts. Corrected the portable test fixture canonical path and locked host dependency prefetch; platform CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE83-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase82 (locally qualified checkpoint)
 
 - Morph: checked editable JavaScript Node ESM project export and exact regeneration.

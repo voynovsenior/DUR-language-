@@ -1,13 +1,13 @@
 name: DUR Genesis native CLI installer preview
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase82]
+    branches: [dev/dur-3.0-genesis-phase83]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase82'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase83'
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo fetch --locked --target "$EXPECTED_RUST_HOST"
+          cargo fetch --locked --target "$EXPECTED_RUST_HOST" --manifest-path runtime/host/Cargo.toml
           cargo build --locked --offline --release --target "$EXPECTED_RUST_HOST" --bin dur --bin dur-genesis
       - name: Native guarded-range/checked-array and strict compiler lint
         run: |

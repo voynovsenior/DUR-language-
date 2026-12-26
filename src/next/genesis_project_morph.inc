@@ -5,8 +5,8 @@ struct MorphArtifactSet {
     report: String,
 }
 fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<MorphArtifactSet> {
-    if !matches!(target, "c" | "rust" | "go" | "python" | "javascript") {
-        return Err("Typed Morph project: only c, rust, go, python and javascript supported".into());
+    if !matches!(target, "c" | "rust" | "go" | "python" | "javascript" | "typescript") {
+        return Err("Typed Morph project: only c, rust, go, python, javascript and typescript supported".into());
     }
     typed_pin_budget(pin, "65536")?;
     root_directory(root)?;
@@ -106,6 +106,7 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         "go" => "go",
         "python" => "py",
         "javascript" => "mjs",
+        "typescript" => "mts",
         _ => "rs",
     };
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -139,6 +140,10 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         let runtime = format!("{}\nexport {{ durChecked, durIntArg, durBoolArg, durDiv, durRem, durShl, durShr }};\n", parts.prelude);
         files.push(("dur_runtime.mjs".into(), runtime.into_bytes()));
         root_code.push_str("import process from 'node:process';\nimport { fileURLToPath } from 'node:url';\nimport { realpathSync } from 'node:fs';\nimport { DurTrap } from './dur_runtime.mjs';\nimport { dur_fn_main } from './dur_project_link.mjs';\n");
+    } else if target == "typescript" {
+        let runtime = format!("{}\nexport {{ durChecked, durIntArg, durBoolArg, durDiv, durRem, durShl, durShr }};\n", parts.prelude);
+        files.push(("dur_runtime.mts".into(), runtime.into_bytes()));
+        root_code.push_str("import { DurTrap } from './dur_runtime.mjs';\nimport { dur_fn_main } from './dur_project_link.mjs';\ndeclare const process: { exitCode?: number };\n");
     } else {
         root_code.push_str("#![allow(unused_imports)]\n");
         root_code.push_str(&parts.prelude);
@@ -185,7 +190,7 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
                 python_link.push_str(&format!("from {} import {function}\n", unit.stem));
             }
             format!("# DUR Morph declaration unit: {label}.\nfrom dur_runtime import dur_checked, dur_bool, dur_div, dur_rem, dur_shl, dur_shr\n{}",unit.text)
-        } else if target == "javascript" {
+        } else if matches!(target, "javascript" | "typescript") {
             let symbols = |names: &[String]| names.iter().map(|name| super::genesis_typed_morph::python_project_symbol(name)).collect::<Vec<_>>().join(", ");
             let mut imports = String::new();
             for other in &units {
@@ -230,6 +235,11 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         files.push(("dur_project_link.mjs".into(), python_link.into_bytes()));
         files.push(("dur_entry.mjs".into(), root_code.into_bytes()));
         "node dur_entry.mjs".into()
+    } else if target == "typescript" {
+        root_code.push_str("try {\n    console.log(dur_fn_main().toString());\n} catch (error) {\n    if (!(error instanceof DurTrap)) throw error;\n    console.error('DUR: arithmetic trap');\n    process.exitCode = 1;\n}\n");
+        files.push(("dur_project_link.mts".into(), python_link.into_bytes()));
+        files.push(("dur_entry.mts".into(), root_code.into_bytes()));
+        "tsc --strict --noEmitOnError --target ES2022 --module NodeNext --outDir ../dur-js-build *.mts".into()
     } else {
         files.push(("main.rs".into(), root_code.into_bytes()));
         files.push(("Cargo.toml".into(),format!("[package]\nname = \"dur-morph-project\"\nversion = \"{}\"\nedition = \"2021\"\n\n[[bin]]\nname = \"dur-program\"\npath = \"main.rs\"\n",state.version).into_bytes()));
@@ -239,6 +249,8 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         format!("# {} {} — DUR Morph Python\n\nEditable target project from pinned typed DURPROJECT {}.\n\nRun from this directory (no dependencies; -B avoids writing bytecode caches):\n\n```sh\n{build}\n```\n\nDeclaration units import the checked runtime and resolve calls through explicit dur_project_link.py. Function-local link imports allow a declaration unit to be imported directly without circular initialization. Original declaration-unit names and concrete function mapping are in morph.json; generated helpers remain separate. The source.durir, source.dur.lock and source.dur.project files are immutable provenance sidecars; original comments/source text are not included. Changes to exported code invalidate these original output hashes. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
     } else if target == "javascript" {
         format!("# {} {} — DUR Morph JavaScript\n\nEditable Node ESM project from pinned typed DURPROJECT {}.\n\nRun from this directory (no package dependencies):\n\n    {build}\n\nExact checked BigInt i64 and Bool semantics. Each declaration unit exports functions and imports the checked runtime and other units. The link module re-exports all concrete functions, including generated helpers. Original unit names and function mapping are in morph.json; source.durir, source.dur.lock and source.dur.project are provenance sidecars. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
+    } else if target == "typescript" {
+        format!("# {} {} — DUR Morph TypeScript\n\nEditable Node-targeted TypeScript ESM project from pinned typed DURPROJECT {}.\n\nCompile all .mts files with TypeScript in a separate output directory, then run Node (no package dependencies):\n\n    {build}\n    node ../dur-js-build/dur_entry.mjs\n\nExact checked bigint i64 and boolean semantics, runtime guards and typed declarations. Each declaration unit exports functions and imports the checked runtime and other units. The link re-exports all concrete functions, including generated helpers. Original unit names and function mapping are in morph.json; source.durir, source.dur.lock and source.dur.project are provenance sidecars. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
     } else {
         format!("# {} {} — DUR Morph {target}\n\nEditable target project from pinned typed DURPROJECT {}.\n\nBuild from this directory (no dependencies):\n\n```sh\n{build}\n./dur-program\n```\n\nThe original declaration-unit names and concrete function mapping are in morph.json. Generated lowering helpers are separate. The source.durir, source.dur.lock and source.dur.project files are immutable provenance sidecars; original comments/source text are not included. Changes to exported code invalidate these original output hashes. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
     };
@@ -306,7 +318,7 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
     Ok(MorphArtifactSet { files, report })
 }
 fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) -> R<String> {
-    let canonical = if matches!(target, "python" | "javascript") {
+    let canonical = if matches!(target, "python" | "javascript" | "typescript") {
         Some(source_import_paths(root, output)?)
     } else {
         None

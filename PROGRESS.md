@@ -712,3 +712,7 @@ Independent work on bounded Python multi-file source import, independently pinne
 ## Phase82 — JavaScript project Morph, version SDK, native CIBD
 
 Independent work on bounded editable JavaScript project export/verification, pure DUR numeric version comparison, native DUR-written sequential branch joins, scoped mathematical lemmas, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE82-EVIDENCE.md).
+
+## Phase83 — TypeScript project Morph, byte codec, native CIBE
+
+Independent work on bounded editable TypeScript project export and regeneration, pure DUR component encoding, native DUR-written typed named helper calls, scoped shift admission proofs, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE83-EVIDENCE.md).

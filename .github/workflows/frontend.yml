@@ -11,5 +11,9 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tools/release -p test_native_draft215.py
           python3 -B -m unittest discover -s tools/release -p test_dur3_source_draft215.py
+      - name: Fetch locked compiler and generated host dependencies
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path runtime/host/Cargo.toml
       - run: cargo test --all-targets
       - run: cargo clippy --all-targets

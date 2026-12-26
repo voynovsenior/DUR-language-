@@ -3,7 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {importPythonProject,parseManifest}=require('../project_import_core.cjs'),{identity}=require('../registry_core.cjs'),{select,act}=require('../phase80_core.cjs');
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const pybin=process.env.DUR_PHASE81_PYTHON_CLI||process.env.DUR_GENESIS_PATH,sdkbin=process.env.DUR_PHASE81_SDK_CLI||process.env.DUR_GENESIS_PATH;
-async function scratch(t){const d=await fs.mkdtemp(path.join(os.tmpdir(),'studio-phase81-'));t.after(()=>fs.rm(d,{recursive:true,force:true}));return d;}
+async function scratch(t){const d=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'studio-phase81-')));t.after(()=>fs.rm(d,{recursive:true,force:true}));return d;}
 test('Python multi-file source manifest and exact non-executing locked import',{skip:!pybin},async t=>{
  const d=await scratch(t),src=path.join(d,'src'),out=path.join(d,'out');await fs.mkdir(src);await fs.mkdir(out);
  const main='from durunitmath import answer\n\ndef main() -> int:\n    return answer()\n',lib='def answer() -> int:\n    return 40 + 2\n',manifest='PYTHONSOURCEPROJECT 1\nname pyproject\nversion 1.0.0\nmodules independent\nentry durmain.py '+sha(main)+'\nmodule durunitmath.py '+sha(lib)+'\n';

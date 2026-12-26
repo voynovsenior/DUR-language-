@@ -55,6 +55,8 @@ jobs:
         run: |
           cargo fetch --locked --target $env:EXPECTED_RUST_HOST
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo fetch --locked --target $env:EXPECTED_RUST_HOST --manifest-path runtime/host/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Portable native Genesis Rust tests
         run: |
           # Excludes old tests that invoke Unix-only cc/python3 or extensionless binaries.

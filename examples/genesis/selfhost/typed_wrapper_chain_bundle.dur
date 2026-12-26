@@ -1,0 +1,319 @@
+module typed_wrapper_chain_bundle;
+import lexer_tokens;
+import typed_entry_ir;
+import typed_entry_bytecode;
+
+
+pure Bytes u8(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pure bool token(Bytes data,IntVec rows,int i,string text) {
+    if (i>=vec_len(rows) || vec_get(rows,i)<=0) { return false; }
+    return bytes_eq(bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2)),bytes_from_utf8(text));
+}
+pure Result<Bytes,string> caller_header(Bytes data,Bytes whole,IntVec helpers) {
+    if (bytes_len(data)>512) { return Result<Bytes,string>::Err("ERR caller limit"); }
+    IntVec rows=lexer_tokens.scan(data);
+    if (vec_get(rows,0)<0) { return Result<Bytes,string>::Err(lexer_tokens.render(rows)); }
+    if (!token(data,rows,0,"pure")) { return Result<Bytes,string>::Err("ERR caller header"); }
+    mut int i=3;
+    mut int ret=1;
+    if (token(data,rows,i,"bool")) { ret=2; }
+    else if (!token(data,rows,i,"int")) { return Result<Bytes,string>::Err("ERR caller header"); }
+    i+=3;
+    if (!token(data,rows,i,"main") || !token(data,rows,i+3,"(")) { return Result<Bytes,string>::Err("ERR caller header"); }
+    i+=6;
+    mut IntVec names=vec_new();
+    mut IntVec slotmap=vec_new();
+    mut Bytes kinds=bytes_from_utf8("");
+    while (!token(data,rows,i,")")) {
+        if (vec_len(names)>=8) { return Result<Bytes,string>::Err("ERR caller count"); }
+        mut int ty=1;
+        if (token(data,rows,i,"bool")) { ty=2; }
+        else if (!token(data,rows,i,"int")) { return Result<Bytes,string>::Err("ERR caller parameter"); }
+        i+=3;
+        if (vec_get(rows,i)!=2) { return Result<Bytes,string>::Err("ERR caller parameter"); }
+        int begin=vec_get(rows,i+1);int endpos=vec_get(rows,i+2);
+        for (int j in 0..vec_len(names)/2) {
+            if (bytes_eq(bytes_slice(data,begin,endpos),bytes_slice(data,vec_get(names,j*2),vec_get(names,j*2+1)))) { return Result<Bytes,string>::Err("ERR caller duplicate"); }
+        }
+        names=vec_push(vec_push(names,begin),endpos);slotmap=vec_push(slotmap,bytes_len(kinds));kinds=bytes_concat(kinds,u8(ty));i+=3;
+        if (token(data,rows,i,")")) { break; }
+        if (!token(data,rows,i,",") || token(data,rows,i+3,")")) { return Result<Bytes,string>::Err("ERR caller parameter"); }
+        i+=3;
+    }
+    i+=3;
+    if (!token(data,rows,i,"{")) { return Result<Bytes,string>::Err("ERR caller body"); }
+    i+=3;
+    int hcount=vec_len(helpers)/4;
+    mut Bytes out=bytes_from_utf8("");
+    mut int steps=0;
+    mut bool done=false;
+    while (!done) {
+        if (steps>=4) {return Result<Bytes,string>::Err("ERR call count");}
+        bool terminal=token(data,rows,i,"return");
+        mut int resultkind=ret;
+        mut int begin=-1;mut int endpos=-1;
+        if (!terminal) {
+            resultkind=1;
+            if (token(data,rows,i,"bool")) { resultkind=2; }
+            else if (!token(data,rows,i,"int")) { return Result<Bytes,string>::Err("ERR graph binding"); }
+            i+=3;
+            if (vec_get(rows,i)!=2) { return Result<Bytes,string>::Err("ERR graph binding"); }
+            begin=vec_get(rows,i+1);endpos=vec_get(rows,i+2);
+            for (int j in 0..vec_len(names)/2) {
+                if (bytes_eq(bytes_slice(data,begin,endpos),bytes_slice(data,vec_get(names,j*2),vec_get(names,j*2+1)))) { return Result<Bytes,string>::Err("ERR caller duplicate"); }
+            }
+            i+=3;
+            if (!token(data,rows,i,"=")) { return Result<Bytes,string>::Err("ERR graph binding"); }
+        } else if (!token(data,rows,i,"return")) { return Result<Bytes,string>::Err("ERR caller body"); }
+        i+=3;
+        mut int target=-1;
+        if (i>=vec_len(rows) || vec_get(rows,i)!=2) {return Result<Bytes,string>::Err("ERR caller target");}
+        Bytes called=bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2));
+        for (int j in 0..hcount) {
+            if (bytes_eq(called,bytes_slice(whole,vec_get(helpers,j*4),vec_get(helpers,j*4+1)))) {target=j;}
+        }
+        if (target<0) {return Result<Bytes,string>::Err("ERR caller target");}
+        i+=3;
+        if (!token(data,rows,i,"(")) { return Result<Bytes,string>::Err("ERR caller call"); }
+        i+=3;
+        // A binding or terminal f(g(args)) admits exactly one nested call as the
+        // sole outer argument, lowered before the outer frame.
+        mut int nested=-1;
+        if (token(data,rows,i+3,"(")) {
+            if (steps>=3 || vec_get(rows,i)!=2) {return Result<Bytes,string>::Err("ERR nested call");}
+            Bytes name=bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2));
+            for (int j in 0..hcount) {
+                if (bytes_eq(name,bytes_slice(whole,vec_get(helpers,j*4),vec_get(helpers,j*4+1)))) {nested=j;}
+            }
+            if (nested<0) {return Result<Bytes,string>::Err("ERR nested target");}
+            i+=6;
+        }
+        mut Bytes map=bytes_from_utf8("");
+        while (!token(data,rows,i,")")) {
+            if (bytes_len(map)>=4 || vec_get(rows,i)!=2) { return Result<Bytes,string>::Err("ERR caller argument"); }
+            mut int slot=-1;
+            for (int j in 0..vec_len(names)/2) {
+                if (bytes_eq(bytes_slice(data,vec_get(rows,i+1),vec_get(rows,i+2)),bytes_slice(data,vec_get(names,j*2),vec_get(names,j*2+1)))) { slot=vec_get(slotmap,j); }
+            }
+            if (slot<0) { return Result<Bytes,string>::Err("ERR graph reference"); }
+            map=bytes_concat(map,u8(slot));i+=3;
+            if (token(data,rows,i,")")) { break; }
+            if (!token(data,rows,i,",") || token(data,rows,i+3,")")) { return Result<Bytes,string>::Err("ERR caller argument"); }
+            i+=3;
+        }
+        i+=3;
+        if (nested>=0) {
+            if (!token(data,rows,i,")")) {return Result<Bytes,string>::Err("ERR nested call");}
+            Bytes hsource=bytes_slice(whole,vec_get(helpers,nested*4+2),vec_get(helpers,nested*4+3));
+            IntVec hrows=lexer_tokens.scan(hsource);
+            mut int nestedkind=1;
+            if (token(hsource,hrows,3,"bool")) {nestedkind=2;}
+            out=bytes_concat(out,bytes_concat(bytes_concat(u8(nested),u8(nestedkind)),bytes_concat(u8(bytes_len(map)),map)));
+            map=u8(bytes_len(kinds)+steps);
+            steps+=1;i+=3;
+        }
+        if (!token(data,rows,i,";")) { return Result<Bytes,string>::Err("ERR caller body"); }
+        i+=3;
+        out=bytes_concat(out,bytes_concat(bytes_concat(u8(target),u8(resultkind)),bytes_concat(u8(bytes_len(map)),map)));
+        if (!terminal) { names=vec_push(vec_push(names,begin),endpos);slotmap=vec_push(slotmap,bytes_len(kinds)+steps); }
+        steps+=1;done=terminal;
+    }
+    if (!token(data,rows,i,"}") || i+3>=vec_len(rows) || vec_get(rows,i+3)!=0) { return Result<Bytes,string>::Err("ERR caller body"); }
+    return Result<Bytes,string>::Ok(bytes_concat(bytes_concat(bytes_concat(bytes_from_utf8("CIG2"),u8(bytes_len(kinds))),bytes_concat(kinds,u8(ret))),bytes_concat(bytes_concat(u8(hcount),u8(steps)),out)));
+}
+pure Result<Bytes,string> compile_helper(Bytes source,Bytes whole,IntVec helpers) {
+    match (typed_entry_ir.lower(source)) {
+        Result::Err(message) => {
+            Bytes call=caller_header(source,whole,helpers)?;
+            int n=bytes_get(call,4);
+            if (bytes_get(call,7+n)!=1) {return Result<Bytes,string>::Err("ERR wrapper calls");}
+            int pos=8+n;
+            // Single tail call only; no local binding or nested call can fit its one stage.
+            return Result<Bytes,string>::Ok(bytes_concat(bytes_concat(bytes_from_utf8("CIW1"),bytes_slice(call,4,6+n)),bytes_concat(u8(bytes_get(call,pos)),bytes_slice(call,pos+2,bytes_len(call)))));
+        },
+        Result::Ok(ir) => { return typed_entry_bytecode.encode(ir); }
+    }
+}
+pure string check_signature(Bytes bundle,IntVec ir,int resultkind,int argc,int mapstart,IntVec kinds) {
+    if (vec_get(ir,vec_len(ir)-1)!=resultkind) { return "ERR graph result"; }
+    mut int params=0;
+    for (int i in 0..vec_len(ir)/2) {
+        int op=vec_get(ir,i*2);
+        if (op!=21 && op!=22) { break; }
+        params+=1;
+    }
+    if (params!=argc) { return "ERR graph arity"; }
+    for (int j in 0..argc) {
+        int slot=bytes_get(bundle,mapstart+j);
+        if (slot>=vec_len(kinds)) { return "ERR graph reference"; }
+        if (vec_get(kinds,slot)!=vec_get(ir,j*2)-20) { return "ERR graph type"; }
+    }
+    return "";
+}
+// A successful layout carries stage record positions, then three helper slices.
+// Validate each helper's CIB5 IR and every topological edge before runtime.
+pure Result<IntVec,string> validate(Bytes bundle) {
+    int size=bytes_len(bundle);
+    if (size<16 || size>2240) { return Result<IntVec,string>::Err("ERR graph length"); }
+    if (!bytes_eq(bytes_slice(bundle,0,4),bytes_from_utf8("CIG2"))) { return Result<IntVec,string>::Err("ERR graph magic"); }
+    int count=bytes_get(bundle,4);
+    if (count>4 || size<8+count+3+2) { return Result<IntVec,string>::Err("ERR graph header"); }
+    mut IntVec kinds=vec_new();
+    for (int i in 0..count) {
+        int t=bytes_get(bundle,5+i);
+        if (t!=1 && t!=2) { return Result<IntVec,string>::Err("ERR graph type"); }
+        kinds=vec_push(kinds,t);
+    }
+    int ret=bytes_get(bundle,5+count);
+    if (ret!=1 && ret!=2) { return Result<IntVec,string>::Err("ERR graph type"); }
+    int hcount=bytes_get(bundle,6+count);int steps=bytes_get(bundle,7+count);
+    if (hcount<1 || hcount>3 || steps<1 || steps>4) {return Result<IntVec,string>::Err("ERR graph count");}
+    mut int p=8+count;
+    mut IntVec layout=vec_new();
+
+    for (int step in 0..steps) {
+        if (size-p<3) { return Result<IntVec,string>::Err("ERR graph truncated"); }
+        int target=bytes_get(bundle,p);int kind=bytes_get(bundle,p+1);int argc=bytes_get(bundle,p+2);
+        if (target>=hcount || argc>4 || (kind!=1 && kind!=2)) { return Result<IntVec,string>::Err("ERR graph header"); }
+        if (step==steps-1 && kind!=ret) { return Result<IntVec,string>::Err("ERR graph result"); }
+        if (size-p<3+argc) { return Result<IntVec,string>::Err("ERR graph truncated"); }
+        for (int j in 0..argc) { if (bytes_get(bundle,p+3+j)>=count+step) { return Result<IntVec,string>::Err("ERR graph reference"); } }
+        layout=vec_push(layout,p);p+=3+argc;
+    }
+    for (int j in 0..hcount) {
+        if (size-p<2) { return Result<IntVec,string>::Err("ERR graph truncated"); }
+        int n=bytes_get(bundle,p)+256*bytes_get(bundle,p+1);p+=2;
+        if (n<5 || n>725 || size-p<n) { return Result<IntVec,string>::Err("ERR graph truncated"); }
+        layout=vec_push(vec_push(layout,p),p+n);p+=n;
+    }
+    if (p!=size) { return Result<IntVec,string>::Err("ERR graph trailing"); }
+    mut int wrappers=0;
+    for (int j in 0..hcount) {
+        Bytes w=bytes_slice(bundle,vec_get(layout,steps+j*2),vec_get(layout,steps+j*2+1));
+        if (bytes_eq(bytes_slice(w,0,4),bytes_from_utf8("CIW1"))) {
+            wrappers+=1;
+            if (wrappers>2) {return Result<IntVec,string>::Err("ERR wrapper count");}
+            int n=bytes_get(w,4);
+            if (n>4 || bytes_len(w)<8+n) {return Result<IntVec,string>::Err("ERR wrapper header");}
+            mut IntVec parameters=vec_new();
+            for (int k in 0..n) {
+                int t=bytes_get(w,5+k);
+                if (t!=1 && t!=2) {return Result<IntVec,string>::Err("ERR wrapper type");}
+                parameters=vec_push(parameters,t);
+            }
+            int retkind=bytes_get(w,5+n);int target=bytes_get(w,6+n);int argc=bytes_get(w,7+n);
+            if ((retkind!=1 && retkind!=2) || target>=hcount || target==j || argc>4 || bytes_len(w)!=8+n+argc) {return Result<IntVec,string>::Err("ERR wrapper header");}
+            for (int k in 0..argc) {
+                if (bytes_get(w,8+n+k)>=n) {return Result<IntVec,string>::Err("ERR graph reference");}
+            }
+        } else {
+            match (typed_entry_bytecode.decode(w)) {
+                Result::Err(message) => {return Result<IntVec,string>::Err("ERR graph helper");},
+                Result::Ok(ir) => {}
+            }
+        }
+    }
+    // All headers and maps have been validated above. Check edges and
+    // require every wrapper path to reach a decoded leaf within two hops.
+    for (int j in 0..hcount) {
+        Bytes w=bytes_slice(bundle,vec_get(layout,steps+j*2),vec_get(layout,steps+j*2+1));
+        if (!bytes_eq(bytes_slice(w,0,4),bytes_from_utf8("CIW1"))) {continue;}
+        int n=bytes_get(w,4);int retkind=bytes_get(w,5+n);
+        int target=bytes_get(w,6+n);int argc=bytes_get(w,7+n);
+        Bytes body=bytes_slice(bundle,vec_get(layout,steps+target*2),vec_get(layout,steps+target*2+1));
+        if (bytes_eq(bytes_slice(body,0,4),bytes_from_utf8("CIW1"))) {
+            int m=bytes_get(body,4);
+            if (m!=argc) {return Result<IntVec,string>::Err("ERR graph arity");}
+            if (bytes_get(body,5+m)!=retkind) {return Result<IntVec,string>::Err("ERR graph result");}
+            for (int k in 0..argc) {
+                if (bytes_get(w,5+bytes_get(w,8+n+k))!=bytes_get(body,5+k)) {return Result<IntVec,string>::Err("ERR graph type");}
+            }
+            int leaf=bytes_get(body,6+m);
+            Bytes end=bytes_slice(bundle,vec_get(layout,steps+leaf*2),vec_get(layout,steps+leaf*2+1));
+            if (bytes_eq(bytes_slice(end,0,4),bytes_from_utf8("CIW1"))) {return Result<IntVec,string>::Err("ERR wrapper cycle or depth");}
+        } else {
+            mut IntVec parameters=vec_new();
+            for (int k in 0..n) {parameters=vec_push(parameters,bytes_get(w,5+k));}
+            match (typed_entry_bytecode.decode(body)) {
+                Result::Err(message) => {return Result<IntVec,string>::Err("ERR wrapper leaf");},
+                Result::Ok(ir) => {
+                    string diagnostic=check_signature(w,ir,retkind,argc,8+n,parameters);
+                    if (!text_eq(diagnostic,"")) {return Result<IntVec,string>::Err(diagnostic);}
+                }
+            }
+        }
+    }
+    for (int step in 0..steps) {
+        int pos=vec_get(layout,step);int target=bytes_get(bundle,pos);
+        int resultkind=bytes_get(bundle,pos+1);int argc=bytes_get(bundle,pos+2);
+        int begin=vec_get(layout,steps+target*2);int endpos=vec_get(layout,steps+1+target*2);
+        Bytes w=bytes_slice(bundle,begin,endpos);
+        if (bytes_eq(bytes_slice(w,0,4),bytes_from_utf8("CIW1"))) {
+            int n=bytes_get(w,4);
+            if (n!=argc) {return Result<IntVec,string>::Err("ERR graph arity");}
+            if (bytes_get(w,5+n)!=resultkind) {return Result<IntVec,string>::Err("ERR graph result");}
+            for (int k in 0..argc) {
+                int slot=bytes_get(bundle,pos+3+k);
+                if (vec_get(kinds,slot)!=bytes_get(w,5+k)) {return Result<IntVec,string>::Err("ERR graph type");}
+            }
+        } else {
+            match (typed_entry_bytecode.decode(w)) {
+                Result::Err(message) => {return Result<IntVec,string>::Err("ERR graph helper");},
+                Result::Ok(ir) => {
+                    string diagnostic=check_signature(bundle,ir,resultkind,argc,pos+3,kinds);
+                    if (!text_eq(diagnostic,"")) {return Result<IntVec,string>::Err(diagnostic);}
+                }
+            }
+        }
+        kinds=vec_push(kinds,resultkind);
+    }
+    return Result<IntVec,string>::Ok(layout);
+}
+pub pure Result<Bytes,string> compile(Bytes whole) {
+    if (bytes_len(whole)>2048) {return Result<Bytes,string>::Err("ERR source limit");}
+    IntVec rows=lexer_tokens.scan(whole);
+    if (vec_get(rows,0)<0) {return Result<Bytes,string>::Err(lexer_tokens.render(rows));}
+    int len=vec_len(rows);
+    mut IntVec helpers=vec_new();
+    mut int i=0;
+    mut int entry_begin=-1;
+    mut int entry_end=-1;
+    while (i<len && vec_get(rows,i)!=0) {
+        if (!token(whole,rows,i,"pure") || (!token(whole,rows,i+3,"int") && !token(whole,rows,i+3,"bool")) || i+9>=len || vec_get(rows,i+6)!=2 || !token(whole,rows,i+9,"(")) {return Result<Bytes,string>::Err("ERR function header");}
+        int start=vec_get(rows,i+1);
+        int nb=vec_get(rows,i+7);int ne=vec_get(rows,i+8);
+        bool entry=token(whole,rows,i+6,"main");
+        if (entry && entry_begin>=0) {return Result<Bytes,string>::Err("ERR duplicate main");}
+        i+=9;
+        while (i<len && vec_get(rows,i)!=0 && !token(whole,rows,i,"{")) {i+=3;}
+        if (i>=len || vec_get(rows,i)==0) {return Result<Bytes,string>::Err("ERR function body");}
+        mut int depth=1;i+=3;
+        while (i<len && vec_get(rows,i)!=0 && depth>0) {
+            if (token(whole,rows,i,"{")) {depth+=1;}
+            else if (token(whole,rows,i,"}")) {depth-=1;}
+            i+=3;
+        }
+        if (depth!=0) {return Result<Bytes,string>::Err("ERR function body");}
+        int stop=vec_get(rows,i-1);
+        if (entry) {entry_begin=start;entry_end=stop;}
+        else {
+            if (vec_len(helpers)>=12) {return Result<Bytes,string>::Err("ERR helper count");}
+            for (int j in 0..vec_len(helpers)/4) {
+                if (bytes_eq(bytes_slice(whole,nb,ne),bytes_slice(whole,vec_get(helpers,j*4),vec_get(helpers,j*4+1)))) {return Result<Bytes,string>::Err("ERR duplicate helper");}
+            }
+            helpers=vec_push(vec_push(vec_push(vec_push(helpers,nb),ne),start),stop);
+        }
+    }
+    if (entry_begin<0 || vec_len(helpers)==0) {return Result<Bytes,string>::Err("ERR missing function");}
+    Bytes header=caller_header(bytes_slice(whole,entry_begin,entry_end),whole,helpers)?;
+    mut Bytes out=header;
+    for (int j in 0..vec_len(helpers)/4) {
+        int nb=vec_get(helpers,j*4);int ne=vec_get(helpers,j*4+1);
+        Bytes renamed=bytes_concat(bytes_concat(bytes_slice(whole,vec_get(helpers,j*4+2),nb),bytes_from_utf8("main")),bytes_slice(whole,ne,vec_get(helpers,j*4+3)));
+        Bytes w=compile_helper(renamed,whole,helpers)?;
+        out=bytes_concat(out,bytes_concat(bytes_slice(i64_to_le(bytes_len(w)),0,2),w));
+    }
+    IntVec layout=validate(out)?;
+    return Result<Bytes,string>::Ok(out);
+}
+pub pure Result<IntVec,string> validated_layout(Bytes bundle) {return validate(bundle);}

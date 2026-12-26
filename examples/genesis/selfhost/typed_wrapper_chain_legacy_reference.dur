@@ -1,0 +1,4 @@
+pure int sub(int a,int b){return a-b;}
+pure int flip(int a,int b){return sub(b,a);}
+pure int pass(int a,int b){return flip(a,b);}
+int main(){return pass(4,23);}

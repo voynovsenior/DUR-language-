@@ -139,7 +139,8 @@ api.openMarkerExample=(...args)=>{if(args.length)throw Error('Некоррект
 api.openTraitExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openTraitExample');};
 api.openOptionResultExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openOptionResultExample');};
 api.openTwoTraitExample=(...args)=>{if(args.length)throw Error('Некорректный запрос примера.');return ipcRenderer.invoke('dur:openTwoTraitExample');};
+api.phase80NativeSupported=(...args)=>{if(args.length)throw Error('request');return ipcRenderer.invoke('dur:phase80NativeSupported');};
 api.phase80Reset=(...args)=>{if(args.length)throw Error('request');return ipcRenderer.invoke('dur:phase80Reset');};
-api.phase80Pick=(...args)=>{if(args.length!==1||!['project','exported','vectors','interpreter','package','metadata','registry'].includes(args[0]))throw Error('request');return ipcRenderer.invoke('dur:phase80Pick',args[0]);};
-api.phase80Act=(...args)=>{if(args.length!==4||!['python','metadata','verify-metadata','registry-metadata','registry-verify-metadata'].includes(args[0])||args.slice(1).some(x=>typeof x!=='string'||x.length>64))throw Error('request');return ipcRenderer.invoke('dur:phase80Act',...args);};
+api.phase80Pick=(...args)=>{if(args.length!==1||!['project','exported','vectors','interpreter','compiler','package','metadata','registry'].includes(args[0]))throw Error('request');return ipcRenderer.invoke('dur:phase80Pick',args[0]);};
+api.phase80Act=(...args)=>{if(args.length!==4||!['python','cpp-trinity','metadata','verify-metadata','registry-metadata','registry-verify-metadata'].includes(args[0])||args.slice(1).some(x=>typeof x!=='string'||x.length>64))throw Error('request');return ipcRenderer.invoke('dur:phase80Act',...args);};
 contextBridge.exposeInMainWorld('studio', Object.freeze(api));

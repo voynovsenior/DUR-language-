@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase87 (locally qualified checkpoint)
+
+- Trinity: finite explicit trusted generated C++17 project comparison with exact trap categories.
+- Core: bounded immutable generic-static receiver chains and Self-returning methods.
+- Self-host: native CIG2 typed two-hop wrapper chain.
+- Sentinel: scoped L4 generic specialization equivalence fixture.
+- Studio: explicit local C++17 Trinity.
+- Locally qualified 389 selected Genesis Rust +88 library,23 unique external,422 unique Sentinel,235 Studio +21 packaging,22 independent/author receipts. Interrupted cloud tests completed in exact separately archived groups; no claim of uninterrupted suite. Native CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE87-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase86 (locally qualified checkpoint)
 
 - Morph: editable checked C++17 multi-unit project export and exact regeneration.

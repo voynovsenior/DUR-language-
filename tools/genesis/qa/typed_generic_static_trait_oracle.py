@@ -47,7 +47,7 @@ if __name__=='__main__':
                 else:assert status==1 and out.value==-123;add('native_trap_no_store')
         for s in [
             "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T>(T a){return A::auto::f(a);}int main(){return f::<int>(42);}",
-            "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T:A>(T a){T b=a;return A::auto::f(b);}int main(){return f::<int>(42);}",
+            "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T:A>(T a){return A::auto::f(A::auto::f(a));}int main(){return f::<int>(42);}",
             "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T:A>(T a){return A::auto::f(a);}int main(){return f::<bool>(true);}",
             "trait A{pure static int f(Self x);}trait B{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}impl B for bool{static int f(bool x){return 1;}}int f<T:A+B>(T a){return A::auto::f(a)+B::auto::f(a);}int main(){return f::<int>(42);}",
         ]:

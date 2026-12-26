@@ -728,3 +728,7 @@ Independent work on bounded source-only JavaScript project import, pure static d
 ## Phase86 — C++17 project Morph, generic-static traits, native CIG1
 
 Independent work on bounded editable C++17 separate-object project export, generic constraints, typed tail wrapper in DUR-written compiler and exact scoped proof-test decomposition, independent QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE86-EVIDENCE.md).
+
+## Phase87 — C++17 Trinity, generic receiver chains, native CIG2
+
+Independent work on bounded explicit generated-project C++17 comparison, immutable typed generic receiver chains, two-hop typed native wrappers in DUR-written compiler and scoped L4 generic specialization equivalence, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE87-EVIDENCE.md).

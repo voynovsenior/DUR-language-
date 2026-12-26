@@ -241,3 +241,5 @@ Phase82: [checked JavaScript ESM project Morph, numeric version SDK and DUR-nati
 - [Genesis Phase85 experimental evidence](docs/GENESIS-PHASE85-EVIDENCE.md): pinned JavaScript source projects, static trait defaults, bounded native CIG0 and L4 equivalence.
 
 - [Genesis Phase86 experimental evidence](docs/GENESIS-PHASE86-EVIDENCE.md): C++17 project Morph, generic-static traits, native CIG1.
+
+- [Genesis Phase87 experimental evidence](docs/GENESIS-PHASE87-EVIDENCE.md): explicit C++17 Trinity, generic receiver chains and native CIG2.

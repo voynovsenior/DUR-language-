@@ -14,7 +14,7 @@ fn multiple_bounds_and_two_receiver_specializations() {
 fn invalid_or_indirect_receivers_still_refused() {
     for s in [
         "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T>(T a){return A::auto::f(a);}int main(){return f::<int>(42);}",
-        "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T:A>(T a){T b=a;return A::auto::f(b);}int main(){return f::<int>(42);}",
+        "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T:A>(T a){return A::auto::f(A::auto::f(a));}int main(){return f::<int>(42);}",
         "trait A{pure static int f(Self x);}impl A for int{static int f(int x){return x;}}int f<T:A>(T a){return A::auto::f(a);}int main(){return f::<bool>(true);}",
     ] {assert!(ir::lower(s).is_err(),"{s}");}
 }

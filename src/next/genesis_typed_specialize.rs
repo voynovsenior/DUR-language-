@@ -157,75 +157,98 @@ fn walk_body(
     terminal(last, templates, pass, template)
 }
 
-/// Abstract dispatch is restricted to the original named generic input
-/// parameter. The original frontend has already proved its signature and
-/// bound; the selected concrete choice and explicit bound are rechecked here.
+/// Abstract receivers carry the original type parameter and its checked scalar
+/// specialization. The frontend has already proved all input and local types.
+/// The bounded origin analysis additionally follows Self-returning static
+/// methods without evaluating their arguments or changing evaluation order.
 type Receivers = BTreeMap<String, (String, Scalar)>;
-fn receiver_expr(expr: &mut Expr, receivers: &Receivers, bounds: &[(String,String)]) -> R<()> {
+type SelfReturns = BTreeSet<(String, String)>;
+fn receiver_origin(expr: &Expr, receivers: &Receivers, self_returns: &SelfReturns, depth: usize) -> R<(String, Scalar)> {
+    if depth > 64 {
+        return Err("IR8 abstract receiver chain depth limit".into());
+    }
+    match expr {
+        Expr::Name(name, _) => receivers.get(name).cloned().ok_or("IR8 abstract receiver requires a generic input or typed immutable local".into()),
+        Expr::Call(name, args, _) => {
+            let (owner, method) = super::ast::inferred_method(name)
+                .ok_or("IR8 abstract receiver chain requires a Self-returning static method")?;
+            if !self_returns.contains(&(owner.to_owned(), method.to_owned())) {
+                return Err("IR8 abstract receiver chain requires a Self-returning static method".into());
+            }
+            receiver_origin(args.first().ok_or("IR8 missing abstract receiver argument")?, receivers, self_returns, depth+1)
+        }
+        _ => Err("IR8 abstract receiver requires a typed generic origin".into())
+    }
+}
+fn receiver_expr(expr: &mut Expr, receivers: &Receivers, bounds: &[(String,String)], self_returns: &SelfReturns) -> R<()> {
     match expr {
         Expr::Int(_) | Expr::Bool(_) | Expr::Name(..) => Ok(()),
-        Expr::Unary(_, v) => receiver_expr(v, receivers, bounds),
+        Expr::Unary(_, v) => receiver_expr(v, receivers, bounds, self_returns),
         Expr::Binary(_, l, r) => {
-            receiver_expr(l, receivers, bounds)?;
-            receiver_expr(r, receivers, bounds)
+            receiver_expr(l, receivers, bounds, self_returns)?;
+            receiver_expr(r, receivers, bounds, self_returns)
         }
         Expr::Call(name, args, _) => {
             if let Some((owner, method)) = super::ast::inferred_method(name) {
-                let Some(Expr::Name(receiver, _)) = args.first() else {
-                    return Err("IR8 abstract static receiver must be a named generic input".into());
-                };
-                let (parameter, concrete) = receivers.get(receiver)
-                    .ok_or("IR8 abstract static receiver must be a named generic input")?;
-                if !bounds.iter().any(|(param, bound)| param==parameter && bound==owner) {
+                let (parameter, concrete) = receiver_origin(
+                    args.first().ok_or("IR8 missing abstract receiver argument")?,
+                    receivers, self_returns, 0)?;
+                if !bounds.iter().any(|(param, bound)| param==&parameter && bound==owner) {
                     return Err("IR8 abstract receiver requires an explicit direct static trait bound".into());
                 }
                 *name = super::ast::method_symbol(owner, &concrete.ty(), method)
                     .ok_or("IR8 invalid abstract receiver specialization")?;
             }
-            for arg in args { receiver_expr(arg, receivers, bounds)?; }
+            for arg in args { receiver_expr(arg, receivers, bounds, self_returns)?; }
             Ok(())
         }
         _ => Err("IR8 abstract receiver profile requires scalar expressions".into())
     }
 }
-fn receiver_terminal(stmt: &mut Stmt, receivers: &Receivers, bounds: &[(String,String)]) -> R<()> {
+fn receiver_terminal(stmt: &mut Stmt, receivers: &Receivers, bounds: &[(String,String)], self_returns: &SelfReturns) -> R<()> {
     match stmt {
-        Stmt::Return(v, _) => receiver_expr(v, receivers, bounds),
+        Stmt::Return(v, _) => receiver_expr(v, receivers, bounds, self_returns),
         Stmt::If { cond, yes, no, .. } => {
             let ([a], [b]) = (yes.as_mut_slice(), no.as_mut_slice()) else {
                 return Err("IR8 abstract receiver requires terminal if/else".into());
             };
-            receiver_expr(cond, receivers, bounds)?;
-            receiver_terminal(a, receivers, bounds)?;
-            receiver_terminal(b, receivers, bounds)
+            receiver_expr(cond, receivers, bounds, self_returns)?;
+            receiver_terminal(a, receivers, bounds, self_returns)?;
+            receiver_terminal(b, receivers, bounds, self_returns)
         }
         _ => Err("IR8 abstract receiver requires terminal return or condition".into()),
     }
 }
-fn rewrite_receivers(f: &mut Function, params: &[(String,Scalar)]) -> R<()> {
+fn rewrite_receivers(f: &mut Function, params: &[(String,Scalar)], self_returns: &SelfReturns) -> R<()> {
     let mut receivers = Receivers::new();
-    for (ty, name) in &f.params {
+    let abstract_type = |ty: &Type| {
         if let Type::Param(tag) | Type::Named(tag) = ty {
-            if let Some((_, scalar)) = params.iter().find(|(t,_)| t==tag) {
-                receivers.insert(name.clone(), (tag.clone(), *scalar));
-            }
+            params.iter().find(|(t,_)| t==tag).cloned()
+        } else { None }
+    };
+    for (ty, name) in &f.params {
+        if let Some((tag, scalar)) = abstract_type(ty) {
+            receivers.insert(name.clone(), (tag, scalar));
         }
     }
     let Some((last, prefix)) = f.body.split_last_mut() else { return Err("IR8 abstract receiver requires terminal body".into()); };
     for stmt in prefix {
         match stmt {
-            Stmt::Let { mutable:false, name, value, .. } => {
+            Stmt::Let { mutable:false, name, ty, value, .. } => {
                 if receivers.contains_key(name) {
-                    return Err("IR8 abstract receiver parameter cannot be shadowed".into());
+                    return Err("IR8 abstract receiver binding cannot be shadowed".into());
                 }
-                receiver_expr(value, &receivers, &f.type_bounds)?;
+                receiver_expr(value, &receivers, &f.type_bounds, self_returns)?;
+                if let Some((tag, scalar)) = abstract_type(ty) {
+                    receivers.insert(name.clone(), (tag, scalar));
+                }
             }
             _ => return Err("IR8 abstract receiver permits immutable root bindings only".into())
         }
     }
-    receiver_terminal(last, &receivers, &f.type_bounds)
+    receiver_terminal(last, &receivers, &f.type_bounds, self_returns)
 }
-fn concrete(f: &mut Function, choice: &[Scalar], name: String, has_static: bool) -> R<()> {
+fn concrete(f: &mut Function, choice: &[Scalar], name: String, has_static: bool, self_returns: &SelfReturns) -> R<()> {
     if f.type_params.len() != choice.len() {
         return Err("IR8 specialization arity mismatch".into());
     }
@@ -236,7 +259,7 @@ fn concrete(f: &mut Function, choice: &[Scalar], name: String, has_static: bool)
         .zip(choice.iter().copied())
         .collect();
     if has_static {
-        rewrite_receivers(f, &params)?;
+        rewrite_receivers(f, &params, self_returns)?;
     }
     scalar(&mut f.ret, &params)?;
     for (ty, _) in &mut f.params {
@@ -328,6 +351,10 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
     // profile preserves its metadata until concrete receiver specialization
     // and ordinary static-trait admission have finished.
     let has_static = !program.static_methods.is_empty();
+    let self_returns: SelfReturns = program.static_methods.iter()
+        .filter(|sig| matches!(sig.ret, super::ast::StaticType::SelfType))
+        .map(|sig| (sig.trait_name.clone(), sig.method.clone()))
+        .collect();
     let marker_impls = collect_markers(program, has_static)?;
     let templates: BTreeSet<_> = program
         .functions
@@ -443,6 +470,7 @@ pub(super) fn specialize(program: &mut Program) -> R<()> {
                     choice,
                     names[&(f.name.clone(), choice.clone())].clone(),
                     has_static,
+                    &self_returns,
                 )?;
                 functions.push(instance);
             }

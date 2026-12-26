@@ -1,0 +1,23 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createHash}=require('node:crypto');
+const {select,act,validateCpp}=require('../phase80_core.cjs');
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const bin=process.env.DUR_PHASE87_CPP_CLI||process.env.DUR_GENESIS_PATH;
+const cxx=process.env.DUR_CXX_PATH||process.env.CXX||(process.platform==='linux'?'/usr/bin/g++':null);
+test('explicit trusted C++17 project Trinity compares exact typed and trap results',{skip:!bin||!cxx||process.platform!=='linux'},async t=>{
+ const d=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'studio-phase87-')));t.after(()=>fs.rm(d,{recursive:true,force:true}));
+ const root=path.join(d,'src'),exported=path.join(d,'export'),v=path.join(d,'vectors.txt'),compiler=await fs.realpath(cxx);
+ await fs.mkdir(root);await fs.writeFile(path.join(root,'dur.project'),'DURPROJECT 3\nname phase87\nversion 1.0.0\nprofile typed\nentry main.dur\nmodule util.dur\n');
+ await fs.writeFile(path.join(root,'main.dur'),'int main(){return add(40,2);}\n');await fs.writeFile(path.join(root,'util.dur'),'int add(int a,int b){return a+b;} int divide(int a,int b){return a/b;} int shift(int a,int b){return a<<b;} bool same(int a,int b){return a==b;}\n');
+ const cli=(...a)=>execFileSync(bin,a,{encoding:'utf8'});cli('typed','project','lock',root);cli('typed','project','build',root);
+ const pin=sha(await fs.readFile(path.join(root,'dur.lock')));cli('typed','project','convert',root,'--to','cpp','--lock-sha256',pin,'--into',exported);
+ const vectors=Buffer.from('DURVECTORS 1\nmain\nadd 9223372036854775807 1\ndivide 1 0\nshift 1 64\nsame 7 7\n');await fs.writeFile(v,vectors);
+ const picks={project:await select('project',root),exported:await select('exported',exported),vectors:await select('vectors',v),compiler:await select('compiler',compiler)},cp=sha(await fs.readFile(compiler));
+ const snapshot=async dir=>Promise.all((await fs.readdir(dir)).sort().map(async n=>[n,sha(await fs.readFile(path.join(dir,n)))]));
+ const before=await snapshot(exported),sourceBefore=await snapshot(root);
+ const r=await act(bin,'cpp-trinity',picks,pin,cp,'',()=>true);assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.report.status,'MATCHED_TESTS');assert.equal(r.report.matched,5);assert.deepEqual(r.report.observations.map(x=>x.native),[['i64','42'],['trap','overflow'],['trap','division_by_zero'],['trap','invalid_shift'],['bool',true]]);
+ const altered=structuredClone(r.report);altered.observations[1].native=['trap','division_by_zero'];assert.throws(()=>validateCpp(JSON.stringify(altered)+'\n',0,pin,cp,vectors));assert.throws(()=>validateCpp(JSON.stringify({...r.report,proof:true})+'\n',0,pin,cp,vectors));
+ const wrong=await act(bin,'cpp-trinity',picks,pin,'0'.repeat(64),'',()=>true);assert.equal(wrong.ok,true,JSON.stringify(wrong));assert.equal(wrong.report.status,'UNSUPPORTED');assert.equal(wrong.report.compiler_invoked,false);assert.equal(wrong.report.native_executed,false);
+ assert.equal((await act(bin,'cpp-trinity',picks,pin,cp,'',()=>false)).ok,false);
+ assert.deepEqual(await snapshot(exported),before);assert.deepEqual(await snapshot(root),sourceBefore);
+});

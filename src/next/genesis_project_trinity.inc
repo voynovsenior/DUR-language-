@@ -77,6 +77,7 @@ impl NativeProjectReceipt {
                 "c" => "c",
                 "rust" => "rust",
                 "go" => "go",
+                "cpp" => "cpp",
                 _ => "unsupported",
             },
             lock: None,
@@ -119,8 +120,13 @@ impl NativeProjectReceipt {
             .reason
             .map(|v| format!(r#""{v}""#))
             .unwrap_or_else(|| "null".into());
+        let trap_contract = if self.target == "cpp" {
+            "arithmetic trap exit1 stderr with exact overflow, division_by_zero or invalid_shift category"
+        } else {
+            "generic arithmetic trap exit1 stderr; coarse trap-class comparison only"
+        };
         format!(
-            r#"{{"profile":"genesis-trinity-native-project-v1","target":"{}","host":"{}-{}","scope":"finite selected tests on regenerated exact project modules; same-host Linux ELF compiler and artifact, host dependencies trusted; no OS sandbox or proof","proof":false,"native_trap_contract":"generic arithmetic trap exit1 stderr; coarse trap-class comparison only","status":"{}","lock_sha256":{},"ir_sha256":{},"morph_manifest_sha256":{},"vectors_sha256":{},"compiler_sha256":{},"native_artifact_sha256":{},"compiler_snapshot":false,"compiler_invoked":{},"compiler_pin_rechecked":{},"native_executed":{},"vector_count":{},"matched":{},"observations":[{rows}],"reason":{reason}}}"#,
+            r#"{{"profile":"genesis-trinity-native-project-v1","target":"{}","host":"{}-{}","scope":"finite selected tests on regenerated exact project modules; same-host Linux ELF compiler and artifact, host dependencies trusted; no OS sandbox or proof","proof":false,"native_trap_contract":"{trap_contract}","status":"{}","lock_sha256":{},"ir_sha256":{},"morph_manifest_sha256":{},"vectors_sha256":{},"compiler_sha256":{},"native_artifact_sha256":{},"compiler_snapshot":false,"compiler_invoked":{},"compiler_pin_rechecked":{},"native_executed":{},"vector_count":{},"matched":{},"observations":[{rows}],"reason":{reason}}}"#,
             self.target,
             std::env::consts::ARCH,
             std::env::consts::OS,
@@ -229,10 +235,44 @@ fn native_project_literal(v: &genesis_typed_vm::Value, target: &str) -> String {
                 format!("INT64_C({n})")
             }
         }
+        Value::Int(n) if target == "cpp" => {
+            if *n == i64::MIN {
+                "std::int64_t{INT64_MIN}".into()
+            } else if *n < 0 {
+                format!("std::int64_t{{-INT64_C({})}}", -*n)
+            } else {
+                format!("std::int64_t{{INT64_C({n})}}")
+            }
+        }
         Value::Int(n) if target == "go" => format!("int64({n})"),
         Value::Int(n) if *n == i64::MIN => "i64::MIN".into(),
         Value::Int(n) => format!("{n}i64"),
     }
+}
+fn native_project_cpp_driver(
+    module: &genesis_typed::Module,
+    rows: &[NativeProjectRow],
+    root_source: &str,
+) -> NativeR<String> {
+    if !root_source.starts_with("#include \"dur_project.hpp\"\n#ifndef DUR_GENESIS_NO_MAIN\n") {
+        return Err("unknown generated C++ entry prelude");
+    }
+    let mut text = String::from("#include \"dur_project.hpp\"\n#include <cstdlib>\nint main(int argc, char **argv) {\n if (argc != 2) return 2;\n char *end; long index = std::strtol(argv[1], &end, 10);\n if (end == argv[1] || *end != '\\0') return 2;\n try { switch (index) {\n");
+    for (i, row) in rows.iter().enumerate() {
+        let fun = module.functions.iter().find(|f| f.name == row.name)
+            .ok_or("unknown typed vector function")?;
+        let call = format!("dur_genesis::{}({})", native_project_symbol(&row.name),
+            row.args.iter().map(|v| native_project_literal(v, "cpp")).collect::<Vec<_>>().join(","));
+        let print = if fun.ret == genesis_typed::ScalarType::Bool {
+            "std::cout << (value ? \"bool true\\n\" : \"bool false\\n\");"
+        } else {
+            "std::cout << \"i64 \" << value << '\\n';"
+        };
+        text.push_str(&format!("case {i}: {{ const auto value = {call}; {print} return 0; }}\n"));
+    }
+    text.push_str("default: return 2; } } catch (const dur_genesis::DurTrap& trap) { std::cerr << \"DUR: arithmetic trap \" << trap.category() << '\\n'; return 1; }\n}\n");
+    if text.len() > 32 * 1024 * 1024 { return Err("native driver size limit"); }
+    Ok(text)
 }
 fn native_project_driver(
     module: &genesis_typed::Module,
@@ -240,6 +280,7 @@ fn native_project_driver(
     root_source: &str,
     target: &str,
 ) -> NativeR<String> {
+    if target == "cpp" { return native_project_cpp_driver(module, rows, root_source); }
     const C_ENTRY: &str =
         "\nint main(void) { int64_t v=dur_fn_main(); printf(\"%\" PRId64 \"\\n\",v); return 0; }\n";
     const RUST_ENTRY: &str = "\nfn main() { println!(\"{}\", dur_fn_main()); }\n";
@@ -484,6 +525,17 @@ fn native_project_observed(process: NativeProjectProcess) -> NativeProjectObserv
         _ => NativeProjectObserved::Error("invalid_native_result_schema"),
     }
 }
+fn native_project_cpp_observed(process: NativeProjectProcess) -> NativeProjectObserved {
+    if process.status.code() == Some(1) && process.out.is_empty() {
+        return match process.err.as_slice() {
+            b"DUR: arithmetic trap overflow\n" => NativeProjectObserved::Trap("overflow"),
+            b"DUR: arithmetic trap division_by_zero\n" => NativeProjectObserved::Trap("division_by_zero"),
+            b"DUR: arithmetic trap invalid_shift\n" => NativeProjectObserved::Trap("invalid_shift"),
+            _ => NativeProjectObserved::Error("unexpected_native_exit_or_stderr"),
+        };
+    }
+    native_project_observed(process)
+}
 /// Admit real same-host Linux ELF executables (ET_EXEC/ET_DYN), not scripts.
 /// The OS loader and explicitly trusted compiler/toolchain remain the trust base.
 fn native_project_elf(bytes: &[u8]) -> bool {
@@ -529,7 +581,7 @@ fn native_project_trinity_inner(
     )) {
         return Err("Linux x86_64 or aarch64 native project Trinity host required");
     }
-    if !matches!(input.target, "c" | "rust" | "go") {
+    if !matches!(input.target, "c" | "rust" | "go" | "cpp") {
         return Err("unsupported native project target");
     }
     let root = normalized_root(input.root).map_err(|_| "invalid source project path")?;
@@ -577,7 +629,10 @@ fn native_project_trinity_inner(
     let work = &scratch.0;
     let c = input.target == "c";
     let go = input.target == "go";
-    let root_name = if c {
+    let cpp = input.target == "cpp";
+    let root_name = if cpp {
+        "dur_entry.cpp"
+    } else if c {
         "dur_entry.c"
     } else if go {
         "dur_entry.go"
@@ -595,7 +650,9 @@ fn native_project_trinity_inner(
         std::str::from_utf8(&root_source.1).map_err(|_| "invalid regenerated entry UTF-8")?,
         input.target,
     )?;
-    let driver_name = if c {
+    let driver_name = if cpp {
+        "driver.cpp"
+    } else if c {
         "driver.c"
     } else if go {
         "driver.go"
@@ -608,10 +665,11 @@ fn native_project_trinity_inner(
         let unit = if go {
             name.starts_with("unit_") && name.ends_with("_durunit.go")
         } else {
-            name.starts_with("unit_") && name.ends_with(if c { ".c" } else { ".rs" })
+            name.starts_with("unit_") && name.ends_with(if cpp { ".cpp" } else if c { ".c" } else { ".rs" })
         };
         if unit
             || c && name == "dur_project.h"
+            || cpp && name == "dur_project.hpp"
             || go && matches!(name.as_str(), "dur_runtime.go" | "go.mod")
         {
             write_new(work, name, bytes).map_err(|_| "scratch module write failed")?;
@@ -624,7 +682,9 @@ fn native_project_trinity_inner(
         return Err("missing regenerated project modules");
     }
     let mut command = std::process::Command::new(&compiler);
-    if c {
+    if cpp {
+        command.args(["-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic-errors", driver_name]).args(units);
+    } else if c {
         command
             .args([
                 "-std=c11",
@@ -678,14 +738,15 @@ fn native_project_trinity_inner(
     for (index, (row, vm)) in rows.into_iter().zip(expected).enumerate() {
         let mut run = std::process::Command::new(&artifact);
         run.arg(index.to_string());
-        let native = native_project_observed(native_project_process(
+        let process = native_project_process(
             &mut run,
             work,
             std::time::Duration::from_secs(3),
             &mut receipt.native_executed,
             false,
-        )?);
-        let matched = vm.matches_native(&native);
+        )?;
+        let native = if cpp { native_project_cpp_observed(process) } else { native_project_observed(process) };
+        let matched = if cpp { vm == native } else { vm.matches_native(&native) };
         receipt.matched += usize::from(matched);
         receipt.rows.push(NativeProjectObservationRow {
             name: row.name,

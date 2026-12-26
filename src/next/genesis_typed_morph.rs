@@ -816,7 +816,7 @@ pub(super) struct ProjectParts {
     pub entry: String,
 }
 pub(super) fn project_parts(module:&Module,target:&str)->Result<ProjectParts,String>{
-    if !matches!(target,"c"|"rust"|"go"|"python"|"javascript"|"typescript"|"cpp"){return Err("Typed Morph project: only C11, Rust, Go, Python, JavaScript, TypeScript and C++17 supported".into());}
+    if !matches!(target,"c"|"rust"|"go"|"python"|"javascript"|"typescript"|"cpp"|"kotlin"){return Err("Typed Morph project: only C11, Rust, Go, Python, JavaScript, TypeScript C++17 and Kotlin supported".into());}
     let rendered=render(module,target,target=="python")?;
     if target == "cpp" {
         // Keep runtime helpers inline, but detail implementations are now
@@ -851,6 +851,15 @@ pub(super) fn project_parts(module:&Module,target:&str)->Result<ProjectParts,Str
     })
 }
 pub(super) fn python_project_symbol(name:&str)->String { ident("dur_fn_",name) }
+/// Preserve the public Kotlin scalar API while implementations live in their
+/// separately editable declaration-unit objects.
+pub(super) fn kotlin_project_wrapper(f: &super::genesis_typed::Function, unit: &str) -> String {
+    let signature = Target::Kotlin.signature(f);
+    let name = ident("dur_fn_", &f.name);
+    let args = f.params.iter().map(|(p,_)| ident("dur_arg_", p)).collect::<Vec<_>>().join(", ");
+    format!("    {signature} = {unit}.{name}({args})\n")
+}
+
 fn render(module:&Module,target:&str,project_python:bool)->Result<Rendered,String>{
     module.validate()?;
     let t = match target {

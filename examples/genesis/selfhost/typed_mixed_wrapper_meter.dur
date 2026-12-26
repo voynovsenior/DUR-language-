@@ -1,0 +1,98 @@
+module typed_mixed_wrapper_meter;
+import typed_mixed_wrapper_bundle;
+import typed_meter_vm;
+
+pure Bytes u8(int n) { return bytes_slice(i64_to_le(n),0,1); }
+pub pure string run_graph(Bytes bundle,Bytes args,Bytes fuel) {
+    match (typed_mixed_wrapper_bundle.validated_layout(bundle)) {
+        Result::Err(message) => { return message; },
+        Result::Ok(layout) => {
+            int count=bytes_get(bundle,4);
+            int size=bytes_len(args);
+            if (size<5 || size>41) { return "ERR args length"; }
+            if (!bytes_eq(bytes_slice(args,0,4),bytes_from_utf8("CJA4"))) { return "ERR args magic"; }
+            if (bytes_get(args,4)!=count) { return "ERR args count"; }
+            mut IntVec kinds=vec_new();mut IntVec values=vec_new();
+            mut int p=5;
+            for (int i in 0..count) {
+                if (p>=size) { return "ERR args truncated"; }
+                int t=bytes_get(args,p);p+=1;
+                if (t!=bytes_get(bundle,5+i)) { return "ERR args type"; }
+                kinds=vec_push(kinds,t);
+                if (t==1) {
+                    if (size-p<8) { return "ERR args truncated"; }
+                    values=vec_push(values,i64_from_le(bytes_slice(args,p,p+8)));p+=8;
+                } else {
+                    if (p>=size) { return "ERR args truncated"; }
+                    int v=bytes_get(args,p);p+=1;
+                    if (v>1) { return "ERR args bool"; }
+                    values=vec_push(values,v);
+                }
+            }
+            if (p!=size) { return "ERR args trailing"; }
+            if (bytes_len(fuel)!=6) { return "ERR budget length"; }
+            if (!bytes_eq(bytes_slice(fuel,0,4),bytes_from_utf8("CJF4"))) { return "ERR budget magic"; }
+            int budget=bytes_get(fuel,4)+256*bytes_get(fuel,5);
+            if (budget>320) { return "ERR budget range"; }
+            mut int used=0;
+            int steps=bytes_get(bundle,7+count);
+            for (int step in 0..steps) {
+                int pos=vec_get(layout,step);int target=bytes_get(bundle,pos);int argc=bytes_get(bundle,pos+2);
+                mut Bytes wire=bytes_slice(bundle,vec_get(layout,steps+target*2),vec_get(layout,steps+1+target*2));
+                mut IntVec mapping=vec_new();
+                for (int j in 0..argc) {mapping=vec_push(mapping,bytes_get(bundle,pos+3+j));}
+                mut int hop=0;
+                while (bytes_eq(bytes_slice(wire,0,4),bytes_from_utf8("CIW1")) || bytes_eq(bytes_slice(wire,0,4),bytes_from_utf8("CIW2"))) {
+                    if (hop>=2) {return "ERR wrapper cycle or depth";}
+                    bool branch=bytes_eq(bytes_slice(wire,0,4),bytes_from_utf8("CIW2"));
+                    if (used>=budget) {
+                        mut string report=text_concat("STAGE ",int_to_decimal_text(step));
+                        if (branch) {report=text_concat(report," FUEL branch wrapper");}
+                        else {report=text_concat(report," FUEL wrapper");}
+                        if (hop>0) {report=text_concat(text_concat(report," "),int_to_decimal_text(hop));}
+                        return text_concat(text_concat(report," FUEL "),int_to_decimal_text(used));
+                    }
+                    used+=1;hop+=1;
+                    int n=bytes_get(wire,4);
+                    mut int off=6+n;
+                    if (branch) {
+                        int selector=bytes_get(wire,6+n);off=7+n;
+                        if (vec_get(values,vec_get(mapping,selector))==0) {off+=2+bytes_get(wire,off+1);}
+                    }
+                    int leaf=bytes_get(wire,off);int arity=bytes_get(wire,off+1);
+                    mut IntVec nextmap=vec_new();
+                    for (int j in 0..arity) {nextmap=vec_push(nextmap,vec_get(mapping,bytes_get(wire,off+2+j)));}
+                    mapping=nextmap;
+                    wire=bytes_slice(bundle,vec_get(layout,steps+leaf*2),vec_get(layout,steps+1+leaf*2));
+                }
+                mut Bytes forwarded=bytes_concat(bytes_from_utf8("CIA5"),u8(vec_len(mapping)));
+                for (int j in 0..vec_len(mapping)) {
+                    int slot=vec_get(mapping,j);int kind=vec_get(kinds,slot);int v=vec_get(values,slot);
+                    forwarded=bytes_concat(forwarded,u8(kind));
+                    if (kind==1) { forwarded=bytes_concat(forwarded,i64_to_le(v)); }
+                    else { forwarded=bytes_concat(forwarded,u8(v)); }
+                }
+                match (typed_meter_vm.run_wire(wire,forwarded,budget-used)) {
+                    Result::Err(message) => { return text_concat(text_concat(text_concat("STAGE ",int_to_decimal_text(step))," "),message); },
+                    Result::Ok(value) => {
+                        used+=vec_get(value,2);
+                        int status=vec_get(value,0);
+                        if (status==3 || status==4) {
+                            mut string report=text_concat("STAGE ",int_to_decimal_text(step));
+                            if (status==3) { report=text_concat(report," TRAP overflow "); }
+                            else { report=text_concat(report," FUEL exhausted "); }
+                            report=text_concat(report,int_to_decimal_text(vec_get(value,1)));
+                            return text_concat(text_concat(report," FUEL "),int_to_decimal_text(used));
+                        }
+                        kinds=vec_push(kinds,status);values=vec_push(values,vec_get(value,1));
+                    }
+                }
+            }
+            int v=vec_get(values,vec_len(values)-1);
+            mut string report="RESULT BOOL true";
+            if (vec_get(kinds,vec_len(kinds)-1)==1) { report=text_concat("RESULT I64 ",int_to_decimal_text(v)); }
+            else if (v==0) { report="RESULT BOOL false"; }
+            return text_concat(text_concat(report," FUEL "),int_to_decimal_text(used));
+        }
+    }
+}

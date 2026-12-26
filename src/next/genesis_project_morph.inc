@@ -5,8 +5,8 @@ struct MorphArtifactSet {
     report: String,
 }
 fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<MorphArtifactSet> {
-    if !matches!(target, "c" | "rust" | "go" | "python" | "javascript" | "typescript" | "cpp") {
-        return Err("Typed Morph project: only c, rust, go, python, javascript, typescript and cpp supported".into());
+    if !matches!(target, "c" | "rust" | "go" | "python" | "javascript" | "typescript" | "cpp" | "kotlin") {
+        return Err("Typed Morph project: only c, rust, go, python, javascript, typescript, cpp and kotlin supported".into());
     }
     typed_pin_budget(pin, "65536")?;
     root_directory(root)?;
@@ -108,6 +108,7 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         "javascript" => "mjs",
         "typescript" => "mts",
         "cpp" => "cpp",
+        "kotlin" => "kt",
         _ => "rs",
     };
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -148,6 +149,10 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         let runtime = format!("{}\nexport {{ durChecked, durIntArg, durBoolArg, durDiv, durRem, durShl, durShr }};\n", parts.prelude);
         files.push(("dur_runtime.mts".into(), runtime.into_bytes()));
         root_code.push_str("import { DurTrap } from './dur_runtime.mjs';\nimport { dur_fn_main } from './dur_project_link.mjs';\ndeclare const process: { exitCode?: number };\n");
+    } else if target == "kotlin" {
+        // The public facade retains the existing scalar API. Runtime helpers
+        // are shared only within the compiled Kotlin module.
+        root_code.push_str(&parts.prelude.replace("    private fun ", "    internal fun "));
     } else {
         root_code.push_str("#![allow(unused_imports)]\n");
         root_code.push_str(&parts.prelude);
@@ -208,6 +213,25 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
                 python_link.push_str(&format!("export {{ {} }} from './{}.mjs';\n", symbols(&unit.names), unit.stem));
             }
             format!("// DUR Morph declaration unit: {label}.\nimport {{ durChecked, durIntArg, durBoolArg, durDiv, durRem, durShl, durShr }} from './dur_runtime.mjs';\n{imports}{}",unit.text)
+        } else if target == "kotlin" {
+            let mut imports = String::new();
+            for helper in ["dur_add", "dur_sub", "dur_mul", "dur_neg", "dur_div", "dur_rem", "dur_shl", "dur_shr"] {
+                imports.push_str(&format!("import DurProgram.{helper}\n"));
+            }
+            for other in &units {
+                if other.stem != unit.stem {
+                    for name in &other.names {
+                        let symbol = super::genesis_typed_morph::python_project_symbol(name);
+                        imports.push_str(&format!("import DurProgram.{symbol}\n"));
+                    }
+                }
+            }
+            for name in &unit.names {
+                let f = state.module.functions.iter().find(|f| f.name == *name)
+                    .ok_or("Typed Morph project: missing Kotlin function signature")?;
+                root_code.push_str(&super::genesis_typed_morph::kotlin_project_wrapper(f, &unit.stem));
+            }
+            format!("// DUR Morph declaration unit: {label}.\n@file:Suppress(\"UNUSED_PARAMETER\", \"UNUSED_VARIABLE\")\n{imports}\ninternal object {} {{\n{}\n}}\n",unit.stem,unit.text)
         } else {
             root_code.push_str(&format!("\nmod {};\nuse {}::*;\n", unit.stem, unit.stem));
             format!(
@@ -250,6 +274,9 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         files.push(("dur_project_link.mts".into(), python_link.into_bytes()));
         files.push(("dur_entry.mts".into(), root_code.into_bytes()));
         "tsc --strict --noEmitOnError --target ES2022 --module NodeNext --outDir ../dur-js-build *.mts".into()
+    } else if target == "kotlin" {
+        files.push(("DurProgram.kt".into(), root_code.into_bytes()));
+        format!("kotlinc -Werror DurProgram.kt {} -include-runtime -d dur-program.jar",code_names.join(" "))
     } else {
         files.push(("main.rs".into(), root_code.into_bytes()));
         files.push(("Cargo.toml".into(),format!("[package]\nname = \"dur-morph-project\"\nversion = \"{}\"\nedition = \"2021\"\n\n[[bin]]\nname = \"dur-program\"\npath = \"main.rs\"\n",state.version).into_bytes()));
@@ -261,6 +288,8 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         format!("# {} {} — DUR Morph JavaScript\n\nEditable Node ESM project from pinned typed DURPROJECT {}.\n\nRun from this directory (no package dependencies):\n\n    {build}\n\nExact checked BigInt i64 and Bool semantics. Each declaration unit exports functions and imports the checked runtime and other units. The link module re-exports all concrete functions, including generated helpers. Original unit names and function mapping are in morph.json; source.durir, source.dur.lock and source.dur.project are provenance sidecars. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
     } else if target == "typescript" {
         format!("# {} {} — DUR Morph TypeScript\n\nEditable Node-targeted TypeScript ESM project from pinned typed DURPROJECT {}.\n\nCompile all .mts files with TypeScript in a separate output directory, then run Node (no package dependencies):\n\n    {build}\n    node ../dur-js-build/dur_entry.mjs\n\nExact checked bigint i64 and boolean semantics, runtime guards and typed declarations. Each declaration unit exports functions and imports the checked runtime and other units. The link re-exports all concrete functions, including generated helpers. Original unit names and function mapping are in morph.json; source.durir, source.dur.lock and source.dur.project are provenance sidecars. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
+    } else if target == "kotlin" {
+        format!("# {} {} — DUR Morph Kotlin/JVM\n\nEditable Kotlin project from pinned typed DURPROJECT {}.\n\nCompile using a local Kotlin/JVM compiler and run Java (no package dependencies):\n\n    {build}\n    java -cp dur-program.jar DurProgram\n\nDurProgram exposes the typed scalar public facade and checked internal runtime. Concrete functions live in separate source-unit objects with explicit imports. Original unit names and function mapping are in morph.json; source.durir, source.dur.lock and source.dur.project are provenance sidecars. Build outside the export when preserving exact membership. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
     } else {
         format!("# {} {} — DUR Morph {target}\n\nEditable target project from pinned typed DURPROJECT {}.\n\nBuild from this directory (no dependencies):\n\n```sh\n{build}\n./dur-program\n```\n\nThe original declaration-unit names and concrete function mapping are in morph.json. Generated lowering helpers are separate. The source.durir, source.dur.lock and source.dur.project files are immutable provenance sidecars; original comments/source text are not included. Changes to exported code invalidate these original output hashes. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
     };
@@ -328,7 +357,7 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
     Ok(MorphArtifactSet { files, report })
 }
 fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) -> R<String> {
-    let canonical = if matches!(target, "python" | "javascript" | "typescript" | "cpp") {
+    let canonical = if matches!(target, "python" | "javascript" | "typescript" | "cpp" | "kotlin") {
         Some(source_import_paths(root, output)?)
     } else {
         None

@@ -4,6 +4,16 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase89 (locally qualified checkpoint)
+
+- Morph: checked multi-unit Kotlin/JVM export and byte-exact verification.
+- Core: bounded lexical shadowing of scalar owners and references.
+- Self-host: native CIG4 mixed conditional/direct wrapper graph.
+- Sentinel: scoped L4 lexical-shadow equivalence fixture.
+- Studio: real explicit Kotlin project export and read-only regeneration.
+- Locally qualified 394 selected Rust/CLI, 88 library, 23 external, 424 unique sharded Sentinel, 237 Studio +21 packaging, 34 independent QA receipts plus fresh CIG4 author. Native hosted CI remains separate.
+- [Exact evidence and limitations](docs/GENESIS-PHASE89-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase88 (locally qualified checkpoint)
 
 - Morph: bounded C++17 multi-unit source-only import.

@@ -112,6 +112,82 @@ fn fresh(name: &str, owners: &Owners, loans: &Loans) -> R<()> {
     }
     Ok(())
 }
+// Preserve lexical binding identities before erasing aliases. Rename only
+// declarations shadowing an active outer binding, so previously admitted
+// source keeps its exact lowering and wire. Original ownership validation
+// has already checked each declaration, initializer and access.
+fn rename_shadow_expression(expr: &mut Expr, bindings: &BTreeMap<String, String>) {
+    match expr {
+        Expr::Name(name, _) | Expr::Borrow(name, _) | Expr::BorrowMut(name, _)
+        | Expr::Deref(name, _) => {
+            if let Some(mapped) = bindings.get(name) {
+                *name = mapped.clone();
+            }
+        }
+        Expr::Unary(_, value) => rename_shadow_expression(value, bindings),
+        Expr::Binary(_, a, b) => {
+            rename_shadow_expression(a, bindings);
+            rename_shadow_expression(b, bindings);
+        }
+        Expr::Call(_, args, _) => {
+            for arg in args {
+                rename_shadow_expression(arg, bindings);
+            }
+        }
+        // Unsupported expressions are refused by loan lowering; never
+        // interpret an unrecognized reference or aggregate as scalar.
+        _ => {}
+    }
+}
+
+fn rename_shadow_bindings(
+    body: &mut [Stmt],
+    bindings: &mut BTreeMap<String, String>,
+    reserved: &mut BTreeSet<String>,
+    serial: &mut usize,
+    depth: usize,
+) -> R<()> {
+    for stmt in body {
+        match stmt {
+            Stmt::Let { name, value, .. } => {
+                // Initializer resolves in the preceding lexical scope.
+                rename_shadow_expression(value, bindings);
+                let original = name.clone();
+                if depth > 0 && bindings.contains_key(&original) {
+                    loop {
+                        let candidate = format!("genesis_loan_shadow_{}", *serial);
+                        *serial += 1;
+                        if reserved.contains(&candidate) {
+                            continue;
+                        }
+                        *name = reserve_generated(reserved, candidate)?;
+                        break;
+                    }
+                }
+                bindings.insert(original, name.clone());
+            }
+            Stmt::Assign { name, value, .. } | Stmt::AssignDeref { name, value, .. } => {
+                if let Some(mapped) = bindings.get(name) {
+                    *name = mapped.clone();
+                }
+                rename_shadow_expression(value, bindings);
+            }
+            Stmt::Return(value, _) => rename_shadow_expression(value, bindings),
+            Stmt::Block(nested) => {
+                rename_shadow_bindings(nested, &mut bindings.clone(), reserved, serial, depth + 1)?;
+            }
+            Stmt::If { cond, yes, no, .. } => {
+                rename_shadow_expression(cond, bindings);
+                rename_shadow_bindings(yes, &mut bindings.clone(), reserved, serial, depth + 1)?;
+                rename_shadow_bindings(no, &mut bindings.clone(), reserved, serial, depth + 1)?;
+            }
+            // Loops, matches, and other statements stay outside this profile.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Admit one nonterminal root if whose branches contain local loans.
 /// The common scalar tail is cloned into the two selected helpers, but the
 /// original arm remains a lexical block so its local names/loans end before
@@ -201,6 +277,8 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
                 },
             );
         }
+        let mut bindings = f.params.iter().map(|(_, n)| (n.clone(), n.clone())).collect();
+        rename_shadow_bindings(&mut f.body, &mut bindings, &mut reserved, &mut 0, 0)?;
         promote_branch_continuation(&mut f.body)?;
         // A final root if with an arm-local loan admits helper lowering.
         // Previously admitted scalar/loan terminal trees retain exact wire.

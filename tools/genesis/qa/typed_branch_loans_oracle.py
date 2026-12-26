@@ -41,7 +41,7 @@ def main(new,old):
   for body,expected in [('if(false){mut ref int p=mut ref x;x=42;return *p;}else{return 42;}',('x','mut ref x')),('mut ref int p=mut ref x;if(false){ref int q=ref p;*p=42;return *q;}else{return 42;}',('*p','ref p')),('if(false){ref int p=ref x;{x=42;return *p;}}else{return 42;}',('x','ref x'))]:
    s='int main(){mut int x=20;'+body+'}';src.write_text(s);err=run(new,'ir',src,ok=False);assert 'DUR-O002' in err,err
    ranges=re.findall(r'<source>:(\d+)\.\.(\d+):',err);assert tuple(s[int(a):int(b)] for a,b in ranges)==expected,(err,expected);c['ownership_refusal']+=1
-  for s in ['int main(){int x=1;if(true){ref int p=ref x;}return *p;}','int main(){int x=1;if(true){int x=42;ref int p=ref x;return *p;}else{return 0;}}','int main(){mut int x=1;if(true){mut ref int p=mut ref x;mut ref int q=mut ref p;return *q;}else{return 0;}}','int main(){int x=42;if(true){if(true){ref int p=ref x;return *p;}else{return 0;}}else{return 0;}}']:
+  for s in ['int main(){int x=1;if(true){ref int p=ref x;}return *p;}','int main(){int x=1;if(true){ref int p=ref x;return *p;}else{return *p;}}','int main(){mut int x=1;if(true){mut ref int p=mut ref x;mut ref int q=mut ref p;return *q;}else{return 0;}}','int main(){int x=42;if(true){if(true){ref int p=ref x;return *p;}else{return 0;}}else{return 0;}}']:
    src.write_text(s);run(new,'ir',src,ok=False);c['other_invalid']+=1
   def with_captures(n):
    return 'int f(bool b){'+''.join(f'int x{i}={i};' for i in range(n))+'if(b){ref int p=ref x0;return *p;}else{return 42;}}int main(){return f(false);}'

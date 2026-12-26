@@ -1,0 +1,22 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createHash}=require('node:crypto');
+const {convertProject,validateReport,verifyProjectMorph,validateVerification,snapshotTarget}=require('../project_morph_core.cjs'),{identity}=require('../registry_core.cjs'),{runProjectInventory}=require('../core.cjs');
+const bin=process.env.DUR_PHASE89_KOTLIN_CLI||process.env.DUR_GENESIS_PATH;
+test('actual pinned Kotlin/JVM declaration units export and exact regeneration without execution',{skip:!bin},async t=>{
+ const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'studio-phase89-')));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const root=path.join(dir,'input'),dest=path.join(dir,'output');await fs.mkdir(root);await fs.mkdir(dest);
+ await fs.writeFile(path.join(root,'dur.project'),'DURPROJECT 3\nname project-morph\nversion 1.0.0\nprofile typed\nentry main.dur\nmodule util.dur\n');await fs.writeFile(path.join(root,'main.dur'),'int main(){return square(6)+6;}\n');await fs.writeFile(path.join(root,'util.dur'),'int square(int x){return x*x;}\n');
+ const cli=(...a)=>execFileSync(bin,a,{encoding:'utf8'});cli('typed','project','lock',root);cli('typed','project','build',root);
+ const inv=await runProjectInventory(bin,root);assert.equal(inv.ok,true);const pin=inv.report.lock_sha256,parent=await identity(dest,'root');const snapshot=async()=>Promise.all((await fs.readdir(root)).sort().map(async f=>[f,createHash('sha256').update(await fs.readFile(path.join(root,f))).digest('hex')]));const original=await snapshot();
+ const r=await convertProject(bin,root,parent,'converted','kotlin',pin,()=>true);assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.report.executed,false);assert.equal(r.report.proof,false);assert.ok(r.report.outputs.some(x=>x.file==='DurProgram.kt'));assert.deepEqual(r.report.units.map(x=>x.output),['unit_00_main.kt','unit_01_util.kt']);
+ const output=path.join(dest,'converted'),selected=await identity(output,'root'),initial=await snapshotTarget(selected);const v=await verifyProjectMorph(bin,root,selected,'kotlin',pin,()=>true);assert.equal(v.ok,true,JSON.stringify(v));assert.equal(v.report.file_count,initial.length);assert.equal(v.report.wrote_files,false);assert.equal(v.report.executed,false);assert.equal(v.report.proof,false);assert.deepEqual(await snapshotTarget(selected),initial);
+ assert.throws(()=>validateVerification(JSON.stringify({...v.report,proof:true})+'\n',inv.report,'kotlin',pin,initial));assert.throws(()=>validateReport(JSON.stringify({...r.report,executed:true})+'\n',inv.report,'kotlin',pin));
+ assert.equal((await verifyProjectMorph(bin,root,selected,'kotlin','0'.repeat(64),()=>true)).ok,false);
+ await fs.writeFile(path.join(output,'extra'),'not built');assert.equal((await verifyProjectMorph(bin,root,selected,'kotlin',pin,()=>true)).ok,false);await fs.unlink(path.join(output,'extra'));
+ const readme=path.join(output,'README.md'),old=await fs.readFile(readme);await fs.appendFile(readme,'edited');const changed=await fs.readFile(readme);assert.equal((await verifyProjectMorph(bin,root,selected,'kotlin',pin,()=>true)).ok,false);assert.deepEqual(await fs.readFile(readme),changed);await fs.writeFile(readme,old);assert.equal((await verifyProjectMorph(bin,root,selected,'kotlin',pin,()=>true)).ok,true);
+ assert.equal((await convertProject(bin,root,parent,'converted','kotlin',pin,()=>true)).ok,false);assert.equal((await convertProject(bin,root,parent,'wrong','kotlin','0'.repeat(64),()=>true)).ok,false);assert.equal((await convertProject(bin,root,parent,'cancel','kotlin',pin,()=>false)).ok,false);assert.deepEqual(await fs.readdir(dest),['converted']);
+ // Separate explicit execution for this known fixture only: never part of export/verify.
+ const kotlinc=process.env.DUR_KOTLINC_PATH,java=process.env.DUR_JAVA_PATH;
+ if(kotlinc&&java){const jar=path.join(dir,'compiled.jar'),members=(await fs.readdir(output)).filter(x=>x.endsWith('.kt')).sort().map(x=>path.join(output,x));execFileSync(kotlinc,['-Werror',...members,'-include-runtime','-d',jar],{cwd:dir,encoding:'utf8',timeout:180000});assert.equal(execFileSync(java,['-cp',jar,'DurProgram'],{encoding:'utf8',timeout:30000}),'42\n');}
+ assert.equal(JSON.parse(cli('typed','run',path.join(root,'project.durir'))).value.int,'42');assert.deepEqual(await snapshotTarget(selected),initial);assert.deepEqual(await snapshot(),original);
+});

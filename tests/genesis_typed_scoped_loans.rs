@@ -20,7 +20,7 @@ fn conflict_and_escape_are_refused() {
         "int main(){mut int x=20;{mut ref int p=mut ref x;x=42;return *p;}}",
         "int main(){mut int x=20;mut ref int p=mut ref x;{ref int q=ref p;*p=42;return *q;}}",
         "int main(){mut int x=20;{ref int p=ref x;}return *p;}",
-        "int main(){int x=20;{int x=42;ref int p=ref x;return *p;}}",
+        "int main(){int x=20;{ref int p=ref x;int q=*p;}return *p;}",
     ] {
         let e = ir::lower(s).unwrap_err();
         if s.contains("x=42;return *p") || s.contains("*p=42;return *q") {

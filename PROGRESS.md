@@ -736,3 +736,7 @@ Independent work on bounded explicit generated-project C++17 comparison, immutab
 ## Phase88 — C++17 source project import, nonterminal loans, CIG3
 
 Exact integrated local development: C++17 source-only multiunit import, bounded branch-local scalar loans, typed native conditional wrapper, scoped L4 and genuine Studio integration. Exact 392 selected Rust/CLI, 88 library, 23 external, 423 unique sharded Sentinel, 236 Studio + 21 packaging, 23 independent QA receipts plus CIG3 author, 28 native-object and 226 preview; strict Clippy and fresh CIG2/CIG1 regressions passed. [Evidence, limitations and regressions](docs/GENESIS-PHASE88-EVIDENCE.md). Primary remains fully hosted-qualified Phase79 until later exact CI is green; no Stable.
+
+## Phase89 — Kotlin/JVM project Morph, lexical shadowing, CIG4
+
+Integrated Kotlin/JVM checked project export, lexical shadowed scalar loans, mixed typed native wrappers, scoped L4 and genuine Studio integration. Exact 394 selected Rust/CLI, 88 library, 23 external, 424 unique sharded Sentinel, 237 Studio +21 packaging, 34 QA receipts plus CIG4 author, 28 native-object and 226 preview; strict Clippy and fresh prior native CIG3/CIG2 regressions passed. [Evidence, limitations and regressions](docs/GENESIS-PHASE89-EVIDENCE.md). Primary remains separately hosted-qualified; no Stable.

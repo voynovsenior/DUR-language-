@@ -245,4 +245,43 @@ async function graphResolutionAction(binary,root,registry,graphFile,pin,budget,c
  }catch{return fail();}
 }
 
-module.exports={parseGraph,graphPlan,graphResolutionAction,parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction,activationDelta,activationAction,parseRequirements,parseCatalog,resolveRequirements,resolutionAction};
+async function graphLockAction(binary,root,registry,graphFile,mode,pin,budget,catalogPin,graphPin,text,lockPin,current){
+ let attempted=false;
+ const fail=()=>({ok:false,status:attempted?'lock-unconfirmed':'error',profile:'typed',report:null,stderr:attempted?'Запись не подтверждена. Проверь dur.graphlock (мог быть создан). Активные зависимости не заменялись.':'Граф lock не подтверждён. Проверь независимые SHA-256, pin плана/lock, граф и реестр.'});
+ if(!['lock','verify'].includes(mode)||!validProjectPin(pin,budget)||!sha(catalogPin)||!sha(graphPin)||!sha(lockPin)||typeof current!=='function'||typeof graphFile!=='string'||!path.isAbsolute(graphFile)||(mode==='verify'&&text!==''))return fail();
+ try{
+  const file=path.join(root,'dur.graphlock'),source=await identity(root,'root'),exe=path.resolve(binary);
+  if(!await current())return fail();
+  let original=null,requirements=text;
+  if(mode==='verify'){
+    original=await readFile(file,32768);if(digest(original)!==lockPin)return fail();
+    const raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(original),head='DURGRAPHLOCK 1\nproject-lock '+pin+'\ncatalog '+catalogPin+'\ngraph '+graphPin+'\n';
+    if(!raw.startsWith(head)||!raw.endsWith('\n'))return fail();
+    const roots=[];for(const line of raw.slice(head.length).split('\n')){if(!line.startsWith('root '))break;roots.push(line.slice(5));}
+    requirements=roots.join('\n');parseRequirements(requirements);
+  }else{
+    try{await fs.lstat(file);return fail();}catch(e){if(e.code!=='ENOENT')throw e;}
+  }
+  const plan=await graphResolutionAction(exe,root,registry,graphFile,pin,budget,catalogPin,graphPin,requirements,current);
+  if(!plan.ok||plan.report.plan_sha256!==lockPin||!await current())return fail();
+  const expected=Buffer.from(plan.report.canonical);
+  if(mode==='verify'&&!original.equals(expected))return fail();
+  const rootMembers=(await fs.readdir(root)).sort(),active=[];
+  for(const name of ['dur.deps','dur.deps.next'])if(rootMembers.includes(name))active.push([name,await readFile(path.join(root,name),4096)]);
+  const graphBefore=await readFile(graphFile,16384);if(digest(graphBefore)!==graphPin)return fail();
+  const args=['typed','project',mode==='lock'?'deps-graph-lock':'deps-verify-graph-lock',root,'--lock-sha256',pin,'--registry',registry.file,'--catalog-sha256',catalogPin,'--graph',graphFile,'--graph-sha256',graphPin,...(mode==='verify'?['--graph-lock-sha256',lockPin]:[]),'--budget',budget,...(mode==='lock'?parseRequirements(requirements).flatMap(r=>['--require',...r]):[])];
+  if(!await current())return fail();if(mode==='lock')attempted=true;
+  const c=await new Promise(resolve=>execFile(exe,args,{cwd:path.dirname(exe),encoding:'buffer',shell:false,windowsHide:true,timeout:30000,maxBuffer:16384},(error,stdout,stderr)=>resolve({error,stdout,stderr})));
+  if(c.error||c.stderr.length||!await current()||!await same(source,'root'))return fail();
+  const canonical=plan.report.canonical,lines=canonical.split('\n'),count=p=>lines.filter(l=>l.startsWith(p+' ')).length;
+  const receipt={profile:'genesis-typed-external-graph-lock-v1',action:mode==='lock'?'locked':'verified',project_lock_sha256:pin,catalog_sha256:catalogPin,graph_sha256:graphPin,graph_lock_sha256:lockPin,root_count:count('root'),package_count:count('package'),edge_count:count('edge'),file:'dur.graphlock',canonical_plan_verified:true,active_dependencies_changed:false,package_native_dependencies:false,linked:false,signature_verified:false,executed:false,wrote_files:mode==='lock'};
+  if(!c.stdout.equals(Buffer.from(JSON.stringify(receipt)+'\n'))||!(await readFile(file,32768)).equals(expected)||!(await readFile(graphFile,16384)).equals(graphBefore))return fail();
+  if(JSON.stringify((await fs.readdir(root)).sort())!==JSON.stringify((mode==='lock'?[...rootMembers,'dur.graphlock']:rootMembers).sort()))return fail();
+  for(const [name,bytes] of active)if(!(await readFile(path.join(root,name),4096)).equals(bytes))return fail();
+  const after=await graphResolutionAction(exe,root,registry,graphFile,pin,budget,catalogPin,graphPin,requirements,current);
+  if(!after.ok||JSON.stringify(after.report)!==JSON.stringify(plan.report)||!await current())return fail();
+  return {ok:true,status:receipt.action,profile:'typed',stderr:'',report:{...receipt,canonical}};
+ }catch{return fail();}
+}
+
+module.exports={graphLockAction,parseGraph,graphPlan,graphResolutionAction,parseRows,parseList,canonical,validateAudit,dependencyAction,parseIntent,applyIntent,intentAction,activationDelta,activationAction,parseRequirements,parseCatalog,resolveRequirements,resolutionAction};

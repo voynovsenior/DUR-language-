@@ -4,6 +4,17 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase79 (locally qualified checkpoint)
+
+- Morph: checked editable Python multi-file project export and exact regeneration verification.
+- DPM: explicit new external graph lock, independently pinned read-only full recheck.
+- Tutorial: practical Russian Core chapter with verified executable examples.
+- Sentinel: scoped checked quotient/remainder plus add/subtract.
+- Studio: real Python project and graph lock UI.
+- Locally qualified 377 selected Genesis Rust +87 library tests, 23 external, 415 Sentinel, 228 Studio +21 packaging, 12 exact independent gates; native CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE79-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase78 (locally qualified checkpoint)
 
 - Morph: pinned C11 source library projects and canonical header validation.

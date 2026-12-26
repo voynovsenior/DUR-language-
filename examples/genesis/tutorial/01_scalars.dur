@@ -1,0 +1,8 @@
+pure int add(int a, int b) { return a + b; }
+pure bool positive(int x) { return x > 0; }
+int main() {
+    mut int answer = add(20, 20);
+    answer = answer + 2;
+    if (positive(answer) && answer == 42) { return answer; }
+    else { return 0; }
+}

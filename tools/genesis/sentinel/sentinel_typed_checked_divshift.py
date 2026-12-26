@@ -34,7 +34,10 @@ def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
     if target==ARM:
         for i,(w,) in enumerate(struct.iter_unpack("<I",actual)):
             pc=4*i;nxt=pc+4;rd,rn,rm=w&31,(w>>5)&31,(w>>16)&31
-            if w==0xd2f00009:op=("min",9)
+            if rd!=31 and w&0xffe0fc00 in (0xab000000,0xeb000000):
+                require(rd==8 and rn in (0,8) and rm in (1,2),"invalid checked arithmetic operands")
+                op=("add" if w&0xffe0fc00==0xab000000 else "sub",rd,rn,rm)
+            elif w==0xd2f00009:op=("min",9)
             elif w==0xaa0003e8:op=("move",8,0)
             elif w in (0xeb09001f,0xeb09011f):op=("mincmp",rn,rm)
             elif w&0xfffffc1f==0xba410800:
@@ -60,7 +63,7 @@ def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
             elif w&0xffe0fc00==0x9ac00c00:
                 require(rd in (8,9) and rn==8 and rm in (1,2),"invalid SDIV operands");op=("div",rd,rn,rm)
             elif w&0xff000010==0x54000000:
-                cc=w&15;require(cc in (0,1,2,3,8,9),"unsupported conditional branch")
+                cc=w&15;require(cc in (0,1,2,3,6,7,8,9),"unsupported conditional branch")
                 op=("branch",cc,pc+4*sx((w>>5)&0x7ffff,19))
             elif w==0x52800020:op=("status",1)
             elif w==0x2a1f03e0:op=("status",0)
@@ -75,11 +78,15 @@ def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
             start=pc;raw=actual[pc:pc+3];two=raw[:2]
             if two in (b"\x48\xb8",b"\x48\xb9"):
                 require(actual[pc+2:pc+10]==b"\0"*7+b"\x80","invalid minimum constant");op=("min",actual[pc+1]-0xb8);pc+=10
+            elif len(raw)==3 and raw[0] in (0x48,0x4c) and raw[1] in (0x01,0x29):
+                mod=raw[2]>>6;rd=raw[2]&7;rs=((raw[2]>>3)&7)+(8 if raw[0]==0x4c else 0)
+                require(mod==3 and ((rd,rs)==(7,6) or rd in (0,2) and rs==8),"invalid checked arithmetic operands")
+                op=("add" if raw[1]==1 else "sub",rd,rd,rs);pc+=3
             elif raw in (b"\x48\x31\xf8",b"\x48\x31\xc1"):
                 op=("guard-xor",raw[2]&7,(raw[2]>>3)&7);pc+=3
             elif raw in (b"\x48\xf7\xd1",b"\x48\xf7\xd2",b"\x48\xf7\xd6"):
                 op=("guard-not",raw[2]&7);pc+=3
-            elif raw in (b"\x48\x09\xc1",b"\x48\x09\xc2",b"\x48\x09\xce"):
+            elif raw in (b"\x48\x09\xc1",b"\x48\x09\xc2",b"\x48\x09\xce",b"\x48\x09\xc6"):
                 op=("guard-or",raw[2]&7,(raw[2]>>3)&7);pc+=3
             elif raw in (b"\x0f\x94\xc0",b"\x0f\x94\xc1"):
                 op=("sete",raw[2]&7);pc+=3
@@ -93,14 +100,14 @@ def decode(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
             elif two in (b"\x48\x83",b"\x49\x83"):
                 require(pc+4<=len(actual) and raw in (b"\x48\x83\xfe",b"\x49\x83\xf8") and actual[pc+3]==63,"invalid count compare")
                 op=("countcmp",6 if raw[0]==0x48 else 8,63);pc+=4
-            elif actual[pc] in (0x74,0x75,0x76,0x77):
+            elif actual[pc] in (0x70,0x71,0x74,0x75,0x76,0x77):
                 require(pc+2<=len(actual),"truncated x86 branch");op=("branch",actual[pc],pc+2+sx(actual[pc+1],8));pc+=2
             elif two in (b"\x48\x89",b"\x49\x89"):
                 require(len(raw)==3,"truncated move/store");mod=raw[2]>>6;rs=(raw[2]>>3)&7;rd=(raw[2]&7)+(8 if raw[0]==0x49 else 0)
                 require(rs in (0,1,2,6,7) and rd in (0,1,2,6,7,8),"invalid move/store fields")
                 if mod==3:op=("move",rd,rs)
                 else:
-                    require(mod==0 and rd in (0,2,6,8),"invalid store address");op=("store",rs,rd)
+                    require(mod==0 and rd in (0,1,2,6,8),"invalid store address");op=("store",rs,rd)
                 pc+=3
             elif two==b"\x89\xf1":op=("move32",1,6);pc+=2
             elif raw==b"\x44\x89\xc1":op=("move32",1,8);pc+=3
@@ -127,7 +134,7 @@ def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
         def reg(n):
             require(n in regs and type(regs[n]) is tuple,"uninitialized register");return regs[n]
         def scalar(v):
-            require(v[0] in ("arg","div","rem","shl","shr"),"not signed scalar");return v
+            require(v[0] in ("arg","div","rem","shl","shr","add","sub"),"not signed scalar");return v
         def cont(regs=regs,flag=flag,arith=arith,status=status,stores=stores):
             walk(nxt,regs,flag,guards,arith,status,stores,active)
         def branch(pred,pol,dst):
@@ -170,6 +177,9 @@ def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
             _,rd,rq,rr,ra=op;q=scalar(reg(rq));r=scalar(reg(rr));l=scalar(reg(ra))
             require(q==("div",l,r),"MSUB does not use matching quotient, divisor and original dividend")
             divguard(l,r);new[rd]=("rem",l,r);cont(new,None)
+        elif kind in ("add","sub"):
+            _,rd,rn,rm=op;expr=(kind,scalar(reg(rn)),scalar(reg(rm)));new[rd]=expr
+            cont(new,("arith-overflow",expr),arith+(expr,))
         elif kind=="countcmp":cont(flag=("count",scalar(reg(op[1])),op[2]))
         elif kind in ("shl","shr"):
             _,rd,rn,rc=op;value=scalar(reg(rn));count=reg(rc)
@@ -188,6 +198,9 @@ def machine_paths(actual,target,arm_codes=ARM_CODES,x64_codes=X64_CODES):
                     require((flag[2]==63 and cc in (8,9)) or (flag[2]==64 and cc in (2,3)),"count condition mismatch");pol=cc in (8,2)
                 else:require(cc in (0x76,0x77),"count condition mismatch");pol=cc==0x77
                 pred=("invalid",flag[1])
+            elif flag[0]=="arith-overflow":
+                require(cc in ((6,7) if target==ARM else (0x70,0x71)),"arithmetic overflow condition mismatch")
+                pred=("overflow",flag[1]);pol=cc in (6,0x70)
             elif flag[0]=="shift-overflow":
                 require(cc in ((0,1) if target==ARM else (0x74,0x75)),"shift condition mismatch")
                 pred=("overflow",flag[1]);pol=cc in (1,0x75)
@@ -213,6 +226,9 @@ def expected_paths(kind,kinds_table=KINDS):
                 paths.add((g+((pred,True),),a,1,()));g+=((pred,False),)
             # Guarded pure division may be omitted on a later failed count guard.
             return (op,l,r),g,a
+        if op in ("add","sub"):
+            v=(op,l,r);a+=(v,);pred=("overflow",v)
+            paths.add((g+((pred,True),),a,1,()));return v,g+((pred,False),),a
         pred=("invalid",r);paths.add((g+((pred,True),),a,1,()));g+=((pred,False),)
         v=(op,l,r);a+=(v,)
         if op=="shl":

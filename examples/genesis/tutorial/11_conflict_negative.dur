@@ -1,0 +1,9 @@
+int main() {
+    mut int x = 20;
+    mut ref int parent = mut ref x;
+    {
+        ref int child = ref parent;
+        *parent = 42;
+        return *child;
+    }
+}

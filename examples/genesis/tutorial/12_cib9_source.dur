@@ -1,0 +1,5 @@
+pure int main(int a, int b) {
+    mut int x = a;
+    x = x / b;
+    return x + 1;
+}

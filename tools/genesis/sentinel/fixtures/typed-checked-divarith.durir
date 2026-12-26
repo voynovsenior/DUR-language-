@@ -1,0 +1,69 @@
+DURIR 8 i64-bool-checked
+fn adddiv 131 138 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+add
+arg 2
+div
+ret
+end
+fn addrem 319 326 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+add
+arg 2
+rem
+ret
+end
+fn divadd 37 44 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+div
+arg 2
+add
+ret
+end
+fn divsub 84 91 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+div
+arg 2
+sub
+ret
+end
+fn main 394 395 i64
+const 0
+ret
+end
+fn remadd 225 232 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+rem
+arg 2
+add
+ret
+end
+fn remsub 272 279 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+rem
+arg 2
+sub
+ret
+end
+fn subdiv 178 185 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+sub
+arg 2
+div
+ret
+end
+fn subrem 366 373 i64 a:i64 b:i64 c:i64
+arg 0
+arg 1
+sub
+arg 2
+rem
+ret
+end

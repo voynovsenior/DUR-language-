@@ -1,0 +1,9 @@
+pure int main(int n) {
+    mut int i = 0;
+    mut int x = 0;
+    while (i < n) {
+        x = x + i;
+        i = i + 1;
+    }
+    return x;
+}

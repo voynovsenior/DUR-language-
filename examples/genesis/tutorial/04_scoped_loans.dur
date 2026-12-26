@@ -1,0 +1,12 @@
+int main() {
+    mut int value = 20;
+    {
+        mut ref int parent = mut ref value;
+        {
+            ref int child = ref parent;
+            int saved = *child;
+            *parent = saved + 22;
+        }
+    }
+    return value;
+}

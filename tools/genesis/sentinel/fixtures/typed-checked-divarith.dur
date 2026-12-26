@@ -1,0 +1,9 @@
+int divadd(int a,int b,int c){return (a/b)+c;}
+int divsub(int a,int b,int c){return (a/b)-c;}
+int adddiv(int a,int b,int c){return (a+b)/c;}
+int subdiv(int a,int b,int c){return (a-b)/c;}
+int remadd(int a,int b,int c){return (a%b)+c;}
+int remsub(int a,int b,int c){return (a%b)-c;}
+int addrem(int a,int b,int c){return (a+b)%c;}
+int subrem(int a,int b,int c){return (a-b)%c;}
+int main(){return 0;}

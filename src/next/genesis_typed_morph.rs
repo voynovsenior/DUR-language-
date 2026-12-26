@@ -800,7 +800,7 @@ pub fn emit(module: &Module, target: &str) -> Result<String, String> {
     if matches!(target, "wat" | "webassembly") {
         return super::genesis_typed_wat::emit(module);
     }
-    Ok(render(module,target)?.text)
+    Ok(render(module,target,false)?.text)
 }
 struct Rendered {
     text: String,
@@ -816,15 +816,16 @@ pub(super) struct ProjectParts {
     pub entry: String,
 }
 pub(super) fn project_parts(module:&Module,target:&str)->Result<ProjectParts,String>{
-    if !matches!(target,"c"|"rust"|"go"){return Err("Typed Morph project: only C11, Rust and Go supported".into());}
-    let rendered=render(module,target)?;
+    if !matches!(target,"c"|"rust"|"go"|"python"){return Err("Typed Morph project: only C11, Rust, Go and Python supported".into());}
+    let rendered=render(module,target,target=="python")?;
     Ok(ProjectParts{
         prelude:rendered.text[..rendered.prelude_end].to_owned(),
         entry:rendered.text[rendered.entry_start..].to_owned(),
         functions:rendered.functions.into_iter().map(|(name,range)|(name,rendered.text[range].to_owned())).collect(),
     })
 }
-fn render(module:&Module,target:&str)->Result<Rendered,String>{
+pub(super) fn python_project_symbol(name:&str)->String { ident("dur_fn_",name) }
+fn render(module:&Module,target:&str,project_python:bool)->Result<Rendered,String>{
     module.validate()?;
     let t = match target {
         "c" => Target::C,
@@ -879,6 +880,11 @@ fn render(module:&Module,target:&str)->Result<Rendered,String>{
             if t == Target::Python { ":" } else { " {" }
         )
         .unwrap();
+        // A function-local import avoids circular import initialization even
+        // when a consumer imports a generated declaration unit directly.
+        if project_python && f.ops.iter().any(|op| matches!(op,Op::Call(_))) {
+            out.push_str("    import dur_project_link as dur_link\n");
+        }
         let mut stack = Vec::<(String, ScalarType)>::new();
         let mut locals = std::collections::BTreeMap::<usize, ScalarType>::new();
         let mut layout = BranchLayout::default();
@@ -986,8 +992,9 @@ fn render(module:&Module,target:&str)->Result<Rendered,String>{
                         .join(", ");
                     (
                         format!(
-                            "{}{}({args})",
+                            "{}{}{}({args})",
                             if matches!(t,Target::Zig|Target::Swift) { "try " } else { "" },
+                            if project_python { "dur_link." } else { "" },
                             ident(
                                 if matches!(t, Target::Java | Target::Zig | Target::Csharp) {
                                     "dur_impl_"

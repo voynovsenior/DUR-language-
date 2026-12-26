@@ -67,7 +67,7 @@
 </section>
 <details id="dpmMorphControls" hidden><summary>Morph · Экспорт проекта</summary>
 <p>Сохранённый проект с lock и собранным IR8. Введи независимый SHA-256 lock выше; экспорт не запускает код.</p>
-<label for="dpmMorphTarget">Цель</label><select id="dpmMorphTarget"><option value="c">C11</option><option value="rust">Rust</option><option value="go">Go</option></select>
+<label for="dpmMorphTarget">Цель</label><select id="dpmMorphTarget"><option value="c">C11</option><option value="rust">Rust</option><option value="go">Go</option><option value="python">Python 3</option></select>
 <label for="dpmMorphName">Имя новой папки</label><input id="dpmMorphName" maxlength="64" autocomplete="off" spellcheck="false" placeholder="my-export">
 <button id="dpmMorphExport" disabled>Выбрать родительскую папку и экспортировать</button>
 <button id="dpmMorphVerify" disabled>Проверить неизменённый экспорт…</button>
@@ -106,6 +106,10 @@
 <p>Отдельный DURGRAPH 1, независимый SHA-256 графа; использует закреплённый каталог и требования выше. Только план, не lock для установки.</p>
 <label for="dpmGraphPin">Независимый SHA-256 графа</label><input id="dpmGraphPin" maxlength="64" spellcheck="false" autocomplete="off">
 <button id="dpmGraphRun" disabled>Выбрать реестр и файл графа…</button>
+<button id="dpmGraphLock" disabled>Создать dur.graphlock после проверки плана…</button>
+<p>Создаётся отдельный файл без перезаписи; активный dur.deps не меняется.</p>
+<label for="dpmGraphLockPin">Независимый SHA-256 существующего dur.graphlock</label><input id="dpmGraphLockPin" maxlength="64" spellcheck="false" autocomplete="off">
+<button id="dpmGraphVerify" disabled>Проверить существующий graph lock…</button>
 </details>
 </details>
 </details>

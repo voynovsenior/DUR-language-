@@ -1,0 +1,12 @@
+int choose(int n,bool selected) {
+    mut int x = n;
+    if (selected) {
+        mut ref int owner = mut ref x;
+        *owner = *owner + 22;
+        return *owner;
+    } else {
+        ref int view = ref x;
+        return 1 / (*view - 20);
+    }
+}
+int main() { return choose(20,true); }

@@ -396,7 +396,7 @@ handle('verifyProjectPinned',async (...args)=>{
 });
 const registry=require('./registry_core.cjs');
 const {convertProject,verifyProjectMorph}=require('./project_morph_core.cjs');
-const {dependencyAction,parseRows,intentAction,parseIntent,activationAction,resolutionAction,parseRequirements,graphResolutionAction}=require('./dependency_core.cjs');
+const {dependencyAction,parseRows,intentAction,parseIntent,activationAction,resolutionAction,parseRequirements,graphResolutionAction,graphLockAction}=require('./dependency_core.cjs');
 let smokeDependencyRegistries=null;
 handle('projectDependencies',async(...args)=>{
   if(args.length!==5||args[0]!=='typed'||!['plan','audit'].includes(args[1])||!validProjectPin(args[2],args[3])||typeof args[4]!=='string'||args[4].length>4096)throw Error('Недопустимая проверка зависимостей.');
@@ -469,9 +469,24 @@ handle('projectDependencyGraph',async(...args)=>{
     return await graphResolutionAction(genesisBin,selected.root,reg,file,...args.slice(1),current);
   }catch{return fail();}finally{testBusy=false;}
 });
+handle('projectDependencyGraphLock',async(...args)=>{
+  if(args.length!==8||args[0]!=='typed'||!['lock','verify'].includes(args[1])||!validProjectPin(args[2],args[3])||![args[4],args[5],args[7]].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||typeof args[6]!=='string'||args[6].length>4096||(args[1]==='verify'&&args[6]!==''))throw Error('Недопустимый graph lock.');
+  const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Разрешение не подтверждено.'});
+  const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
+  try{parseRequirements(args[6]);}catch{return fail();}
+  invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
+  const current=async()=>!dirty&&version===dirtyVersion&&epoch===inventoryEpoch&&await selectionStillCurrent(selected)&&!dirty&&version===dirtyVersion&&epoch===inventoryEpoch;
+  try{
+    if(!await current())return fail();const picked=smokeDependencyRegistries!==null?(smokeDependencyRegistries.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title:'Локальный реестр для разрешения версий',properties:['openDirectory']});
+    if(picked.canceled)return fail('cancelled');if(picked.filePaths?.length!==1||!await current())return fail();const reg=await registry.identity(await fs.realpath(picked.filePaths[0]),'root');
+    const graph=smokeDependencyGraphs!==null?(smokeDependencyGraphs.shift()||{canceled:true}):await dialog.showOpenDialog(win,{title:'Независимо закреплённый файл DURGRAPH',properties:['openFile']});
+    if(graph.canceled)return fail('cancelled');if(graph.filePaths?.length!==1||!await current())return fail();const file=await fs.realpath(graph.filePaths[0]);
+    return await graphLockAction(genesisBin,selected.root,reg,file,...args.slice(1),current);
+  }catch{return fail();}finally{testBusy=false;}
+});
 let smokeMorphParents=null,smokeMorphVerifySelections=null;
 handle('verifyMorphProject',async(...args)=>{
-  if(args.length!==3||args[0]!=='typed'||!['c','rust','go'].includes(args[1])||!validProjectPin(args[2],'1'))throw Error('Недопустимая проверка проекта.');
+  if(args.length!==3||args[0]!=='typed'||!['c','rust','go','python'].includes(args[1])||!validProjectPin(args[2],'1'))throw Error('Недопустимая проверка проекта.');
   const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Совпадение не подтверждено.'});
   const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
   invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
@@ -482,7 +497,7 @@ handle('verifyMorphProject',async(...args)=>{
   }catch{return fail();}finally{testBusy=false;}
 });
 handle('exportMorphProject',async(...args)=>{
-  if(args.length!==4||args[0]!=='typed'||!['c','rust','go'].includes(args[1])||!validProjectPin(args[2],'1')||!registry.validRestoreName(args[3]))throw Error('Недопустимый экспорт проекта.');
+  if(args.length!==4||args[0]!=='typed'||!['c','rust','go','python'].includes(args[1])||!validProjectPin(args[2],'1')||!registry.validRestoreName(args[3]))throw Error('Недопустимый экспорт проекта.');
   const fail=(status='error')=>({ok:false,status,report:null,profile:'typed',stderr:'Экспорт не подтверждён.'});
   const selected=testSelection;if(!selected||selected.profile!=='typed'||dirty||testPicking||testBusy||busy||morphBusy||importBusy||inspectBusy||inspectSaveBusy)return fail();
   invalidateProjectInventory();const epoch=inventoryEpoch,version=dirtyVersion;testBusy=true;
@@ -2006,8 +2021,8 @@ async function smokeProjectMorph(){
     const pin=createHash('sha256').update(await fs.readFile(path.join(src,'dur.lock'))).digest('hex');
     const originals=await Promise.all((await fs.readdir(src)).map(async file=>[file,await fs.readFile(path.join(src,file))]));
     const tampered=path.join(temp,'tampered');execFileSync(genesisBin,['typed','project','convert',src,'--to','rust','--lock-sha256',pin,'--into',tampered],{timeout:10000,windowsHide:true});await fs.appendFile(path.join(tampered,'README.md'),'edited');const changed=await fs.readFile(path.join(tampered,'README.md'));
-    smokeMorphVerifySelections=[{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:false,filePaths:[tampered]},{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:true,filePaths:[]},{canceled:false,filePaths:[path.join(out,'native-go')]}];
-    smokeSelections=[{canceled:false,filePaths:[src]}];smokeMorphParents=[{canceled:false,filePaths:[out]},{canceled:false,filePaths:[out]},{canceled:false,filePaths:[out]},{canceled:false,filePaths:[out]}];
+    smokeMorphVerifySelections=[{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:false,filePaths:[tampered]},{canceled:false,filePaths:[path.join(out,'native-rust')]},{canceled:true,filePaths:[]},{canceled:false,filePaths:[path.join(out,'native-go')]},{canceled:false,filePaths:[path.join(out,'native-python')]}];
+    smokeSelections=[{canceled:false,filePaths:[src]}];smokeMorphParents=Array.from({length:5},()=>({canceled:false,filePaths:[out]}));
     await win.webContents.executeJavaScript(`(async()=>{
       const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
       const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),button=by('dpmMorphExport'),controls=by('dpmMorphControls'),pin=by('dpmPin'),target=by('dpmMorphTarget'),name=by('dpmMorphName'),status=by('dpmStatus'),results=by('dpmResults');
@@ -2031,13 +2046,17 @@ async function smokeProjectMorph(){
       if(!results.textContent.includes('go.mod')||!results.textContent.includes('dur_runtime.go')||!results.textContent.includes('unit_01_util_durunit.go'))throw Error('Morph Go provenance');
       verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.className==='ok'&&status.textContent.includes('Точное совпадение · Go'),'Morph verify Go');
       if(!results.textContent.includes('go.mod')||!results.textContent.includes('dur_runtime.go')||!results.textContent.includes('Только чтение'))throw Error('Morph Go verification receipt missing');
+      change(target,'python','change');change(name,'native-python');button.click();await wait(()=>!button.disabled&&status.className==='ok'&&status.textContent.includes('Python'),'Morph Python');
+      if(!results.textContent.includes('dur_project_link.py')||!results.textContent.includes('dur_runtime.py')||!results.textContent.includes('unit_01_util.py')||!results.textContent.includes('Без запуска'))throw Error('Morph Python provenance');
+      verifyMorph.click();await wait(()=>!verifyMorph.disabled&&status.className==='ok'&&status.textContent.includes('Точное совпадение · Python'),'Morph verify Python');
+      if(!results.textContent.includes('dur_entry.py')||!results.textContent.includes('dur_project_link.py')||!results.textContent.includes('Только чтение'))throw Error('Morph Python verification receipt missing');
       toggle.click();
     })()`);
-    if(smokeSelections.length||smokeMorphParents.length||smokeMorphVerifySelections.length||(await fs.readdir(out)).sort().join(',')!=='native-c,native-go,native-rust')throw Error('Project Morph created unexpected folder');
+    if(smokeSelections.length||smokeMorphParents.length||smokeMorphVerifySelections.length||(await fs.readdir(out)).sort().join(',')!=='native-c,native-go,native-python,native-rust')throw Error('Project Morph created unexpected folder');
     for(const [file,bytes] of originals)if(!(await fs.readFile(path.join(src,file))).equals(bytes))throw Error('Project Morph modified input');
     if(!(await fs.readFile(path.join(tampered,'README.md'))).equals(changed))throw Error('Morph verification modified edited file');
-    console.log('Project Morph verify: exact Rust/Go contents and manifest; edited/wrong pin refused; cancellation; read-only');
-    console.log('Project Morph: pinned C11/Rust/Go multi-source exports, source and output digests, wrong pin denied, no execution');
+    console.log('Project Morph verify: exact Rust/Go/Python contents and manifest; edited/wrong pin refused; cancellation; read-only');
+    console.log('Project Morph: pinned C11/Rust/Go/Python multi-source exports, source and output digests, wrong pin denied, no execution');
   }finally{smokeSelections=null;smokeMorphParents=null;smokeMorphVerifySelections=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
 async function smokeDependencies(){
@@ -2181,24 +2200,31 @@ async function smokeDependencyGraph(){
     await fs.writeFile(graphFile,graph);const expected='DURGRAPHLOCK 1\nproject-lock '+pin+'\ncatalog '+catalogPin+'\ngraph '+graphPin+'\nroot pkg >=1.0.0,<2.0.0\npackage helper 1.0.0 '+helper[2]+'\npackage pkg 1.2.0 '+low[2]+'\nedge pkg helper =1.0.0\norder helper\norder pkg\n';
     await fs.writeFile(path.join(src,'dur.deps'),'old active list untouched');await fs.writeFile(path.join(src,'dur.deps.next'),'old staged file untouched');
     const original=await Promise.all((await fs.readdir(src)).map(async file=>[file,await fs.readFile(path.join(src,file))]));
-    smokeSelections=[{canceled:false,filePaths:[src]}];smokeDependencyRegistries=Array.from({length:3},()=>({canceled:false,filePaths:[reg]}));smokeDependencyGraphs=[{canceled:false,filePaths:[graphFile]},{canceled:false,filePaths:[graphFile]},{canceled:true,filePaths:[]}];
+    smokeSelections=[{canceled:false,filePaths:[src]}];smokeDependencyRegistries=Array.from({length:8},()=>({canceled:false,filePaths:[reg]}));smokeDependencyGraphs=[...Array.from({length:7},()=>({canceled:false,filePaths:[graphFile]})),{canceled:true,filePaths:[]}];
     await win.webContents.executeJavaScript(`(async()=>{
       const by=id=>document.getElementById(id),editor=by('source');editor.value=${JSON.stringify(SAMPLE)};editor.dispatchEvent(new Event('input',{bubbles:true}));await window.studio.dirty(false);
-      const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),run=by('dpmGraphRun'),controls=by('dpmDepsControls'),pin=by('dpmPin'),budget=by('dpmBudget'),catalogPin=by('dpmResolverPin'),graphPin=by('dpmGraphPin'),rows=by('dpmResolverRows'),status=by('dpmStatus'),results=by('dpmResults'),tabs=by('tabs').textContent,original=editor.value;
+      const toggle=by('dpmToggle'),profile=by('dpmProfile'),pick=by('dpmPick'),run=by('dpmGraphRun'),lock=by('dpmGraphLock'),verify=by('dpmGraphVerify'),lockPin=by('dpmGraphLockPin'),controls=by('dpmDepsControls'),pin=by('dpmPin'),budget=by('dpmBudget'),catalogPin=by('dpmResolverPin'),graphPin=by('dpmGraphPin'),rows=by('dpmResolverRows'),status=by('dpmStatus'),results=by('dpmResults'),tabs=by('tabs').textContent,original=editor.value;
       const change=(e,v,event='input')=>{e.value=v;e.dispatchEvent(new Event(event,{bubbles:true}));};const wait=async(f,l)=>{for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,50));}throw Error(l+' '+status.textContent);};
       toggle.click();change(profile,'legacy','change');if(!controls.hidden||!run.disabled)throw Error('Legacy graph enabled');
       change(profile,'typed','change');pick.click();await wait(()=>!pick.disabled&&by('dpmSelected').textContent==='app','graph project');controls.open=true;by('dpmResolverControls').open=true;by('dpmGraphControls').open=true;
-      if(!run.disabled||results.textContent)throw Error('Graph auto execution');change(pin,${JSON.stringify(pin)});change(budget,'100');change(catalogPin,${JSON.stringify(catalogPin)});change(rows,'pkg >=1.0.0,<2.0.0');if(!run.disabled)throw Error('Graph independent pin missing');
+      if(!run.disabled||!lock.disabled||!verify.disabled||results.textContent)throw Error('Graph auto execution');change(pin,${JSON.stringify(pin)});change(budget,'100');change(catalogPin,${JSON.stringify(catalogPin)});change(rows,'pkg >=1.0.0,<2.0.0');if(!run.disabled)throw Error('Graph independent pin missing');
       change(graphPin,'0'.repeat(64));run.click();await wait(()=>!run.disabled&&status.className==='error','wrong independent graph pin');if(results.textContent)throw Error('Stale graph output');
       change(graphPin,${JSON.stringify(graphPin)});run.click();await wait(()=>!run.disabled&&status.className==='ok','graph plan');
       if(!results.textContent.includes(${JSON.stringify(expected)})||!results.textContent.includes('Без установки'))throw Error('Graph plan/order/scope missing');
+      if(lock.disabled||!verify.disabled||lockPin.value!=='')throw Error('Graph lock not gated by review or independent pin');
+      lock.click();await wait(()=>!run.disabled&&status.className==='ok'&&status.textContent.includes('создан'),'Graph lock created');
+      if(!lock.disabled||!verify.disabled||lockPin.value!==''||!results.textContent.includes('Активный dur.deps'))throw Error('Graph lock publication scope');
+      change(lockPin,'0'.repeat(64));verify.click();await wait(()=>!verify.disabled&&status.className==='error','Graph lock wrong independent pin');if(results.textContent)throw Error('Stale lock result');
+      change(lockPin,${JSON.stringify(hash(expected))});verify.click();await wait(()=>!verify.disabled&&status.className==='ok'&&status.textContent.includes('Точное совпадение'),'Graph lock verified');
+      if(!results.textContent.includes('Без записи файлов')||!results.textContent.includes(${JSON.stringify(expected)}))throw Error('Verified graph lock scope');
+      run.click();await wait(()=>!run.disabled&&status.className==='ok','Graph plan reviewed again');lock.click();await wait(()=>!run.disabled&&status.className==='error','Existing graph lock refused');if(results.textContent)throw Error('No-clobber stale result');
       change(rows,'pkg =1.2.0');if(results.textContent)throw Error('Stale graph plan');run.click();await wait(()=>!run.disabled&&status.textContent.includes('отменена'),'graph cancel');if(editor.value!==original||by('tabs').textContent!==tabs||results.textContent)throw Error('Graph changed editor or retained stale output');toggle.click();
     })()`);
     if(smokeSelections.length||smokeDependencyRegistries.length||smokeDependencyGraphs.length)throw Error('Graph chooser sequence incomplete');
     for(const [file,bytes] of original)if(!(await fs.readFile(path.join(src,file))).equals(bytes))throw Error('Graph modified active or staged project');
-    if(JSON.stringify((await fs.readdir(src)).sort())!==JSON.stringify(original.map(x=>x[0]).sort())||(await fs.readFile(graphFile,'utf8'))!==graph)throw Error('Graph wrote files');
+    if(JSON.stringify((await fs.readdir(src)).sort())!==JSON.stringify([...original.map(x=>x[0]),'dur.graphlock'].sort())||(await fs.readFile(graphFile,'utf8'))!==graph||(await fs.readFile(path.join(src,'dur.graphlock'),'utf8'))!==expected)throw Error('Graph wrote files');
     for(const [,,p,raw] of all)if(!(await fs.readFile(path.join(reg,p+'.durpkg'))).equals(raw))throw Error('Graph changed registry');
-    console.log('DPM graph: actual independently pinned catalog and graph; bounded fallback to pkg1.2.0, transitive helper first; read-only plan, wrong graph pin/cancel refused; input bytes unchanged');
+    console.log('DPM graph: actual independently pinned catalog and graph; bounded fallback to pkg1.2.0, transitive helper first; reviewed separate no-clobber graph lock, independent full canonical recheck, wrong pins/cancel refused; active/project source/registry inputs unchanged');
   }finally{smokeSelections=null;smokeDependencyRegistries=null;smokeDependencyGraphs=null;testSelection=null;invalidateProjectInventory();await fs.rm(temp,{recursive:true,force:true});}
 }
 
@@ -2701,7 +2727,7 @@ app.whenReady().then(async()=>{
       }
       if(hasGenesis){phase='exercise read-only typed DPM v2/v3 inventory';await smokeProjectInventory();phase='exercise read-only DPM format check';await smokeProjectFormat();phase='exercise reviewed dependency intent';await smokeDependencyIntent();phase='exercise reviewed dependency activation into new project';await smokeDependencyActivation();phase='exercise offline pinned numeric dependency resolver';await smokeDependencyResolver();phase='exercise pinned bounded external graph plan';await smokeDependencyGraph();phase='exercise pinned editable project Morph';await smokeProjectMorph();phase='exercise read-only DPM dependency plan and audit';await smokeDependencies();phase='exercise first-lock creation';await smokeCreateProjectLock();phase='exercise independent pinned verification';await smokeVerifyPinnedProject();phase='exercise Time Machine snapshots';await smokeTimeMachine();phase='exercise live diagnostics';await smokeLiveDiagnostics();phase='exercise local editor find';await smokeEditorFind();phase='exercise pinned package VM';await smokePinnedPackage();phase='exercise editor goto line and column';await smokeEditorGoto();phase='exercise lexical matching bracket navigation';await smokeBracketNav();phase='exercise editor indentation and undo';await smokeEditorIndent();phase='exercise imported Sentinel report viewer';await smokeSentinelViewer();phase='exercise local content-addressed DPM registry';await smokeRegistry();phase='exercise real Shield slots and VM limits';await smokeShieldSlots();phase='exercise Native Trinity finite differential panel';await smokeTrinity();phase='exercise real two-parameter generic example';await smokeGenericTwo();phase='exercise annotated JavaScript source-only import';await smokeAnnotatedJsImport();phase='exercise real empty scalar marker example';await smokeMarkerExample();phase='exercise scalar Java source-only import';await smokeScalarJavaImport();phase='exercise real explicit static scalar trait example';await smokeStaticTraitExample();phase='exercise real two-static-method scalar trait example';await smokeTwoTraitExample();phase='exercise scalar TypeScript source-only import';await smokeScalarTsImport();phase='exercise real local Option and Result standard sums';await smokeOptionResultExample();phase='exercise pinned Go source project import';await smokeGoProjectImport();phase='exercise pinned Rust source project import';await smokeRustProjectImport();phase='exercise pinned C11 source project import';await smokeCProjectImport();phase='exercise scalar Kotlin source-only import';await smokeScalarKotlinImport();phase='exercise scalar C# source-only import';await smokeScalarCsharpImport();phase='exercise scalar Swift source-only import';await smokeScalarSwiftImport();phase='exercise scalar Zig source-only import';await smokeScalarZigImport();phase='exercise scalar C++17 source-only import';await smokeScalarCppImport();phase='exercise scalar WAT source-only import';await smokeScalarWatImport();}
       phase = 'write success marker';
-      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-c-project-import-dependency-graph' : 'ok');
+      await writeSmokeResult(requireGenesis && hasGenesis ? 'ok:genesis-python-project-morph-graph-lock' : 'ok');
       console.log('DUR Studio smoke test passed:',out);app.exit(0);
   }else win.show();
 }).catch(startupFailure);

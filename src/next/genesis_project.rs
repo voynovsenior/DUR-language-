@@ -1773,6 +1773,71 @@ fn typed_resolve_graph(root:&Path,registry:&Path,lock_pin:&str,catalog_pin:&str,
     Ok(report)
 }
 
+const GRAPH_LOCK_FILE: &str = "dur.graphlock";
+const MAX_GRAPH_LOCK_BYTES: usize = 32_768;
+/// Independently pinned lock bytes bind exact inputs and canonical root rows.
+/// The entire remaining wire is compared with regenerated solver output.
+fn graph_lock_root_flags<'a>(raw:&'a [u8],lock_pin:&str,catalog_pin:&str,graph_pin:&str) -> R<Vec<&'a str>> {
+    let text=std::str::from_utf8(raw).map_err(|_| "DPM graph lock: expected ASCII UTF-8")?;
+    if !text.ends_with('\n') { return Err("DPM graph lock: final LF required".into()); }
+    let mut lines=text.split_terminator('\n');
+    if lines.next()!=Some("DURGRAPHLOCK 1") || lines.next()!=Some(format!("project-lock {lock_pin}").as_str()) ||
+        lines.next()!=Some(format!("catalog {catalog_pin}").as_str()) || lines.next()!=Some(format!("graph {graph_pin}").as_str()) {
+        return Err("DPM graph lock: header or pinned input binding mismatch".into());
+    }
+    let mut flags=Vec::new();
+    let mut previous=None;
+    for line in lines {
+        if !line.starts_with("root ") { break; }
+        let fields=line.split(' ').collect::<Vec<_>>();
+        let ["root",name,spec]=fields.as_slice() else { return Err("DPM graph lock: malformed root row".into()); };
+        if flags.len()/3==MAX_DEPS || previous.is_some_and(|p|p>=*name) { return Err("DPM graph lock: root count, duplicate or order".into()); }
+        GraphRequirement::parse(name,spec)?;
+        flags.extend(["--require",*name,*spec]);previous=Some(*name);
+    }
+    Ok(flags)
+}
+fn graph_lock_report(plan:&str,action:&str,lock_pin:&str,catalog_pin:&str,graph_pin:&str,wrote:bool) -> String {
+    let root_count=plan.lines().filter(|line|line.starts_with("root ")).count();
+    let package_count=plan.lines().filter(|line|line.starts_with("package ")).count();
+    let edge_count=plan.lines().filter(|line|line.starts_with("edge ")).count();
+    format!(r#"{{"profile":"genesis-typed-external-graph-lock-v1","action":"{action}","project_lock_sha256":"{lock_pin}","catalog_sha256":"{catalog_pin}","graph_sha256":"{graph_pin}","graph_lock_sha256":"{}","root_count":{root_count},"package_count":{package_count},"edge_count":{edge_count},"file":"{GRAPH_LOCK_FILE}","canonical_plan_verified":true,"active_dependencies_changed":false,"package_native_dependencies":false,"linked":false,"signature_verified":false,"executed":false,"wrote_files":{wrote}}}"#,digest(plan.as_bytes()))+"\n"
+}
+/// Publish only a new graph-specific lock; never mutate active dur.deps or the
+/// registry. The exact generated plan is already based on pinned inputs.
+fn typed_graph_lock(root:&Path,registry:&Path,lock_pin:&str,catalog_pin:&str,manifest:(&Path,&str),budget:&str,flags:&[&str]) -> R<String> {
+    root_directory(root)?;root_directory(registry)?;
+    let source_root=fs::canonicalize(root).map_err(|e|fs_err("graph lock source root",root,e))?;
+    let registry_root=fs::canonicalize(registry).map_err(|e|fs_err("graph lock registry root",registry,e))?;
+    if canonical_directory_within(&source_root,&registry_root)? { return Err("DPM graph lock: publication must not write inside registry root".into()); }
+    let destination=root.join(GRAPH_LOCK_FILE);
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return Err("DPM graph lock: dur.graphlock already exists (will not overwrite)".into()),
+        Err(error) if error.kind()==ErrorKind::NotFound => {},
+        Err(error) => return Err(fs_err("graph lock target",&destination,error)),
+    }
+    let plan=typed_resolve_graph(root,registry,lock_pin,catalog_pin,manifest,budget,flags)?;
+    if plan.len()>MAX_GRAPH_LOCK_BYTES { return Err("DPM graph lock: canonical lock byte limit".into()); }
+    // Recheck the active source lock and graph manifest immediately before
+    // staging. As with other DPM profiles, no concurrent mutator freeze.
+    let current=typed_locked(root)?;
+    if digest(current.lock.as_bytes())!=lock_pin || digest(&read_regular(manifest.0,MAX_GRAPH_BYTES)?)!=manifest.1 {
+        return Err("DPM graph lock: pinned inputs changed before publication".into());
+    }
+    write_new(root,GRAPH_LOCK_FILE,plan.as_bytes())?;
+    Ok(graph_lock_report(&plan,"locked",lock_pin,catalog_pin,manifest.1,true))
+}
+fn typed_verify_graph_lock(root:&Path,registry:&Path,lock_pin:&str,catalog_pin:&str,manifest:(&Path,&str),graph_lock_pin:&str,budget:&str) -> R<String> {
+    typed_pin_budget(lock_pin,budget)?;typed_pin(catalog_pin)?;typed_pin(manifest.1)?;typed_pin(graph_lock_pin)?;
+    root_directory(root)?;
+    let raw=read_regular(&root.join(GRAPH_LOCK_FILE),MAX_GRAPH_LOCK_BYTES)?;
+    if digest(&raw)!=graph_lock_pin { return Err("DPM graph lock: independently pinned graph lock mismatch".into()); }
+    let flags=graph_lock_root_flags(&raw,lock_pin,catalog_pin,manifest.1)?;
+    let plan=typed_resolve_graph(root,registry,lock_pin,catalog_pin,manifest,budget,&flags)?;
+    if raw!=plan.as_bytes() { return Err("DPM graph lock: differs from canonical regenerated graph plan".into()); }
+    Ok(graph_lock_report(&plan,"verified",lock_pin,catalog_pin,manifest.1,false))
+}
+
 /// Dispatch only explicit typed DPM actions. Tests use typed_test_project so
 /// the CLI can preserve a deterministic failure report and nonzero exit.
 pub fn typed_command(args: &[&str]) -> R<String> {
@@ -1811,13 +1876,15 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["project","deps-resolve",dir,"--lock-sha256",lock,"--registry",registry,"--catalog-sha256",catalog,"--budget",budget,flags @ ..]=>typed_resolve_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,catalog,budget,flags),
         ["registry","catalog",dir,"--budget",budget]=>typed_registry_catalog(&normalized_root(dir)?,budget),
         ["project","deps-resolve-graph",dir,"--lock-sha256",lock,"--registry",registry,"--catalog-sha256",catalog,"--graph",graph,"--graph-sha256",graph_pin,"--budget",budget,flags @ ..]=>typed_resolve_graph(&normalized_root(dir)?,&normalized_root(registry)?,lock,catalog,(&normalized_root(graph)?,graph_pin),budget,flags),
+        ["project","deps-graph-lock",dir,"--lock-sha256",lock,"--registry",registry,"--catalog-sha256",catalog,"--graph",graph,"--graph-sha256",graph_pin,"--budget",budget,flags @ ..]=>typed_graph_lock(&normalized_root(dir)?,&normalized_root(registry)?,lock,catalog,(&normalized_root(graph)?,graph_pin),budget,flags),
+        ["project","deps-verify-graph-lock",dir,"--lock-sha256",lock,"--registry",registry,"--catalog-sha256",catalog,"--graph",graph,"--graph-sha256",graph_pin,"--graph-lock-sha256",graph_lock_pin,"--budget",budget]=>typed_verify_graph_lock(&normalized_root(dir)?,&normalized_root(registry)?,lock,catalog,(&normalized_root(graph)?,graph_pin),graph_lock_pin,budget),
         ["project","audit",dir,"--lock-sha256",lock,"--deps-sha256",deps,"--registry",registry,"--budget",budget]=>typed_audit_dependencies(&normalized_root(dir)?,&normalized_root(registry)?,lock,deps,budget),
         ["project",op @ ("cache-build"|"cache-restore"),dir,"--lock-sha256",sha,"--cache",cache]=>typed_cache_artifact(&normalized_root(dir)?,&normalized_root(cache)?,sha,*op=="cache-restore"),
-        ["project","convert",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
+        ["project","convert",dir,"--to",target @ ("c"|"rust"|"go"|"python"),"--lock-sha256",pin,"--into",output]=>typed_project_convert(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","go","--manifest-sha256",pin,"--into",output]=>typed_project_import_go(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","rust","--manifest-sha256",pin,"--into",output]=>typed_project_import_rust(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","c","--manifest-sha256",pin,"--into",output]=>typed_project_import_c(&normalized_root(dir)?,pin,&normalized_root(output)?),
-        ["project","verify-morph",dir,"--to",target @ ("c"|"rust"|"go"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
+        ["project","verify-morph",dir,"--to",target @ ("c"|"rust"|"go"|"python"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),
         ["project","build",dir]=>{
@@ -1827,7 +1894,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
             Ok(format!("Built {ARTIFACT}\n"))
         }
         ["project","run",dir]=>typed_run_report(&typed_locked(&normalized_root(dir)?)?.module),
-        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed project deps-resolve DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-resolve-graph DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed registry catalog DIR --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
+        _=>Err("DPM typed usage: dur-genesis typed new DIR | dur-genesis typed project lock/check/inventory/doc/build/run/test DIR | typed project verify/run-verified/pack DIR --lock-sha256 HEX --budget N | typed project cache-build/cache-restore DIR --lock-sha256 HEX --cache DIR | typed project audit DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N | typed project deps-plan/deps-lock DIR --lock-sha256 HEX --registry DIR --budget N [--package NAME VERSION SHA256 ...] | typed project deps-edit-plan/deps-edit-lock DIR --lock-sha256 HEX --deps-sha256 HEX --registry DIR --budget N --add/remove NAME VERSION SHA256 (or --update NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256) | typed project deps-activate DIR --lock-sha256 HEX --deps-sha256 HEX --proposed-sha256 HEX --registry DIR --budget N --into NEW_DIR | typed project deps-resolve DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-resolve-graph DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-graph-lock DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --budget N [--require NAME SPEC ...] | typed project deps-verify-graph-lock DIR --lock-sha256 HEX --registry DIR --catalog-sha256 HEX --graph FILE --graph-sha256 HEX --graph-lock-sha256 HEX --budget N | typed registry catalog DIR --budget N | typed package verify|run-verified FILE --sha256 HEX --budget N | typed package import FILE --sha256 HEX --budget N --into DIR | typed registry publish DIR FILE --sha256 HEX --budget N [--slot-budget N] | typed registry verify/run-verified DIR --sha256 HEX --budget N [--slot-budget N] | typed registry restore DIR --sha256 HEX --budget N [--slot-budget N] --into NEW_DIR | typed registry inventory DIR --budget N [--slot-budget N]".into()),
     }
 }
 

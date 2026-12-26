@@ -25,10 +25,10 @@
     }
     return {equal:locked===editor,removed,added,rows};
   }
-  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, format, morphControls,morphTarget,morphName,morphExport,morphVerify,depsControls,depsRows,depsPin,depsPlan,depsAudit,intentControls,intentAction,intentTuple,intentHint,intentPlan,intentStage,activationControls,activationPin,activationName,activationReview,activationRun,resolverControls,resolverCatalog,resolverPin,resolverRows,resolverRun,graphControls,graphPin,graphRun, createLock, verifyControls,pinInput,budgetInput,verify, packageControls,packagePick,packageName,packagePin,packageBudget,packageRun, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
+  function createDpmPanel({api, panel, toggle, pick, run, inventory, documentation, format, morphControls,morphTarget,morphName,morphExport,morphVerify,depsControls,depsRows,depsPin,depsPlan,depsAudit,intentControls,intentAction,intentTuple,intentHint,intentPlan,intentStage,activationControls,activationPin,activationName,activationReview,activationRun,resolverControls,resolverCatalog,resolverPin,resolverRows,resolverRun,graphControls,graphPin,graphRun,graphLock,graphLockPin,graphVerify, createLock, verifyControls,pinInput,budgetInput,verify, packageControls,packagePick,packageName,packagePin,packageBudget,packageRun, profileSelect, selectedLabel, status, results, document,getEditorSnapshot}) {
     let visible=false, selected=null, busy=null, dirty=false, revision=0, profile="legacy";
     let packageToken=null,packageLabel='';
-    let receipt=null,previewButtons=[],previewBox=null,diffBox=null,verifyResult=false,reviewedIntent=null,reviewedActivation=null;
+    let receipt=null,previewButtons=[],previewBox=null,diffBox=null,verifyResult=false,reviewedIntent=null,reviewedActivation=null,reviewedGraph=null;
     const profiles=Object.freeze({legacy:"Legacy · IR1–7",typed:"Typed · IR8"});
     const reportProfiles=Object.freeze({legacy:"genesis-project-test-v1",typed:"genesis-typed-project-test-v1"});
     const clipped=value=>String(value??'').slice(0,4096);
@@ -38,7 +38,7 @@
     };
     const clear=()=>{
       const revoke=receipt!==null||busy==='inventory'||busy==='preview'||busy==='lock'||busy==='verify'||busy==='doc'||busy==='fmt'||busy==='morph'||busy==='deps';
-      receipt=null;previewButtons=[];previewBox=null;diffBox=null;verifyResult=false;reviewedIntent=null;reviewedActivation=null;results.replaceChildren();
+      receipt=null;previewButtons=[];previewBox=null;diffBox=null;verifyResult=false;reviewedIntent=null;reviewedActivation=null;reviewedGraph=null;results.replaceChildren();
       if(revoke)Promise.resolve(api.invalidateInventory?.()).catch(()=>{});
     };
     function idleStatus(){
@@ -49,7 +49,7 @@
     }
     const validPin=()=>typeof pinInput?.value==='string'&&/^[a-f0-9]{64}$/.test(pinInput.value)&&
       typeof budgetInput?.value==='string'&&/^[1-9][0-9]{0,4}$/.test(budgetInput.value)&&Number(budgetInput.value)<=65536;
-    function resetPin(){if(pinInput)pinInput.value='';if(budgetInput)budgetInput.value='';if(morphName)morphName.value='';if(depsRows)depsRows.value='';if(depsPin)depsPin.value='';if(intentTuple)intentTuple.value='';if(intentAction)intentAction.value='add';if(activationPin)activationPin.value='';if(activationName)activationName.value='';if(resolverPin)resolverPin.value='';if(resolverRows)resolverRows.value='';if(graphPin)graphPin.value='';}
+    function resetPin(){if(pinInput)pinInput.value='';if(budgetInput)budgetInput.value='';if(morphName)morphName.value='';if(depsRows)depsRows.value='';if(depsPin)depsPin.value='';if(intentTuple)intentTuple.value='';if(intentAction)intentAction.value='add';if(activationPin)activationPin.value='';if(activationName)activationName.value='';if(resolverPin)resolverPin.value='';if(resolverRows)resolverRows.value='';if(graphPin)graphPin.value='';if(graphLockPin)graphLockPin.value='';}
     function pinChanged(){
       if(verifyResult||busy==='verify'||busy==='morph'||busy==='deps'){revision++;clear();idleStatus();}
       sync();
@@ -64,7 +64,7 @@
     function packageChanged(){
       if(busy==='package-run'||verifyResult){revision++;clear();idleStatus();}sync();
     }
-    const validMorph=()=>/^[a-f0-9]{64}$/.test(pinInput?.value||'')&&/^[a-z][a-z0-9_-]{0,63}$/.test(morphName?.value||'')&&!/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(morphName.value)&&['c','rust','go'].includes(morphTarget?.value);
+    const validMorph=()=>/^[a-f0-9]{64}$/.test(pinInput?.value||'')&&/^[a-z][a-z0-9_-]{0,63}$/.test(morphName?.value||'')&&!/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(morphName.value)&&['c','rust','go','python'].includes(morphTarget?.value);
     const intentKey=()=>JSON.stringify([selected,pinInput?.value,budgetInput?.value,depsPin?.value,intentAction?.value,intentTuple?.value]);
     const validIntent=()=>{
       if(!validPin()||!(/^[a-f0-9]{64}$/.test(depsPin?.value||''))||!['add','remove','update'].includes(intentAction?.value))return false;
@@ -73,6 +73,7 @@
     };
     const activationKey=()=>JSON.stringify([selected,pinInput?.value,budgetInput?.value,depsPin?.value,activationPin?.value,activationName?.value]);
     const validActivation=()=>validPin()&&/^[a-f0-9]{64}$/.test(depsPin?.value||'')&&/^[a-f0-9]{64}$/.test(activationPin?.value||'')&&/^[a-z][a-z0-9_-]{0,63}$/.test(activationName?.value||'')&&!/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(activationName.value);
+    const graphKey=()=>JSON.stringify([selected,pinInput?.value,budgetInput?.value,resolverPin?.value,graphPin?.value,resolverRows?.value]);
     function sync(){
       selectedLabel.textContent=selected||'Проект не выбран';selectedLabel.title=selected||'';
       profileSelect.value=profile;profileSelect.disabled=!visible;
@@ -85,8 +86,8 @@
       if(depsControls){depsControls.hidden=profile!=='typed';const disabled=!!busy||!visible||!selected||dirty||profile!=='typed';depsRows.disabled=depsPin.disabled=disabled;depsPlan.disabled=disabled||!validPin();depsAudit.disabled=disabled||!validPin()||!/^[a-f0-9]{64}$/.test(depsPin.value);}
       if(intentControls){const disabled=!!busy||!visible||!selected||dirty||profile!=='typed';intentAction.disabled=intentTuple.disabled=disabled;intentPlan.disabled=disabled||!validIntent();intentStage.disabled=disabled||!validIntent()||!reviewedIntent||reviewedIntent.key!==intentKey();intentHint.textContent=intentAction.value==='update'?'NAME OLD_VERSION OLD_SHA256 NEW_VERSION NEW_SHA256':'NAME EXACT_VERSION PACKAGE_SHA256';}
       if(activationControls){const disabled=!!busy||!visible||!selected||dirty||profile!=='typed';activationPin.disabled=activationName.disabled=disabled;activationReview.disabled=disabled||!validActivation();activationRun.disabled=disabled||!validActivation()||reviewedActivation!==activationKey();}
-      if(resolverControls){const disabled=!!busy||!visible||!selected||dirty||profile!=='typed';resolverPin.disabled=resolverRows.disabled=disabled;resolverCatalog.disabled=disabled||!validPin();resolverRun.disabled=disabled||!validPin()||!/^[a-f0-9]{64}$/.test(resolverPin.value);if(graphControls){graphPin.disabled=disabled;graphRun.disabled=resolverRun.disabled||!/^[a-f0-9]{64}$/.test(graphPin.value);}}
-      if(morphName){morphName.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';morphTarget.disabled=morphName.disabled;morphExport.disabled=morphName.disabled||!validMorph();if(morphVerify)morphVerify.disabled=morphName.disabled||!/^[a-f0-9]{64}$/.test(pinInput?.value||'')||!['c','rust','go'].includes(morphTarget.value);}
+      if(resolverControls){const disabled=!!busy||!visible||!selected||dirty||profile!=='typed';resolverPin.disabled=resolverRows.disabled=disabled;resolverCatalog.disabled=disabled||!validPin();resolverRun.disabled=disabled||!validPin()||!/^[a-f0-9]{64}$/.test(resolverPin.value);if(graphControls){graphPin.disabled=disabled;graphRun.disabled=resolverRun.disabled||!/^[a-f0-9]{64}$/.test(graphPin.value);if(graphLock){graphLock.disabled=graphRun.disabled||!reviewedGraph||reviewedGraph.key!==graphKey();graphLockPin.disabled=disabled;graphVerify.disabled=graphRun.disabled||!/^[a-f0-9]{64}$/.test(graphLockPin.value);}}}
+      if(morphName){morphName.disabled=!!busy||!visible||!selected||dirty||profile!=='typed';morphTarget.disabled=morphName.disabled;morphExport.disabled=morphName.disabled||!validMorph();if(morphVerify)morphVerify.disabled=morphName.disabled||!/^[a-f0-9]{64}$/.test(pinInput?.value||'')||!['c','rust','go','python'].includes(morphTarget.value);}
       if(packagePick)packagePick.disabled=!!busy||!visible||dirty||profile!=='typed';
       if(packageName)packageName.textContent=packageLabel||'Пакет не выбран';
       if(packagePin)packagePin.disabled=!!busy||!visible||dirty||profile!=='typed'||!packageToken;
@@ -374,7 +375,7 @@
       try{const r=await api.exportMorphProject('typed',target,pin,name);if(!visible||request!==revision||dirty)return;
         const p=r?.report;
         if(r?.ok!==true||r.status!=='exported'||p?.profile!=='genesis-typed-project-morph-v1'||p.lock_sha256!==pin||p.target!==target||p.executed!==false||p.proof!==false||r.destination!==name){setStatus(r?.status==='cancelled'?'Экспорт отменён.':clipped(r?.stderr||'Экспорт не подтверждён.'),r?.status==='cancelled'?'':'error');return;}
-        verifyResult=true;setStatus('Экспорт проверен · '+(target==='c'?'C11':target==='rust'?'Rust':'Go')+' · '+name,'ok');
+        verifyResult=true;setStatus('Экспорт проверен · '+(target==='c'?'C11':target==='rust'?'Rust':target==='python'?'Python 3':'Go')+' · '+name,'ok');
         results.append(make('p','dpm-verify-scope','Новая папка · Без запуска · Не доказательство эквивалентности · Исходный текст не включён'));
         for(const [label,value] of [['Lock SHA-256',p.lock_sha256],['IR8 SHA-256',p.ir_sha256],...p.sources.map(x=>['Источник · '+x.file,x.sha256]),...p.outputs.map(x=>['Выход · '+x.file,x.sha256])]){const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','dpm-verify-value',value));results.append(row);}
         status.scrollIntoView?.({block:'start'});
@@ -388,7 +389,7 @@
       try{const r=await api.verifyMorphProject('typed',target,pin);if(!visible||request!==revision||dirty)return;
         const p=r?.report;
         if(r?.ok!==true||r.status!=='verified'||p?.profile!=='genesis-typed-project-morph-verified-v1'||p.lock_sha256!==pin||p.target!==target||p.verified!==true||p.exact_membership!==true||p.executed!==false||p.proof!==false||p.wrote_files!==false||p.file_count!==p.members?.length){setStatus(r?.status==='cancelled'?'Проверка отменена.':clipped(r?.stderr||'Совпадение не подтверждено.'),r?.status==='cancelled'?'':'error');status.scrollIntoView?.({block:'start'});return;}
-        verifyResult=true;setStatus('Точное совпадение · '+(target==='c'?'C11':target==='rust'?'Rust':'Go')+' · '+p.file_count+' файлов','ok');
+        verifyResult=true;setStatus('Точное совпадение · '+(target==='c'?'C11':target==='rust'?'Rust':target==='python'?'Python 3':'Go')+' · '+p.file_count+' файлов','ok');
         results.append(make('p','dpm-verify-scope','Только чтение · Все байты и состав совпали · Без запуска · Не доказательство эквивалентности и не аутентификация'));
         results.append(make('div','dpm-report-heading',clipped(r.destination)+' · '+p.total_bytes+' байт'));
         for(const [label,value] of [['Lock SHA-256',p.lock_sha256],['Morph manifest SHA-256',p.morph_manifest_sha256],...p.members.map(x=>['Проверен · '+x.file+' · '+x.bytes+' Б',x.sha256])]){const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','dpm-verify-value',value));results.append(row);}
@@ -481,11 +482,27 @@
         if(r?.ok!==true||r.status!=='graph-resolved'||p?.profile!=='genesis-typed-dependency-graph-resolution-v1-studio'||p.project_lock_sha256!==pin||p.catalog_sha256!==catalog||p.graph_sha256!==graph||!(/^[a-f0-9]{64}$/.test(p.plan_sha256))||!Number.isInteger(p.dependency_count)||p.dependency_count<0||p.dependency_count>8||typeof p.canonical!=='string'||p.canonical.length>16384||!p.canonical.startsWith('DURGRAPHLOCK 1\n')||['executed','wrote_files','linked','signature_verified'].some(k=>p[k]!==false)){
           setStatus(r?.status==='cancelled'?'Проверка отменена.':clipped(r?.stderr||'Граф не подтверждён.'),r?.status==='cancelled'?'':'error');status.scrollIntoView?.({block:'start'});return;
         }
-        verifyResult=true;setStatus('План внешнего графа проверен · '+p.dependency_count+' пакетов','ok');
+        reviewedGraph={key:graphKey(),sha:p.plan_sha256};verifyResult=true;setStatus('План внешнего графа проверен · '+p.dependency_count+' пакетов','ok');
         results.append(make('p','dpm-verify-scope','Ограниченный транзитивный поиск по внешнему закреплённому графу, зависимости раньше владельцев. Только план, не DURDEPS lock.'));
         for(const [label,value] of [['Независимый SHA-256 каталога',p.catalog_sha256],['Независимый SHA-256 графа',p.graph_sha256],['SHA-256 плана (не независимый pin)',p.plan_sha256]]){const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','dpm-verify-value',value));results.append(row);}
         results.append(make('pre','dpm-documentation',p.canonical));results.append(make('p','dpm-verify-scope','Без установки, публикации, связывания, запуска, сети, изменения файлов и проверки подписи.'));status.scrollIntoView?.({block:'start'});
       }catch{if(visible&&request===revision)setStatus('Граф не подтверждён.','error');}
+      finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
+    }
+    async function checkGraphLock(mode){
+      if(!visible||busy||dirty||!selected||profile!=='typed'||!validPin()||(mode==='lock'?graphLock.disabled:graphVerify.disabled))return;
+      const expected=mode==='lock'?reviewedGraph.sha:graphLockPin.value,pin=pinInput.value,budget=budgetInput.value,catalog=resolverPin.value,graph=graphPin.value,req=mode==='lock'?resolverRows.value:'';
+      clear();busy='deps';const request=++revision;setStatus('Выбери папку реестра и файл графа для '+(mode==='lock'?'создания lock…':'проверки lock…'));sync();
+      try{
+        const r=await api.projectDependencyGraphLock('typed',mode,pin,budget,catalog,graph,req,expected);if(!visible||request!==revision||dirty)return;const p=r?.report,action=mode==='lock'?'locked':'verified';
+        if(r?.ok!==true||r.status!==action||p?.profile!=='genesis-typed-external-graph-lock-v1'||p.action!==action||p.file!=='dur.graphlock'||p.project_lock_sha256!==pin||p.catalog_sha256!==catalog||p.graph_sha256!==graph||p.graph_lock_sha256!==expected||p.canonical_plan_verified!==true||p.wrote_files!==(mode==='lock')||['active_dependencies_changed','package_native_dependencies','linked','signature_verified','executed'].some(k=>p[k]!==false)||typeof p.canonical!=='string'||p.canonical.length>32768||!p.canonical.startsWith('DURGRAPHLOCK 1\n')){
+          setStatus(r?.status==='cancelled'?'Проверка отменена.':clipped(r?.stderr||'Graph lock не подтверждён.'),r?.status==='cancelled'?'':'error');status.scrollIntoView?.({block:'start'});return;
+        }
+        verifyResult=true;setStatus(mode==='lock'?'Отдельный dur.graphlock создан':'Точное совпадение dur.graphlock · Только чтение','ok');
+        results.append(make('p','dpm-verify-scope',mode==='lock'?'Создан только новый dur.graphlock. Активный dur.deps и исходники не заменены.':'Независимый pin и полный канонический план совпадают. Без записи файлов.'));
+        for(const [label,value] of [['Независимый SHA-256 каталога',p.catalog_sha256],['Независимый SHA-256 графа',p.graph_sha256],[mode==='lock'?'SHA-256 нового graph lock (не независимый pin)':'Независимый SHA-256 graph lock',p.graph_lock_sha256]]){const row=make('div','dpm-inventory-digest');row.append(make('strong','',label),make('code','dpm-verify-value',value));results.append(row);}
+        results.append(make('pre','dpm-documentation',p.canonical));results.append(make('p','dpm-verify-scope','Без установки, активации, связывания, запуска, сети и проверки подписи.'));status.scrollIntoView?.({block:'start'});
+      }catch{if(visible&&request===revision)setStatus(mode==='lock'?'Запись не подтверждена. Проверь dur.graphlock.':'Graph lock не подтверждён.','error');}
       finally{busy=null;if(visible&&request!==revision)idleStatus();sync();}
     }
     async function showDocumentation(){
@@ -540,7 +557,7 @@
     if(depsPlan){depsPlan.onclick=()=>checkDependencies('plan');depsAudit.onclick=()=>checkDependencies('audit');depsRows.oninput=pinChanged;depsPin.oninput=pinChanged;}
     if(intentControls){intentAction.onchange=pinChanged;intentTuple.oninput=pinChanged;intentPlan.onclick=()=>checkIntent('plan');intentStage.onclick=()=>checkIntent('stage');}
     if(activationControls){activationPin.oninput=pinChanged;activationName.oninput=pinChanged;activationReview.onclick=()=>checkActivation('review');activationRun.onclick=()=>checkActivation('activate');}
-    if(resolverControls){resolverPin.oninput=pinChanged;resolverRows.oninput=pinChanged;resolverCatalog.onclick=()=>checkResolution('catalog');resolverRun.onclick=()=>checkResolution('resolve');if(graphControls){graphPin.oninput=pinChanged;graphRun.onclick=checkGraph;}}
+    if(resolverControls){resolverPin.oninput=pinChanged;resolverRows.oninput=pinChanged;resolverCatalog.onclick=()=>checkResolution('catalog');resolverRun.onclick=()=>checkResolution('resolve');if(graphControls){graphPin.oninput=pinChanged;graphRun.onclick=checkGraph;if(graphLock){graphLock.onclick=()=>checkGraphLock('lock');graphLockPin.oninput=pinChanged;graphVerify.onclick=()=>checkGraphLock('verify');}}}
     if(morphVerify)morphVerify.onclick=verifyMorph;
     if(morphExport){morphExport.onclick=exportMorph;morphName.oninput=pinChanged;morphTarget.onchange=pinChanged;}
     if(packagePick)packagePick.onclick=choosePackage;

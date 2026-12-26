@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createHash}=require('node:crypto');
-const {parseGraph,graphPlan,graphResolutionAction,parseRequirements}=require('../dependency_core.cjs'),{identity}=require('../registry_core.cjs');
+const {parseGraph,graphPlan,graphResolutionAction,parseRequirements,graphLockAction}=require('../dependency_core.cjs'),{identity}=require('../registry_core.cjs');
 const bin=process.env.DUR_GENESIS_PATH,hash=b=>createHash('sha256').update(b).digest('hex');
 const rows=[['helper','1.0.0','a'.repeat(64)],['pkg','1.2.0','b'.repeat(64)],['pkg','1.10.0','c'.repeat(64)]],cp='d'.repeat(64),gp='e'.repeat(64),lock='f'.repeat(64);
 const graph=(cat,rs)=>'DURGRAPH 1\ncatalog '+cat+'\n'+rs.map(x=>x[2]).sort().map(p=>'node '+p+'\n'+(p===rs[1][2]?'require helper =1.0.0\n':p===rs[2][2]?'require helper =2.0.0\n':'')).join('');
@@ -18,6 +18,11 @@ test('actual local graph resolver uses explicit independent pins and no project/
  const cat='DURREGISTRY 1\n'+all.map(x=>'package '+x.join(' ')+'\n').join(''),trusted=hash(cat),raw=graph(trusted,all),gpin=hash(raw);await fs.writeFile(file,raw);
  const invoke=(c=trusted,g=gpin,req='pkg >=1.0.0,<2.0.0',current=async()=>true)=>graphResolutionAction(bin,app,registry,file,pin,'100',c,g,req,current),r=await invoke();assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.report.canonical,graphPlan(pin,trusted,gpin,all,parseGraph(raw,trusted,all),parseRequirements('pkg >=1.0.0,<2.0.0')).canonical);assert.equal(r.report.dependency_count,2);assert.equal(r.report.wrote_files,false);assert.equal(r.report.executed,false);
  assert.equal((await invoke('0'.repeat(64))).ok,false);assert.equal((await invoke(trusted,'0'.repeat(64))).ok,false);assert.equal((await invoke(trusted,gpin,'pkg =1.10.0')).ok,false);assert.equal((await invoke(trusted,gpin,'pkg =1.2.0',async()=>false)).ok,false);
- for(const [f,v] of Object.entries(before))assert.deepEqual(await fs.readFile(path.join(app,f)),v);assert.deepEqual((await fs.readdir(app)).sort(),Object.keys(before).sort());assert.equal(await fs.readFile(file,'utf8'),raw);
+ const lockFile=path.join(app,'dur.graphlock'),lockPin=r.report.plan_sha256,lockRequest=(mode,p=lockPin)=>graphLockAction(bin,app,registry,file,mode,pin,'100',trusted,gpin,mode==='lock'?'pkg >=1.0.0,<2.0.0':'',p,async()=>true);
+ assert.equal((await lockRequest('verify')).ok,false);assert.equal((await lockRequest('lock','0'.repeat(64))).ok,false);await assert.rejects(fs.stat(lockFile));
+ const written=await lockRequest('lock');assert.equal(written.ok,true,JSON.stringify(written));assert.equal(written.report.wrote_files,true);assert.equal(written.report.active_dependencies_changed,false);assert.equal(written.report.executed,false);assert.equal(await fs.readFile(lockFile,'utf8'),r.report.canonical);
+ assert.equal((await lockRequest('lock')).ok,false);assert.equal((await lockRequest('verify','0'.repeat(64))).ok,false);
+ const verified=await lockRequest('verify');assert.equal(verified.ok,true,JSON.stringify(verified));assert.equal(verified.report.wrote_files,false);assert.equal(verified.report.canonical,r.report.canonical);assert.equal(await fs.readFile(lockFile,'utf8'),r.report.canonical);
+ for(const [f,v] of Object.entries(before))assert.deepEqual(await fs.readFile(path.join(app,f)),v);assert.deepEqual((await fs.readdir(app)).sort(),[...Object.keys(before),'dur.graphlock'].sort());assert.equal(await fs.readFile(file,'utf8'),raw);
  }finally{await fs.rm(root,{recursive:true,force:true});}
 });

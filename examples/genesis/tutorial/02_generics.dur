@@ -1,0 +1,9 @@
+trait Numeric {}
+trait Flag {}
+impl Numeric for int {}
+impl Flag for bool {}
+T choose<T:Numeric,U:Flag>(T x,U flag) {
+    U saved = flag;
+    return x;
+}
+int main() { return choose::<int,bool>(42,true); }

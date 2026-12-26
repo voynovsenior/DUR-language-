@@ -1,0 +1,19 @@
+trait Choice {
+    pure static Self pick(Self a, Self b, bool flag);
+    pure static int score(Self a, int n);
+}
+impl Choice for int {
+    static int pick(int a,int b,bool flag) {
+        if (flag) { return a; } else { return b; }
+    }
+    static int score(int a,int n) { return Choice::int::pick(a,n,true)+n; }
+}
+impl Choice for bool {
+    static bool pick(bool a,bool b,bool flag) {
+        if (flag) { return a; } else { return b; }
+    }
+    static int score(bool a,int n) {
+        if (Choice::bool::pick(a,false,true)) { return n+1; } else { return n-1; }
+    }
+}
+int main() { return Choice::int::score(20,Choice::bool::score(true,21)); }

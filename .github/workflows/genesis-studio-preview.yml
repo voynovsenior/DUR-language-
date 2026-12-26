@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase78 native installers, C source projects and pinned dependency graph
+name: DUR Studio Genesis phase79 native installers, Python project Morph and graph lock
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase78]
+    branches: [dev/dur-3.0-genesis-phase79]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase78'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase79'
     strategy:
       fail-fast: false
       matrix:

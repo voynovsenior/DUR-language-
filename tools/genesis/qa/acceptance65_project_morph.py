@@ -75,7 +75,7 @@ def native_driver(root,lang,rows,cc,rustc,opt):
 def main():
  ap=argparse.ArgumentParser()
  for a in ('candidate','baseline','rustc','cargo'):ap.add_argument('--'+a,type=P,required=True)
- ap.add_argument('--cc',default='cc');ap.add_argument('--make',default='make');p=ap.parse_args();c,b,rustc,cargo=(x.resolve() for x in (p.candidate,p.baseline,p.rustc,p.cargo))
+ ap.add_argument('--cc',default='cc');ap.add_argument('--make',default='make');ap.add_argument('--allow-python-project',action='store_true');p=ap.parse_args();c,b,rustc,cargo=(x.resolve() for x in (p.candidate,p.baseline,p.rustc,p.cargo))
  report={'candidate_sha256':digest(c),'baseline_sha256':digest(b),'native_c_observations':0,'native_rust_observations':0,'vm_observations':0,'native_driver_builds':0,'real_make_builds':0,'real_cargo_builds':0,'standalone_successes':0,'standalone_traps':0,'negative_refusals':0,'prior_project_refusals':0,'deterministic_exports':0,'source_inventory_checks':0,'output_digest_checks':0,'generated_unit_checks':0,'prior_ir_exact':0,'prior_export_exact':0,'target_mutation_detected':0,'native_target_mutation_observations':0,'intended_source_mutations_per_route':0,'unexpected':0,'proof':False,'native_trap_contract':'generic arithmetic trap exit1 stderr; VM checks exact category'}
  ex=P(__file__).resolve().parents[3]/'examples/genesis'
  for f in sorted(ex.glob('typed*.dur')):
@@ -121,7 +121,7 @@ def main():
    # Existing destination, bad pins and changed input must never create output or alter originals.
    absent=wd/'absent';existing=wd/'exists';existing.mkdir();(existing/'keep').write_text('sentinel');existing_snapshot=snapshot(existing)
    def reject(*args,dest=absent):refusal(c,'project','convert',root,*args,'--into',dest);assert (snapshot(dest)==existing_snapshot) if dest==existing else not dest.exists();report['negative_refusals']+=1
-   reject('--to','c','--lock-sha256','0'*64);reject('--to','c','--lock-sha256','ABC');reject('--to','python','--lock-sha256',pin);reject('--to','rust','--lock-sha256',pin,dest=existing)
+   reject('--to','c','--lock-sha256','0'*64);reject('--to','c','--lock-sha256','ABC');reject('--to','javascript' if p.allow_python_project else 'python','--lock-sha256',pin);reject('--to','rust','--lock-sha256',pin,dest=existing)
    for name in ('dur.project','main.dur','dur.lock','project.durir'):
     f=root/name;f.write_bytes(before[name]+b'\n');reject('--to','c','--lock-sha256',pin);f.write_bytes(before[name]);assert snapshot(root)==before
    for name in ('dur.lock','project.durir'):

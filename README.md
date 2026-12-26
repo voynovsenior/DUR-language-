@@ -229,3 +229,4 @@ Phase76: [terminal branch-local scalar loans, WAT source import and pinned new-p
 
 Phase77: [pinned Rust source projects, bounded offline version resolution and native DUR CIB9 mutable bytecode](docs/GENESIS-PHASE77-EVIDENCE.md).
 Phase78: [pinned C11 source projects, offline dependency graph, and DUR-written metered while](docs/GENESIS-PHASE78-EVIDENCE.md).
+Phase79: [editable Python project Morph, external graph lock lifecycle and Russian Core tutorial](docs/GENESIS-PHASE79-EVIDENCE.md).

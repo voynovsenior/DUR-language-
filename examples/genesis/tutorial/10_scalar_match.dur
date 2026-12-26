@@ -1,0 +1,9 @@
+int classify(int n) {
+    match (n + 1) {
+        -1 => { return 7; },
+        0 => { return 10; },
+        42 => { return 42; },
+        _ => { return 0; }
+    }
+}
+int main() { return classify(41); }

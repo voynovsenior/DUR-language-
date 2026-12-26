@@ -1,0 +1,7 @@
+int main() {
+    Result<int,bool> result = Result<int,bool>::Ok(42);
+    match (result) {
+        Result::Ok(value) => { return value; },
+        Result::Err(flag) => { return 0; }
+    }
+}

@@ -696,3 +696,7 @@ Phase76 native Linux AArch64 typed ABI/loan equivalence CI [passed](https://gith
 ## Phase78 — pinned C source projects, external dependency graphs and CIBA
 
 Parallel independent work on checked C11 source library import, deterministic offline dependency graph, a DUR-written metered while compiler/VM, scoped machine validation, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE78-EVIDENCE.md). No arbitrary project migration, package linking or whole self-hosted compiler claim.
+
+## Phase79 — Python projects, graph lock lifecycle and Russian Core tutorial
+
+Parallel independent work on checked Python project Morph, external dependency graph lock persistence/recheck, practical Russian Core book exercises, scoped machine validation, exact QA and Studio. Restored source after the workspace interruption and verified the rebuilt compiler SHA byte-for-byte. [Evidence, limitations and regressions](docs/GENESIS-PHASE79-EVIDENCE.md).

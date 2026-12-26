@@ -5,8 +5,8 @@ struct MorphArtifactSet {
     report: String,
 }
 fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<MorphArtifactSet> {
-    if !matches!(target, "c" | "rust" | "go") {
-        return Err("Typed Morph project: only c, rust and go supported".into());
+    if !matches!(target, "c" | "rust" | "go" | "python") {
+        return Err("Typed Morph project: only c, rust, go and python supported".into());
     }
     typed_pin_budget(pin, "65536")?;
     root_directory(root)?;
@@ -104,12 +104,14 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
     let extension = match target {
         "c" => "c",
         "go" => "go",
+        "python" => "py",
         _ => "rs",
     };
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut unit_rows = Vec::new();
     let mut code_names = Vec::new();
     let mut root_code = String::new();
+    let mut python_link = String::new();
     if target == "c" {
         files.push((
             "dur_project.h".into(),
@@ -126,6 +128,12 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
         // package and intentionally introduce no imported dependencies.
         files.push(("dur_runtime.go".into(), parts.prelude.as_bytes().to_vec()));
         root_code.push_str("package main\n\nimport \"fmt\"\n");
+    } else if target == "python" {
+        files.push(("dur_runtime.py".into(), parts.prelude.as_bytes().to_vec()));
+        python_link.push_str("# DUR Morph explicit declaration-unit links.\n");
+        root_code.push_str(
+            "from dur_runtime import DurTrap\nfrom dur_project_link import dur_fn_main\n",
+        );
     } else {
         root_code.push_str("#![allow(unused_imports)]\n");
         root_code.push_str(&parts.prelude);
@@ -166,6 +174,12 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
                 "// DUR Morph declaration unit: {label}.\npackage main\n{}",
                 unit.text
             )
+        } else if target == "python" {
+            for name in &unit.names {
+                let function = super::genesis_typed_morph::python_project_symbol(name);
+                python_link.push_str(&format!("from {} import {function}\n", unit.stem));
+            }
+            format!("# DUR Morph declaration unit: {label}.\nfrom dur_runtime import dur_checked, dur_bool, dur_div, dur_rem, dur_shl, dur_shr\n{}",unit.text)
         } else {
             root_code.push_str(&format!("\nmod {};\nuse {}::*;\n", unit.stem, unit.stem));
             format!(
@@ -191,12 +205,20 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
             format!("module dur-morph.local/{}\n\ngo 1.22\n", state.name).into_bytes(),
         ));
         "GOENV=off GOFLAGS= GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0 go build -mod=readonly -buildvcs=false -o dur-program .".into()
+    } else if target == "python" {
+        files.push(("dur_project_link.py".into(), python_link.into_bytes()));
+        files.push(("dur_entry.py".into(), root_code.into_bytes()));
+        "python3 -E -s -S -B dur_entry.py".into()
     } else {
         files.push(("main.rs".into(), root_code.into_bytes()));
         files.push(("Cargo.toml".into(),format!("[package]\nname = \"dur-morph-project\"\nversion = \"{}\"\nedition = \"2021\"\n\n[[bin]]\nname = \"dur-program\"\npath = \"main.rs\"\n",state.version).into_bytes()));
         "rustc --edition=2021 -O main.rs -o dur-program".into()
     };
-    let readme=format!("# {} {} — DUR Morph {target}\n\nEditable target project from pinned typed DURPROJECT {}.\n\nBuild from this directory (no dependencies):\n\n```sh\n{build}\n./dur-program\n```\n\nThe original declaration-unit names and concrete function mapping are in morph.json. Generated lowering helpers are separate. The source.durir, source.dur.lock and source.dur.project files are immutable provenance sidecars; original comments/source text are not included. Changes to exported code invalidate these original output hashes. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format);
+    let readme = if target == "python" {
+        format!("# {} {} — DUR Morph Python\n\nEditable target project from pinned typed DURPROJECT {}.\n\nRun from this directory (no dependencies; -B avoids writing bytecode caches):\n\n```sh\n{build}\n```\n\nDeclaration units import the checked runtime and resolve calls through explicit dur_project_link.py. Function-local link imports allow a declaration unit to be imported directly without circular initialization. Original declaration-unit names and concrete function mapping are in morph.json; generated helpers remain separate. The source.durir, source.dur.lock and source.dur.project files are immutable provenance sidecars; original comments/source text are not included. Changes to exported code invalidate these original output hashes. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
+    } else {
+        format!("# {} {} — DUR Morph {target}\n\nEditable target project from pinned typed DURPROJECT {}.\n\nBuild from this directory (no dependencies):\n\n```sh\n{build}\n./dur-program\n```\n\nThe original declaration-unit names and concrete function mapping are in morph.json. Generated lowering helpers are separate. The source.durir, source.dur.lock and source.dur.project files are immutable provenance sidecars; original comments/source text are not included. Changes to exported code invalidate these original output hashes. Conversion did not execute target code or establish formal equivalence.\n",state.name,state.version,state.manifest_format)
+    };
     files.push(("README.md".into(), readme.into_bytes()));
     files.push(("source.durir".into(), ir));
     files.push(("source.dur.lock".into(), lock));
@@ -261,8 +283,16 @@ fn typed_project_morph_artifacts(root: &Path, target: &str, pin: &str) -> R<Morp
     Ok(MorphArtifactSet { files, report })
 }
 fn typed_project_convert(root: &Path, target: &str, pin: &str, output: &Path) -> R<String> {
+    let canonical = if target == "python" {
+        Some(source_import_paths(root, output)?)
+    } else {
+        None
+    };
+    let (root, output) = canonical.as_ref().map_or((root, output), |(root, output)|
+        (root.as_path(), output.as_path()));
     let MorphArtifactSet { files, report } = typed_project_morph_artifacts(root, target, pin)?;
     // Never replace an existing target. Roll back only entries created here.
+    if canonical.is_some() { source_import_check_publication(root, output)?; }
     fs::create_dir(output).map_err(|e| fs_err("create new Morph project", output, e))?;
     let mut created = Vec::new();
     for (name, bytes) in &files {

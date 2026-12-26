@@ -1,0 +1,10 @@
+int select(bool take, int value) {
+    mut Option<int> item = Option<int>::None;
+    if (take) { item = Option<int>::Some(value+1); }
+    else { item = Option<int>::None; }
+    match (item) {
+        Option::Some(n) => { return n; },
+        Option::None => { return 0; }
+    }
+}
+int main() { return select(true,41); }

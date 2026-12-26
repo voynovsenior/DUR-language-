@@ -1336,6 +1336,7 @@ include!("genesis_project_python_import.inc");
 include!("genesis_project_typescript_import.inc");
 include!("genesis_project_javascript_import.inc");
 include!("genesis_project_c_import.inc");
+include!("genesis_project_cpp_import.inc");
 
 const DEPS_FILE: &str = "dur.deps";
 const MAX_DEPS_BYTES: usize = 4096;
@@ -1933,6 +1934,7 @@ pub fn typed_command(args: &[&str]) -> R<String> {
         ["project","import-source",dir,"--from","typescript","--manifest-sha256",pin,"--into",output]=>typed_project_import_typescript(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","javascript","--manifest-sha256",pin,"--into",output]=>typed_project_import_javascript(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","import-source",dir,"--from","c","--manifest-sha256",pin,"--into",output]=>typed_project_import_c(&normalized_root(dir)?,pin,&normalized_root(output)?),
+        ["project","import-source",dir,"--from","cpp","--manifest-sha256",pin,"--into",output]=>typed_project_import_cpp(&normalized_root(dir)?,pin,&normalized_root(output)?),
         ["project","verify-morph",dir,"--to",target @ ("c"|"rust"|"go"|"python"|"javascript"|"typescript"|"cpp"),"--lock-sha256",pin,"--target-dir",output]=>typed_project_verify_morph(&normalized_root(dir)?,target,pin,&normalized_root(output)?),
         ["project","doc",dir]=>Ok(typed_doc(&typed_locked(&normalized_root(dir)?)?)),
         ["project","inventory",dir]=>typed_inventory(&typed_locked(&normalized_root(dir)?)?),

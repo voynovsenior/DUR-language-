@@ -4,6 +4,16 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase88 (locally qualified checkpoint)
+
+- Morph: bounded C++17 multi-unit source-only import.
+- Core: typed nonterminal branch-local scalar loans.
+- Self-host: native CIG3 conditional leaf dispatch.
+- Sentinel: scoped L4 C++ import equivalence fixture.
+- Studio: explicit C++17 project source import, no implicit execution.
+- Locally qualified 392 selected Rust/CLI, 88 library, 23 external, 423 unique sharded Sentinel, 236 Studio + 21 packaging and 23 independent QA receipts plus CIG3 author. Native hosted CI remains separate.
+- [Exact evidence and limitations](docs/GENESIS-PHASE88-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase87 (locally qualified checkpoint)
 
 - Trinity: finite explicit trusted generated C++17 project comparison with exact trap categories.

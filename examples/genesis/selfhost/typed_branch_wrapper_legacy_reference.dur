@@ -1,0 +1,4 @@
+pure int inc(int a){return a+1;}
+pure int dec(int a){return a-1;}
+pure int pick(bool b,int a){if(b){return inc(a);}else{return dec(a);}}
+int main(){return pick(false,20);}

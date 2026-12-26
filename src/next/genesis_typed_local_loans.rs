@@ -112,6 +112,43 @@ fn fresh(name: &str, owners: &Owners, loans: &Loans) -> R<()> {
     }
     Ok(())
 }
+/// Admit one nonterminal root if whose branches contain local loans.
+/// The common scalar tail is cloned into the two selected helpers, but the
+/// original arm remains a lexical block so its local names/loans end before
+/// the continuation. The original source ownership check must precede this.
+fn promote_branch_continuation(body: &mut Vec<Stmt>) -> R<()> {
+    let sites: Vec<_> = body.iter().enumerate().take(body.len().saturating_sub(1))
+        .filter_map(|(i, stmt)| match stmt {
+            Stmt::If { yes, no, .. } if loan_count(yes)+loan_count(no)>0 => Some(i),
+            _=>None,
+        }).collect();
+    if sites.is_empty() { return Ok(()); }
+    if sites.len()!=1 {
+        return Err("Genesis branch loan permits one nonterminal root loan branch".into());
+    }
+    let at=sites[0];
+    let (prefix, rest)=body.split_at(at);
+    let Some((branch, tail))=rest.split_first() else { return Err("Genesis missing branch continuation".into()); };
+    let Stmt::If{yes,no,..}=branch else { return Err("Genesis missing loan branch".into()); };
+    if prefix.len()>32 || tail.is_empty() || tail.len()>16 || yes.len()>16 || no.len()>16 || loan_count(tail)!=0 {
+        return Err("Genesis branch loan continuation limits: branch arms <=16 statements, scalar loan-free tail <=16".into());
+    }
+    // A branch-created binding must not be visible in the shared tail.
+    // The branch scope is explicit even when the arm was empty. Existing
+    // scalar scope lowering will rename its local values after loan erasure.
+    let mut branch=branch.clone();
+    let Stmt::If {yes,no,..}=&mut branch else { unreachable!() };
+    for arm in [yes,no] {
+        let local=std::mem::take(arm);
+        if !local.is_empty() { arm.push(Stmt::Block(local)); }
+        arm.extend_from_slice(tail);
+    }
+    let mut promoted=prefix.to_vec();
+    promoted.push(branch);
+    *body=promoted;
+    Ok(())
+}
+
 pub(super) fn flatten(p: &mut Program) -> R<()> {
     if !p.functions.iter().any(|f| loan_count(&f.body) > 0) {
         return Ok(());
@@ -164,8 +201,9 @@ pub(super) fn flatten(p: &mut Program) -> R<()> {
                 },
             );
         }
-        // Only a final root if with an arm-local loan admits helper lowering.
-        // Old scalar/loan terminal trees retain their previous exact wire.
+        promote_branch_continuation(&mut f.body)?;
+        // A final root if with an arm-local loan admits helper lowering.
+        // Previously admitted scalar/loan terminal trees retain exact wire.
         if matches!(f.body.last(),Some(Stmt::If{yes,no,..}) if loan_count(yes)+loan_count(no)>0) {
             if helpers.len() >= 8 || original_count + helpers.len() + 2 > 128 {
                 return Err("Genesis branch loan helper limit".into());

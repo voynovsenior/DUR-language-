@@ -732,3 +732,7 @@ Independent work on bounded editable C++17 separate-object project export, gener
 ## Phase87 — C++17 Trinity, generic receiver chains, native CIG2
 
 Independent work on bounded explicit generated-project C++17 comparison, immutable typed generic receiver chains, two-hop typed native wrappers in DUR-written compiler and scoped L4 generic specialization equivalence, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE87-EVIDENCE.md).
+
+## Phase88 — C++17 source project import, nonterminal loans, CIG3
+
+Exact integrated local development: C++17 source-only multiunit import, bounded branch-local scalar loans, typed native conditional wrapper, scoped L4 and genuine Studio integration. Exact 392 selected Rust/CLI, 88 library, 23 external, 423 unique sharded Sentinel, 236 Studio + 21 packaging, 23 independent QA receipts plus CIG3 author, 28 native-object and 226 preview; strict Clippy and fresh CIG2/CIG1 regressions passed. [Evidence, limitations and regressions](docs/GENESIS-PHASE88-EVIDENCE.md). Primary remains fully hosted-qualified Phase79 until later exact CI is green; no Stable.

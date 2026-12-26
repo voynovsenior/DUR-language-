@@ -1,7 +1,7 @@
-name: DUR Studio Genesis phase87 native installers, C++17 Trinity
+name: DUR Studio Genesis phase88 native installers, C++17 source import
 on:
   push:
-    branches: [dev/dur-3.0-genesis-phase87]
+    branches: [dev/dur-3.0-genesis-phase88]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase87'
+    if: github.repository == 'voynovsenior/DUR-language-' && github.ref == 'refs/heads/dev/dur-3.0-genesis-phase88'
     strategy:
       fail-fast: false
       matrix:

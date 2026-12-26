@@ -176,10 +176,28 @@ fn name_ok(n: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
 }
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CppSignature {
+    name: String,
+    ret: &'static str,
+    args: Vec<(String, &'static str)>,
+}
+impl CppSignature {
+    fn header_row(&self) -> String {
+        let cxx = |ty| if ty == "i64" { "std::int64_t" } else { "bool" };
+        let args = self.args.iter().map(|(n, t)| format!("{} {n}", cxx(*t))).collect::<Vec<_>>().join(", ");
+        format!("{} {}({args});\n", cxx(self.ret), self.name)
+    }
+    fn rust_signature(&self) -> String {
+        let args = self.args.iter().map(|(n, t)| format!("{n}:{t}")).collect::<Vec<_>>().join(",");
+        format!("fn {}({args})->{} ", self.name, self.ret)
+    }
+}
 struct Parser<'a> {
     tokens: Vec<Token<'a>>,
     i: usize,
     declared: BTreeSet<String>,
+    project_calls: Option<BTreeSet<String>>,
 }
 impl<'a> Parser<'a> {
     fn peek(&self) -> &'a str {
@@ -323,7 +341,7 @@ impl<'a> Parser<'a> {
         if !self.eat("(") {
             return Ok(name.into());
         }
-        if !self.declared.contains(name) {
+        if !self.declared.contains(name) && !self.project_calls.as_ref().is_some_and(|p| p.contains(name)) {
             return Err(self.err("C++17 calls require previously defined functions"));
         }
         let mut args = Vec::new();
@@ -397,9 +415,9 @@ impl<'a> Parser<'a> {
         out.push_str("}\n");
         Ok(())
     }
-    fn function(&mut self, out: &mut String) -> R<()> {
+    fn signature(&mut self) -> R<CppSignature> {
         let ret = self.ty()?;
-        let name = self.name()?;
+        let name = self.name()?.to_owned();
         self.need("(")?;
         let mut args = Vec::new();
         if !self.eat(")") {
@@ -409,19 +427,23 @@ impl<'a> Parser<'a> {
                 }
                 let ty = self.ty()?;
                 let n = self.name()?;
-                args.push(format!("{n}:{ty}"));
+                args.push((n.to_owned(), ty));
                 if self.eat(")") {
                     break;
                 }
                 self.need(",")?;
             }
         }
-        out.push_str(&format!("fn {name}({})->{ret} ", args.join(",")));
+        Ok(CppSignature { name, ret, args })
+    }
+    fn function(&mut self, out: &mut String) -> R<CppSignature> {
+        let signature = self.signature()?;
+        out.push_str(&signature.rust_signature());
         self.block(out, 0)?;
-        if !self.declared.insert(name.to_owned()) {
+        if !self.declared.insert(signature.name.clone()) {
             return Err(self.err("duplicate or overloaded function unsupported"));
         }
-        Ok(())
+        Ok(signature)
     }
 }
 /// Normalize only checked scalar source; Rust witness admission validates all
@@ -441,6 +463,7 @@ pub fn import_cpp(source: &str) -> R<String> {
         tokens: lex(rest)?,
         i: 0,
         declared: BTreeSet::new(),
+        project_calls: None,
     };
     p.need("namespace")?;
     p.need("dur_source")?;
@@ -458,4 +481,59 @@ pub fn import_cpp(source: &str) -> R<String> {
     genesis_typed_import_rust::import_rust(&rust).map_err(|why| {
         format!("Typed C++17 import: checked scalar subset rejected normalized program: {why}")
     })
+}
+
+/// Explicit flat C++17 source project. The exact canonical header declares
+/// every function with its types; definitions must match and appear exactly
+/// once across independently pinned units. No preprocessing or execution.
+pub(super) fn import_cpp_project_units(sources: &[&str], header: &str) -> R<Vec<String>> {
+    const PREFIX: &str = "#ifndef DURPROJECT_HPP\n#define DURPROJECT_HPP\n#include <cstdint>\nnamespace dur_source {\n";
+    const SUFFIX: &str = "}\n#endif\n";
+    let header_body = header.strip_prefix(PREFIX).and_then(|s| s.strip_suffix(SUFFIX))
+        .ok_or("C++17 project import: canonical header framing required")?;
+    let mut hp = Parser { tokens: lex(header_body)?, i: 0, declared: BTreeSet::new(), project_calls: None };
+    let mut declared = std::collections::BTreeMap::new();
+    while !hp.peek().is_empty() {
+        let signature = hp.signature()?;
+        hp.need(";")?;
+        if declared.insert(signature.name.clone(), signature).is_some() {
+            return Err("C++17 project import: duplicate header declaration".into());
+        }
+    }
+    let canonical = declared.values().map(CppSignature::header_row).collect::<String>();
+    if canonical != header_body || declared.is_empty() || !declared.contains_key("main") {
+        return Err("C++17 project import: sorted exact canonical prototypes and main required".into());
+    }
+    let names = declared.keys().cloned().collect::<BTreeSet<_>>();
+    let mut defined = BTreeSet::new();
+    let mut normalized = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let body = source.strip_prefix("#include \"durproject.hpp\"\n")
+            .ok_or("C++17 project import: exact local header include required")?;
+        let mut p = Parser { tokens: lex(body)?, i: 0, declared: BTreeSet::new(), project_calls: Some(names.clone()) };
+        p.need("namespace")?;
+        p.need("dur_source")?;
+        p.need("{")?;
+        let mut out = String::new();
+        while !p.eat("}") {
+            let mut f = String::new();
+            let signature = p.function(&mut f)?;
+            if declared.get(&signature.name) != Some(&signature) || !defined.insert(signature.name.clone()) {
+                return Err("C++17 project import: definition must match one header declaration".into());
+            }
+            if signature.name == "main" && index + 1 != sources.len() {
+                return Err("C++17 project import: main is only permitted in entry unit".into());
+            }
+            out.push_str("pub ");
+            out.push_str(&f);
+            if out.len() > LIMIT { return Err("C++17 project import: translated unit limit".into()); }
+        }
+        if !p.peek().is_empty() || out.is_empty() {
+            return Err("C++17 project import: single nonempty namespace per unit required".into());
+        }
+        normalized.push(out);
+    }
+    if defined != names { return Err("C++17 project import: header and definitions must match exactly".into()); }
+    let units = normalized.iter().map(String::as_str).collect::<Vec<_>>();
+    genesis_typed_import_rust::import_rust_project_units(&units)
 }

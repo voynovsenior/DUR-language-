@@ -99,3 +99,5 @@ Phase82: [JavaScript project export/regeneration, numeric version SDK and CIBD](
 - [Genesis Phase86 experimental evidence](docs/GENESIS-PHASE86-EVIDENCE.md): C++17 project Morph, generic-static traits, native CIG1.
 
 - [Genesis Phase87 experimental evidence](docs/GENESIS-PHASE87-EVIDENCE.md): explicit C++17 Trinity, generic receiver chains and native CIG2.
+
+Phase88: [bounded C++17 multi-unit source import, branch-local loans, CIG3 and Studio](docs/GENESIS-PHASE88-EVIDENCE.md). Full general support and Stable gates remain pending.

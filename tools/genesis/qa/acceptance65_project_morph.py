@@ -121,7 +121,7 @@ def main():
    # Existing destination, bad pins and changed input must never create output or alter originals.
    absent=wd/'absent';existing=wd/'exists';existing.mkdir();(existing/'keep').write_text('sentinel');existing_snapshot=snapshot(existing)
    def reject(*args,dest=absent):refusal(c,'project','convert',root,*args,'--into',dest);assert (snapshot(dest)==existing_snapshot) if dest==existing else not dest.exists();report['negative_refusals']+=1
-   reject('--to','c','--lock-sha256','0'*64);reject('--to','c','--lock-sha256','ABC');reject('--to','javascript' if p.allow_python_project else 'python','--lock-sha256',pin);reject('--to','rust','--lock-sha256',pin,dest=existing)
+   reject('--to','c','--lock-sha256','0'*64);reject('--to','c','--lock-sha256','ABC');reject('--to','java','--lock-sha256',pin);reject('--to','rust','--lock-sha256',pin,dest=existing)
    for name in ('dur.project','main.dur','dur.lock','project.durir'):
     f=root/name;f.write_bytes(before[name]+b'\n');reject('--to','c','--lock-sha256',pin);f.write_bytes(before[name]);assert snapshot(root)==before
    for name in ('dur.lock','project.durir'):

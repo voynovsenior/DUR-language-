@@ -82,7 +82,6 @@ int main(){return __genesis_trait_Read_bool_calc(true,41);}";
 fn unsupported_trait_forms_and_effects_rejected() {
     for s in [
         "trait Read{static int calc(Self x);}impl Read for int{static int calc(int x){return x;}}int main(){return Read::int::calc(42);}",
-        "trait Read{pure static int calc(Self x){return 42;}}impl Read for int{}int main(){return Read::int::calc(0);}",
         "trait Read{pure static int calc(Self x);}impl Read for int{static int calc(int x){return x;}}int main(){return Read::auto::calc(42);}",
         "trait Read{pure static int calc(Self x);}impl Read for int{static int calc(int x){return x;}}int main(){return 42;}",
         "trait Read{pure static int calc(Self x);}impl Read for bool{static int calc(bool x){return 42;}}int main(){return Read::int::calc(42);}",

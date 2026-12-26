@@ -60,8 +60,42 @@ fn terminal(
     }
 }
 
+/// Recheck every default even when each actual implementation overrides it.
+fn check_defaults(program: &Program, names: &BTreeMap<String, String>) -> R<()> {
+    for sig in &program.static_methods {
+        if sig.default_body.is_none() {
+            continue;
+        }
+        // Validate the default separately for each concrete receiver. This
+        // does not change the original program or the selected override.
+        for imp in program.impls.iter().filter(|imp| imp.trait_name == sig.trait_name) {
+            let symbol = ast::method_symbol(&imp.trait_name, &imp.ty, &sig.method)
+                .ok_or("IR8 invalid static default symbol")?;
+            let mut probe = program.clone();
+            probe.functions.retain(|f| f.name != symbol);
+            for concrete in probe.impls.iter_mut().filter(|c| c.trait_name == imp.trait_name && c.ty == imp.ty) {
+                concrete.methods.retain(|m| m != &sig.method);
+            }
+            super::parse::materialize_defaults(&mut probe);
+            super::check_program(&mut probe).map_err(|why| why.message)?;
+            let f = probe.functions.iter_mut().find(|f| f.name == symbol)
+                .ok_or("IR8 default did not instantiate")?;
+            let (last, prefix) = f.body.split_last_mut().ok_or("IR8 default requires terminal body")?;
+            let mut ignored = BTreeSet::new();
+            for statement in prefix {
+                match statement {
+                    Stmt::Let { mutable: false, value, .. } => rewrite_expr(value, names, &mut ignored)?,
+                    _ => return Err("IR8 default permits immutable root bindings only".into()),
+                }
+            }
+            terminal(last, names, &mut ignored)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn lower(program: &mut Program) -> R<()> {
-    // No method defaults, generic combinations, inheritance, associated items,
+    // No generic combinations, inheritance, associated items,
     // borrows, non-scalar implementations or inferred dispatch in this profile.
     if !(1..=4).contains(&program.traits.len())
         || !(1..=8).contains(&program.static_methods.len())
@@ -94,7 +128,6 @@ pub(super) fn lower(program: &mut Program) -> R<()> {
     for sig in &program.static_methods {
         let set = methods.get_mut(&sig.trait_name).ok_or("IR8 undeclared static trait")?;
         if !sig.pure
-            || sig.default_body.is_some()
             || !scalar(&sig.ret)
             || sig.params.is_empty()
             || sig.params.len() > 8
@@ -160,6 +193,7 @@ pub(super) fn lower(program: &mut Program) -> R<()> {
     // or call. Pure method effects and exact receiver/signature obligations are
     // checked by the real frontend, including dead functions/branches.
     super::check_program(program).map_err(|why| why.message)?;
+    check_defaults(program, &names)?;
 
     let mut used = BTreeSet::new();
     for f in &mut program.functions {

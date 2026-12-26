@@ -23,7 +23,7 @@ def main():
     oldcap=json.loads(call(b,'typed','capabilities'))
     newcap=json.loads(call(c,'typed','capabilities'))
     assert newcap==json.loads(call(d,'typed','capabilities'))
-    assert set(newcap)-set(oldcap)=={'project_source_import_typescript','multi_static_trait_dispatch'} and newcap['multi_static_trait_dispatch']=='up to four independent named pure static scalar traits, one or two methods each, explicit Bool/i64 receiver; no inheritance, defaults, dynamic dispatch or generic combination' and all(newcap[k]==v for k,v in oldcap.items())
+    assert set(newcap)-set(oldcap)=={'project_source_import_typescript','multi_static_trait_dispatch','project_source_import_javascript','static_trait_defaults'} and newcap['multi_static_trait_dispatch']=='up to four independent named pure static scalar traits, one or two methods each, explicit Bool/i64 receiver; no inheritance, defaults, dynamic dispatch or generic combination' and newcap['project_source_import_javascript']=='pinned flat independent JSDoc typed JavaScript ESM modules and exact entry imports; editable locked DURPROJECT3; no dependencies or execution' and newcap['static_trait_defaults']=='pure bounded static scalar value defaults instantiating each declared Bool/i64 receiver; original frontend rechecks even overridden bodies; no dynamic dispatch or aggregate receivers' and all(newcap[k]==v for k,v in oldcap.items())
     counts['prior_capability_keys_exact']=len(oldcap)
     with tempfile.TemporaryDirectory() as td:
         fixtures=P(__file__).resolve().parents[3]/'examples/genesis'

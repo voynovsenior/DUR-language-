@@ -595,7 +595,7 @@ impl<'a> Parser<'a> {
         out.push_str(&format!("fn {name}({})->{ret} ", p.join(",")));
         self.block(out, 0)
     }
-    fn function(&mut self, out: &mut String) -> R<()> {
+    fn function(&mut self, out: &mut String, exported: bool) -> R<&'a str> {
         self.need("/**")?;
         let mut params = Vec::new();
         self.need("@")?;
@@ -611,6 +611,7 @@ impl<'a> Parser<'a> {
         self.need("returns")?;
         let ret = self.ty()?;
         self.need("*/")?;
+        if exported { self.need("export")?; }
         self.need("function")?;
         let name = self.name()?;
         self.need("(")?;
@@ -626,7 +627,8 @@ impl<'a> Parser<'a> {
         }
         self.need(")")?;
         out.push_str(&format!("fn {name}({})->{ret} ", p.join(",")));
-        self.block(out, 0)
+        self.block(out, 0)?;
+        Ok(name)
     }
 }
 /// Accept only canonical annotations and checked, explicit scalar code. All
@@ -640,7 +642,7 @@ pub fn import_js(source: &str) -> R<String> {
     };
     let mut rust = String::new();
     while !p.peek().is_empty() {
-        p.function(&mut rust)?;
+        p.function(&mut rust, false)?;
         if rust.len() > LIMIT {
             return Err(p.err("translated source too large"));
         }
@@ -785,6 +787,71 @@ pub(super) fn import_typescript_project_units(
     let (_, public, entry_symbols) = typescript_project_unit(source)?;
     if !entry_symbols.iter().any(|f| f == "main") || entry_symbols.iter().any(|f| symbols.contains(f)) {
         return Err("TypeScript project entry requires main and unique local functions".into());
+    }
+    normalized.push(public);
+    let units = normalized.iter().map(String::as_str).collect::<Vec<_>>();
+    genesis_typed_import_rust::import_rust_project_units(&units)
+}
+
+/// Normalize one project unit, requiring explicit top-level exports. The
+/// existing single-source route remains byte-for-byte unchanged.
+fn javascript_project_unit(source: &str) -> R<(String, String, Vec<String>)> {
+    let mut p = Parser {
+        s: source, t: lex(source, false)?, i: 0, language: Language::Js,
+    };
+    let mut private = String::new();
+    let mut public = String::new();
+    let mut names = Vec::new();
+    while !p.peek().is_empty() {
+        let mut f = String::new();
+        let name = p.function(&mut f, true)?.to_owned();
+        if names.contains(&name) {
+            return Err("JavaScript project duplicate function".into());
+        }
+        names.push(name);
+        private.push_str(&f);
+        public.push_str("pub ");
+        public.push_str(&f);
+        if public.len() > LIMIT {
+            return Err("JavaScript project unit exceeds translated source limit".into());
+        }
+    }
+    if names.is_empty() {
+        return Err("JavaScript project requires non-empty declaration unit".into());
+    }
+    names.sort();
+    Ok((private, public, names))
+}
+
+/// Source-only ESM project profile. Helpers are closed modules; entry must
+/// enumerate every helper symbol in exact explicit import rows. Importing
+/// source here never resolves installed packages or invokes JavaScript/Node.
+pub(super) fn import_javascript_project_units(
+    entry: &str, names: &[&str], modules: &[&str],
+) -> R<Vec<String>> {
+    if names.len() != modules.len() || modules.is_empty() {
+        return Err("JavaScript project requires named independent modules".into());
+    }
+    let mut prefix = String::new();
+    let mut normalized = Vec::new();
+    let mut symbols = std::collections::BTreeSet::new();
+    for (name, source) in names.iter().zip(modules) {
+        let (mut private, public, functions) = javascript_project_unit(source)?;
+        if functions.iter().any(|f| f == "main" || !symbols.insert(f.clone())) {
+            return Err("JavaScript project duplicate helper or helper main".into());
+        }
+        // Validate the helper in a closed source context before global
+        // assembly, so missing module imports cannot become valid by joining.
+        private.push_str("fn main()->i64 {0i64}\n");
+        genesis_typed_import_rust::import_rust(&private)?;
+        prefix.push_str(&format!("import {{ {} }} from './{name}.mjs';\n", functions.join(", ")));
+        normalized.push(public);
+    }
+    let source = entry.strip_prefix(&prefix)
+        .ok_or("JavaScript project requires exact explicit helper imports")?;
+    let (_, public, entry_symbols) = javascript_project_unit(source)?;
+    if !entry_symbols.iter().any(|f| f == "main") || entry_symbols.iter().any(|f| symbols.contains(f)) {
+        return Err("JavaScript project entry requires main and unique local functions".into());
     }
     normalized.push(public);
     let units = normalized.iter().map(String::as_str).collect::<Vec<_>>();

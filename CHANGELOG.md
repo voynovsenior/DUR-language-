@@ -4,6 +4,18 @@ This file records experimental Genesis development checkpoints, not Stable relea
 Prior history and exact stage evidence are retained in [PROGRESS.md](PROGRESS.md).
 The existing DUR 2.1.5 baseline remains separate.
 
+## 3.0.0-dev — Phase85 (locally qualified checkpoint)
+
+- Morph: pinned typed JavaScript JSDoc ESM source-only project import.
+- Core: bounded pure static trait default methods and overrides.
+- Self-host: native CIG0 nested call result bindings.
+- Sentinel: scoped L4 static-trait equivalence fixture.
+- Studio: real JavaScript source-only project import.
+- CI: exact capability helper duplication corrected without weakening checks.
+- Locally qualified 383 selected Genesis Rust +88 library, 23 external, 421 Sentinel, 234 Studio +21 packaging, 21 independent/author receipts; native CI remains separate.
+
+[Evidence and limitations](docs/GENESIS-PHASE85-EVIDENCE.md).
+
 ## 3.0.0-dev — Phase84 (locally qualified checkpoint)
 
 - Morph: pinned typed TypeScript ESM source-only project import.

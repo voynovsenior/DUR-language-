@@ -1,0 +1,7 @@
+# Genesis pure scalar static trait defaults
+
+The bounded IR8 trait profile admits pure default value methods on the existing explicit static int/Bool receivers (at most four named traits and one or two static methods each). The existing source frontend materializes inherited defaults with the concrete receiver; overrides retain their original selection. In addition, the IR8 lowering independently instantiates each declared default for each implemented receiver in a cloned source program, checks frontend type/effect obligations, and checks its body against the bounded immutable-scalar terminal syntax, even if the actual method was explicitly overridden. No unselected default code is emitted.
+
+The existing verified concrete static erasure and IR8 call checking are unchanged. Checked i64 overflow remains a trap, selected call graphs remain acyclic, and no dynamic dispatch, associated items, inheritance between traits, reference receivers, arbitrary generics, or new wire opcodes are provided. This is not a full language trait system or general shared concurrency. Old explicit static source and IR encodings are preserved; formerly refused pure default sources are newly admitted.
+
+Tests: `cargo test --locked --test genesis_typed_trait_defaults --test genesis_typed_multi_trait --test genesis_typed_trait` and Linux x64 native oracle `python3 tools/genesis/qa/typed_static_trait_defaults_oracle.py --candidate PATH --reference PRIOR_PATH --llc LLVM_LLC`.

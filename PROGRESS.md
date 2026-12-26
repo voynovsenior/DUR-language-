@@ -720,3 +720,7 @@ Independent work on bounded editable TypeScript project export and regeneration,
 ## Phase84 — TypeScript source project import, multi-static traits and native CIBF
 
 Independent work on bounded source-only TypeScript project import, pure static trait dispatch, native DUR-written typed nested calls, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE84-EVIDENCE.md).
+
+## Phase85 — JavaScript source project import, static trait defaults and native CIG0
+
+Independent work on bounded source-only JavaScript project import, pure static defaults, native DUR-written typed nested result bindings, scoped L4 equivalence, exact QA and Studio. [Evidence, limitations and regressions](docs/GENESIS-PHASE85-EVIDENCE.md).
